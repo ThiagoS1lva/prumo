@@ -97,6 +97,27 @@ pub struct UsageWindow {
     pub not_started: bool,
 }
 
+/// Aplica o rate limit que o chat recebe ao vivo (utilização de 0 a 1 e reset em segundos Unix)
+/// nas janelas "Sessão" e "Semanal" do Claude. As semanais por modelo ficam como estão.
+pub fn apply_rate_limit(
+    usage: &mut ProviderUsage,
+    five_hour: Option<(f64, i64)>,
+    seven_day: Option<(f64, i64)>,
+) {
+    for window in usage.groups.iter_mut().flat_map(|g| g.windows.iter_mut()) {
+        let source = match window.kind {
+            WindowKind::Session => five_hour,
+            WindowKind::Weekly if window.label == "Semanal" => seven_day,
+            WindowKind::Weekly => None,
+        };
+        if let Some((utilization, resets)) = source {
+            window.used_percent = (utilization * 100.0).clamp(0.0, 100.0);
+            window.resets_at = DateTime::from_timestamp(resets, 0);
+            window.not_started = false;
+        }
+    }
+}
+
 /// Um grupo de janelas que compartilham cota (ex.: "Gemini" no Antigravity).
 #[derive(Debug, Clone, PartialEq)]
 pub struct UsageGroup {
@@ -111,4 +132,42 @@ pub struct ProviderUsage {
     pub groups: Vec<UsageGroup>,
     /// Texto extra para o tooltip (no Claude, "o que está consumindo seu uso").
     pub details: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_limit_atualiza_sessao_e_semanal() {
+        let window = |label: &str, kind| UsageWindow {
+            label: label.into(),
+            kind,
+            used_percent: 10.0,
+            resets_at: None,
+            not_started: true,
+        };
+        let mut usage = ProviderUsage {
+            groups: vec![UsageGroup {
+                name: None,
+                windows: vec![
+                    window("Sessão", WindowKind::Session),
+                    window("Semanal", WindowKind::Weekly),
+                    window("Semanal · Opus", WindowKind::Weekly),
+                ],
+            }],
+            details: None,
+        };
+        apply_rate_limit(
+            &mut usage,
+            Some((0.75, 1_796_184_600)),
+            Some((0.4, 1_796_403_600)),
+        );
+        let w = &usage.groups[0].windows;
+        assert_eq!(w[0].used_percent, 75.0);
+        assert_eq!(w[0].resets_at.unwrap().timestamp(), 1_796_184_600);
+        assert!(!w[0].not_started);
+        assert_eq!(w[1].used_percent, 40.0);
+        assert_eq!(w[2].used_percent, 10.0);
+    }
 }

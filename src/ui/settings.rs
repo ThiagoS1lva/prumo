@@ -3,14 +3,88 @@
 use eframe::egui::{self, RichText};
 
 use crate::app::{Action, PrumoApp};
+use crate::chat::{self, EFFORTS, MODELS, MODES};
 
 const REFRESH_OPTIONS: [u64; 4] = [5, 10, 15, 30];
+const IDLE_OPTIONS: [(u64, &str); 3] = [(15, "15 min"), (30, "30 min"), (60, "1 h")];
 
 impl PrumoApp {
     pub(crate) fn settings(&mut self, ctx: &egui::Context) {
         let response = egui::Modal::new(egui::Id::unique("configuracoes")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.heading("Configurações");
+            ui.add_space(12.0);
+
+            section(ui, "Chat (vale para conversas novas)");
+            egui::Grid::new("chat_padroes")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Modelo");
+                    let current = self.config.model.clone();
+                    egui::ComboBox::from_id_salt("modelo_padrao")
+                        .selected_text(chat::model_label(current.as_deref()))
+                        .show_ui(ui, |ui| {
+                            for (value, label) in MODELS {
+                                let value = value.map(str::to_string);
+                                if ui.selectable_label(current == value, label).clicked() {
+                                    self.actions.push(Action::SetDefaultModel(value));
+                                }
+                            }
+                        });
+                    ui.end_row();
+
+                    ui.label("Esforço");
+                    let current = self.config.effort.clone();
+                    egui::ComboBox::from_id_salt("esforco_padrao")
+                        .selected_text(chat::effort_label(current.as_deref()))
+                        .show_ui(ui, |ui| {
+                            for (value, label) in EFFORTS {
+                                let value = value.map(str::to_string);
+                                if ui.selectable_label(current == value, label).clicked() {
+                                    self.actions.push(Action::SetDefaultEffort(value));
+                                }
+                            }
+                        });
+                    ui.end_row();
+
+                    ui.label("Permissões");
+                    let current = self.config.permission_mode.clone();
+                    egui::ComboBox::from_id_salt("modo_padrao")
+                        .selected_text(chat::mode_label(&current))
+                        .show_ui(ui, |ui| {
+                            for (value, label) in MODES {
+                                if ui.selectable_label(current == value, label).clicked() {
+                                    self.actions.push(Action::SetDefaultMode(value.into()));
+                                }
+                            }
+                        });
+                    ui.end_row();
+
+                    ui.label("Encerrar parado após");
+                    let current = self.config.idle_minutes;
+                    let label = IDLE_OPTIONS
+                        .iter()
+                        .find(|(m, _)| *m == current)
+                        .map_or_else(|| format!("{current} min"), |(_, l)| l.to_string());
+                    egui::ComboBox::from_id_salt("inatividade")
+                        .selected_text(label)
+                        .show_ui(ui, |ui| {
+                            for (m, label) in IDLE_OPTIONS {
+                                if ui.selectable_label(current == m, label).clicked() {
+                                    self.actions.push(Action::SetIdleMinutes(m));
+                                }
+                            }
+                        });
+                    ui.end_row();
+                });
+            ui.label(
+                RichText::new(
+                    "O processo de um chat parado é encerrado; com o agente trabalhando, nunca.",
+                )
+                .weak()
+                .small(),
+            );
             ui.add_space(12.0);
 
             section(ui, "Conversas");
@@ -63,6 +137,36 @@ impl PrumoApp {
         if response.inner || response.should_close() {
             self.actions.push(Action::CloseSettings);
         }
+    }
+}
+
+impl PrumoApp {
+    /// Confirmação ao fechar com conversas rodando.
+    pub(crate) fn close_dialog(&mut self, ctx: &egui::Context) {
+        let running = self.running_chats();
+        egui::Modal::new(egui::Id::unique("fechar")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.heading("Fechar o Prumo?");
+            ui.add_space(8.0);
+            let text = if running == 1 {
+                "1 conversa está rodando. Fechar mesmo assim interrompe ela.".to_string()
+            } else {
+                format!("{running} conversas estão rodando. Fechar mesmo assim interrompe todas.")
+            };
+            ui.label(text);
+            ui.add_space(12.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Cancelar").clicked() {
+                    self.actions.push(Action::CancelClose);
+                }
+                if ui
+                    .button(RichText::new("Fechar").color(crate::ui::style::RED))
+                    .clicked()
+                {
+                    self.actions.push(Action::ConfirmClose);
+                }
+            });
+        });
     }
 }
 

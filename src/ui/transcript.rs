@@ -1,10 +1,12 @@
-//! Painel principal de uma conversa do Claude: cabeçalho compacto e a transcrição.
+//! Painel principal de uma conversa do Claude: cabeçalho compacto, transcrição e, embaixo, o
+//! compositor do chat. Sem chat aberto, a transcrição vem do JSONL; com chat, da sessão ao vivo.
 
 use eframe::egui::{self, Color32, RichText};
-use egui_commonmark::CommonMarkViewer;
+use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 
 use crate::app::{Action, PrumoApp};
-use crate::model::Thread;
+use crate::chat::session::{Answer, ChatSession};
+use crate::model::{Provider, Thread};
 use crate::projects::project_name;
 use crate::sources::claude_transcript::{DiffKind, DiffLine, Item, Tool};
 use crate::time_fmt;
@@ -23,54 +25,78 @@ const ADDED_FG: Color32 = Color32::from_rgb(126, 231, 135);
 const REMOVED_FG: Color32 = Color32::from_rgb(255, 161, 152);
 
 impl PrumoApp {
-    pub(crate) fn conversation(&mut self, ui: &mut egui::Ui, thread: &Thread) {
-        self.conversation_header(ui, thread);
+    pub(crate) fn conversation(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
+        self.conversation_header(ui, id, thread);
         ui.separator();
 
-        let Some(transcript) = &mut self.transcript else {
-            return;
-        };
-        transcript.refresh(thread, ui.ctx());
-        let items = match &transcript.items {
-            None => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(RichText::new("Lendo a conversa…").weak());
-                });
-                return;
-            }
-            Some(Err(e)) => {
-                ui.colored_label(style::RED, e);
-                return;
-            }
-            Some(Ok(items)) => items.clone(),
-        };
-        if items.is_empty() {
-            ui.label(RichText::new("Conversa sem mensagens.").weak());
-            return;
-        }
+        egui::Panel::bottom(("compositor", id))
+            .resizable(false)
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8)))
+            .show(ui, |ui| column(ui, |ui| self.composer(ui, id)));
 
+        egui::CentralPanel::no_frame().show(ui, |ui| self.conversation_body(ui, id, thread));
+    }
+
+    fn conversation_body(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
         let show_thinking = self.config.show_thinking;
+        let Self {
+            chats,
+            transcript,
+            markdown,
+            actions,
+            ..
+        } = self;
+
+        // Com chat aberto, a sessão é a fonte; sem chat, o JSONL lido pelo `Transcript`.
+        let chat = chats.get_mut(id);
+        let items: Vec<Item> = match (&chat, thread) {
+            (Some(chat), _) => chat.live.items.clone(),
+            (None, Some(thread)) => {
+                let Some(t) = transcript.as_mut() else {
+                    return;
+                };
+                t.refresh(thread, ui.ctx());
+                match &t.items {
+                    None => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(RichText::new("Lendo a conversa…").weak());
+                        });
+                        return;
+                    }
+                    Some(Err(e)) => {
+                        ui.colored_label(style::RED, e);
+                        return;
+                    }
+                    Some(Ok(items)) => items.as_ref().clone(),
+                }
+            }
+            (None, None) => Vec::new(),
+        };
+        let show_all = transcript.as_ref().is_some_and(|t| t.show_all);
+
         let visible: Vec<&Item> = items
             .iter()
             .filter(|i| show_thinking || !matches!(i, Item::Thinking { .. }))
             .collect();
-        let hidden = if transcript.show_all {
+        let hidden = if show_all {
             0
         } else {
             visible.len().saturating_sub(RECENT_ITEMS)
         };
-        let mut show_all = false;
-        let cache = &mut self.markdown;
+        let mut want_all = false;
         egui::ScrollArea::vertical()
-            .id_salt(("transcricao", &thread.id))
+            .id_salt(("transcricao", id))
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 column(ui, |ui| {
                     ui.add_space(8.0);
+                    if visible.is_empty() && chat.as_ref().is_none_or(|c| !c.running) {
+                        ui.label(RichText::new("Escreva abaixo para começar a conversa.").weak());
+                    }
                     if hidden > 0 && ui.button(format!("Mostrar {hidden} anteriores")).clicked() {
-                        show_all = true;
+                        want_all = true;
                     }
                     for (i, item) in visible.iter().copied().enumerate().skip(hidden) {
                         // Ferramentas e raciocínio seguidos ficam juntos; o resto respira.
@@ -80,52 +106,59 @@ impl PrumoApp {
                         if !(compact && prev_compact) {
                             ui.add_space(8.0);
                         }
-                        ui.push_id(i, |ui| item_ui(ui, item, cache));
+                        ui.push_id(i, |ui| item_ui(ui, item, markdown));
+                    }
+                    if let Some(chat) = chat {
+                        live_ui(ui, id, chat, markdown, actions);
                     }
                     ui.add_space(16.0);
                 });
             });
-        if show_all && let Some(t) = &mut self.transcript {
+        if want_all && let Some(t) = transcript {
             t.show_all = true;
         }
     }
 
-    fn conversation_header(&mut self, ui: &mut egui::Ui, thread: &Thread) {
-        let key = thread.key();
+    fn conversation_header(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
+        let cwd = thread
+            .map(|t| t.cwd.clone())
+            .or_else(|| self.chats.get(id).map(|c| c.cwd.clone()))
+            .unwrap_or_default();
+        let title = thread.map_or("Nova conversa", |t| t.title.as_str());
+        let key = format!("{}:{id}", Provider::Claude.slug());
         let pinned = self.config.pinned.contains(&key);
         let archived = self.config.archived.contains(&key);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.add(
-                egui::Image::new(widgets::logo(thread.provider))
+                egui::Image::new(widgets::logo(Provider::Claude))
                     .fit_to_exact_size(egui::Vec2::splat(18.0)),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .button(if archived { "Desarquivar" } else { "Arquivar" })
-                    .clicked()
-                {
-                    self.actions.push(Action::ToggleArchive(key.clone()));
-                }
-                if ui
-                    .button(if pinned { "Desafixar" } else { "Fixar" })
-                    .clicked()
-                {
-                    self.actions.push(Action::TogglePin(key.clone()));
-                }
-                if ui
-                    .button("Continuar no terminal")
-                    .on_hover_text(format!("claude --resume {}", thread.id))
-                    .clicked()
-                {
-                    self.actions.push(Action::Resume(thread.clone()));
+                if let Some(thread) = thread {
+                    if ui
+                        .button(if archived { "Desarquivar" } else { "Arquivar" })
+                        .clicked()
+                    {
+                        self.actions.push(Action::ToggleArchive(key.clone()));
+                    }
+                    if ui
+                        .button(if pinned { "Desafixar" } else { "Fixar" })
+                        .clicked()
+                    {
+                        self.actions.push(Action::TogglePin(key.clone()));
+                    }
+                    if ui
+                        .button("Continuar no terminal")
+                        .on_hover_text(format!("claude --resume {}", thread.id))
+                        .clicked()
+                    {
+                        self.actions.push(Action::Resume(thread.clone()));
+                    }
                 }
                 // O título ocupa o que sobra, alinhado à esquerda.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(&thread.title).strong().size(15.0))
-                            .truncate(),
-                    );
+                    ui.add(egui::Label::new(RichText::new(title).strong().size(15.0)).truncate());
                 });
             });
         });
@@ -133,26 +166,31 @@ impl PrumoApp {
         let project = self
             .views
             .iter()
-            .find(|v| v.threads.iter().any(|t| t.id == thread.id))
+            .find(|v| v.threads.iter().any(|t| t.id == id))
             .map(|v| v.name.clone())
-            .unwrap_or_else(|| project_name(&thread.cwd));
+            .unwrap_or_else(|| project_name(&cwd));
         let mut parts = vec![project];
-        if let Some(model) = &thread.model {
-            parts.push(model.clone());
+        let chat = self.chats.get(id);
+        if let Some(model) = chat
+            .and_then(|c| c.active_model.clone())
+            .or_else(|| thread.and_then(|t| t.model.clone()))
+        {
+            parts.push(model);
         }
-        if let Some(cost) = thread.cost_usd {
+        if let Some(cost) = thread.and_then(|t| t.cost_usd) {
             parts.push(widgets::usd(cost));
         }
-        parts.push(time_fmt::full_local(thread.last_activity));
-        let loading = self.transcript.as_ref().is_some_and(|t| t.loading);
+        if let Some(thread) = thread {
+            parts.push(time_fmt::full_local(thread.last_activity));
+        }
+        let loading = chat.is_none() && self.transcript.as_ref().is_some_and(|t| t.loading);
         ui.horizontal(|ui| {
             ui.label(RichText::new(parts.join("  ·  ")).weak().small())
                 .on_hover_text(format!(
-                    "Pasta: {}\nID: {}{}",
-                    thread.cwd.display(),
-                    thread.id,
+                    "Pasta: {}\nID: {id}{}",
+                    cwd.display(),
                     thread
-                        .created_at
+                        .and_then(|t| t.created_at)
                         .map(|c| format!("\nCriada em {}", time_fmt::full_local(c)))
                         .unwrap_or_default()
                 ));
@@ -160,6 +198,112 @@ impl PrumoApp {
                 ui.spinner();
             }
         });
+    }
+}
+
+/// O que só existe com o chat aberto: texto chegando, aprovações, fila, erros.
+fn live_ui(
+    ui: &mut egui::Ui,
+    id: &str,
+    chat: &mut ChatSession,
+    cache: &mut CommonMarkCache,
+    actions: &mut Vec<Action>,
+) {
+    if let Some(text) = &chat.streaming
+        && !text.is_empty()
+    {
+        ui.add_space(8.0);
+        ui.scope(|ui| {
+            ui.visuals_mut().widgets.noninteractive.fg_stroke.color = ASSISTANT_FG;
+            CommonMarkViewer::new().show(ui, cache, text);
+        });
+    }
+
+    for (index, approval) in chat.approvals.iter_mut().enumerate() {
+        ui.add_space(10.0);
+        ui.push_id(("aprovacao", index), |ui| {
+            egui::Frame::new()
+                .stroke(egui::Stroke::new(1.0, style::AMBER))
+                .corner_radius(8)
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new("O Claude pede aprovação")
+                            .color(style::AMBER)
+                            .small(),
+                    );
+                    ui.label(RichText::new(approval.summary.replace('`', "")).strong());
+                    ui.add_space(4.0);
+                    match &approval.diff {
+                        Some(diff) => diff_ui(ui, diff),
+                        None => code_block(ui, "pedido", &approval.detail),
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(RichText::new("Permitir").strong()).clicked() {
+                            actions.push(Action::AnswerApproval(id.into(), index, Answer::Allow));
+                        }
+                        if ui
+                            .button("Permitir sempre nesta conversa")
+                            .on_hover_text(
+                                "Aplica a regra sugerida pelo Claude Code só nesta conversa",
+                            )
+                            .clicked()
+                        {
+                            actions.push(Action::AnswerApproval(
+                                id.into(),
+                                index,
+                                Answer::AllowAlways,
+                            ));
+                        }
+                        if ui.button("Negar").clicked() {
+                            actions.push(Action::AnswerApproval(id.into(), index, Answer::Deny));
+                        }
+                        ui.add(
+                            egui::TextEdit::singleline(&mut approval.reason)
+                                .hint_text("Motivo (opcional, ao negar)")
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                });
+        });
+    }
+
+    if chat.running && chat.approvals.is_empty() {
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new("Trabalhando…").weak());
+        });
+    }
+
+    for (index, text) in chat.queue.iter().enumerate() {
+        ui.add_space(6.0);
+        egui::Frame::new()
+            .stroke(egui::Stroke::new(
+                1.0,
+                ui.visuals().widgets.inactive.bg_stroke.color,
+            ))
+            .corner_radius(8)
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("na fila").weak().small());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Cancelar").clicked() {
+                            actions.push(Action::CancelQueued(id.into(), index));
+                        }
+                    });
+                });
+                ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
+            });
+    }
+
+    if let Some(error) = &chat.error {
+        ui.add_space(8.0);
+        ui.colored_label(style::RED, error);
     }
 }
 

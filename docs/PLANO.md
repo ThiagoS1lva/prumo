@@ -276,6 +276,12 @@ Decidido no grill de 01/12/2026. O chat substitui o terminal no dia a dia; "Cont
 - **Alteração por fora:** se o JSONL de uma conversa aberta mudar fora do Prumo, aviso "Conversa alterada fora do Prumo" com Recarregar. Sem trava; enviar nesse estado avisa antes.
 - **Modal de configurações** ganha as opções do chat: tempo de inatividade, modo de permissão padrão, modelo e esforço padrão.
 
+### Como o chat fala com o `claude`
+- Processo: `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio --allow-dangerously-skip-permissions --permission-mode <modo> [--model] [--effort] (--resume <id> | --session-id <uuid>)`.
+- Modo de permissão troca ao vivo (`set_permission_mode`); modelo e esforço reabrem o processo com `--resume` antes da próxima mensagem.
+- "Permitir sempre nesta conversa" devolve as `permission_suggestions` do Claude Code com `destination: "session"`, para não gravar regras no `settings.local.json` do projeto.
+- Mensagem enviada no meio do turno seria encaixada pelo CLI no turno atual; a fila fica no Prumo e só envia depois do `result`.
+
 ### Desenvolvimento
 - Capturar o protocolo conversando de verdade com o `claude` usando **haiku**, numa pasta descartável. As transcrições vão anonimizadas para `tests/fixtures/` e alimentam os testes.
 
@@ -284,4 +290,5 @@ Decidido no grill de 01/12/2026. O chat substitui o terminal no dia a dia; "Cont
 - [x] v0.2.0: modal de configurações, ocultar raciocínio, texto do modelo mais claro.
 - [x] v0.2.0: actions atualizadas (`checkout@v7`, `setup-dotnet@v6`, Node 24), versão 0.2.0 no `Cargo.toml`.
 - [ ] v0.2.0: tag e teste do auto-update a partir da v0.1.0.
-- [ ] v0.2.1: captura do protocolo, processo `claude` por conversa, compositor, aprovações, fila, estados na sidebar, barra de contexto, rate limit ao vivo, toasts, modal de configurações, tag.
+- [x] v0.2.1: captura do protocolo (haiku, `tests/fixtures/stream/captura.ndjson`), processo `claude` por conversa, compositor, aprovações, fila, interrupção, estados na sidebar, barra de contexto (`get_context_usage`), rate limit ao vivo, toasts, confirmação ao fechar, opções do chat nas configurações.
+- [ ] v0.2.1: aviso de conversa alterada fora do Prumo, tag.

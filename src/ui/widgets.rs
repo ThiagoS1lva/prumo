@@ -107,11 +107,31 @@ pub struct RowStyle {
     pub selected: bool,
     /// Arquivada: título esmaecido.
     pub dimmed: bool,
+    pub status: RowStatus,
 }
+
+/// Estado do chat da conversa, mostrado antes do tempo.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum RowStatus {
+    #[default]
+    None,
+    /// Turno rodando: spinner.
+    Running,
+    /// Esperando aprovação: ponto âmbar.
+    Approval,
+    /// Terminou e ainda não foi vista: ponto azul.
+    Unseen,
+}
+
+pub const BLUE: Color32 = Color32::from_rgb(96, 165, 250);
 
 /// Linha da sidebar: logo do provider, título truncado e tempo compacto à direita.
 pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<Utc>) -> Response {
-    let RowStyle { selected, dimmed } = style;
+    let RowStyle {
+        selected,
+        dimmed,
+        status,
+    } = style;
     let height = 26.0;
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
@@ -153,7 +173,25 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
         rect.center().y - time.size().y / 2.0,
     );
     let title_left = icon_rect.right() + 8.0;
-    let title_right = time_pos.x - 10.0;
+    let mut title_right = time_pos.x - 10.0;
+    if status != RowStatus::None {
+        let c = pos2(time_pos.x - 10.0, rect.center().y);
+        match status {
+            RowStatus::Running => {
+                egui::Spinner::new()
+                    .size(11.0)
+                    .paint_at(ui, Rect::from_center_size(c, Vec2::splat(11.0)));
+            }
+            RowStatus::Approval => {
+                ui.painter().circle_filled(c, 4.0, crate::ui::style::AMBER);
+            }
+            RowStatus::Unseen => {
+                ui.painter().circle_filled(c, 4.0, BLUE);
+            }
+            RowStatus::None => {}
+        }
+        title_right -= 16.0;
+    }
     let title_color = if dimmed { weak } else { visuals.text_color() };
     let title = truncated(
         ui,

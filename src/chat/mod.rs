@@ -1,0 +1,56 @@
+//! Chat com o Claude dentro do app, pelo `claude -p` em modo `stream-json`.
+
+pub mod process;
+pub mod protocol;
+pub mod session;
+
+/// Modelos do seletor: `None` é o padrão do Claude Code (sem `--model`).
+pub const MODELS: [(Option<&str>, &str); 5] = [
+    (None, "Padrão do Claude Code"),
+    (Some("opus"), "Opus"),
+    (Some("sonnet"), "Sonnet"),
+    (Some("haiku"), "Haiku"),
+    (Some("fable"), "Fable"),
+];
+
+/// Esforço: `None` não passa `--effort`.
+pub const EFFORTS: [(Option<&str>, &str); 6] = [
+    (None, "Padrão"),
+    (Some("low"), "low"),
+    (Some("medium"), "medium"),
+    (Some("high"), "high"),
+    (Some("xhigh"), "xhigh"),
+    (Some("max"), "max"),
+];
+
+/// Modos de permissão do Claude Code e o nome na interface.
+pub const MODES: [(&str, &str); 4] = [
+    ("default", "Supervisionado"),
+    ("acceptEdits", "Aceitar edições"),
+    ("plan", "Plano"),
+    ("bypassPermissions", "Acesso total"),
+];
+
+pub fn mode_label(mode: &str) -> &str {
+    MODES
+        .iter()
+        .find(|(m, _)| *m == mode)
+        .map(|(_, l)| *l)
+        .unwrap_or(mode)
+}
+
+pub fn model_label(model: Option<&str>) -> &str {
+    MODELS
+        .iter()
+        .find(|(m, _)| *m == model)
+        .map(|(_, l)| *l)
+        .unwrap_or_else(|| model.unwrap_or("Padrão do Claude Code"))
+}
+
+pub fn effort_label(effort: Option<&str>) -> &str {
+    EFFORTS
+        .iter()
+        .find(|(e, _)| *e == effort)
+        .map(|(_, l)| *l)
+        .unwrap_or_else(|| effort.unwrap_or("Padrão"))
+}

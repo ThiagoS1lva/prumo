@@ -7,6 +7,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use eframe::egui;
 
+use crate::chat::session::{ChatSession, Notice};
 use crate::config::Config;
 use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
 use crate::projects::{self, ProjectView, Suggestion};
@@ -35,6 +36,21 @@ pub enum Action {
     TogglePin(String),
     ToggleArchive(String),
     Select(Provider, String),
+    /// Chat novo na pasta do projeto.
+    NewChat(PathBuf),
+    /// Envia o rascunho do chat (ou cria a sessão a partir da transcrição).
+    SendChat(String),
+    Interrupt(String),
+    AnswerApproval(String, usize, crate::chat::session::Answer),
+    CancelQueued(String, usize),
+    SetChatMode(String, String),
+    SetChatModelEffort(String, Option<String>, Option<String>),
+    SetIdleMinutes(u64),
+    SetDefaultModel(Option<String>),
+    SetDefaultEffort(Option<String>),
+    SetDefaultMode(String),
+    ConfirmClose,
+    CancelClose,
     OpenFolder(PathBuf),
     Resume(Thread),
     RefreshUsage,
@@ -70,6 +86,13 @@ pub struct PrumoApp {
     pub transcript: Option<crate::transcript::Transcript>,
     pub markdown: egui_commonmark::CommonMarkCache,
     pub settings_open: bool,
+    /// Rascunho do compositor de uma conversa sem chat aberto.
+    pub draft: String,
+    /// Conversas com chat aberto, pelo ID da sessão.
+    pub chats: HashMap<String, ChatSession>,
+    /// Pedido de fechar com chats rodando, esperando confirmação.
+    pub confirm_close: bool,
+    allow_close: bool,
     ignored_dirs: Vec<PathBuf>,
     alerts: crate::alerts::AlertTracker,
     toast_app_id: String,
@@ -105,6 +128,10 @@ impl PrumoApp {
             transcript: None,
             markdown: Default::default(),
             settings_open: false,
+            draft: String::new(),
+            chats: HashMap::new(),
+            confirm_close: false,
+            allow_close: false,
             ignored_dirs,
             alerts: Default::default(),
             toast_app_id: crate::updater::toast_app_id(),
@@ -196,7 +223,125 @@ impl PrumoApp {
         self.regroup();
     }
 
-    fn apply_actions(&mut self) {
+    /// Envia o rascunho da conversa. Sem chat aberto, cria a sessão com o histórico já lido.
+    fn send_chat(&mut self, id: &str, ctx: &egui::Context) {
+        self.ensure_chat(id);
+        if let Some(chat) = self.chats.get_mut(id) {
+            let text = std::mem::take(&mut chat.draft);
+            chat.send(text, ctx);
+        }
+    }
+
+    /// Abre a sessão de chat de uma conversa existente (sem processo ainda), com o histórico
+    /// já lido e o rascunho do compositor.
+    fn ensure_chat(&mut self, id: &str) {
+        if !self.chats.contains_key(id) {
+            let Some(thread) = self.threads.iter().find(|t| t.id == id).cloned() else {
+                return;
+            };
+            let history = self
+                .transcript
+                .as_ref()
+                .filter(|t| t.id == id)
+                .and_then(|t| t.items.as_ref())
+                .and_then(|r| r.as_ref().ok())
+                .map(|items| items.as_ref().clone())
+                .unwrap_or_default();
+            let mut session = ChatSession::new(
+                id.to_string(),
+                thread.cwd.clone(),
+                false,
+                history,
+                self.config.model.clone(),
+                self.config.effort.clone(),
+                self.config.permission_mode.clone(),
+            );
+            session.draft = std::mem::take(&mut self.draft);
+            self.chats.insert(id.to_string(), session);
+        }
+    }
+
+    /// Lê os eventos dos chats, avisa (toast, ponto azul, cotas) e encerra processos parados.
+    fn poll_chats(&mut self, ctx: &egui::Context) {
+        let focused = ctx.input(|i| i.focused);
+        let idle = Duration::from_secs(self.config.idle_minutes.max(1) * 60);
+        let selected = self.selected.as_ref().map(|(_, id)| id.clone());
+        let mut toasts = Vec::new();
+        let mut rate_limits = Vec::new();
+        for (id, chat) in &mut self.chats {
+            let visible = focused && selected.as_deref() == Some(id.as_str());
+            for notice in chat.poll(ctx) {
+                match notice {
+                    Notice::TurnDone { failed } => {
+                        if !visible {
+                            chat.unseen = true;
+                            let title = if failed {
+                                "Claude parou com erro"
+                            } else {
+                                "Claude terminou"
+                            };
+                            toasts.push((title, id.clone()));
+                        }
+                    }
+                    Notice::NeedsApproval => {
+                        if !visible {
+                            toasts.push(("Claude pede aprovação", id.clone()));
+                        }
+                    }
+                    Notice::RateLimit(rl) => rate_limits.push(rl),
+                }
+            }
+            if visible {
+                chat.unseen = false;
+            }
+            chat.reap_idle(idle);
+        }
+        if self.config.notifications && !focused {
+            for (title, id) in toasts {
+                let body = self
+                    .threads
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.title.clone())
+                    .unwrap_or_else(|| "Nova conversa".into());
+                crate::alerts::show(
+                    &self.toast_app_id,
+                    crate::alerts::Alert {
+                        title: title.into(),
+                        body,
+                    },
+                );
+            }
+        }
+        for rl in rate_limits {
+            self.apply_rate_limit(rl);
+        }
+    }
+
+    /// Atualiza as janelas de 5h e semanal do Claude com o evento de rate limit do chat.
+    fn apply_rate_limit(&mut self, rl: crate::chat::protocol::RateLimit) {
+        let Some(state) = self.usage.get_mut(&Provider::Claude) else {
+            return;
+        };
+        let Some(Ok(usage)) = &mut state.result else {
+            return;
+        };
+        crate::model::apply_rate_limit(usage, rl.five_hour, rl.seven_day);
+        let now = Utc::now();
+        state.at = Some(now);
+        let usage = usage.clone();
+        for alert in self.alerts.observe(Provider::Claude, &usage, now) {
+            if self.config.notifications {
+                crate::alerts::show(&self.toast_app_id, alert);
+            }
+        }
+    }
+
+    pub fn running_chats(&self) -> usize {
+        self.chats.values().filter(|c| c.running).count()
+    }
+
+    fn apply_actions(&mut self, ctx: &egui::Context) {
         for action in std::mem::take(&mut self.actions) {
             match action {
                 Action::ToggleCollapse(i) => {
@@ -261,6 +406,73 @@ impl PrumoApp {
                     self.save_config();
                 }
                 Action::Select(provider, id) => self.selected = Some((provider, id)),
+                Action::NewChat(cwd) => {
+                    let id = uuid::Uuid::new_v4().to_string();
+                    let session = ChatSession::new(
+                        id.clone(),
+                        cwd,
+                        true,
+                        Vec::new(),
+                        self.config.model.clone(),
+                        self.config.effort.clone(),
+                        self.config.permission_mode.clone(),
+                    );
+                    self.chats.insert(id.clone(), session);
+                    self.selected = Some((Provider::Claude, id));
+                }
+                Action::SendChat(id) => self.send_chat(&id, ctx),
+                Action::Interrupt(id) => {
+                    if let Some(c) = self.chats.get_mut(&id) {
+                        c.interrupt();
+                    }
+                }
+                Action::AnswerApproval(id, index, answer) => {
+                    if let Some(c) = self.chats.get_mut(&id) {
+                        c.answer(index, answer);
+                    }
+                }
+                Action::CancelQueued(id, index) => {
+                    if let Some(c) = self.chats.get_mut(&id) {
+                        c.cancel_queued(index);
+                    }
+                }
+                Action::SetChatMode(id, mode) => {
+                    self.ensure_chat(&id);
+                    if let Some(c) = self.chats.get_mut(&id) {
+                        c.set_mode(&mode);
+                    }
+                    // Conversa nova começa no último modo usado.
+                    self.config.permission_mode = mode;
+                    self.save_config();
+                }
+                Action::SetChatModelEffort(id, model, effort) => {
+                    self.ensure_chat(&id);
+                    if let Some(c) = self.chats.get_mut(&id) {
+                        c.set_model_effort(model, effort);
+                    }
+                }
+                Action::SetIdleMinutes(m) => {
+                    self.config.idle_minutes = m;
+                    self.save_config();
+                }
+                Action::SetDefaultModel(m) => {
+                    self.config.model = m;
+                    self.save_config();
+                }
+                Action::SetDefaultEffort(e) => {
+                    self.config.effort = e;
+                    self.save_config();
+                }
+                Action::SetDefaultMode(m) => {
+                    self.config.permission_mode = m;
+                    self.save_config();
+                }
+                Action::ConfirmClose => {
+                    self.confirm_close = false;
+                    self.allow_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Action::CancelClose => self.confirm_close = false,
                 Action::OpenFolder(path) => {
                     self.status = crate::terminal::open_folder(&path).err();
                 }
@@ -304,6 +516,20 @@ impl PrumoApp {
 impl eframe::App for PrumoApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.drain_updates();
+        let ctx = ui.ctx().clone();
+        self.poll_chats(&ctx);
+
+        // Fechar com chat rodando pede confirmação.
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.allow_close
+            && self.running_chats() > 0
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm_close = true;
+        }
+        if self.confirm_close {
+            self.close_dialog(&ctx);
+        }
 
         egui::Panel::left("sidebar")
             .resizable(true)
@@ -316,17 +542,24 @@ impl eframe::App for PrumoApp {
             self.settings(ui.ctx());
         }
 
-        egui::CentralPanel::default().show(ui, |ui| match self.selected_thread().cloned() {
-            Some(thread) if thread.provider == Provider::Claude => {
-                if self.transcript.as_ref().is_none_or(|t| t.id != thread.id) {
-                    self.transcript = Some(crate::transcript::Transcript::new(&thread));
+        egui::CentralPanel::default().show(ui, |ui| {
+            let thread = self.selected_thread().cloned();
+            match self.selected.clone() {
+                Some((Provider::Claude, id))
+                    if thread.is_some() || self.chats.contains_key(&id) =>
+                {
+                    if let Some(thread) = &thread
+                        && self.transcript.as_ref().is_none_or(|t| t.id != thread.id)
+                    {
+                        self.transcript = Some(crate::transcript::Transcript::new(thread));
+                    }
+                    self.conversation(ui, &id, thread.as_ref());
                 }
-                self.conversation(ui, &thread);
+                _ => self.detail(ui),
             }
-            _ => self.detail(ui),
         });
 
-        self.apply_actions();
+        self.apply_actions(&ctx);
         // Os tempos relativos ("26m", "reseta em 2d 17h") andam sozinhos.
         ui.ctx().request_repaint_after(Duration::from_secs(30));
     }

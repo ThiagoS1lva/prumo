@@ -29,6 +29,7 @@ serde_json = "1.0.154"
 similar = "3"
 tauri-winrt-notification = "0.8.1"
 toml = "1.2.3"
+uuid = { version = "1", features = ["v4"] }
 velopack = "1.2.161"
 
 [profile.release]

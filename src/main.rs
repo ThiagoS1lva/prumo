@@ -3,6 +3,7 @@
 
 mod alerts;
 mod app;
+mod chat;
 mod config;
 mod identity;
 mod model;

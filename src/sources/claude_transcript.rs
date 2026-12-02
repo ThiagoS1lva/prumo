@@ -211,6 +211,60 @@ fn assistant_line(
     }
 }
 
+/// Transcrição montada linha a linha, na ordem em que chegam do chat ao vivo. As linhas do
+/// `stream-json` têm o mesmo formato das do JSONL.
+#[derive(Debug, Clone, Default)]
+pub struct Live {
+    pub items: Vec<Item>,
+    tools: HashMap<String, usize>,
+    cwd: PathBuf,
+}
+
+impl Live {
+    pub fn new(items: Vec<Item>, cwd: &Path) -> Self {
+        let tools = items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| match item {
+                Item::Tool(t) => Some((t.id.clone(), i)),
+                _ => None,
+            })
+            .collect();
+        Self {
+            items,
+            tools,
+            cwd: cwd.to_path_buf(),
+        }
+    }
+
+    pub fn push(&mut self, v: &Value) {
+        match v.get("type").and_then(Value::as_str) {
+            Some("assistant") => {
+                let start = self.items.len();
+                assistant_line(v, &self.cwd, &mut self.items, &mut HashMap::new());
+                for (i, item) in self.items.iter().enumerate().skip(start) {
+                    if let Item::Tool(t) = item {
+                        self.tools.insert(t.id.clone(), i);
+                    }
+                }
+            }
+            Some("user") => {
+                let mut results = HashMap::new();
+                collect_results(v, &mut results);
+                for (id, result) in results {
+                    if let Some(Item::Tool(t)) =
+                        self.tools.get(&id).and_then(|&i| self.items.get_mut(i))
+                    {
+                        t.result = Some(result);
+                    }
+                }
+                user_line(v, &mut self.items);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Guarda os `tool_result` da linha, pelo ID da ferramenta.
 fn collect_results(v: &Value, results: &mut HashMap<String, ToolResult>) {
     let Some(blocks) = v.pointer("/message/content").and_then(Value::as_array) else {
@@ -327,7 +381,7 @@ fn classify_user_text(text: &str) -> UserText {
 }
 
 /// Resumo em PT-BR de uma chamada de ferramenta.
-fn summarize(name: &str, input: &Value, cwd: &Path) -> String {
+pub fn summarize(name: &str, input: &Value, cwd: &Path) -> String {
     let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
     let path = |k: &str| relative(s(k), cwd);
     match name {
@@ -355,7 +409,7 @@ fn summarize(name: &str, input: &Value, cwd: &Path) -> String {
 }
 
 /// Texto da entrada para mostrar ao expandir (quando não é uma edição com diff).
-fn format_input(name: &str, input: &Value) -> String {
+pub fn format_input(name: &str, input: &Value) -> String {
     let s = |k: &str| input.get(k).and_then(Value::as_str);
     match name {
         "Bash" | "PowerShell" => s("command").unwrap_or_default().to_string(),
@@ -364,7 +418,7 @@ fn format_input(name: &str, input: &Value) -> String {
     }
 }
 
-fn diff_for(name: &str, input: &Value) -> Option<Vec<DiffLine>> {
+pub fn diff_for(name: &str, input: &Value) -> Option<Vec<DiffLine>> {
     let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     match name {
         "Edit" => Some(line_diff(
@@ -646,6 +700,28 @@ mod tests {
                 images: 1
             }]
         );
+    }
+
+    #[test]
+    fn ao_vivo_liga_resultado_a_ferramenta_e_marca_interrupcao() {
+        let v = |j: &str| serde_json::from_str::<Value>(j).unwrap();
+        let mut live = Live::new(
+            vec![Item::User {
+                text: "oi".into(),
+                images: 0,
+            }],
+            Path::new(CWD),
+        );
+        live.push(&v(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"D:\\proj\\a.txt","content":"x"}}]}}"#));
+        live.push(&v(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#));
+        live.push(&v(r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#));
+        assert_eq!(live.items.len(), 3, "{:#?}", live.items);
+        let Item::Tool(tool) = &live.items[1] else {
+            panic!("{:?}", live.items[1]);
+        };
+        assert_eq!(tool.summary, "Escreveu `a.txt`");
+        assert_eq!(tool.result.as_ref().unwrap().text, "ok");
+        assert!(matches!(&live.items[2], Item::Notice { text, .. } if text == "Interrompido"));
     }
 
     #[test]

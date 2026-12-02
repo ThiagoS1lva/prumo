@@ -1,0 +1,349 @@
+//! Protocolo `stream-json` do `claude -p`: eventos que chegam pelo stdout e mensagens que vão
+//! pelo stdin. Capturado com o haiku em `tests/fixtures/stream/captura.ndjson`.
+//!
+//! - Aprovações chegam como `control_request` / `can_use_tool` e são respondidas com
+//!   `control_response` (`behavior: allow` com `updatedInput`, ou `deny` com `message`).
+//! - Pedidos nossos (`interrupt`, `set_permission_mode`, `set_model`, `get_context_usage`) vão
+//!   como `control_request` com um `request_id` nosso.
+//! - Com `--include-partial-messages`, o texto chega aos pedaços em `stream_event`
+//!   (`text_delta`); a linha `assistant` com o bloco completo vem depois.
+
+use serde_json::{Value, json};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// Início de cada turno: sessão, modelo e modo em vigor.
+    Init {
+        session_id: String,
+        model: String,
+        permission_mode: String,
+    },
+    /// O modo de permissão mudou (por pedido nosso ou por "Permitir sempre").
+    PermissionMode(String),
+    /// Começou um bloco de texto da resposta (zera o texto parcial).
+    TextStart,
+    /// Pedaço de texto da resposta em andamento.
+    TextDelta(String),
+    /// Linha `assistant` completa (um bloco), no mesmo formato do JSONL.
+    Assistant(Value),
+    /// Linha `user` (resultado de ferramenta ou aviso de interrupção), no formato do JSONL.
+    User(Value),
+    Permission(PermissionRequest),
+    /// Resposta a um pedido de controle nosso.
+    ControlResponse {
+        request_id: String,
+        response: Value,
+    },
+    RateLimit(RateLimit),
+    /// Fim do turno.
+    Result {
+        is_error: bool,
+        subtype: String,
+        errors: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PermissionRequest {
+    pub request_id: String,
+    pub tool_name: String,
+    pub tool_use_id: String,
+    pub input: Value,
+    pub description: String,
+    /// Regras sugeridas pelo Claude Code para "Permitir sempre".
+    pub suggestions: Vec<Value>,
+}
+
+/// Utilização (0 a 1) e reset (segundos Unix) das janelas de cota.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RateLimit {
+    pub five_hour: Option<(f64, i64)>,
+    pub seven_day: Option<(f64, i64)>,
+}
+
+pub fn parse(line: &str) -> Option<Event> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    match v.get("type")?.as_str()? {
+        "system" => match v.get("subtype")?.as_str()? {
+            "init" => Some(Event::Init {
+                session_id: s(&v, "session_id"),
+                model: s(&v, "model"),
+                permission_mode: s(&v, "permissionMode"),
+            }),
+            "status" => v
+                .get("permissionMode")
+                .and_then(Value::as_str)
+                .map(|m| Event::PermissionMode(m.to_string())),
+            _ => None,
+        },
+        "stream_event" => {
+            // Só o texto da conversa principal; subagentes têm `parent_tool_use_id`.
+            if !v.get("parent_tool_use_id").is_none_or(Value::is_null) {
+                return None;
+            }
+            let ev = v.get("event")?;
+            match ev.get("type")?.as_str()? {
+                "content_block_start"
+                    if ev.pointer("/content_block/type").and_then(Value::as_str)
+                        == Some("text") =>
+                {
+                    Some(Event::TextStart)
+                }
+                "content_block_delta"
+                    if ev.pointer("/delta/type").and_then(Value::as_str) == Some("text_delta") =>
+                {
+                    Some(Event::TextDelta(
+                        ev.pointer("/delta/text")?.as_str()?.to_string(),
+                    ))
+                }
+                _ => None,
+            }
+        }
+        "assistant" | "user" => {
+            if !v.get("parent_tool_use_id").is_none_or(Value::is_null) {
+                return None;
+            }
+            Some(if v["type"] == "assistant" {
+                Event::Assistant(v)
+            } else {
+                Event::User(v)
+            })
+        }
+        "control_request" => {
+            let req = v.get("request")?;
+            if req.get("subtype")?.as_str()? != "can_use_tool" {
+                return None;
+            }
+            Some(Event::Permission(PermissionRequest {
+                request_id: s(&v, "request_id"),
+                tool_name: s(req, "tool_name"),
+                tool_use_id: s(req, "tool_use_id"),
+                input: req.get("input").cloned().unwrap_or(Value::Null),
+                description: s(req, "description"),
+                suggestions: req
+                    .get("permission_suggestions")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default(),
+            }))
+        }
+        "control_response" => {
+            let r = v.get("response")?;
+            Some(Event::ControlResponse {
+                request_id: s(r, "request_id"),
+                response: r.get("response").cloned().unwrap_or(Value::Null),
+            })
+        }
+        "rate_limit_event" => {
+            let w = v.pointer("/rate_limit_info/unifiedWindows")?;
+            let window = |k: &str| {
+                let w = w.get(k)?;
+                Some((
+                    w.get("utilization")?.as_f64()?,
+                    w.get("resetsAt")?.as_i64()?,
+                ))
+            };
+            Some(Event::RateLimit(RateLimit {
+                five_hour: window("five_hour"),
+                seven_day: window("seven_day"),
+            }))
+        }
+        "result" => Some(Event::Result {
+            is_error: v.get("is_error").and_then(Value::as_bool) == Some(true),
+            subtype: s(&v, "subtype"),
+            errors: v
+                .get("errors")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|e| e.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }),
+        _ => None,
+    }
+}
+
+pub fn user_message(text: &str) -> String {
+    json!({
+        "type": "user",
+        "message": { "role": "user", "content": text },
+        "parent_tool_use_id": null,
+        "session_id": "",
+    })
+    .to_string()
+}
+
+pub fn control_request(request_id: &str, request: Value) -> String {
+    json!({ "type": "control_request", "request_id": request_id, "request": request }).to_string()
+}
+
+/// Aprova a ferramenta. `always` aplica as sugestões do Claude Code, mas só nesta conversa:
+/// regras que iriam para os arquivos de configuração do projeto ficam na sessão.
+pub fn allow(req: &PermissionRequest, always: bool) -> String {
+    let mut response = json!({ "behavior": "allow", "updatedInput": req.input });
+    if always {
+        let rules: Vec<Value> = req
+            .suggestions
+            .iter()
+            .cloned()
+            .map(|mut s| {
+                if let Some(obj) = s.as_object_mut() {
+                    obj.insert("destination".into(), json!("session"));
+                }
+                s
+            })
+            .collect();
+        response["updatedPermissions"] = Value::Array(rules);
+    }
+    control_response(&req.request_id, response)
+}
+
+pub fn deny(req: &PermissionRequest, reason: &str) -> String {
+    let message = if reason.trim().is_empty() {
+        "O usuário negou o uso desta ferramenta.".to_string()
+    } else {
+        format!("O usuário negou o uso desta ferramenta: {}", reason.trim())
+    };
+    control_response(
+        &req.request_id,
+        json!({ "behavior": "deny", "message": message }),
+    )
+}
+
+fn control_response(request_id: &str, response: Value) -> String {
+    json!({
+        "type": "control_response",
+        "response": { "subtype": "success", "request_id": request_id, "response": response },
+    })
+    .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn captura() -> Vec<Event> {
+        include_str!("../../tests/fixtures/stream/captura.ndjson")
+            .lines()
+            .filter_map(parse)
+            .collect()
+    }
+
+    #[test]
+    fn le_a_captura_real() {
+        let events = captura();
+        let inits = events
+            .iter()
+            .filter(|e| matches!(e, Event::Init { .. }))
+            .count();
+        assert!(inits >= 4, "um init por turno: {inits}");
+        let Some(Event::Init {
+            model,
+            permission_mode,
+            ..
+        }) = events.iter().find(|e| matches!(e, Event::Init { .. }))
+        else {
+            unreachable!()
+        };
+        assert_eq!(model, "claude-haiku-5-5");
+        assert_eq!(permission_mode, "default");
+
+        let perms: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Permission(p) => Some(p),
+                _ => None,
+            })
+            .collect();
+        let names: Vec<_> = perms.iter().map(|p| p.tool_name.as_str()).collect();
+        assert_eq!(names, ["Write", "Bash", "Edit"]);
+        assert_eq!(perms[1].input["command"], "mkdir pasta-teste");
+        assert!(!perms[1].suggestions.is_empty());
+
+        let results: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Result {
+                    is_error, subtype, ..
+                } => Some((*is_error, subtype.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            results.contains(&(true, "error_during_execution")),
+            "{results:?}"
+        );
+        assert!(results.iter().filter(|r| !r.0).count() >= 3);
+
+        let Some(Event::RateLimit(rl)) = events.iter().find(|e| matches!(e, Event::RateLimit(_)))
+        else {
+            panic!("sem rate limit");
+        };
+        assert!(rl.five_hour.is_some() && rl.seven_day.is_some());
+
+        assert!(events.contains(&Event::PermissionMode("acceptEdits".into())));
+        let deltas: String = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::TextDelta(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(deltas.contains("pasta-teste"), "{deltas}");
+    }
+
+    #[test]
+    fn contexto_vem_na_resposta_de_controle() {
+        let usage = captura().into_iter().find_map(|e| match e {
+            Event::ControlResponse { response, .. } if response.get("maxTokens").is_some() => {
+                Some(response)
+            }
+            _ => None,
+        });
+        let usage = usage.expect("get_context_usage");
+        assert_eq!(usage["maxTokens"], 1_000_000);
+        assert!(usage["totalTokens"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn permitir_sempre_fica_so_nesta_conversa() {
+        let req = PermissionRequest {
+            request_id: "r1".into(),
+            tool_name: "Bash".into(),
+            tool_use_id: "t1".into(),
+            input: json!({"command": "mkdir x"}),
+            description: String::new(),
+            suggestions: vec![json!({
+                "type": "addRules",
+                "rules": [{"toolName": "Bash", "ruleContent": "mkdir x *"}],
+                "behavior": "allow",
+                "destination": "localSettings"
+            })],
+        };
+        let v: Value = serde_json::from_str(&allow(&req, true)).unwrap();
+        let r = &v["response"]["response"];
+        assert_eq!(v["response"]["request_id"], "r1");
+        assert_eq!(r["behavior"], "allow");
+        assert_eq!(r["updatedInput"]["command"], "mkdir x");
+        assert_eq!(r["updatedPermissions"][0]["destination"], "session");
+
+        let v: Value = serde_json::from_str(&allow(&req, false)).unwrap();
+        assert!(
+            v["response"]["response"]
+                .get("updatedPermissions")
+                .is_none()
+        );
+
+        let v: Value = serde_json::from_str(&deny(&req, "use o PowerShell")).unwrap();
+        assert_eq!(v["response"]["response"]["behavior"], "deny");
+        assert!(
+            v["response"]["response"]["message"]
+                .as_str()
+                .unwrap()
+                .ends_with("use o PowerShell")
+        );
+    }
+}

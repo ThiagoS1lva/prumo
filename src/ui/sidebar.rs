@@ -8,13 +8,31 @@ use eframe::egui::{self, RichText, Sense};
 use crate::app::{Action, PrumoApp};
 use crate::model::Thread;
 use crate::projects::{self, project_name};
-use crate::ui::widgets::{self, RowStyle};
+use crate::ui::widgets::{self, RowStatus, RowStyle};
 
 const THREADS_PER_PROJECT: usize = 10;
 const MAX_SUGGESTIONS: usize = 6;
 
 impl PrumoApp {
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui) {
+        // Ctrl+N: conversa nova no projeto da conversa selecionada (ou no primeiro).
+        if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::N)) {
+            let cwd = self
+                .selected
+                .as_ref()
+                .and_then(|(_, id)| {
+                    self.views
+                        .iter()
+                        .find(|v| v.threads.iter().any(|t| &t.id == id))
+                        .map(|v| v.path.clone())
+                        .or_else(|| self.chats.get(id).map(|c| c.cwd.clone()))
+                })
+                .or_else(|| self.views.first().map(|v| v.path.clone()));
+            if let Some(cwd) = cwd {
+                self.actions.push(Action::NewChat(cwd));
+            }
+        }
+
         ui.horizontal(|ui| {
             ui.heading("Prumo")
                 .on_hover_text(concat!("Prumo v", env!("CARGO_PKG_VERSION")));
@@ -107,6 +125,22 @@ impl PrumoApp {
         let query = self.search.trim().to_string();
         let searching = !query.is_empty();
         let selected = self.selected.clone();
+        let status: std::collections::HashMap<String, RowStatus> = self
+            .chats
+            .iter()
+            .map(|(id, c)| {
+                let s = if !c.approvals.is_empty() {
+                    RowStatus::Approval
+                } else if c.running {
+                    RowStatus::Running
+                } else if c.unseen {
+                    RowStatus::Unseen
+                } else {
+                    RowStatus::None
+                };
+                (id.clone(), s)
+            })
+            .collect();
         let mut any_match = false;
         let listings: Vec<_> = self
             .views
@@ -131,6 +165,7 @@ impl PrumoApp {
                     thread,
                     Entry::Pinned { project },
                     &selected,
+                    &status,
                     now,
                     &mut self.actions,
                 );
@@ -154,6 +189,14 @@ impl PrumoApp {
                     ui.add(egui::Label::new(RichText::new(&view.name).strong()).truncate());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         widgets::collapse_arrow(ui, collapsed);
+                        if view.path.is_dir()
+                            && ui
+                                .small_button("+")
+                                .on_hover_text("Nova conversa neste projeto (Ctrl+N)")
+                                .clicked()
+                        {
+                            self.actions.push(Action::NewChat(view.path.clone()));
+                        }
                         if collapsed && !listing.normal.is_empty() {
                             ui.label(RichText::new(listing.normal.len().to_string()).weak());
                         }
@@ -212,7 +255,15 @@ impl PrumoApp {
                 THREADS_PER_PROJECT
             };
             for thread in listing.normal.iter().take(limit) {
-                thread_entry(ui, thread, Entry::Normal, &selected, now, &mut self.actions);
+                thread_entry(
+                    ui,
+                    thread,
+                    Entry::Normal,
+                    &selected,
+                    &status,
+                    now,
+                    &mut self.actions,
+                );
             }
             if !searching && listing.normal.len() > THREADS_PER_PROJECT {
                 let text = if expanded {
@@ -249,6 +300,7 @@ impl PrumoApp {
                             thread,
                             Entry::Archived,
                             &selected,
+                            &status,
                             now,
                             &mut self.actions,
                         );
@@ -329,6 +381,7 @@ fn thread_entry(
     thread: &Thread,
     entry: Entry<'_>,
     selected: &Option<(crate::model::Provider, String)>,
+    status: &std::collections::HashMap<String, RowStatus>,
     now: DateTime<Utc>,
     actions: &mut Vec<Action>,
 ) {
@@ -339,6 +392,7 @@ fn thread_entry(
             .as_ref()
             .is_some_and(|(p, id)| *p == thread.provider && *id == thread.id),
         dimmed: archived,
+        status: status.get(&thread.id).copied().unwrap_or_default(),
     };
     let mut resp = widgets::thread_row(ui, thread, style, now);
     if let Entry::Pinned { project } = entry {

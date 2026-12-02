@@ -12,6 +12,18 @@ pub struct Config {
     /// Notificações do Windows quando uma janela passa do ritmo ou está quase no fim.
     #[serde(default = "default_true")]
     pub notifications: bool,
+    /// Minutos sem atividade até encerrar o processo de um chat parado.
+    #[serde(default = "default_idle_minutes")]
+    pub idle_minutes: u64,
+    /// Modo de permissão de uma conversa nova (o último usado).
+    #[serde(default = "default_permission_mode")]
+    pub permission_mode: String,
+    /// Modelo padrão do chat; vazio usa o padrão do Claude Code.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Esforço padrão do chat; vazio usa o padrão do Claude Code.
+    #[serde(default)]
+    pub effort: Option<String>,
     /// Mostrar os blocos de raciocínio (thinking) na transcrição.
     #[serde(default = "default_true")]
     pub show_thinking: bool,
@@ -42,6 +54,14 @@ fn default_refresh_minutes() -> u64 {
     5
 }
 
+fn default_idle_minutes() -> u64 {
+    15
+}
+
+fn default_permission_mode() -> String {
+    "bypassPermissions".into()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -51,6 +71,10 @@ impl Default for Config {
         Self {
             refresh_minutes: default_refresh_minutes(),
             notifications: true,
+            idle_minutes: default_idle_minutes(),
+            permission_mode: default_permission_mode(),
+            model: None,
+            effort: None,
             show_thinking: true,
             manual_project_order: false,
             ignored_suggestions: Vec::new(),
