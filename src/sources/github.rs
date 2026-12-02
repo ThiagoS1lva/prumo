@@ -197,6 +197,17 @@ impl WorkflowRun {
     }
 }
 
+/// Issue aberta atribuída ao usuário no repositório.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubIssue {
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub labels: Vec<String>,
+    pub url: String,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
 /// Snapshot retornado por uma sondagem do `gh` para um projeto.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubSnapshot {
@@ -204,6 +215,7 @@ pub struct GithubSnapshot {
     pub branch: Option<String>,
     pub pr: Option<PullRequest>,
     pub runs: Vec<WorkflowRun>,
+    pub issues: Vec<GithubIssue>,
 }
 
 impl GithubSnapshot {
@@ -383,7 +395,7 @@ fn map_spawn_error(err: SpawnError) -> GithubError {
     }
 }
 
-/// Consulta PR da branch e últimas execuções do Actions para o projeto.
+/// Consulta PR da branch, últimas execuções do Actions e issues atribuídas para o projeto.
 /// Nunca chama `gh` se o remote `origin` não for do GitHub (economiza cota e tempo).
 pub fn fetch(project_dir: &Path, branch: Option<&str>) -> Result<GithubSnapshot, GithubError> {
     let repo = detect_repo(project_dir)?;
@@ -392,11 +404,13 @@ pub fn fetch(project_dir: &Path, branch: Option<&str>) -> Result<GithubSnapshot,
         _ => None,
     };
     let runs = fetch_runs(project_dir)?;
+    let issues = fetch_issues(project_dir)?;
     Ok(GithubSnapshot {
         repo,
         branch: branch.map(str::to_string),
         pr,
         runs,
+        issues,
     })
 }
 
@@ -448,6 +462,38 @@ fn fetch_runs(project_dir: &Path) -> Result<Vec<WorkflowRun>, GithubError> {
     }
     parse_runs(&out.stdout)
         .map_err(|e| GithubError::Other(SourceError::with_raw("JSON de runs inválido", e)))
+}
+
+fn fetch_issues(project_dir: &Path) -> Result<Vec<GithubIssue>, GithubError> {
+    let out = probe::run_raw(
+        "gh",
+        &[
+            "issue",
+            "list",
+            "--assignee",
+            "@me",
+            "--state",
+            "open",
+            "--limit",
+            "10",
+            "--json",
+            "number,title,body,labels,url,updatedAt",
+        ],
+        project_dir,
+        GH_TIMEOUT,
+    )
+    .map_err(map_spawn_error)?;
+
+    if !out.success {
+        let lower = out.stderr.to_lowercase();
+        // Repositório com issues desabilitadas não deve derrubar PR e CI.
+        if lower.contains("disabled issues") || lower.contains("issues are disabled") {
+            return Ok(Vec::new());
+        }
+        return Err(classify_gh_error(&out));
+    }
+    parse_issues(&out.stdout)
+        .map_err(|e| GithubError::Other(SourceError::with_raw("JSON de issues inválido", e)))
 }
 
 /// Busca o log dos passos que falharam numa execução (`gh run view <id> --log-failed`),
@@ -585,6 +631,47 @@ struct RawRun {
     url: String,
     #[serde(default)]
     created_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawIssue {
+    number: u64,
+    title: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    labels: Vec<RawLabel>,
+    url: String,
+    #[serde(default)]
+    updated_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawLabel {
+    name: String,
+}
+
+pub fn parse_issues(json: &str) -> Result<Vec<GithubIssue>, String> {
+    let raw: Vec<RawIssue> = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    Ok(raw
+        .into_iter()
+        .map(|i| {
+            let updated_at = i
+                .updated_at
+                .as_deref()
+                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .map(|dt| dt.with_timezone(&Utc));
+            GithubIssue {
+                number: i.number,
+                title: i.title,
+                body: i.body,
+                labels: i.labels.into_iter().map(|l| l.name).collect(),
+                url: i.url,
+                updated_at,
+            }
+        })
+        .collect())
 }
 
 pub fn parse_pr(json: &str) -> Result<PullRequest, String> {
@@ -760,6 +847,7 @@ mod tests {
             branch: Some("main".into()),
             pr: None,
             runs: runs.clone(),
+            issues: Vec::new(),
         };
         assert!(snap.has_in_progress());
         assert_eq!(snap.ci_state(), Some(CiState::Failure));
@@ -776,6 +864,7 @@ mod tests {
             branch: Some("main".into()),
             pr: None,
             runs: reordered,
+            issues: Vec::new(),
         };
         assert_eq!(snap2.ci_state(), Some(CiState::Pending));
     }
@@ -828,5 +917,16 @@ mod tests {
         let truncated = clean_failed_log(raw, 2);
         assert!(truncated.starts_with("... (4 linhas anteriores omitidas)\n"));
         assert_eq!(truncated.lines().count(), 3);
+    }
+
+    #[test]
+    fn parse_fixture_issue_list() {
+        let json = include_str!("../../tests/fixtures/git/gh-issue-list.json");
+        let issues = parse_issues(json).unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].number, 17);
+        assert_eq!(issues[0].title, "Corrigir aviso clippy::type_complexity");
+        assert_eq!(issues[0].labels, ["bug"]);
+        assert!(issues[0].body.contains("tupla aninhada"));
     }
 }
