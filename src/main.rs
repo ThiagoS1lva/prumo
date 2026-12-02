@@ -11,6 +11,7 @@ mod projects;
 mod sources;
 mod terminal;
 mod time_fmt;
+mod transcript;
 mod ui;
 mod updater;
 mod worker;

@@ -6,6 +6,7 @@ pub mod agy_sessions;
 pub mod agy_usage;
 pub mod claude_cost;
 pub mod claude_sessions;
+pub mod claude_transcript;
 pub mod claude_usage;
 pub mod probe;
 

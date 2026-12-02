@@ -161,7 +161,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 ### Avisos do Windows
 - Notificação quando uma janela passa para "Acima do ritmo" e quando restam 10% ou menos, uma vez por janela (volta a valer depois do reset). A primeira leitura depois de abrir o app só serve de referência.
-- Liga e desliga no botão direito em "Cotas" (`notifications` no `config.toml`), onde também há "Testar aviso".
+- Liga e desliga no modal de configurações (`notifications` no `config.toml`), onde também há "Testar aviso".
 - AppUserModelID `velopack.Prumo` quando instalado; fora da instalação, o do PowerShell.
 
 ### Painel principal (thread selecionada)
@@ -254,6 +254,9 @@ Decidido no grill de 01/12/2026. O chat substitui o terminal no dia a dia; "Cont
 - Clicar numa conversa do Claude mostra a **transcrição** lida do JSONL; os detalhes de hoje viram um cabeçalho compacto (com "Continuar no terminal", fixar e arquivar). O Antigravity continua com a tela de detalhes.
 - Respostas em markdown com blocos de código destacados.
 - Ferramentas como linhas recolhidas ("Leu `src/app.rs`", "Rodou `cargo test`"); expandidas mostram a saída e, nas edições, o diff colorido. Raciocínio (thinking) e subagentes também recolhidos.
+- Ocultar o raciocínio é opção do usuário ("Mostrar o raciocínio", `show_thinking`).
+- Respostas do modelo num tom mais claro que o resto da interface.
+- **Modal de configurações** já nesta versão (engrenagem desenhada na sidebar), com o que existe hoje: mostrar o raciocínio, intervalo das cotas (5, 10, 15 ou 30 min, aplicado na hora) e avisos do Windows. A v0.2.1 acrescenta as opções do chat.
 - Atualizar as actions do GitHub (`checkout`, `setup-dotnet`) para versões fora do Node 20.
 - Serve de primeiro teste real do auto-update a partir da v0.1.0.
 
@@ -271,11 +274,13 @@ Decidido no grill de 01/12/2026. O chat substitui o terminal no dia a dia; "Cont
 - Fechar o Prumo com conversa rodando pede confirmação ("N conversas estão rodando. Fechar mesmo assim interrompe todas.").
 - **Conversa nova:** "+" no cabeçalho do projeto ou Ctrl+N (no projeto da conversa selecionada). A sessão só é criada na primeira mensagem.
 - **Alteração por fora:** se o JSONL de uma conversa aberta mudar fora do Prumo, aviso "Conversa alterada fora do Prumo" com Recarregar. Sem trava; enviar nesse estado avisa antes.
-- **Modal de configurações** (engrenagem na sidebar): tempo de inatividade, modo de permissão padrão, modelo e esforço padrão, avisos do Windows e intervalo das cotas (o que hoje está no menu de "Cotas" passa para lá).
+- **Modal de configurações** ganha as opções do chat: tempo de inatividade, modo de permissão padrão, modelo e esforço padrão.
 
 ### Desenvolvimento
 - Capturar o protocolo conversando de verdade com o `claude` usando **haiku**, numa pasta descartável. As transcrições vão anonimizadas para `tests/fixtures/` e alimentam os testes.
 
 ### Fases
-- [ ] v0.2.0: leitor da transcrição (JSONL → blocos), render em markdown, ferramentas/diff recolhidos, cabeçalho compacto, actions atualizadas, tag.
+- [x] v0.2.0: leitor da transcrição (JSONL → blocos), render em markdown, ferramentas/diff recolhidos, cabeçalho compacto.
+- [x] v0.2.0: modal de configurações, ocultar raciocínio, texto do modelo mais claro.
+- [ ] v0.2.0: actions atualizadas, versão no `Cargo.toml`, tag.
 - [ ] v0.2.1: captura do protocolo, processo `claude` por conversa, compositor, aprovações, fila, estados na sidebar, barra de contexto, rate limit ao vivo, toasts, modal de configurações, tag.

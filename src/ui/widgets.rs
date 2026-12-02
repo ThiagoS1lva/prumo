@@ -68,6 +68,20 @@ pub fn collapse_arrow(ui: &mut Ui, collapsed: bool) {
     ));
 }
 
+/// Botão com uma engrenagem desenhada (a fonte padrão não tem o ⚙).
+pub fn gear_button(ui: &mut Ui) -> Response {
+    let resp = ui.add_sized([22.0, 18.0], egui::Button::new(""));
+    let c = resp.rect.center();
+    let color = ui.style().interact(&resp).fg_stroke.color;
+    let painter = ui.painter();
+    for k in 0..8 {
+        let dir = Vec2::angled(k as f32 * std::f32::consts::FRAC_PI_4);
+        painter.line_segment([c + dir * 3.5, c + dir * 6.0], Stroke::new(2.0, color));
+    }
+    painter.circle_stroke(c, 3.8, Stroke::new(1.6, color));
+    resp
+}
+
 pub fn monogram(ui: &mut Ui, name: &str, size: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let [r, g, b] = identity::PROJECT_COLORS[identity::color_index(name)];

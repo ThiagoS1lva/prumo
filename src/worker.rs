@@ -32,27 +32,40 @@ pub enum Update {
     },
 }
 
+/// Pedidos para a thread de cotas.
+enum UsageCmd {
+    /// Sondar agora (botão "Atualizar").
+    Now,
+    /// Novo intervalo entre sondagens, em minutos.
+    Interval(u64),
+}
+
 pub struct Workers {
     pub updates: Receiver<Update>,
-    refresh_usage: Sender<()>,
+    usage_cmds: Sender<UsageCmd>,
 }
 
 impl Workers {
     pub fn start(ctx: egui::Context, refresh_minutes: u64, probe_dir: PathBuf) -> Self {
         let (tx, updates) = unbounded();
-        let (refresh_usage, refresh_rx) = unbounded();
+        let (usage_cmds, refresh_rx) = unbounded();
         spawn_sessions(ctx.clone(), tx.clone());
         crate::updater::spawn(ctx.clone(), tx.clone());
         spawn_usage(ctx, tx, refresh_rx, refresh_minutes, probe_dir);
         Self {
             updates,
-            refresh_usage,
+            usage_cmds,
         }
     }
 
     /// Pede uma nova sondagem das cotas agora (botão "Atualizar").
     pub fn refresh_usage(&self) {
-        let _ = self.refresh_usage.send(());
+        let _ = self.usage_cmds.send(UsageCmd::Now);
+    }
+
+    /// Muda o intervalo das sondagens automáticas (vale a partir da próxima espera).
+    pub fn set_usage_interval(&self, minutes: u64) {
+        let _ = self.usage_cmds.send(UsageCmd::Interval(minutes));
     }
 }
 
@@ -104,11 +117,12 @@ fn spawn_sessions(ctx: egui::Context, tx: Sender<Update>) {
 fn spawn_usage(
     ctx: egui::Context,
     tx: Sender<Update>,
-    refresh_rx: Receiver<()>,
+    refresh_rx: Receiver<UsageCmd>,
     refresh_minutes: u64,
     probe_dir: PathBuf,
 ) {
-    let interval = Duration::from_secs(refresh_minutes.max(1) * 60);
+    let minutes = |m: u64| Duration::from_secs(m.max(1) * 60);
+    let mut interval = minutes(refresh_minutes);
     std::thread::Builder::new()
         .name("cotas".into())
         .spawn(move || {
@@ -137,11 +151,23 @@ fn spawn_usage(
                     let _ = h.join();
                 }
 
-                match refresh_rx.recv_timeout(interval) {
-                    // Cliques repetidos em "Atualizar" viram uma sondagem só.
-                    Ok(()) => while refresh_rx.try_recv().is_ok() {},
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
-                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
+                // Espera o intervalo ou um "Atualizar"; trocar o intervalo recomeça a espera.
+                let mut deadline = std::time::Instant::now() + interval;
+                loop {
+                    let wait = deadline.saturating_duration_since(std::time::Instant::now());
+                    match refresh_rx.recv_timeout(wait) {
+                        Ok(UsageCmd::Now) => {
+                            // Cliques repetidos em "Atualizar" viram uma sondagem só.
+                            while refresh_rx.try_recv().is_ok() {}
+                            break;
+                        }
+                        Ok(UsageCmd::Interval(m)) => {
+                            interval = minutes(m);
+                            deadline = std::time::Instant::now() + interval;
+                        }
+                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => break,
+                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
+                    }
                 }
             }
         })

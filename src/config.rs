@@ -12,6 +12,9 @@ pub struct Config {
     /// Notificações do Windows quando uma janela passa do ritmo ou está quase no fim.
     #[serde(default = "default_true")]
     pub notifications: bool,
+    /// Mostrar os blocos de raciocínio (thinking) na transcrição.
+    #[serde(default = "default_true")]
+    pub show_thinking: bool,
     /// Projetos na ordem do arquivo (definida pelo usuário) em vez de por atividade recente.
     #[serde(default)]
     pub manual_project_order: bool,
@@ -48,6 +51,7 @@ impl Default for Config {
         Self {
             refresh_minutes: default_refresh_minutes(),
             notifications: true,
+            show_thinking: true,
             manual_project_order: false,
             ignored_suggestions: Vec::new(),
             pinned: Vec::new(),

@@ -19,6 +19,12 @@ impl PrumoApp {
             ui.heading("Prumo")
                 .on_hover_text(concat!("Prumo v", env!("CARGO_PKG_VERSION")));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::gear_button(ui)
+                    .on_hover_text("Configurações")
+                    .clicked()
+                {
+                    self.actions.push(Action::OpenSettings);
+                }
                 if ui.button("+").on_hover_text("Adicionar projeto").clicked() {
                     self.actions.push(Action::PickProjectFolder);
                 }

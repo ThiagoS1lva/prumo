@@ -39,6 +39,10 @@ pub enum Action {
     Resume(Thread),
     RefreshUsage,
     ToggleNotifications,
+    ToggleShowThinking,
+    SetRefreshMinutes(u64),
+    OpenSettings,
+    CloseSettings,
     TestNotification,
     ApplyUpdate,
 }
@@ -62,6 +66,10 @@ pub struct PrumoApp {
     pub actions: Vec<Action>,
     /// Versão nova já baixada, esperando o usuário reiniciar.
     pub update_ready: Option<(String, Box<velopack::UpdateInfo>)>,
+    /// Transcrição da conversa do Claude selecionada.
+    pub transcript: Option<crate::transcript::Transcript>,
+    pub markdown: egui_commonmark::CommonMarkCache,
+    pub settings_open: bool,
     ignored_dirs: Vec<PathBuf>,
     alerts: crate::alerts::AlertTracker,
     toast_app_id: String,
@@ -94,6 +102,9 @@ impl PrumoApp {
             status: None,
             actions: Vec::new(),
             update_ready: None,
+            transcript: None,
+            markdown: Default::default(),
+            settings_open: false,
             ignored_dirs,
             alerts: Default::default(),
             toast_app_id: crate::updater::toast_app_id(),
@@ -261,6 +272,17 @@ impl PrumoApp {
                     self.config.notifications = !self.config.notifications;
                     self.save_config();
                 }
+                Action::ToggleShowThinking => {
+                    self.config.show_thinking = !self.config.show_thinking;
+                    self.save_config();
+                }
+                Action::SetRefreshMinutes(m) => {
+                    self.config.refresh_minutes = m;
+                    self.workers.set_usage_interval(m);
+                    self.save_config();
+                }
+                Action::OpenSettings => self.settings_open = true,
+                Action::CloseSettings => self.settings_open = false,
                 Action::TestNotification => crate::alerts::show(
                     &self.toast_app_id,
                     crate::alerts::Alert {
@@ -290,7 +312,19 @@ impl eframe::App for PrumoApp {
             .frame(crate::ui::style::sidebar_frame(ui.ctx()))
             .show(ui, |ui| self.sidebar(ui));
 
-        egui::CentralPanel::default().show(ui, |ui| self.detail(ui));
+        if self.settings_open {
+            self.settings(ui.ctx());
+        }
+
+        egui::CentralPanel::default().show(ui, |ui| match self.selected_thread().cloned() {
+            Some(thread) if thread.provider == Provider::Claude => {
+                if self.transcript.as_ref().is_none_or(|t| t.id != thread.id) {
+                    self.transcript = Some(crate::transcript::Transcript::new(&thread));
+                }
+                self.conversation(ui, &thread);
+            }
+            _ => self.detail(ui),
+        });
 
         self.apply_actions();
         // Os tempos relativos ("26m", "reseta em 2d 17h") andam sozinhos.

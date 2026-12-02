@@ -18,6 +18,7 @@ eframe = { version = "0.38.0", default-features = false, features = [
     "clipboard",
     "links",
 ] }
+egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark", "better_syntax_highlighting"] }
 egui_extras = { version = "0.38.0", default-features = false, features = ["svg"] }
 notify = "9.0.0"
 regex = "1.13.2"
@@ -25,6 +26,7 @@ rfd = "0.18.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+similar = "3"
 tauri-winrt-notification = "0.8.1"
 toml = "1.2.3"
 velopack = "1.2.161"
