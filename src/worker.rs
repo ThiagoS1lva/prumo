@@ -9,12 +9,14 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use eframe::egui;
 use notify::Watcher;
 
-use crate::model::{Provider, ProviderUsage, Thread};
+use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
 use crate::sources::{SourceError, agy_sessions, agy_usage, claude_sessions, claude_usage};
 
 pub enum Update {
     Threads {
         claude: Vec<Thread>,
+        /// Gasto de cada resposta do Claude (com subagentes), para somar por janela.
+        claude_costs: Vec<CostEvent>,
         antigravity: Result<Vec<Thread>, SourceError>,
     },
     UsageStarted(Provider),
@@ -79,7 +81,8 @@ fn spawn_sessions(ctx: egui::Context, tx: Sender<Update>) {
                 let antigravity = agy_sessions::read_all(&agy_sessions::db_paths());
                 if tx
                     .send(Update::Threads {
-                        claude,
+                        claude: claude.threads,
+                        claude_costs: claude.costs,
                         antigravity,
                     })
                     .is_err()

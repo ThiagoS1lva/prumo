@@ -113,8 +113,9 @@ A geometria da janela (tamanho e posição) fica com a persistência do próprio
 - `usedPercent = (1 - remaining_fraction) * 100`.
 
 ### 3.5 Gasto estimado (só Claude)
-- O `totalCostUSD` do último registro `cost-state` de cada sessão, sem tabela de preços própria.
-- Mostrado no detalhe da thread. O gasto por janela (5h/semana) ficou para "Depois", porque o `cost-state` é acumulado e não tem data.
+- Custo **equivalente em API** de cada resposta: `message.usage` × preço do modelo (`sources/claude_cost.rs`), deduplicado pelo `requestId` (o Claude Code repete a resposta em várias linhas) e incluindo os subagentes (`<sessão>/subagents/*.jsonl`).
+- Preços calibrados pelo `cost-state` do próprio Claude Code, que traz tokens e `costUSD` por modelo; os testes reproduzem amostras reais. Sessões sem `usage` caem no `totalCostUSD` do último `cost-state`.
+- Mostrado no detalhe da thread e, por janela (5h/semana), no tooltip das barras do Claude.
 
 ## 4. Cálculo do pace
 
@@ -226,7 +227,6 @@ Itens conscientemente deixados de fora da v0.1. Mantenha esta lista atualizada.
 - **Plano B da cota do Claude:** o pedido de controle "usage" via `stream-json`, o mesmo que o Agent SDK usa. Dá dados estruturados, mas a API é marcada como experimental.
 - **Sidebar:** busca, fixar, arquivar e ordenação manual de projetos.
 - Estimativa local de tokens do Antigravity.
-- Gasto do Claude por janela (5h/semana), que exige somar o uso por mensagem com data em vez do `cost-state` acumulado.
 - Ação "Ignorar" nas sugestões (hoje só some quando a pasta deixa de existir ou vira projeto).
 - Notificações (por exemplo, "acima do ritmo na semanal").
 - **Assinatura de código**, só se o teste de bloqueio da fase 0 falhar: SignPath Foundation (gratuito para open source, sujeito a aprovação), Azure Trusted Signing (pago, conferir se atende pessoa física no Brasil) ou pedir liberação à TI.

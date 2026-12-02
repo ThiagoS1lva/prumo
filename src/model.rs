@@ -50,6 +50,18 @@ pub struct Thread {
     pub cost_usd: Option<f64>,
 }
 
+/// Gasto estimado de uma resposta do Claude, no instante em que ela aconteceu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CostEvent {
+    pub at: DateTime<Utc>,
+    pub usd: f64,
+}
+
+/// Soma o gasto a partir de `since`.
+pub fn cost_since(events: &[CostEvent], since: DateTime<Utc>) -> f64 {
+    events.iter().filter(|e| e.at >= since).map(|e| e.usd).sum()
+}
+
 impl Thread {
     /// Chave estável ("claude:<id>"), usada para fixar e arquivar.
     pub fn key(&self) -> String {

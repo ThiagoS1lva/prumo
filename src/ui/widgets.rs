@@ -3,7 +3,8 @@
 
 use chrono::{DateTime, Utc};
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Rect, Response, Sense, Stroke, Ui, Vec2, pos2,
+    self, Align2, Color32, CornerRadius, FontId, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
+    pos2,
     text::{LayoutJob, TextWrapping},
 };
 
@@ -12,6 +13,11 @@ use crate::model::{Provider, Thread, UsageWindow};
 use crate::pace::{self, PaceStatus};
 use crate::time_fmt;
 use crate::ui::style;
+
+/// "US$ 12,34".
+pub fn usd(value: f64) -> String {
+    format!("US$ {value:.2}").replace('.', ",")
+}
 
 pub fn logo(provider: Provider) -> egui::ImageSource<'static> {
     match provider {
@@ -165,7 +171,12 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
 }
 
 /// Uma janela de cota: rótulo, barra de "restante" com o tracinho do ritmo e a % restante.
-pub fn usage_bar(ui: &mut Ui, window: &UsageWindow, now: DateTime<Utc>) -> Response {
+pub fn usage_bar(
+    ui: &mut Ui,
+    window: &UsageWindow,
+    now: DateTime<Utc>,
+    extra: Option<&str>,
+) -> Response {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), Sense::hover());
     let pace = pace::compute(window, now);
@@ -246,6 +257,10 @@ pub fn usage_bar(ui: &mut Ui, window: &UsageWindow, now: DateTime<Utc>) -> Respo
                 time_fmt::until(reset, now),
                 time_fmt::short_local(reset)
             ));
+        }
+        if let Some(extra) = extra {
+            ui.separator();
+            ui.label(RichText::new(extra).weak());
         }
     })
 }

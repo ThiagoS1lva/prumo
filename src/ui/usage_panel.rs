@@ -4,7 +4,7 @@ use chrono::Utc;
 use eframe::egui::{self, RichText};
 
 use crate::app::{Action, PrumoApp};
-use crate::model::Provider;
+use crate::model::{Provider, cost_since};
 use crate::time_fmt;
 use crate::ui::{style, widgets};
 
@@ -61,7 +61,19 @@ impl PrumoApp {
                             ui.label(RichText::new(name).weak().small());
                         }
                         for window in &group.windows {
-                            widgets::usage_bar(ui, window, now);
+                            // Gasto equivalente em API da janela (só Claude, sessões desta máquina).
+                            let extra = (provider == Provider::Claude)
+                                .then_some(window.resets_at)
+                                .flatten()
+                                .map(|reset| {
+                                    let since = reset - window.kind.duration();
+                                    let usd = cost_since(&self.claude_costs, since);
+                                    format!(
+                                        "Gasto nesta janela: {} (equivalente em API, sessões desta máquina)",
+                                        crate::ui::widgets::usd(usd)
+                                    )
+                                });
+                            widgets::usage_bar(ui, window, now, extra.as_deref());
                         }
                     }
                 }

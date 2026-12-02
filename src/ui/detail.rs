@@ -67,11 +67,7 @@ impl PrumoApp {
                     time_fmt::full_local(thread.last_activity),
                 );
                 if let Some(cost) = thread.cost_usd {
-                    row(
-                        ui,
-                        "Gasto estimado",
-                        format!("US$ {cost:.2}").replace('.', ","),
-                    );
+                    row(ui, "Gasto estimado", widgets::usd(cost));
                 }
                 row(ui, "ID", thread.id.clone());
             });

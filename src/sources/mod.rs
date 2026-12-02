@@ -4,6 +4,7 @@
 
 pub mod agy_sessions;
 pub mod agy_usage;
+pub mod claude_cost;
 pub mod claude_sessions;
 pub mod claude_usage;
 pub mod probe;
@@ -53,8 +54,22 @@ mod dados_reais {
     fn dados_reais() {
         let dir = claude_sessions::claude_dir().unwrap().join("projects");
         let inicio = std::time::Instant::now();
-        let claude = claude_sessions::ClaudeSessionCache::default().scan(&dir);
-        println!("claude: {} sessões em {:?}", claude.len(), inicio.elapsed());
+        let scan = claude_sessions::ClaudeSessionCache::default().scan(&dir);
+        let claude = scan.threads;
+        println!(
+            "claude: {} sessões, {} respostas com gasto, em {:?}",
+            claude.len(),
+            scan.costs.len(),
+            inicio.elapsed()
+        );
+        let agora = chrono::Utc::now();
+        for (rotulo, horas) in [("5h", 5), ("7d", 24 * 7), ("30d", 24 * 30)] {
+            let desde = agora - chrono::Duration::hours(horas);
+            println!(
+                "  gasto equivalente em API nas últimas {rotulo}: US$ {:.2}",
+                crate::model::cost_since(&scan.costs, desde)
+            );
+        }
         let agy = agy_sessions::read_all(&agy_sessions::db_paths()).unwrap();
         println!("antigravity: {} conversas", agy.len());
         let mut todas: Vec<_> = claude.iter().chain(agy.iter()).collect();

@@ -3,8 +3,13 @@
 //! Os arquivos somam centenas de MB, então cada linha é filtrada por texto antes de virar JSON, e
 //! o resultado fica em cache por (mtime, tamanho). Registros usados:
 //! - `custom-title`: título gerado pelo Claude (vale o último);
-//! - `cost-state`: `totalCostUSD` acumulado da sessão (vale o último);
-//! - `user`/`assistant`: `cwd`, `timestamp`, primeira mensagem e `message.model`.
+//! - `cost-state`: `totalCostUSD` acumulado da sessão (vale o último), usado só quando não há
+//!   `usage` por resposta;
+//! - `user`/`assistant`: `cwd`, `timestamp`, primeira mensagem, `message.model` e `message.usage`.
+//!
+//! O Claude Code grava a mesma resposta em várias linhas (uma por bloco de conteúdo), repetindo o
+//! `usage`: o gasto é deduplicado pelo `requestId`. Os subagentes ficam em
+//! `<sessionId>/subagents/*.jsonl` e somam no gasto da sessão-mãe e das janelas.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -13,9 +18,11 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
+use serde::Deserialize;
 use serde_json::Value;
 
-use crate::model::{Provider, Thread};
+use super::claude_cost::{self, Usage};
+use crate::model::{CostEvent, Provider, Thread};
 
 /// `CLAUDE_CONFIG_DIR` ou `~/.claude`.
 pub fn claude_dir() -> Option<PathBuf> {
@@ -23,6 +30,13 @@ pub fn claude_dir() -> Option<PathBuf> {
         return Some(PathBuf::from(dir));
     }
     directories::BaseDirs::new().map(|b| b.home_dir().join(".claude"))
+}
+
+/// Resultado de uma varredura: as conversas e o gasto de todas as respostas (com subagentes).
+#[derive(Debug, Default)]
+pub struct ClaudeScan {
+    pub threads: Vec<Thread>,
+    pub costs: Vec<CostEvent>,
 }
 
 #[derive(Default)]
@@ -33,14 +47,23 @@ pub struct ClaudeSessionCache {
 struct CacheEntry {
     modified: SystemTime,
     len: u64,
-    thread: Option<Thread>,
+    /// Para arquivos de subagente, o ID da sessão-mãe.
+    parent: Option<String>,
+    parsed: ParsedFile,
+}
+
+/// O que se extrai de um arquivo JSONL.
+#[derive(Debug, Default)]
+pub struct ParsedFile {
+    pub thread: Option<Thread>,
+    pub costs: Vec<CostEvent>,
 }
 
 impl ClaudeSessionCache {
     /// Relê só os arquivos que mudaram desde a última chamada.
-    pub fn scan(&mut self, projects_dir: &Path) -> Vec<Thread> {
+    pub fn scan(&mut self, projects_dir: &Path) -> ClaudeScan {
         let mut seen = Vec::new();
-        for file in session_files(projects_dir) {
+        for (file, parent) in session_files(projects_dir) {
             let Ok(meta) = file.metadata() else { continue };
             let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
             let len = meta.len();
@@ -49,51 +72,111 @@ impl ClaudeSessionCache {
                 .get(&file)
                 .is_some_and(|e| e.modified == modified && e.len == len);
             if !fresh {
-                let thread = read_session(&file, modified);
+                let parsed = read_file(&file, modified).unwrap_or_default();
                 self.entries.insert(
                     file.clone(),
                     CacheEntry {
                         modified,
                         len,
-                        thread,
+                        parent,
+                        parsed,
                     },
                 );
             }
             seen.push(file);
         }
         self.entries.retain(|path, _| seen.contains(path));
-        self.entries
+        self.collect()
+    }
+
+    fn collect(&self) -> ClaudeScan {
+        let mut subagent_cost: HashMap<&str, f64> = HashMap::new();
+        let mut costs = Vec::new();
+        for e in self.entries.values() {
+            costs.extend_from_slice(&e.parsed.costs);
+            if let Some(parent) = &e.parent {
+                *subagent_cost.entry(parent.as_str()).or_default() +=
+                    e.parsed.costs.iter().map(|c| c.usd).sum::<f64>();
+            }
+        }
+        let threads = self
+            .entries
             .values()
-            .filter_map(|e| e.thread.clone())
-            .collect()
+            .filter(|e| e.parent.is_none())
+            .filter_map(|e| e.parsed.thread.clone())
+            .map(|mut t| {
+                if let Some(extra) = subagent_cost.get(t.id.as_str()) {
+                    t.cost_usd = Some(t.cost_usd.unwrap_or(0.0) + extra);
+                }
+                t
+            })
+            .collect();
+        ClaudeScan { threads, costs }
     }
 }
 
-/// `projects/*/*.jsonl`, sem descer em `subagents/`.
-fn session_files(projects_dir: &Path) -> Vec<PathBuf> {
+/// `projects/*/*.jsonl` (sessões) e `projects/*/<sessão>/subagents/*.jsonl` (com a sessão-mãe).
+fn session_files(projects_dir: &Path) -> Vec<(PathBuf, Option<String>)> {
+    let mut out = Vec::new();
     let Ok(dirs) = std::fs::read_dir(projects_dir) else {
-        return Vec::new();
+        return out;
     };
-    dirs.flatten()
+    for project in dirs
+        .flatten()
         .filter(|d| d.file_type().is_ok_and(|t| t.is_dir()))
-        .filter_map(|d| std::fs::read_dir(d.path()).ok())
-        .flat_map(|files| files.flatten())
-        .map(|f| f.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "jsonl") && p.is_file())
-        .collect()
+    {
+        let Ok(items) = std::fs::read_dir(project.path()) else {
+            continue;
+        };
+        for item in items.flatten() {
+            let path = item.path();
+            if path.extension().is_some_and(|e| e == "jsonl") && path.is_file() {
+                out.push((path, None));
+            } else if path.is_dir() {
+                let session = item.file_name().to_string_lossy().into_owned();
+                let Ok(subs) = std::fs::read_dir(path.join("subagents")) else {
+                    continue;
+                };
+                for sub in subs.flatten() {
+                    let sp = sub.path();
+                    if sp.extension().is_some_and(|e| e == "jsonl") {
+                        out.push((sp, Some(session.clone())));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
-fn read_session(path: &Path, modified: SystemTime) -> Option<Thread> {
+fn read_file(path: &Path, modified: SystemTime) -> Option<ParsedFile> {
     let id = path.file_stem()?.to_string_lossy().into_owned();
     let file = File::open(path).ok()?;
-    parse_session(&id, BufReader::new(file), modified.into())
+    Some(parse_file(&id, BufReader::new(file), modified.into()))
 }
 
-pub fn parse_session(
-    id: &str,
-    mut reader: impl BufRead,
-    modified: DateTime<Utc>,
-) -> Option<Thread> {
+/// Só a conversa (sem os eventos de gasto). Usado nos testes.
+#[cfg(test)]
+pub fn parse_session(id: &str, reader: impl BufRead, modified: DateTime<Utc>) -> Option<Thread> {
+    parse_file(id, reader, modified).thread
+}
+
+#[derive(Deserialize)]
+struct AssistantLine {
+    timestamp: Option<DateTime<Utc>>,
+    #[serde(rename = "requestId")]
+    request_id: Option<String>,
+    message: Option<AssistantMessage>,
+}
+
+#[derive(Deserialize)]
+struct AssistantMessage {
+    id: Option<String>,
+    model: Option<String>,
+    usage: Option<Usage>,
+}
+
+pub fn parse_file(id: &str, mut reader: impl BufRead, modified: DateTime<Utc>) -> ParsedFile {
     let mut title: Option<String> = None;
     let mut last_cost_line: Option<String> = None;
     let mut cwd: Option<PathBuf> = None;
@@ -101,6 +184,8 @@ pub fn parse_session(
     let mut last_ts: Option<String> = None;
     let mut first_prompt: Option<String> = None;
     let mut model: Option<String> = None;
+    // Gasto por resposta, deduplicado (a última linha de cada resposta vence).
+    let mut costs: HashMap<String, CostEvent> = HashMap::new();
 
     let mut buf = Vec::new();
     loop {
@@ -139,23 +224,42 @@ pub fn parse_session(
             first_prompt = prompt_from_user_line(line);
         }
         if line.contains(r#""type":"assistant""#)
-            && let Some(m) = raw_str_field(line, "model")
+            && let Ok(a) = serde_json::from_str::<AssistantLine>(line)
+            && let Some(msg) = a.message
+            && let Some(m) = msg.model
             && !m.starts_with('<')
         {
-            model = Some(m.to_string());
+            if let (Some(usage), Some(at)) = (&msg.usage, a.timestamp)
+                && let Some(usd) = claude_cost::message_cost(&m, usage)
+            {
+                let key = a.request_id.or(msg.id).unwrap_or_else(|| at.to_rfc3339());
+                costs.insert(key, CostEvent { at, usd });
+            }
+            model = Some(m);
         }
     }
 
-    let cwd = cwd?;
-    let cost_usd = last_cost_line.and_then(|l| {
-        serde_json::from_str::<Value>(&l)
-            .ok()?
-            .get("totalCostUSD")?
-            .as_f64()
-    });
+    let costs: Vec<CostEvent> = costs.into_values().collect();
+    let Some(cwd) = cwd else {
+        return ParsedFile {
+            thread: None,
+            costs,
+        };
+    };
+    // Gasto da sessão: a soma por resposta; sem `usage`, o `cost-state` do próprio Claude.
+    let cost_usd = if costs.is_empty() {
+        last_cost_line.and_then(|l| {
+            serde_json::from_str::<Value>(&l)
+                .ok()?
+                .get("totalCostUSD")?
+                .as_f64()
+        })
+    } else {
+        Some(costs.iter().map(|c| c.usd).sum())
+    };
     let parse_ts = |s: &str| DateTime::parse_from_rfc3339(s).ok().map(|d| d.to_utc());
 
-    Some(Thread {
+    let thread = Thread {
         provider: Provider::Claude,
         id: id.to_string(),
         title: title
@@ -166,7 +270,11 @@ pub fn parse_session(
         last_activity: last_ts.as_deref().and_then(parse_ts).unwrap_or(modified),
         model,
         cost_usd,
-    })
+    };
+    ParsedFile {
+        thread: Some(thread),
+        costs,
+    }
 }
 
 /// Lê um campo string de primeiro nível de uma linha JSON.
@@ -296,5 +404,27 @@ mod tests {
         let t = clean_prompt(&longa).unwrap();
         assert!(t.starts_with("Primeira linha segunda aaa"));
         assert_eq!(t.chars().count(), 120);
+    }
+
+    #[test]
+    fn gasto_por_resposta_deduplicado_pelo_request_id() {
+        let linha = |req: &str, out: u64| {
+            format!(
+                r#"{{"parentUuid":"x","type":"assistant","requestId":"{req}","message":{{"id":"m{req}","model":"claude-sonnet-5-5","usage":{{"input_tokens":0,"output_tokens":{out}}}}},"timestamp":"2026-11-20T10:05:00.000Z","cwd":"D:/x","sessionId":"s"}}"#
+            )
+        };
+        // A resposta "a" aparece duas vezes (dois blocos); vale a última.
+        let texto = [
+            linha("a", 100_000),
+            linha("a", 200_000),
+            linha("b", 100_000),
+        ]
+        .join("\n");
+        let parsed = parse_file("s", texto.as_bytes(), mtime());
+        assert_eq!(parsed.costs.len(), 2);
+        // 300 mil tokens de saída do Sonnet a $10/MTok = $3.
+        let total: f64 = parsed.costs.iter().map(|c| c.usd).sum();
+        assert!((total - 3.0).abs() < 1e-9, "{total}");
+        assert_eq!(parsed.thread.unwrap().cost_usd, Some(total));
     }
 }

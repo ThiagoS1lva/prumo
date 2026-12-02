@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use eframe::egui;
 
 use crate::config::Config;
-use crate::model::{Provider, ProviderUsage, Thread};
+use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
 use crate::projects::{self, ProjectView, Suggestion};
 use crate::sources::SourceError;
 use crate::worker::{Update, Workers};
@@ -41,6 +41,7 @@ pub struct PrumoApp {
     pub config: Config,
     workers: Workers,
     pub threads: Vec<Thread>,
+    pub claude_costs: Vec<CostEvent>,
     pub antigravity_error: Option<SourceError>,
     pub threads_loaded: bool,
     pub views: Vec<ProjectView>,
@@ -72,6 +73,7 @@ impl PrumoApp {
             config,
             workers,
             threads: Vec::new(),
+            claude_costs: Vec::new(),
             antigravity_error: None,
             threads_loaded: false,
             views: Vec::new(),
@@ -101,9 +103,11 @@ impl PrumoApp {
             match update {
                 Update::Threads {
                     claude,
+                    claude_costs,
                     antigravity,
                 } => {
                     self.threads = claude;
+                    self.claude_costs = claude_costs;
                     match antigravity {
                         Ok(list) => {
                             self.threads.extend(list);
