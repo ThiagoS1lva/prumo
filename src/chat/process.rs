@@ -23,6 +23,10 @@ pub struct Options {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub permission_mode: String,
+    /// Arquivo JSON temporário passado em `--mcp-config` quando há filtro por projeto.
+    pub mcp_config: Option<PathBuf>,
+    /// Passa `--strict-mcp-config` para usar somente os servidores de `mcp_config`.
+    pub strict_mcp_config: bool,
 }
 
 pub enum Incoming {
@@ -107,6 +111,12 @@ impl ClaudeProcess {
         }
         if let Some(effort) = &opts.effort {
             cmd.args(["--effort", effort]);
+        }
+        if opts.strict_mcp_config {
+            cmd.arg("--strict-mcp-config");
+        }
+        if let Some(mcp_cfg) = &opts.mcp_config {
+            cmd.args(["--mcp-config", &mcp_cfg.to_string_lossy()]);
         }
         let flag = if opts.resume {
             "--resume"

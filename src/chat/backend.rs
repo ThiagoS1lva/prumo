@@ -10,6 +10,7 @@ use super::protocol::RateLimit;
 use crate::model::Provider;
 use crate::sources::claude_transcript::{DiffLine, Item};
 pub use crate::sources::commands::SlashCommand;
+use crate::sources::mcp::LiveMcpStatus;
 
 /// Aprovação esperando resposta do usuário, já com o resumo e o diff para o cartão.
 pub struct Approval {
@@ -50,6 +51,10 @@ pub struct SessionConfig {
     pub effort: Option<String>,
     /// Modo canônico do Prumo (`default`, `acceptEdits`, `plan`, `bypassPermissions`).
     pub mode: String,
+    /// Servidores MCP do Claude desabilitados neste projeto (`--strict-mcp-config`).
+    pub mcp_disabled: Vec<String>,
+    /// Servidores MCP do Antigravity (desabilitados globalmente) injetados neste projeto (ACP `mcpServers`).
+    pub mcp_enabled: Vec<String>,
 }
 
 /// Eventos comuns devolvidos pelo adaptador a cada `poll`.
@@ -76,6 +81,8 @@ pub enum BackendEvent {
     RateLimit(RateLimit),
     /// Lista viva de comandos `/` e skills informada pelo harness.
     Commands(Vec<SlashCommand>),
+    /// Status ao vivo dos servidores MCP na sessão (Claude `mcp_status`).
+    McpStatus(Vec<LiveMcpStatus>),
     /// Terminou o carregamento assíncrono do histórico (ex.: `session/load` do ACP).
     #[allow(dead_code)]
     HistoryLoaded {
@@ -127,6 +134,12 @@ pub trait ChatBackend {
 
     /// Aplica modelo e esforço escolhidos pelo usuário.
     fn set_model_effort(&mut self, model: Option<&str>, effort: Option<&str>, running: bool);
+
+    /// Liga ou desliga um servidor MCP ao vivo na sessão (quando suportado pelo provider).
+    fn toggle_mcp(&mut self, _name: &str, _enabled: bool, _running: bool) {}
+
+    /// Atualiza overrides de MCP do projeto (pode agendar reinício do processo se necessário).
+    fn set_mcp_overrides(&mut self, _disabled: &[String], _enabled: &[String], _running: bool) {}
 
     /// Encerra o processo filho e limpa estado transitório de turno.
     fn shutdown(&mut self);
