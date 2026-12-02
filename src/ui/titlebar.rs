@@ -146,10 +146,10 @@ impl PrumoApp {
                         }
 
                         ui.add_space(6.0);
-                        let right_toggle = panel_toggle_button(ui, false, self.show_usage_panel)
-                            .on_hover_text("Mostrar/ocultar painel de cotas");
-                        interactive_rects.push(right_toggle.rect);
-                        if right_toggle.clicked() {
+                        let usage_toggle = usage_toggle_button(ui, self.show_usage_panel)
+                            .on_hover_text("Cotas e contexto");
+                        interactive_rects.push(usage_toggle.rect);
+                        if usage_toggle.clicked() {
                             self.show_usage_panel = !self.show_usage_panel;
                         }
                     });
@@ -220,6 +220,38 @@ fn panel_toggle_button(ui: &mut Ui, left_side: bool, active: bool) -> Response {
             color,
             !left_side,
         );
+    }
+    resp
+}
+
+/// Botão de ícone de barras (Cotas) na barra superior.
+fn usage_toggle_button(ui: &mut Ui, active: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 24.0), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        let fill = if resp.hovered() {
+            style::BG_SURFACE_HOVER
+        } else if active {
+            style::BG_SURFACE_ACTIVE
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+        let color = if active {
+            style::ACCENT
+        } else if resp.hovered() {
+            style::TEXT_PRIMARY
+        } else {
+            style::TEXT_MUTED
+        };
+        let c = rect.center();
+        let bottom = c.y + 5.5;
+        let bar_w = 2.6;
+        let bars = [(-4.8_f32, 5.5_f32), (-1.3, 10.5), (2.2, 7.5)];
+        for (dx, h) in bars {
+            let r = Rect::from_min_max(pos2(c.x + dx, bottom - h), pos2(c.x + dx + bar_w, bottom));
+            ui.painter().rect_filled(r, CornerRadius::same(1), color);
+        }
     }
     resp
 }

@@ -36,6 +36,19 @@ impl PrumoApp {
                             .color(style::TEXT_PRIMARY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if widgets::solar_icon_button(
+                            ui,
+                            widgets::SolarIcon::Close,
+                            13.0,
+                            egui::vec2(20.0, 20.0),
+                            style::TEXT_MUTED,
+                            style::TEXT_PRIMARY,
+                        )
+                        .on_hover_text("Fechar cotas")
+                        .clicked()
+                        {
+                            self.show_usage_panel = false;
+                        }
                         if style::ghost_button(
                             ui,
                             RichText::new("Atualizar")

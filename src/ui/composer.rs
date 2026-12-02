@@ -165,6 +165,7 @@ impl PrumoApp {
         let mut keyboard_nav = false;
         let mut slash_handled_esc = false;
         let mut slash_handled_enter = false;
+        let mut slash_open_before = false;
         let prev_cursor: usize = egui::TextEdit::load_state(ui.ctx(), edit_id)
             .and_then(|s| s.cursor.char_range())
             .map(|r| r.primary.index.into())
@@ -205,6 +206,7 @@ impl PrumoApp {
         {
             let matches = filter_commands(&all_commands, &trig.query);
             if !matches.is_empty() {
+                slash_open_before = true;
                 if self.slash_menu.selected >= matches.len() {
                     self.slash_menu.selected = 0;
                 }
@@ -250,6 +252,7 @@ impl PrumoApp {
                             .set_char_range(Some(CCursorRange::one(CCursor::new(new_cursor))));
                         state.store(ui.ctx(), edit_id);
                     }
+                    ui.memory_mut(|m| m.request_focus(edit_id));
                     self.slash_menu.selected = 0;
                     self.slash_menu.dismissed = None;
                 }
@@ -366,8 +369,13 @@ impl PrumoApp {
                     .desired_rows(3)
                     .desired_width(f32::INFINITY)
                     .layouter(&mut layouter)
+                    .lock_focus(slash_open_before || slash_handled_enter)
                     .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
                     .show(ui);
+
+                if slash_handled_enter {
+                    ui.memory_mut(|m| m.request_focus(edit_id));
+                }
 
                 let cursor_now: usize = output
                     .cursor_range
@@ -461,6 +469,21 @@ impl PrumoApp {
         if show_popup && let Some(trig) = post_trigger {
             let matches = filter_commands(&all_commands, &trig.query);
             if !matches.is_empty() {
+                // Trava Tab/setas/Esc já neste quadro para que `Tab` no quadro seguinte
+                // não tire o foco do editor antes de o menu interceptar a tecla.
+                if focused {
+                    ui.memory_mut(|m| {
+                        m.set_focus_lock_filter(
+                            edit_id,
+                            egui::EventFilter {
+                                tab: true,
+                                horizontal_arrows: true,
+                                vertical_arrows: true,
+                                escape: true,
+                            },
+                        );
+                    });
+                }
                 if self.slash_menu.selected >= matches.len() {
                     self.slash_menu.selected = 0;
                 }

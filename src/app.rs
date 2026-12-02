@@ -166,9 +166,8 @@ impl PrumoApp {
         // `LabelSelectionState`), pois `ctx.on_end_pass` usa `CallbackPlugin` que roda ANTES
         // do `LabelSelectionState` e não enxergava `OutputCommand::TextSelectionSettled`.
         let settled_selection: SelectionSink = std::sync::Arc::new(std::sync::Mutex::new(None));
-        cc.egui_ctx.add_plugin(QuoteSelectionPlugin {
-            sink: settled_selection.clone(),
-        });
+        cc.egui_ctx
+            .add_plugin(QuoteSelectionPlugin::new(settled_selection.clone()));
 
         let config = Config::load();
         let probe_dir = crate::config::probe_dir();
@@ -198,7 +197,7 @@ impl PrumoApp {
             markdown: Default::default(),
             settings_open: false,
             show_sidebar: true,
-            show_usage_panel: true,
+            show_usage_panel: false,
             draft: String::new(),
             quotes: Vec::new(),
             pending_quote: None,
@@ -655,6 +654,9 @@ impl PrumoApp {
                         self.multi_anchor = Some((view.path.clone(), key));
                     }
                     self.multi_selected.clear();
+                    if self.selected.as_ref() != Some(&(provider, id.clone())) {
+                        self.md_viewer.close();
+                    }
                     self.selected = Some((provider, id));
                 }
                 Action::RangeSelect(project, ordered_keys, target_key) => {
@@ -712,6 +714,7 @@ impl PrumoApp {
                             if key_set.contains(sel_key.as_str()) {
                                 self.selected = None;
                                 self.transcript = None;
+                                self.md_viewer.close();
                             }
                         }
                         self.multi_selected.clear();
@@ -720,6 +723,7 @@ impl PrumoApp {
                 }
                 Action::CancelDeleteThreads => self.confirm_delete = None,
                 Action::NewChat(provider, cwd) => {
+                    self.md_viewer.close();
                     let id = uuid::Uuid::new_v4().to_string();
                     let session = match provider {
                         Provider::Claude => ChatSession::new_claude(
@@ -1013,6 +1017,23 @@ impl eframe::App for PrumoApp {
                 .show(ui, |ui| self.sidebar(ui));
         }
 
+        // Leitor de `.md` declarado primeiro para ficar sempre na extrema direita.
+        if self.md_viewer.open {
+            egui::Panel::right("leitor_md")
+                .resizable(true)
+                .default_size(440.0)
+                .size_range(300.0..=780.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(crate::ui::style::BG_SIDEBAR)
+                        .stroke(egui::Stroke::new(1.0, crate::ui::style::BORDER))
+                        .inner_margin(egui::Margin::symmetric(14, 12)),
+                )
+                .show(ui, |ui| self.md_viewer_panel(ui));
+        }
+
+        // Cotas abre seu próprio espaço dedicado quando ativado pelo ícone da barra superior,
+        // ficando fixo até fechar sem tampar o conteúdo por baixo.
         if self.show_usage_panel {
             egui::Panel::right("painel_cotas")
                 .resizable(false)
@@ -1028,20 +1049,6 @@ impl eframe::App for PrumoApp {
                         }),
                 )
                 .show(ui, |ui| self.usage_panel(ui));
-        }
-
-        if self.md_viewer.open {
-            egui::Panel::right("leitor_md")
-                .resizable(true)
-                .default_size(440.0)
-                .size_range(300.0..=780.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(crate::ui::style::BG_SIDEBAR)
-                        .stroke(egui::Stroke::new(1.0, crate::ui::style::BORDER))
-                        .inner_margin(egui::Margin::symmetric(14, 12)),
-                )
-                .show(ui, |ui| self.md_viewer_panel(ui));
         }
 
         if self.settings_open {
@@ -1104,9 +1111,25 @@ pub struct SettledSelection {
 
 pub type SelectionSink = std::sync::Arc<std::sync::Mutex<Option<SettledSelection>>>;
 
-/// Plugin registrado depois do `LabelSelectionState` para capturar `TextSelectionSettled`.
+/// Distância mínima em pixels de arraste para abrir o popover de "Citar" (evita clique simples).
+const QUOTE_MIN_DRAG_PX: f32 = 6.0;
+
+/// Plugin registrado depois do `LabelSelectionState` para capturar `TextSelectionSettled`
+/// somente quando houve arraste real do mouse (clicar + arrastar).
 struct QuoteSelectionPlugin {
     sink: SelectionSink,
+    drag_start: Option<egui::Pos2>,
+    max_drag_dist: f32,
+}
+
+impl QuoteSelectionPlugin {
+    fn new(sink: SelectionSink) -> Self {
+        Self {
+            sink,
+            drag_start: None,
+            max_drag_dist: 0.0,
+        }
+    }
 }
 
 impl egui::Plugin for QuoteSelectionPlugin {
@@ -1115,6 +1138,26 @@ impl egui::Plugin for QuoteSelectionPlugin {
     }
 
     fn on_end_pass(&mut self, ui: &mut egui::Ui) {
+        let (pressed, down, released, pointer_pos, origin) = ui.ctx().input(|i| {
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.pointer.primary_released(),
+                i.pointer.interact_pos().or(i.pointer.latest_pos()),
+                i.pointer.press_origin(),
+            )
+        });
+
+        if pressed {
+            self.drag_start = pointer_pos;
+            self.max_drag_dist = 0.0;
+        }
+        if (down || released)
+            && let (Some(start), Some(cur)) = (self.drag_start, pointer_pos)
+        {
+            self.max_drag_dist = self.max_drag_dist.max(start.distance(cur));
+        }
+
         let settled = ui.ctx().output(|o| {
             o.commands.iter().rev().find_map(|cmd| match cmd {
                 egui::OutputCommand::TextSelectionSettled(s) => Some(s.clone()),
@@ -1123,13 +1166,20 @@ impl egui::Plugin for QuoteSelectionPlugin {
         });
         if let Some(text) = settled
             && !text.trim().is_empty()
-            && let Some(pos) = ui
-                .ctx()
-                .input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()))
+            && self.max_drag_dist >= QUOTE_MIN_DRAG_PX
+            && let Some(pos) = pointer_pos
         {
-            let origin = ui.ctx().input(|i| i.pointer.press_origin());
-            *self.sink.lock().unwrap() = Some(SettledSelection { text, pos, origin });
+            *self.sink.lock().unwrap() = Some(SettledSelection {
+                text,
+                pos,
+                origin: self.drag_start.or(origin),
+            });
             ui.ctx().request_repaint();
+        }
+
+        if released || (!down && !pressed) {
+            self.drag_start = None;
+            self.max_drag_dist = 0.0;
         }
     }
 }
@@ -1167,7 +1217,7 @@ mod tests {
     fn plugin_captura_texto_selecionado_ao_soltar_mouse() {
         let ctx = egui::Context::default();
         let sink = std::sync::Arc::new(std::sync::Mutex::new(None));
-        ctx.add_plugin(QuoteSelectionPlugin { sink: sink.clone() });
+        ctx.add_plugin(QuoteSelectionPlugin::new(sink.clone()));
 
         let mut label_rect = egui::Rect::NOTHING;
         let run_frame = |events: Vec<egui::Event>, rect_out: &mut egui::Rect| {
@@ -1232,5 +1282,62 @@ mod tests {
             settled.text
         );
         assert!(label_rect.expand(20.0).contains(settled.pos));
+    }
+
+    #[test]
+    fn plugin_ignora_clique_simples_sem_arrasto() {
+        let ctx = egui::Context::default();
+        let sink = std::sync::Arc::new(std::sync::Mutex::new(None));
+        ctx.add_plugin(QuoteSelectionPlugin::new(sink.clone()));
+
+        let mut label_rect = egui::Rect::NOTHING;
+        let run_frame = |events: Vec<egui::Event>, rect_out: &mut egui::Rect| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600.0, 200.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let resp = ui.label("Olá! Como posso ajudar você hoje?");
+                    *rect_out = resp.rect;
+                });
+            });
+            out.textures_delta.clear();
+        };
+
+        run_frame(vec![], &mut label_rect);
+        let p = egui::pos2(label_rect.center().x, label_rect.center().y);
+
+        // Clique simples (pressiona e solta no mesmo ponto, sem arrastar).
+        run_frame(
+            vec![
+                egui::Event::PointerMoved(p),
+                egui::Event::PointerButton {
+                    pos: p,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut label_rect,
+        );
+        run_frame(
+            vec![egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            &mut label_rect,
+        );
+
+        assert!(
+            sink.lock().unwrap().take().is_none(),
+            "clique simples sem arrasto não deve abrir o popover de citar"
+        );
     }
 }
