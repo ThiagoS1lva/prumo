@@ -306,6 +306,7 @@ mod tests {
                 updated_at: None,
             }),
             runs,
+            issues: Vec::new(),
         };
         let failed_run = |id: u64| WorkflowRun {
             id,

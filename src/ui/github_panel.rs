@@ -7,12 +7,17 @@ use eframe::egui::{
 };
 
 use crate::app::{Action, PrumoApp};
+use crate::chat::session::Quote;
 use crate::projects::project_name;
-use crate::sources::github::{CiState, GithubError, GithubSnapshot, ReviewDecision, WorkflowRun};
+use crate::sources::github::{
+    CiState, GithubError, GithubIssue, GithubSnapshot, ReviewDecision, WorkflowRun,
+};
 use crate::time_fmt;
 use crate::ui::{style, widgets};
 
 const MAX_RUNS_SHOWN: usize = 6;
+const MAX_ISSUES_SHOWN: usize = 6;
+const MAX_ISSUE_BODY_CHARS: usize = 3_000;
 
 impl PrumoApp {
     pub(crate) fn github_panel(&mut self, ui: &mut egui::Ui) {
@@ -354,6 +359,123 @@ fn show_snapshot(
             run_row(ui, project, run, showing_all, log_loading, now, actions);
         }
     }
+
+    // Seção Issues atribuídas ao usuário.
+    ui.add_space(10.0);
+    section_label(ui, "ISSUES ATRIBUÍDAS");
+    ui.add_space(4.0);
+    if snap.issues.is_empty() {
+        ui.label(
+            RichText::new("Nenhuma issue aberta atribuída a você.")
+                .size(12.0)
+                .color(style::TEXT_MUTED),
+        );
+    } else {
+        for issue in snap.issues.iter().take(MAX_ISSUES_SHOWN) {
+            issue_card(ui, project, issue, now, actions);
+            ui.add_space(4.0);
+        }
+    }
+}
+
+fn issue_card(
+    ui: &mut egui::Ui,
+    project: &std::path::Path,
+    issue: &GithubIssue,
+    now: chrono::DateTime<Utc>,
+    actions: &mut Vec<Action>,
+) {
+    egui::Frame::new()
+        .fill(style::BG_SURFACE)
+        .stroke(Stroke::new(1.0, style::BORDER))
+        .corner_radius(CornerRadius::same(7))
+        .inner_margin(Margin::symmetric(9, 7))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let num = ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(format!("#{}", issue.number))
+                                .size(11.5)
+                                .strong()
+                                .color(style::ACCENT),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Abrir issue no GitHub");
+                if num.clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(issue.url.clone()));
+                }
+                for label in issue.labels.iter().take(2) {
+                    pill(ui, label, style::TEXT_SECONDARY);
+                }
+                if let Some(at) = issue.updated_at {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(time_fmt::compact_since(at, now))
+                                .size(10.5)
+                                .color(style::TEXT_MUTED),
+                        );
+                    });
+                }
+            });
+            ui.add_space(2.0);
+            let title = ui
+                .add(
+                    egui::Label::new(
+                        RichText::new(&issue.title)
+                            .size(12.0)
+                            .color(style::TEXT_PRIMARY),
+                    )
+                    .sense(Sense::click()),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if title.clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(issue.url.clone()));
+            }
+            ui.add_space(4.0);
+            if style::ghost_button(
+                ui,
+                RichText::new("Começar conversa")
+                    .size(11.0)
+                    .color(style::ACCENT),
+            )
+            .on_hover_text("Abre uma conversa nova preenchida com o contexto desta issue")
+            .clicked()
+            {
+                let (prompt, quote) = build_issue_chat(issue);
+                actions.push(Action::StartIssueChat {
+                    project: project.to_path_buf(),
+                    prompt,
+                    quote,
+                });
+            }
+        });
+}
+
+fn build_issue_chat(issue: &GithubIssue) -> (String, Option<Quote>) {
+    let prompt = format!(
+        "Vamos trabalhar na issue #{}: \"{}\". Analise o problema e proponha um plano antes de editar.",
+        issue.number, issue.title
+    );
+    let body = issue.body.trim();
+    if body.is_empty() {
+        return (format!("{prompt}\n{}", issue.url), None);
+    }
+    let truncated = if body.chars().count() > MAX_ISSUE_BODY_CHARS {
+        let mut s: String = body.chars().take(MAX_ISSUE_BODY_CHARS).collect();
+        s.push_str("\n… (descrição truncada)");
+        s
+    } else {
+        body.to_string()
+    };
+    let quote = Quote {
+        text: truncated,
+        comment: format!("Issue #{}: {}", issue.number, issue.url),
+    };
+    (prompt, Some(quote))
 }
 
 fn run_row(

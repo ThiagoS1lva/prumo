@@ -132,6 +132,12 @@ pub enum Action {
     },
     /// Abre o repositório do projeto no GitHub pelo navegador.
     OpenGithubRepo(PathBuf),
+    /// Abre uma conversa nova no projeto preenchida com o contexto de uma issue (não envia sozinho).
+    StartIssueChat {
+        project: PathBuf,
+        prompt: String,
+        quote: Option<Quote>,
+    },
     /// Leva texto e/ou citação ao compositor da conversa selecionada, se for do projeto, ou de
     /// uma conversa nova nele. Nunca envia sozinho.
     PrefillChat(PathBuf, String, Option<Quote>),
@@ -1322,6 +1328,19 @@ impl PrumoApp {
                                     let _ = tx.send(res);
                                     ctx.request_repaint();
                                 });
+                    }
+                }
+                Action::StartIssueChat {
+                    project,
+                    prompt,
+                    quote,
+                } => {
+                    let id = self.new_chat(self.config.last_provider, project);
+                    if let Some(chat) = self.chats.get_mut(&id) {
+                        chat.draft = prompt;
+                        if let Some(q) = quote {
+                            chat.quotes.push(q);
+                        }
                     }
                 }
                 Action::PrefillChat(project, text, quote) => {
