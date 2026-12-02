@@ -37,8 +37,13 @@ Planejamento para **visualizar, adicionar, editar, remover, habilitar/desabilita
 - **CLI oficial (`agy mcp`):**
   - `list` (tabela `NAME / TYPE / STATUS / COMMAND/URL`), `add [-t stdio|http] [-e K=V] [-H "K: V"] <nome> <cmd|url> [args...]` (cria ou atualiza), `remove <nome>`, `enable <nome>`, `disable <nome>`.
   - Atenção à regra do CLI: flags do `agy mcp add` **precisam vir antes** de `<nome>`, e `--` separa argumentos que começam com `-`.
-- **Pendente de captura em terminal comum (fora do harness de agente):**
-  - Validar em `agy acp` o schema exato do campo `mcpServers` em `session/new` e `session/load`, e confirmar se ele **soma** aos MCPs globais de `~/.gemini/config/mcp_config.json` ou se os **substitui**.
+- **Captura real do `agy acp` 1.5.22 (`tests/fixtures/mcp/acp-mcp.ndjson`, via `python scripts/acp_captura.py mcp`):**
+  - `session/new` aceita `mcpServers` no formato padrão ACP: `[{"name": "...", "command": "...", "args": [...], "env": [{"name": "K", "value": "V"}]}]` (subiu o servidor stdio `prumo-teste` e executou a ferramenta `ping` → `"pong"`).
+  - **`mcpServers` no ACP é aditivo:** os servidores habilitados globalmente em `~/.gemini/config/mcp_config.json` continuam carregando na sessão, e o que vai em `mcpServers` é somado a eles.
+  - **Consequência para controle por projeto no Antigravity:**
+    - Servidores **desabilitados globalmente** (`agy mcp disable <nome>`) podem ser ligados **somente em projetos específicos** pelo Prumo (`ProjectConfig::mcp_enabled`), que os injeta em `mcpServers` no `session/new` e `session/load` daquele projeto.
+    - Servidores **habilitados globalmente** no `agy` aparecem ativos em todos os projetos; desligá-los na UI do Antigravity usa `agy mcp disable <nome>` (com aviso claro de que a mudança desliga o servidor globalmente, podendo então ser ligado só nos projetos desejados).
+  - **Formato de chamada MCP na transcrição ACP:** `tool_call` / `tool_call_update` chega com `name: "mcp_<servidor>_<ferramenta>"` (um underscore, diferente do `mcp__<servidor>__<ferramenta>` do Claude), `kind: "other"`, `rawOutput` e `content: [{"type": "content", "content": {"type": "text", "text": "..."}}]`. Para MCPs lazy globais também pode chegar `call_mcp_tool` (`args.ServerName` / `args.ToolName`). O formatador do ACP deve tratar ambos.
 
 ## Arquitetura
 
@@ -49,17 +54,18 @@ src/
                      cache de ferramentas do agy), wrappers CLI (claude mcp / agy mcp),
                      importador de JSON ({ "mcpServers": ... } ou objeto único),
                      conversor Claude <-> Antigravity e gerador de --mcp-config temporário.
-  config.rs          ProjectConfig ganha `mcp_disabled: Vec<String>` (chaves `provider:nome`,
-                     ex.: `claude:supabase`, `antigravity:supabase-atleto`).
+  config.rs          ProjectConfig ganha `mcp_disabled: Vec<String>` (Claude: filtro via `--strict-mcp-config`)
+                     e `mcp_enabled: Vec<String>` (Antigravity: servidores desabilitados globalmente que
+                     o Prumo injeta via `mcpServers` só nas conversas daquele projeto).
   chat/
-    backend.rs       SessionConfig ganha `mcp_disabled: Vec<String>`;
+    backend.rs       SessionConfig ganha `mcp_disabled: Vec<String>` e `mcp_enabled: Vec<String>`;
                      BackendEvent ganha `McpStatus(Vec<LiveMcpStatus>)`;
                      ChatBackend ganha `toggle_mcp(&mut self, name, enabled)` e `reconnect_mcp(&mut self, name)`.
     process.rs       Options do Claude ganha `mcp_config: Option<PathBuf>` e `strict_mcp_config: bool`.
     claude.rs        Consulta `mcp_status` após `initialize`, responde a toggles ao vivo via `mcp_toggle`
                      e aplica filtro de projeto via `--strict-mcp-config --mcp-config <arquivo>` na abertura.
-    acp.rs           Preenche `mcpServers` em `session/new`/`session/load` conforme captura da Fase 0;
-                     formata chamadas `call_mcp_tool` / `read_resource` / `list_resources` como `servidor · ferramenta`.
+    acp.rs           Injeta os servidores de `mcp_enabled` em `mcpServers` no `session/new` e `session/load`;
+                     formata `mcp_<servidor>_<ferramenta>` e `call_mcp_tool` como `servidor · ferramenta`.
   ui/
     usage_panel.rs   Seção compacta "MCP" logo abaixo de `context_row`: servidores do provider/projeto atual
                      com toggle rápido, ponto de status colorido, contagem de ferramentas e botão "Gerenciar…".
@@ -95,8 +101,8 @@ Aberto pelo botão **"Gerenciar…"** no popover de Cotas (e opcionalmente acess
 
 ## Fases
 
-- [x] **Fase 0 (parte 1): validação local e Claude `stream-json`.** Confirmados schemas de `~/.claude.json` e `~/.gemini/config/mcp_config.json`, cache de ferramentas em `~/.gemini/antigravity-cli/mcp/<nome>/`, `mcp_status`, `mcp_toggle`, `mcp_reconnect`, `mcp_set_servers` e `--strict-mcp-config`.
-- [ ] **Fase 0 (parte 2): captura `agy acp` em terminal comum.** Confirmar o formato aceito em `mcpServers` no `session/new` e se soma ou substitui os globais; salvar fixtures anonimizadas em `tests/fixtures/mcp/`.
+- [x] **Fase 0 (parte 1): validação local e Claude `stream-json`.** Confirmados schemas de `~/.claude.json` e `~/.gemini/config/mcp_config.json`, cache de ferramentas em `~/.gemini/antigravity-cli/mcp/<nome>/`, `mcp_status`, `mcp_toggle`, `mcp_reconnect`, `mcp_set_servers` e `--strict-mcp-config` (`tests/fixtures/mcp/claude-mcp-status.json`, `agy-mcp-list.txt`, `agy-mcp-config.json`).
+- [x] **Fase 0 (parte 2): captura `agy acp` em terminal comum.** Confirmado `mcpServers` aditivo em `session/new` (schema ACP com `env: []`) e formato `mcp_<servidor>_<ferramenta>` nos eventos `tool_call`/`tool_call_update`; fixture anonimizada em `tests/fixtures/mcp/acp-mcp.ndjson`.
 - [ ] **Fase 1: camada de dados e CLIs (`src/sources/mcp.rs`).** Leitura RO, wrappers `claude mcp` / `agy mcp` em thread, parser de JSON, mascaramento de segredos, gerador de `--mcp-config` temporário e testes unitários com fixtures.
 - [ ] **Fase 2: seção MCP no popover de Cotas + modal completo.** `usage_panel.rs` (abaixo de `context_row`) e `mcp_modal.rs` (CRUD, colar JSON, copiar entre providers, verificar conexões, OAuth login/logout).
 - [ ] **Fase 3: controle por projeto e ao vivo nos backends.** `ProjectConfig::mcp_disabled` em `config.toml`, `ClaudeBackend` (`--strict-mcp-config` + `mcp_status` + `mcp_toggle` ao vivo), `AcpBackend` (`mcpServers` + formatação `servidor · ferramenta` na transcrição).
@@ -107,7 +113,7 @@ Aberto pelo botão **"Gerenciar…"** no popover de Cotas (e opcionalmente acess
 | Risco | Mitigação |
 | --- | --- |
 | `claude mcp list` faz health-check real e pode levar vários segundos | A UI abre com leitura local instantânea (RO); health-check só roda quando o usuário clica em "Verificar conexões" (em thread separada, com timeout). |
-| `agy acp` apenas somar `mcpServers` aos globais em vez de substituir | Validar na Fase 0 (parte 2). Se somar, o toggle por projeto no Antigravity avisa claramente quando depende do estado global (`agy mcp enable/disable`), sem esconder o comportamento. |
+| `agy acp` apenas somar `mcpServers` aos globais em vez de substituir | Confirmado na Fase 0: no Antigravity, MCPs exclusivos de um projeto ficam desabilitados globalmente (`agy mcp disable`) e são injetados via `mcpServers` só nas conversas daquele projeto (`ProjectConfig::mcp_enabled`). Desligar um servidor global exibe aviso claro na UI. |
 | `claude mcp login` precisar de TTY/navegador interativo | Rodar em background exibindo "Aguardando login no navegador…"; se exigir TTY, abrir num terminal temporário (mesmo padrão de "Continuar no terminal"). |
 | Vazamento de tokens em `env`/`headers` | Mascarar na UI por padrão, nunca logar argumentos com segredos e limpar arquivos temporários de `--mcp-config` ao encerrar a sessão. |
 | Divergência de transportes (`sse` no Claude; `stdio`/`http` no `agy`) | Avisar ao copiar/criar servidor `sse` no Antigravity e sugerir `http`. |
