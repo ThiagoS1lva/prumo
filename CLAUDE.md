@@ -9,6 +9,7 @@ ADE minimalista em Rust (eframe/egui) para Windows: sidebar por projeto e pace d
 - Strings da UI em **PT-BR direto no código**, sem sistema de i18n. Identificadores em inglês; comentários, docs e mensagens de commit em português.
 - O que for adiado vai para a seção "Depois" de `docs/PLANO.md`, nunca fica só na conversa.
 - Validação antes de commitar: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+- **Release:** suba a versão em `Cargo.toml`, faça o commit e crie a tag `vX.Y.Z` (a mesma versão). O push da tag dispara `.github/workflows/release.yml`, que empacota com o Velopack e publica na GitHub Release; os apps instalados se atualizam sozinhos. Mantenha o `vpk` do workflow na mesma versão do crate `velopack`.
 - Diagnóstico com os dados reais da máquina (sessões e as duas sondagens de `/usage`, 0 tokens): `cargo test dados_reais -- --ignored --nocapture`.
 - Mudanças no parsing de `/usage` vêm acompanhadas de uma fixture real em `tests/fixtures/usage/`. Antes de commitar uma fixture, troque dados pessoais (caminhos, IDs de sessão) por valores genéricos.
 

@@ -18,6 +18,11 @@ pub enum Update {
         antigravity: Result<Vec<Thread>, SourceError>,
     },
     UsageStarted(Provider),
+    /// Uma versão nova do Prumo foi baixada e está pronta para aplicar.
+    AppUpdateReady {
+        version: String,
+        info: Box<velopack::UpdateInfo>,
+    },
     Usage {
         provider: Provider,
         result: Result<ProviderUsage, SourceError>,
@@ -35,6 +40,7 @@ impl Workers {
         let (tx, updates) = unbounded();
         let (refresh_usage, refresh_rx) = unbounded();
         spawn_sessions(ctx.clone(), tx.clone());
+        crate::updater::spawn(ctx.clone(), tx.clone());
         spawn_usage(ctx, tx, refresh_rx, refresh_minutes, probe_dir);
         Self {
             updates,

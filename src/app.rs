@@ -31,6 +31,7 @@ pub enum Action {
     OpenFolder(PathBuf),
     Resume(Thread),
     RefreshUsage,
+    ApplyUpdate,
 }
 
 pub struct PrumoApp {
@@ -46,6 +47,8 @@ pub struct PrumoApp {
     pub show_more: HashSet<PathBuf>,
     pub status: Option<String>,
     pub actions: Vec<Action>,
+    /// Versão nova já baixada, esperando o usuário reiniciar.
+    pub update_ready: Option<(String, Box<velopack::UpdateInfo>)>,
     ignored_dirs: Vec<PathBuf>,
 }
 
@@ -72,6 +75,7 @@ impl PrumoApp {
             show_more: HashSet::new(),
             status: None,
             actions: Vec::new(),
+            update_ready: None,
             ignored_dirs,
         }
     }
@@ -101,6 +105,9 @@ impl PrumoApp {
                     }
                     self.threads_loaded = true;
                     regroup = true;
+                }
+                Update::AppUpdateReady { version, info } => {
+                    self.update_ready = Some((version, info));
                 }
                 Update::UsageStarted(provider) => {
                     self.usage.entry(provider).or_default().loading = true;
@@ -181,6 +188,12 @@ impl PrumoApp {
                     self.status = crate::terminal::resume(&thread).err();
                 }
                 Action::RefreshUsage => self.workers.refresh_usage(),
+                Action::ApplyUpdate => {
+                    if let Some((_, info)) = &self.update_ready {
+                        // Em caso de sucesso o processo termina aqui e o Velopack reabre o app.
+                        self.status = crate::updater::apply_and_restart(info).err();
+                    }
+                }
             }
         }
     }

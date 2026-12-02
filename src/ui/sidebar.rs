@@ -13,13 +13,20 @@ const MAX_SUGGESTIONS: usize = 6;
 impl PrumoApp {
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Prumo");
+            ui.heading("Prumo")
+                .on_hover_text(concat!("Prumo v", env!("CARGO_PKG_VERSION")));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("+").on_hover_text("Adicionar projeto").clicked() {
                     self.actions.push(Action::PickProjectFolder);
                 }
             });
         });
+        if let Some((version, _)) = &self.update_ready {
+            let text = format!("Versão {version} pronta · Reiniciar para atualizar");
+            if ui.button(text).clicked() {
+                self.actions.push(Action::ApplyUpdate);
+            }
+        }
         ui.add_space(4.0);
 
         egui::Panel::bottom("cotas")

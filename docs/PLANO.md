@@ -155,10 +155,10 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 ## 6. Distribuição
 
-- **Velopack:** instalador `.exe` por usuário (sem admin), atalho no menu Iniciar, auto-update. O app checa as Releases ao abrir e oferece "Atualizar e reiniciar".
+- **Velopack:** instalador `.exe` por usuário (sem admin), atalho no menu Iniciar, auto-update. Também gera `Prumo-win-Portable.zip`. O app checa as Releases ao abrir (e a cada 6 h), baixa a versão nova em segundo plano e mostra "Versão X pronta · Reiniciar para atualizar" no topo da sidebar.
 - **GitHub Actions:**
   - `ci.yml`: `cargo fmt --check`, `cargo clippy -D warnings` e `cargo test` em `windows-latest`, a cada push.
-  - `release.yml`: a cada tag `v*`, `cargo build --release`, `vpk pack` e upload para a Release.
+  - `release.yml`: a cada tag `v*` (igual à versão do `Cargo.toml`), `cargo test`, `cargo build --release`, `vpk download` (para gerar o delta), `vpk pack` e `vpk upload github --publish`.
 - **Executável sem dependências:** CRT estático (`+crt-static`) e SQLite embutido (`rusqlite` com `bundled`). A máquina de destino só precisa ter o `claude` e o `agy` instalados e logados.
 - **Assinatura de código:** fora do escopo da v0.1. O SmartScreen avisa na primeira instalação. Se a TI da empresa bloquear executáveis não assinados, as alternativas estão em "Depois".
 
@@ -196,8 +196,9 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 - [x] "Continuar no terminal" (falta testar à mão com o `agy --resume` em conversas do IDE).
 
 ### Fase 6: distribuição
-- [ ] Integração com o Velopack (checagem de update ao abrir).
-- [ ] `release.yml` + primeira tag `v0.1.0`, instalada nos dois PCs.
+- [x] Integração com o Velopack (checagem de update ao abrir), testada com a versão portátil gerada localmente.
+- [x] `release.yml`.
+- [ ] Primeira tag `v0.1.0`, instalada nos dois PCs.
 
 ## 8. Riscos
 

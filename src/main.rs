@@ -11,11 +11,16 @@ mod sources;
 mod terminal;
 mod time_fmt;
 mod ui;
+mod updater;
 mod worker;
 
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    // Precisa ser a primeira coisa: na instalação/atualização o Velopack roda hooks e pode encerrar
+    // o processo aqui.
+    velopack::VelopackApp::build().run();
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Prumo")

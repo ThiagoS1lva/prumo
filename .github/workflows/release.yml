@@ -1,0 +1,50 @@
+name: Release
+
+# Publica uma versão a cada tag vX.Y.Z: instalador, versão portátil e pacotes de atualização do
+# Velopack nas GitHub Releases. A versão da tag precisa bater com a do Cargo.toml.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Conferir a versão
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if ($tag -ne $cargo) { throw "A tag v$tag não bate com a versão do Cargo.toml ($cargo)" }
+          "VERSION=$tag" >> $env:GITHUB_ENV
+
+      - run: cargo test
+      - run: cargo build --release
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      # Mesma versão do crate `velopack` no Cargo.toml.
+      - run: dotnet tool install -g vpk --version 1.2.161
+
+      - name: Baixar a release anterior (para os pacotes delta)
+        continue-on-error: true
+        run: vpk download github -o Releases --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Empacotar
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory publish | Out-Null
+          Copy-Item target/release/prumo.exe publish/
+          vpk pack -u Prumo -v $env:VERSION -p publish -e prumo.exe --packTitle Prumo -o Releases
+
+      - name: Publicar
+        shell: pwsh
+        run: vpk upload github -o Releases --repoUrl https://github.com/${{ github.repository }} --token ${{ secrets.GITHUB_TOKEN }} --publish --releaseName "Prumo v$env:VERSION" --tag "v$env:VERSION"
