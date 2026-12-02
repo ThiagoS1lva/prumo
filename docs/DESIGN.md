@@ -6,10 +6,10 @@ Guia do visual do Prumo a partir da v0.5: princípios, tokens, layout, component
 
 1. **Cinza neutro, sem tom.** Fundos e bordas não puxam para o azul nem para o quente. O azul-acinzentado da v0.4 era o que dava a cara de "tema escuro genérico".
 2. **Cor tem função.** A interface é branca e cinza. Cor só aparece para:
-   - **assinatura** (terracota): foco, seleção, item ativo, toggles ligados e o indicador de "respondendo";
+   - **assinatura, que segue o agente da conversa** (terracota no Claude, azul no Antigravity): foco, seleção, item ativo, toggles ligados e o indicador de "respondendo". O Prumo não tem cor própria; a cor diz com quem você está falando;
    - **status**: verde, âmbar e vermelho para sucesso, atenção e erro;
    - **identidade do provider**: os logos do Claude e do Antigravity.
-3. **O botão principal é claro**, com texto escuro. A terracota não é a cor dos botões.
+3. **O botão principal é claro**, com texto escuro. A cor de assinatura não é a cor dos botões.
 4. **Painéis flutuantes.** A janela tem o fundo mais escuro; sidebar, conversa e painel lateral são cartões com cantos arredondados, separados por um espaço de 6 px.
 5. **Toda ação é um botão.** Não existe texto clicável solto (o antigo "Gerenciar…" azul). Os níveis são primário, secundário, ghost, só ícone e destrutivo.
 6. **Poucos tamanhos de fonte; a hierarquia vem do peso e da cor.** Números (tokens, percentuais, valores, caminhos) em monoespaçada.
@@ -32,9 +32,11 @@ Constantes em `src/ui/style.rs`. Os nomes novos substituem os da v0.4.
 | `TEXT_PRIMARY` | `#EDEDED` | Texto principal |
 | `TEXT_SECONDARY` | `#A1A1A6` | Texto de apoio, ícones em repouso |
 | `TEXT_MUTED` | `#6B6B70` | Rótulos de seção, metadados, placeholders |
-| `ACCENT` | `#CF6B47` | Terracota de assinatura |
-| `ACCENT_SOFT` | `#CF6B47` a 14% | Fundo de itens com assinatura (Planejar ligado, cartão de permissão, seleção de texto) |
-| `ACCENT_LINE` | `#CF6B47` a 45% | Borda com assinatura (permissão, anel de foco, sublinhado de link) |
+| `ACCENT_CLAUDE` | `#CF6B47` | Assinatura nas conversas do Claude (terracota) |
+| `ACCENT_ANTIGRAVITY` | `#3F88FC` | Assinatura nas conversas do Antigravity (azul do logo) |
+| `accent(provider)` | um dos dois acima | A assinatura em uso; nunca use as constantes direto nos widgets |
+| `accent_soft(provider)` | assinatura a 14% | Fundo de itens com assinatura (Planejar ligado, cartão de permissão, seleção de texto) |
+| `accent_line(provider)` | assinatura a 45% | Borda com assinatura (permissão, anel de foco, sublinhado de link) |
 | `PRIMARY_BG` / `PRIMARY_FG` | `#EDEDED` / `#111112` | Botão primário e botão enviar |
 | `GREEN` | `#5FC98A` | Sucesso, CI passou, arquivo adicionado, linhas `+` |
 | `AMBER` | `#E0A84A` | Atenção, cota acima do ritmo, arquivo modificado, "precisa autenticar" |
@@ -43,8 +45,10 @@ Constantes em `src/ui/style.rs`. Os nomes novos substituem os da v0.4.
 Regras:
 
 - **Fundos de status** usam a cor a 8% com borda a 25% (pílulas, linhas de diff a 8%).
-- **A terracota não aparece em mais de 2 ou 3 lugares por tela.** Se ela começar a se espalhar, troque por `TEXT_PRIMARY`.
-- **O laranja do logo do Claude (`#D97757`) é parecido com a terracota.** Os dois convivem porque o logo é pequeno e sempre acompanha um nome; não use a terracota como cor do Claude.
+- **Qual assinatura vale:** a do provider da conversa aberta. Sem conversa aberta (nova conversa, configurações), vale a do agente escolhido no segmentado da nova conversa ou, se não houver, a do provider padrão das configurações. Trocar o agente na nova conversa troca a cor na hora.
+- **A assinatura não aparece em mais de 2 ou 3 lugares por tela.** Se ela começar a se espalhar, troque por `TEXT_PRIMARY`. Vale em dobro para o azul, que chama mais atenção que a terracota em fundos tingidos.
+- **Status e cotas não seguem o agente.** Verde, âmbar e vermelho são fixos; as barras de cota e de contexto usam `TEXT_SECONDARY` (ou âmbar e vermelho pelo ritmo) e se identificam pelo logo do provider.
+- **A terracota é parecida com o laranja do logo do Claude (`#D97757`), e o azul vem do logo do Antigravity.** É intencional: a assinatura reforça o agente.
 - **Realce de sintaxe** (blocos de código): palavra-chave `#E29A76`, string `#A9C98C`, função `#E6D3A3`, tipo `#93BCCB`, número `#D7A9C9`, comentário `#66666B` em itálico. Isso vale para o tema do `syntect` usado pelo `CommonMarkViewer`.
 
 ## 3. Tipografia
@@ -102,7 +106,7 @@ Regras:
   - Configurações;
   - avatar.
   
-  O item ativo tem fundo `BG_SURFACE` e um traço de 2 px de terracota à esquerda. Alterações, GitHub e Cotas abrem e fecham o painel lateral.
+  O item ativo tem fundo `BG_SURFACE` e um traço de 2 px da assinatura à esquerda. Alterações, GitHub e Cotas abrem e fecham o painel lateral.
 - **Sidebar:**
   - Busca, Fixadas, Projetos (com conversas) e Sugestões.
   - No pé, o **bloco de cotas** e a linha de status dos agentes com a versão.
@@ -124,15 +128,15 @@ Regras:
 | Destrutivo | Texto `RED` (ghost) ou fundo `RED` (no botão final de confirmação) | Negar, Excluir |
 
 - **Segmentado:** trilho `BG_BASE` com borda; o segmento ativo em `BG_ACTIVE`. Use para Esforço, Puro/Estilizado, filtros e o provider.
-- **Toggle** (30×18): desligado em `BG_ACTIVE`; ligado em terracota, com a bolinha branca.
+- **Toggle** (30×18): desligado em `BG_ACTIVE`; ligado na assinatura, com a bolinha branca.
 - **Select:** parece um botão secundário com uma seta à direita.
-- **Input:** fundo `BG_BASE`, borda `BORDER`; no foco, borda `ACCENT_LINE` e um anel de 3 px em `ACCENT_SOFT`.
+- **Input:** fundo `BG_BASE`, borda `BORDER`; no foco, borda `accent_line` e um anel de 3 px em `accent_soft`.
 - **Pílula:** 20 px de altura, raio total. Neutra, de status ou de assinatura (ex.: "Rascunho").
 - **Atalhos de teclado** aparecem como `kbd`: mono 10,5, borda `BORDER_STRONG`.
 
 ### 6.2 Sidebar
 
-- **Item de conversa** (30 px): logo do provider à esquerda; quando a conversa está respondendo, o logo dá lugar a um ponto terracota pulsante. O título é truncado com reticências e o tempo relativo fica à direita. Selecionado: fundo `BG_SURFACE`.
+- **Item de conversa** (30 px): logo do provider à esquerda; quando a conversa está respondendo, o logo dá lugar a um ponto pulsante na assinatura do provider dela (terracota ou azul, mesmo que a conversa aberta seja de outro agente). O título é truncado com reticências e o tempo relativo fica à direita. Selecionado: fundo `BG_SURFACE`.
 - **Projeto:** seta para recolher, nome em Medium e a branch em `TEXT_MUTED` à direita. Os botões "+" e ⋯ só aparecem no hover.
 - **"Mostrar mais N"** é um botão ghost pequeno, não um link.
 - **Bloco de cotas no pé da sidebar:** fundo `BG_BASE` e borda; fica `BG_SURFACE` no hover, e o clique abre o painel de Cotas. Tem 3 linhas, cada uma com logo, nome da janela, barra de 4 px com o tracinho de ritmo e o percentual em mono:
@@ -144,13 +148,13 @@ Regras:
 
 ### 6.3 Transcrição
 
-- **Mensagem do usuário:** cartão `BG_SURFACE` alinhado à direita (até 88% da coluna). Citações ficam dentro dele, com um traço terracota à esquerda; imagens aparecem como miniaturas.
+- **Mensagem do usuário:** cartão `BG_SURFACE` alinhado à direita (até 88% da coluna). Citações ficam dentro dele, com um traço da assinatura à esquerda; imagens aparecem como miniaturas.
 - **Resposta do modelo:** texto direto sobre o painel, sem cartão.
 - **Raciocínio e ferramentas:** linhas de 28 px com ícone, texto em `TEXT_SECONDARY`, caminhos e comandos em mono, e a duração à direita. Grupos se expandem com um fio vertical à esquerda.
 - **Edição:** cartão `BG_CODE` com cabeçalho (ícone, caminho, `+N` verde e `−N` vermelho) e o diff com números de linha.
-- **Menção a `.md`:** chip mono com borda, ícone de documento em terracota e fundo `ACCENT_SOFT` no hover; abre o leitor no painel lateral. Links da web: sublinhado em `ACCENT_LINE`.
-- **Pedido de permissão:** cartão com borda `ACCENT_LINE` e fundo `ACCENT_SOFT`; o comando fica num bloco mono. A linha de ações tem o motivo (input), Negar (destrutivo), Permitir sempre nesta conversa (secundário) e Permitir (primário).
-- **Trabalhando:** ponto terracota pulsante, o texto "Trabalhando…" com brilho e o tempo e os tokens em mono; `Esc` interrompe.
+- **Menção a `.md`:** chip mono com borda, ícone de documento na assinatura e fundo `accent_soft` no hover; abre o leitor no painel lateral. Links da web: sublinhado em `accent_line`.
+- **Pedido de permissão:** cartão com borda `accent_line` e fundo `accent_soft`; o título traz o nome do agente ("Claude quer rodar um comando", "Antigravity quer…"); o comando fica num bloco mono. A linha de ações tem o motivo (input), Negar (destrutivo), Permitir sempre nesta conversa (secundário) e Permitir (primário).
+- **Trabalhando:** ponto pulsante na assinatura, o texto "Trabalhando…" com brilho e o tempo e os tokens em mono; `Esc` interrompe.
 - **Mensagem na fila:** borda tracejada, com a pílula "na fila".
 - **"Conversa alterada fora do Prumo":** faixa âmbar acima do campo de mensagem, com Ignorar (ghost) e Recarregar (secundário).
 
@@ -159,7 +163,7 @@ Regras:
 - **Cartão** `BG_SURFACE` com borda `BORDER_STRONG` e raio 12. De cima para baixo:
   1. **Anexos:** miniaturas de imagem e chips de citação, todos com ×.
   2. **Texto.**
-  3. **Barra:** anexar (ícone), **Planejar** (toggle; ligado fica terracota), espaço, botão do modelo (logo + nome + "· esforço" + seta), enviar (quadrado claro de 30 px com seta) e parar (quadrado `BG_ACTIVE`) enquanto o turno roda.
+  3. **Barra:** anexar (ícone), **Planejar** (toggle; ligado fica na assinatura), espaço, botão do modelo (logo + nome + "· esforço" + seta), enviar (quadrado claro de 30 px com seta) e parar (quadrado `BG_ACTIVE`) enquanto o turno roda.
 - **Chips abaixo do cartão:** pasta do projeto, branch com `+N −N` e um anel com o contexto usado (abre Cotas). À direita, a dica "Enter envia · Shift+Enter quebra linha".
 - **Seletor de modelo:** popover de 320 px **centralizado no botão do modelo e logo acima dele**, cobrindo parte do campo de mensagem. Se não couber, desliza horizontalmente para dentro da área da conversa (margem de 8 px), sem ser cortado. Conteúdo:
   - busca;
@@ -216,7 +220,7 @@ Regras:
 
 - **Cursor de mão em tudo que é clicável:** linhas, chips, bloco de cotas, abas, toggles, opções de menu e botões. No `egui`, use `on_hover_cursor(CursorIcon::PointingHand)` em respostas de `interact` e `Sense::click()` (o `interact_cursor` global só cobre widgets padrão).
 - **Hover:** transição de cor de ~100 ms com `lerp_color` e `ctx.animate_bool_with_time`. O egui só redesenha enquanto a animação está em curso.
-- **Foco por teclado:** anel `ACCENT_SOFT` de 3 px com a borda `ACCENT_LINE`.
+- **Foco por teclado:** anel `accent_soft` de 3 px com a borda `accent_line`.
 - **`Esc`, em ordem:** fecha a confirmação; depois o modal de configurações; depois o popover aberto; por fim, interrompe o turno.
 - **Atalhos:**
   - `Ctrl+B` sidebar
@@ -229,6 +233,7 @@ Regras:
 
 ## 8. Implementação no egui
 
+- **Assinatura por agente:** `accent(provider)`, `accent_soft` e `accent_line` em `style.rs`. Quando a conversa ativa (ou o agente da nova conversa) muda, atualize `visuals.selection` e o que mais o tema guardar com a assinatura; nos widgets, passe a cor calculada uma vez por quadro, sem recalcular por item. Não custa redesenho extra.
 - **Painéis flutuantes:** o painel externo usa `BG_BASE` sem margem; cada área é um `egui::Frame` com `fill(BG_PANEL)`, `stroke(BORDER)`, `corner_radius(10)` e `inner_margin` próprio. O espaço de 6 px vem da margem externa entre os painéis.
 - **Ícones:** os SVGs Solar em `assets/icons/solar`, recoloridos com `tint`. Ícones que faltam (ex.: conversa, pasta, sino, tomada, ⋯, atualizar) entram como SVG no mesmo estilo (traço 1,5, cantos arredondados). Não use símbolos Unicode; a fonte não tem a maioria deles.
 - **Barras, tracinho de ritmo, pontos, anel de contexto e toggle:** desenhe com o `painter` (`rect_filled`, `circle_filled`, arcos via `Shape::Path`). É barato e não depende de widget.
@@ -247,7 +252,7 @@ Regras:
 
 Cada etapa é um commit (ou mais), validado com `fmt`, `clippy` e `test`. Juntas, formam a **v0.5.0**.
 
-1. **Tokens e fontes:** cores, Semibold, Segoe UI Variable (se passar no teste), realce de sintaxe e rótulos em caixa normal.
+1. **Tokens e fontes:** cores (com a assinatura por agente), Semibold, Segoe UI Variable (se passar no teste), realce de sintaxe e rótulos em caixa normal.
 2. **Moldura:** painéis flutuantes, barra de título enxuta e faixa de ícones (`ui/rail.rs`), que leva os botões que hoje estão na barra de título.
 3. **Botões:** os helpers `primary_button`, `secondary_button`, `ghost_button`, `icon_button` e `danger_button` em `style.rs` ou `widgets.rs`; troca de todos os `small_link` e do "Gerenciar…".
 4. **Sidebar:** item de conversa com logo e ponto pulsante, e o bloco de cotas no pé (com a regra do agente da conversa).
