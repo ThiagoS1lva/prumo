@@ -1,0 +1,12 @@
+diff --git a/velho.txt b/src/novo.txt
+similarity index 87%
+rename from velho.txt
+rename to src/novo.txt
+index 342fbe5..8ce1ba7 100644
+--- a/velho.txt
++++ b/src/novo.txt
+@@ -5,3 +5,4 @@ quatro
+ cinco
+ seis
+ sete
++oito

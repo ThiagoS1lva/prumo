@@ -146,11 +146,23 @@ impl PrumoApp {
                         }
 
                         ui.add_space(6.0);
-                        let usage_toggle = usage_toggle_button(ui, self.show_usage_panel)
-                            .on_hover_text("Cotas e contexto");
+                        let usage_toggle = icon_toggle_button(
+                            ui,
+                            widgets::SolarIcon::Gauge,
+                            self.show_usage_panel,
+                        )
+                        .on_hover_text("Cotas e contexto");
                         interactive_rects.push(usage_toggle.rect);
                         if usage_toggle.clicked() {
                             self.show_usage_panel = !self.show_usage_panel;
+                        }
+
+                        let changes_toggle =
+                            icon_toggle_button(ui, widgets::SolarIcon::Changes, self.changes.open)
+                                .on_hover_text("Alterações do projeto (Ctrl+Shift+G)");
+                        interactive_rects.push(changes_toggle.rect);
+                        if changes_toggle.clicked() {
+                            self.actions.push(crate::app::Action::ToggleChanges(None));
                         }
                     });
                 });
@@ -224,8 +236,8 @@ fn panel_toggle_button(ui: &mut Ui, left_side: bool, active: bool) -> Response {
     resp
 }
 
-/// Botão de ícone de medidor (Cotas) na barra superior.
-fn usage_toggle_button(ui: &mut Ui, active: bool) -> Response {
+/// Botão de ícone que liga e desliga um painel (Cotas, Alterações) na barra superior.
+fn icon_toggle_button(ui: &mut Ui, icon: widgets::SolarIcon, active: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 24.0), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     if ui.is_rect_visible(rect) {
@@ -245,7 +257,7 @@ fn usage_toggle_button(ui: &mut Ui, active: bool) -> Response {
             style::TEXT_MUTED
         };
         let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(16.0));
-        widgets::paint_solar_icon(ui, widgets::SolarIcon::Gauge, icon_rect, color);
+        widgets::paint_solar_icon(ui, icon, icon_rect, color);
     }
     resp
 }

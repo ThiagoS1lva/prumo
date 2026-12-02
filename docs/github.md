@@ -36,7 +36,16 @@ Plano para mostrar **o estado do repositório e do GitHub de cada projeto** (bra
   - Diff de um arquivo: `git diff HEAD -- <arquivo>` (ou `<base>...HEAD -- <arquivo>`). Levou 2,8 s na primeira chamada, então também vai para thread.
   - O `git` escreve avisos de CRLF (`LF will be replaced by CRLF`) no stderr: ignorar o stderr e ler só o stdout.
 
-**A verificar na Fase 0:** o tempo e os campos de `gh pr view <branch> --json ...` (mais barato que `pr list`); `gh run view <id> --log-failed` (tamanho da saída, para limitar antes de mandar ao chat); `gh issue list --json`; o comportamento sem rede e com o `gh` sem login (mensagens e código de saída); o `gh` no PC da empresa (proxy, SSO de organização).
+- **Verificação da Fase 0 para o `gh` (02/12/2026, `gh` 2.98.0 no PC pessoal):**
+  - `gh pr view <branch> --json number,title,state,headRefName,isDraft,reviewDecision,statusCheckRollup,url,updatedAt`: ~1,6 s (comparável a `gh pr list` ~1,7 s). Sem PR na branch: exit code **1** e `no pull requests found for branch "<branch>"`. Cada item de `statusCheckRollup` traz `__typename` (`CheckRun`), `status`, `conclusion`, `name`, `workflowName`, `detailsUrl`.
+  - `gh run list --limit 10 --json databaseId,workflowName,status,conclusion,headBranch,headSha,event,url,createdAt`: ~1,9 s; exit code **0**.
+  - `gh issue list --state all --limit 10 --json number,title,state,author,assignees,labels,url,updatedAt,body`: ~0,9–1,6 s; exit code **0** (`[]` quando vazio).
+  - `gh run view <id> --log-failed`: ~1,9 s; saída no formato `<job>\t<step>\t<timestamp> <linha>` com **códigos ANSI** (`\x1b[...]`) e possível **BOM UTF-8** na primeira linha — limpar ANSI/BOM antes de inserir no compositor (no run falho real `46934756573` deu 31 linhas / 4,4 KB; manter corte de ~200 linhas para logs maiores).
+  - **Erros e exit codes do `gh`:**
+    - Sem login: exit code **4** (`To get started with GitHub CLI, please run:  gh auth login` em `run list`/`pr view`; `gh auth status` retorna exit code **1** e `You are not logged into any GitHub hosts`).
+    - Remote fora do GitHub: exit code **1** e `none of the git remotes configured for this repository point to a known GitHub host`.
+    - Sem rede / proxy indisponível: exit code **1** e `Get "https://api.github.com/..."` ou `Post "https://api.github.com/graphql"`.
+  - **Pendente apenas se for usar no PC da empresa:** validar `gh` com proxy / SSO de organização e medir tempos lá.
 
 ## Arquitetura
 
@@ -109,9 +118,9 @@ Aberto por um ícone na barra de título, ao lado do de Cotas, com um ponto colo
 
 ## Fases
 
-- [ ] **Fase 0: verificação.** ~~Saídas de `git status --porcelain=v2 --branch`~~ (feito: `tests/fixtures/git/status-*.txt` com limpo, sujo com rename, sem upstream, detached, sem commits e conflito, capturadas num repositório descartável). Falta: `gh pr view --json`, `gh run list --json`, `gh issue list --json`, `gh run view --log-failed` e os erros (sem login, sem rede, remote não-GitHub). Medir tempos no PC da empresa.
+- [x] **Fase 0: verificação.** Fixtures reais de `git` (`status-*.txt`, `*-z.bin`, `diff-*.txt`) e do `gh` (`gh-pr-view.json`, `gh-run-list.json`, `gh-issue-list.json`, `gh-log-failed.txt`) em `tests/fixtures/git/`; tempos, formatos (ANSI/BOM no `--log-failed`) e exit codes de erro (sem login = 4, sem PR / sem rede / remote não-GitHub = 1) documentados acima. (Pendente apenas medir no PC da empresa quando aplicável.)
 - [x] **Fase 1: Git local (v0.4.0).** `sources/git.rs` (parse do porcelain v2, `find_git_dir` com `.git` em arquivo) + testes; worker `git` em `worker.rs` (lê ao abrir, por `notify` em `.git` com debounce que não é adiado e intervalo mínimo de 5 s, ao fim de turno e a cada 60 s); `GitBadge` no cabeçalho do projeto (branch, ↑/↓ desenhadas, ponto âmbar/vermelho, nome do projeto com prioridade na largura) e tooltip com upstream, contagens e "atualizado há". Junto, o botão de Cotas ganhou o ícone de medidor (`assets/icons/solar/gauge.svg`).
-- [ ] **Fase 2: painel de alterações (v0.4.0).** `sources/git.rs` ganha `numstat`/`name-status`/arquivos novos/base da branch e o diff por arquivo (com fixtures); `ui/changes_panel.rs` no painel lateral com as seções "Alterações" e "Commitado na branch", diff em sanfona, "Ver tudo", Citar e "Pedir ao agente para commitar".
+- [x] **Fase 2: painel de alterações (v0.4.0).** `sources/git.rs` ganha `numstat`/`name-status` (`-z`), arquivos novos (linhas contadas do disco até 300 arquivos/2 MB), base da branch e o diff por arquivo, com fixtures reais (`tests/fixtures/git/*-z.bin`, `diff-*.txt`); `ui/changes_panel.rs` divide o painel da direita com o leitor `.md` (abas quando os dois estão abertos), lista virtualizada com `show_rows`, diff em sanfona, "Ver tudo"/"Recolher", diff grande com "Mostrar mesmo assim", citação por linhas marcadas (clique e Shift+clique, "Citar N linhas") e "Pedir commit". Abre pelo ícone na barra de título, `Ctrl+Shift+G`, clique no crachá do Git ou "Ver alterações" no menu do projeto. O `probe` passou a decodificar a saída com perdas (diff de arquivo CP1252 não some mais).
 - [ ] **Fase 3: PR e CI (v0.4.0).** `sources/github.rs` + testes, sondagem com limites de cota, card do GitHub, ponto de CI na barra de título, avisos de CI falhou e PR revisado.
 - [ ] **Fase 4: ponte para o chat.** "Corrigir no chat" com o log de falha, "Pedir ao agente para abrir o PR", "Abrir no GitHub".
 - [ ] **Fase 5: issues.** Lista de issues atribuídas no card e "Começar conversa a partir da issue".

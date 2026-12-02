@@ -72,6 +72,7 @@ src/
     composer.rs      compositor multi-linha com Markdown ao vivo, anexos, fila e popup `/`
     model_picker.rs  seletor unificado de 3 colunas (favoritos, provider/modelos, esforço)
     md_viewer.rs     leitor lateral de arquivos .md e `/artifact` (estilizado / texto puro)
+    changes_panel.rs aba "Alterações" no painel da direita (arquivos alterados e diff, só leitura)
     images.rs        ImageCache em thread e visualizador de imagem em tela cheia
     detail.rs        tela vazia / nova conversa e detalhes
     settings.rs      modal de configurações

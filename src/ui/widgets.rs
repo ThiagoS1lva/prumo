@@ -52,6 +52,8 @@ pub enum SolarIcon {
     Paperclip,
     /// Medidor das Cotas (arco com ponteiro), desenhado no estilo dos Solar Icons.
     Gauge,
+    /// Alterações do Git (documento com + e -).
+    Changes,
 }
 
 pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
@@ -74,6 +76,7 @@ pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
         SolarIcon::Close => egui::include_image!("../../assets/icons/solar/close.svg"),
         SolarIcon::Paperclip => egui::include_image!("../../assets/icons/solar/paperclip.svg"),
         SolarIcon::Gauge => egui::include_image!("../../assets/icons/solar/gauge.svg"),
+        SolarIcon::Changes => egui::include_image!("../../assets/icons/solar/changes.svg"),
     }
 }
 
@@ -221,6 +224,17 @@ fn paint_small_arrow(painter: &egui::Painter, center: egui::Pos2, up: bool, colo
     painter.line_segment([tail, tip], stroke);
     painter.line_segment([pos2(center.x - 3.0, tip.y - 3.0 * dir), tip], stroke);
     painter.line_segment([pos2(center.x + 3.0, tip.y - 3.0 * dir), tip], stroke);
+}
+
+/// Galley numa linha só, cortado com "…" se passar de `max_width`.
+pub fn truncated_galley(
+    ui: &Ui,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    max_width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    truncated(ui, text, font, color, max_width)
 }
 
 /// Texto numa linha só, cortado com "…" se passar de `max_width`.

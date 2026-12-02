@@ -1,0 +1,42 @@
+{
+  "headRefName": "feat/github-panel",
+  "isDraft": false,
+  "number": 42,
+  "reviewDecision": "APPROVED",
+  "state": "OPEN",
+  "statusCheckRollup": [
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-02T11:08:35Z",
+      "conclusion": "SUCCESS",
+      "detailsUrl": "https://github.com/owner/repo/actions/runs/1001/job/2001",
+      "name": "lint",
+      "startedAt": "2026-12-02T11:06:12Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-02T11:09:02Z",
+      "conclusion": "FAILURE",
+      "detailsUrl": "https://github.com/owner/repo/actions/runs/1001/job/2002",
+      "name": "test (windows-latest)",
+      "startedAt": "2026-12-02T11:06:12Z",
+      "status": "COMPLETED",
+      "workflowName": "CI"
+    },
+    {
+      "__typename": "CheckRun",
+      "completedAt": "2026-12-02T11:06:09Z",
+      "conclusion": "SKIPPED",
+      "detailsUrl": "https://github.com/owner/repo/actions/runs/1001/job/2003",
+      "name": "release-check",
+      "startedAt": "2026-12-02T11:06:10Z",
+      "status": "COMPLETED",
+      "workflowName": "Release"
+    }
+  ],
+  "title": "Adiciona painel do GitHub na barra de titulo",
+  "updatedAt": "2026-12-02T18:27:24Z",
+  "url": "https://github.com/owner/repo/pull/42"
+}

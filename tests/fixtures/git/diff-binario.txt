@@ -1,0 +1,4 @@
+diff --git a/img.bin b/img.bin
+new file mode 100644
+index 0000000..962757d
+Binary files /dev/null and b/img.bin differ
