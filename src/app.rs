@@ -51,6 +51,9 @@ pub enum Action {
     SetDefaultMode(String),
     ConfirmClose,
     CancelClose,
+    /// Descarta o chat e relê a conversa do arquivo (mudou fora do Prumo).
+    ReloadChat(String),
+    IgnoreOutsideChange(String),
     OpenFolder(PathBuf),
     Resume(Thread),
     RefreshUsage,
@@ -268,6 +271,8 @@ impl PrumoApp {
         let selected = self.selected.as_ref().map(|(_, id)| id.clone());
         let mut toasts = Vec::new();
         let mut rate_limits = Vec::new();
+        let projects_dir =
+            crate::sources::claude_sessions::claude_dir().map(|d| d.join("projects"));
         for (id, chat) in &mut self.chats {
             let visible = focused && selected.as_deref() == Some(id.as_str());
             for notice in chat.poll(ctx) {
@@ -295,6 +300,9 @@ impl PrumoApp {
                 chat.unseen = false;
             }
             chat.reap_idle(idle);
+            if let Some(dir) = &projects_dir {
+                chat.check_outside(dir);
+            }
         }
         if self.config.notifications && !focused {
             for (title, id) in toasts {
@@ -315,6 +323,11 @@ impl PrumoApp {
         }
         for rl in rate_limits {
             self.apply_rate_limit(rl);
+        }
+        // Com chat aberto, um quadro por segundo mantém a checagem de "alterada fora" e a
+        // inatividade em dia sem depender do watcher de arquivos.
+        if !self.chats.is_empty() {
+            ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
 
@@ -473,6 +486,16 @@ impl PrumoApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 Action::CancelClose => self.confirm_close = false,
+                Action::ReloadChat(id) => {
+                    // Derrubar a sessão encerra o processo; a transcrição relê o arquivo.
+                    self.chats.remove(&id);
+                    self.transcript = None;
+                }
+                Action::IgnoreOutsideChange(id) => {
+                    if let Some(c) = self.chats.get_mut(&id) {
+                        c.changed_outside = false;
+                    }
+                }
                 Action::OpenFolder(path) => {
                     self.status = crate::terminal::open_folder(&path).err();
                 }

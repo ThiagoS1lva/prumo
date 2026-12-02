@@ -9,13 +9,14 @@ use crate::ui::style;
 
 impl PrumoApp {
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui, id: &str) {
-        let (model, effort, mode, running, context) = match self.chats.get(id) {
+        let (model, effort, mode, running, context, outside) = match self.chats.get(id) {
             Some(c) => (
                 c.model.clone(),
                 c.effort.clone(),
                 c.mode.clone(),
                 c.running,
                 c.context,
+                c.changed_outside,
             ),
             None => (
                 self.config.model.clone(),
@@ -23,8 +24,41 @@ impl PrumoApp {
                 self.config.permission_mode.clone(),
                 false,
                 None,
+                false,
             ),
         };
+        if outside {
+            egui::Frame::new()
+                .stroke(egui::Stroke::new(1.0, style::AMBER))
+                .corner_radius(6)
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Conversa alterada fora do Prumo (no terminal?).")
+                                .color(style::AMBER),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .button("Ignorar")
+                                .on_hover_text("Continuar daqui sem as mensagens de fora")
+                                .clicked()
+                            {
+                                self.actions.push(Action::IgnoreOutsideChange(id.into()));
+                            }
+                            if ui
+                                .button(RichText::new("Recarregar").strong())
+                                .on_hover_text("Reler a conversa do arquivo e reabrir o chat")
+                                .clicked()
+                            {
+                                self.actions.push(Action::ReloadChat(id.into()));
+                            }
+                        });
+                    });
+                });
+            ui.add_space(6.0);
+        }
         let draft = match self.chats.get_mut(id) {
             Some(c) => &mut c.draft,
             None => &mut self.draft,
@@ -42,7 +76,8 @@ impl PrumoApp {
             .desired_width(f32::INFINITY)
             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
         let resp = ui.add(edit);
-        let has_text = !draft.trim().is_empty();
+        // Com a conversa alterada por fora, enviar espera Recarregar ou Ignorar.
+        let has_text = !draft.trim().is_empty() && !outside;
         let (enter, esc) = ui.input(|i| {
             (
                 i.key_pressed(Key::Enter) && !i.modifiers.shift,

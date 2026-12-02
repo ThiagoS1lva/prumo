@@ -2,8 +2,9 @@
 //! aprovações pendentes.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
 use serde_json::json;
@@ -62,7 +63,16 @@ pub struct ChatSession {
     /// Terminou um turno que o usuário ainda não viu.
     pub unseen: bool,
     pub draft: String,
+    /// Apareceram mensagens no arquivo da sessão que não vieram deste chat (terminal).
+    pub changed_outside: bool,
+    file: Option<PathBuf>,
+    /// Última versão conhecida do arquivo: (mtime, tamanho, mensagens).
+    known: Option<(SystemTime, u64, usize)>,
+    last_check: Instant,
 }
+
+/// Depois do último evento, escritas no arquivo ainda são do próprio chat por este tempo.
+const OWN_WRITES: Duration = Duration::from_secs(5);
 
 impl ChatSession {
     pub fn new(
@@ -96,7 +106,47 @@ impl ChatSession {
             last_activity: Instant::now(),
             unseen: false,
             draft: String::new(),
+            changed_outside: false,
+            file: None,
+            known: None,
+            last_check: Instant::now(),
         }
+    }
+
+    /// Confere (no máximo uma vez por segundo) se o arquivo da sessão ganhou mensagens que não
+    /// vieram deste chat. Escritas que não são mensagens (título, estado) não contam.
+    pub fn check_outside(&mut self, projects_dir: &Path) {
+        if self.last_check.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.last_check = Instant::now();
+        if self.file.is_none() {
+            self.file =
+                crate::sources::claude_transcript::find_session_file(projects_dir, &self.id);
+        }
+        let Some(path) = &self.file else {
+            return;
+        };
+        let Ok(meta) = std::fs::metadata(path) else {
+            return;
+        };
+        let stamp = (
+            meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            meta.len(),
+        );
+        if self.known.is_some_and(|(m, l, _)| (m, l) == stamp) {
+            return;
+        }
+        let count = count_messages(path);
+        let busy =
+            self.running || !self.approvals.is_empty() || self.last_activity.elapsed() < OWN_WRITES;
+        if let Some((_, _, before)) = self.known
+            && !busy
+            && count > before
+        {
+            self.changed_outside = true;
+        }
+        self.known = Some((stamp.0, stamp.1, count));
     }
 
     /// Envia a mensagem, ou põe na fila se um turno está rodando.
@@ -326,5 +376,94 @@ impl ChatSession {
                 }
             }
         }
+    }
+}
+
+/// Mensagens (linhas `user`/`assistant`) gravadas no arquivo da sessão.
+fn count_messages(path: &Path) -> usize {
+    let Ok(file) = std::fs::File::open(path) else {
+        return 0;
+    };
+    BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .filter(|l| {
+            l.contains("\"uuid\":")
+                && (l.contains("\"type\":\"user\"") || l.contains("\"type\":\"assistant\""))
+        })
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn session(id: &str) -> ChatSession {
+        ChatSession::new(
+            id.into(),
+            PathBuf::from("."),
+            false,
+            Vec::new(),
+            None,
+            None,
+            "default".into(),
+        )
+    }
+
+    fn append(path: &Path, line: &str) {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        writeln!(f, "{line}").unwrap();
+    }
+
+    #[test]
+    fn mensagem_de_fora_acende_o_aviso_mas_titulo_nao() {
+        let dir = std::env::temp_dir().join(format!("prumo-fora-{}", std::process::id()));
+        let projeto = dir.join("proj");
+        std::fs::create_dir_all(&projeto).unwrap();
+        let file = projeto.join("s1.jsonl");
+        append(
+            &file,
+            r#"{"uuid":"a","type":"user","message":{"content":"oi"}}"#,
+        );
+
+        let mut chat = session("s1");
+        let old = Instant::now() - Duration::from_secs(60);
+        chat.last_activity = old;
+        chat.last_check = old;
+        chat.check_outside(&dir);
+        assert!(!chat.changed_outside, "primeira leitura só registra");
+
+        // O título gerado depois do turno não é mensagem.
+        append(&file, r#"{"type":"custom-title","customTitle":"x"}"#);
+        chat.last_check = old;
+        chat.check_outside(&dir);
+        assert!(!chat.changed_outside);
+
+        // Escrita do próprio chat (atividade recente) também não conta.
+        append(
+            &file,
+            r#"{"uuid":"b","type":"assistant","message":{"content":[]}}"#,
+        );
+        chat.last_activity = Instant::now();
+        chat.last_check = old;
+        chat.check_outside(&dir);
+        assert!(!chat.changed_outside);
+
+        // Mensagem nova com o chat parado: veio de fora.
+        append(
+            &file,
+            r#"{"uuid":"c","type":"user","message":{"content":"do terminal"}}"#,
+        );
+        chat.last_activity = old;
+        chat.last_check = old;
+        chat.check_outside(&dir);
+        assert!(chat.changed_outside);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
