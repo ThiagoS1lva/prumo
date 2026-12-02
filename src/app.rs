@@ -140,6 +140,8 @@ pub struct PrumoApp {
     pub picker_tab: crate::ui::model_picker::PickerTab,
     /// Estado do popup de autocomplete `/` no compositor.
     pub slash_menu: crate::ui::composer::SlashMenuState,
+    /// Painel lateral direito de leitura de arquivos Markdown (`.md`).
+    pub md_viewer: crate::ui::md_viewer::MdViewerState,
     /// Cache de comandos `/` recebidos ao vivo dos harnesses ou do probe, por `(provider, cwd)`.
     command_cache: HashMap<(Provider, Option<PathBuf>), Vec<SlashCommand>>,
     /// Cache preguiçoso da varredura local de skills em disco (evita I/O a cada frame).
@@ -205,6 +207,7 @@ impl PrumoApp {
             picker_search: String::new(),
             picker_tab: crate::ui::model_picker::PickerTab::Favorites,
             slash_menu: Default::default(),
+            md_viewer: Default::default(),
             command_cache: HashMap::new(),
             local_command_cache: HashMap::new(),
             chats: HashMap::new(),
@@ -315,6 +318,35 @@ impl PrumoApp {
 
     /// Envia o rascunho da conversa. Sem chat aberto, cria a sessão com o histórico já lido.
     fn send_chat(&mut self, id: &str, ctx: &egui::Context) {
+        let draft_raw = match self.chats.get(id) {
+            Some(c) => c.draft.clone(),
+            None => self.draft.clone(),
+        };
+        let trimmed = draft_raw.trim();
+        if trimmed == "/artifact" || trimmed.starts_with("/artifact ") {
+            let filter = trimmed.strip_prefix("/artifact").map(str::trim);
+            if let Some(c) = self.chats.get_mut(id) {
+                c.draft.clear();
+            } else {
+                self.draft.clear();
+            }
+            let artifacts = crate::ui::md_viewer::conversation_artifacts(id);
+            if !artifacts.is_empty() {
+                self.md_viewer.open_artifacts(artifacts, filter);
+            } else if let Some(q) = filter.filter(|s| !s.is_empty())
+                && let Some(path) = crate::ui::md_viewer::resolve_markdown_url(
+                    q,
+                    self.active_cwd(id).as_deref(),
+                    Some(id),
+                )
+            {
+                self.md_viewer.open_file(path);
+            } else {
+                self.status = Some("Esta conversa ainda não tem artefatos .md.".into());
+            }
+            return;
+        }
+
         self.ensure_chat(id);
         if let Some(chat) = self.chats.get_mut(id) {
             let draft = crate::ui::composer::normalize_bullets_to_markdown(&std::mem::take(
@@ -323,6 +355,41 @@ impl PrumoApp {
             let quotes = std::mem::take(&mut chat.quotes);
             let text = Quote::compose(&quotes, &draft);
             chat.send(text, ctx);
+        }
+    }
+
+    fn active_cwd(&self, id: &str) -> Option<PathBuf> {
+        self.chats.get(id).map(|c| c.cwd.clone()).or_else(|| {
+            self.threads
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.cwd.clone())
+        })
+    }
+
+    /// Intercepta cliques em links `.md` na transcrição para abrir no leitor lateral interno
+    /// em vez de disparar o aplicativo externo do sistema.
+    fn intercept_markdown_links(&mut self, ctx: &egui::Context) {
+        let active_id = self.selected.as_ref().map(|(_, id)| id.clone());
+        let active_cwd = active_id.as_deref().and_then(|id| self.active_cwd(id));
+        let mut open_md: Option<PathBuf> = None;
+        ctx.output_mut(|o| {
+            o.commands.retain(|cmd| {
+                if let egui::OutputCommand::OpenUrl(open) = cmd
+                    && let Some(path) = crate::ui::md_viewer::resolve_markdown_url(
+                        &open.url,
+                        active_cwd.as_deref(),
+                        active_id.as_deref(),
+                    )
+                {
+                    open_md = Some(path);
+                    return false;
+                }
+                true
+            });
+        });
+        if let Some(path) = open_md {
+            self.md_viewer.open_file(path);
         }
     }
 
@@ -963,6 +1030,20 @@ impl eframe::App for PrumoApp {
                 .show(ui, |ui| self.usage_panel(ui));
         }
 
+        if self.md_viewer.open {
+            egui::Panel::right("leitor_md")
+                .resizable(true)
+                .default_size(440.0)
+                .size_range(300.0..=780.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(crate::ui::style::BG_SIDEBAR)
+                        .stroke(egui::Stroke::new(1.0, crate::ui::style::BORDER))
+                        .inner_margin(egui::Margin::symmetric(14, 12)),
+                )
+                .show(ui, |ui| self.md_viewer_panel(ui));
+        }
+
         if self.settings_open {
             self.settings(ui.ctx());
         }
@@ -1004,6 +1085,7 @@ impl eframe::App for PrumoApp {
             }
         });
 
+        self.intercept_markdown_links(&ctx);
         self.check_quote_selection(&ctx);
         self.quote_popover(&ctx);
 

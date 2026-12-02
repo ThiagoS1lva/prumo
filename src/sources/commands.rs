@@ -69,8 +69,12 @@ const CLAUDE_BUILTINS: [(&str, &str, &str); 11] = [
 ];
 
 /// Built-ins conhecidos do Antigravity usados antes da primeira sessão ACP devolver a lista viva.
-const AGY_BUILTINS: [(&str, &str); 10] = [
+const AGY_BUILTINS: [(&str, &str); 11] = [
     ("plan", "Planejar cuidadosamente antes de executar a tarefa"),
+    (
+        "artifact",
+        "Abrir artefatos .md desta conversa no leitor lateral",
+    ),
     (
         "compact",
         "Compactar a conversa agora para liberar janela de contexto",

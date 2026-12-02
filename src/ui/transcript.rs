@@ -1,6 +1,8 @@
 //! Painel principal de uma conversa do Claude: cabeçalho compacto, transcrição e, embaixo, o
 //! compositor do chat. Sem chat aberto, a transcrição vem do JSONL; com chat, da sessão ao vivo.
 
+use std::path::Path;
+
 use eframe::egui::{self, Color32, RichText};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 
@@ -10,7 +12,7 @@ use crate::model::{Provider, Thread};
 use crate::projects::project_name;
 use crate::sources::claude_transcript::{DiffKind, DiffLine, Item, Tool};
 use crate::time_fmt;
-use crate::ui::{style, widgets};
+use crate::ui::{md_viewer, style, widgets};
 
 /// Mensagens mostradas antes de "Mostrar anteriores", para conversas longas não pesarem.
 const RECENT_ITEMS: usize = 150;
@@ -50,6 +52,10 @@ impl PrumoApp {
 
         // Com chat aberto, a sessão é a fonte; sem chat, o JSONL lido pelo `Transcript`.
         let chat = chats.get_mut(id);
+        let cwd = chat
+            .as_deref()
+            .map(|c| c.cwd.clone())
+            .or_else(|| thread.map(|t| t.cwd.clone()));
         let items: Vec<Item> = match (&chat, thread) {
             (Some(chat), _) => {
                 if chat.loading && chat.items().is_empty() {
@@ -122,10 +128,12 @@ impl PrumoApp {
                         if !(compact && prev_compact) {
                             ui.add_space(8.0);
                         }
-                        ui.push_id(i, |ui| item_ui(ui, item, markdown));
+                        ui.push_id(i, |ui| {
+                            item_ui(ui, item, markdown, cwd.as_deref(), id);
+                        });
                     }
                     if let Some(chat) = chat {
-                        live_ui(ui, id, chat, markdown, actions);
+                        live_ui(ui, id, chat, markdown, actions, cwd.as_deref());
                     }
                     ui.add_space(16.0);
                 });
@@ -416,6 +424,7 @@ fn live_ui(
     chat: &mut ChatSession,
     cache: &mut CommonMarkCache,
     actions: &mut Vec<Action>,
+    cwd: Option<&Path>,
 ) {
     if let Some(text) = &chat.streaming
         && !text.is_empty()
@@ -423,7 +432,8 @@ fn live_ui(
         ui.add_space(8.0);
         ui.scope(|ui| {
             ui.visuals_mut().widgets.noninteractive.fg_stroke.color = ASSISTANT_FG;
-            let formatted = preserve_chat_line_breaks(text);
+            let linked = md_viewer::linkify_md_mentions(text, cwd, Some(id));
+            let formatted = preserve_chat_line_breaks(&linked);
             CommonMarkViewer::new().show(ui, cache, &formatted);
         });
     }
@@ -681,7 +691,13 @@ fn column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
-fn item_ui(ui: &mut egui::Ui, item: &Item, cache: &mut egui_commonmark::CommonMarkCache) {
+fn item_ui(
+    ui: &mut egui::Ui,
+    item: &Item,
+    cache: &mut egui_commonmark::CommonMarkCache,
+    cwd: Option<&Path>,
+    id: &str,
+) {
     match item {
         Item::User { text, images } => {
             egui::Frame::new()
@@ -692,7 +708,8 @@ fn item_ui(ui: &mut egui::Ui, item: &Item, cache: &mut egui_commonmark::CommonMa
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     if !text.is_empty() {
-                        let formatted = preserve_chat_line_breaks(text);
+                        let linked = md_viewer::linkify_md_mentions(text, cwd, Some(id));
+                        let formatted = preserve_chat_line_breaks(&linked);
                         CommonMarkViewer::new().show(ui, cache, &formatted);
                     }
                     if *images > 0 {
@@ -708,7 +725,8 @@ fn item_ui(ui: &mut egui::Ui, item: &Item, cache: &mut egui_commonmark::CommonMa
         Item::Assistant { text } => {
             // Resposta do modelo um tom acima do texto normal da interface, para ler melhor.
             ui.visuals_mut().widgets.noninteractive.fg_stroke.color = ASSISTANT_FG;
-            let formatted = preserve_chat_line_breaks(text);
+            let linked = md_viewer::linkify_md_mentions(text, cwd, Some(id));
+            let formatted = preserve_chat_line_breaks(&linked);
             CommonMarkViewer::new().show(ui, cache, &formatted);
         }
         Item::Thinking { text } => {

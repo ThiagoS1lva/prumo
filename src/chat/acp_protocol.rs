@@ -303,7 +303,7 @@ pub fn parse_available_commands(v: &Value) -> Vec<SlashCommand> {
     let Some(arr) = v.as_array() else {
         return Vec::new();
     };
-    let parsed = arr
+    let mut parsed: Vec<SlashCommand> = arr
         .iter()
         .filter_map(|c| {
             let name = c.get("name")?.as_str()?.trim();
@@ -336,6 +336,15 @@ pub fn parse_available_commands(v: &Value) -> Vec<SlashCommand> {
             })
         })
         .collect();
+    // `/artifact` é comando local da interface do Antigravity (não vem no ACP), mas o Prumo
+    // abre os artefatos `.md` da conversa direto no leitor lateral.
+    parsed.push(SlashCommand {
+        name: "artifact".into(),
+        description: "Abrir artefatos .md desta conversa no leitor lateral".into(),
+        argument_hint: Some("[nome]".into()),
+        aliases: Vec::new(),
+        kind: CommandKind::Builtin,
+    });
     dedupe_commands(parsed)
 }
 
