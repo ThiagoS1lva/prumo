@@ -1,5 +1,7 @@
 //! Chat dentro do app, com camada comum (`backend`, `session`) e um adaptador por provider.
 
+pub mod acp;
+pub mod acp_protocol;
 pub mod backend;
 pub mod claude;
 pub mod process;

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use super::acp::AcpBackend;
 pub use super::backend::{Answer, Approval, SelectOption};
 use super::backend::{BackendEvent, ChatBackend, SessionConfig};
 use super::claude::ClaudeBackend;
@@ -102,6 +103,43 @@ impl ChatSession {
     ) -> Self {
         let backend = Box::new(ClaudeBackend::new(id.clone(), cwd.clone(), history));
         Self::new(id, cwd, is_new, backend, model, effort, mode)
+    }
+
+    #[allow(dead_code)]
+    pub fn new_antigravity(
+        id: String,
+        cwd: PathBuf,
+        is_new: bool,
+        model: Option<String>,
+        effort: Option<String>,
+        mode: String,
+    ) -> Self {
+        let backend = Box::new(AcpBackend::new(
+            id.clone(),
+            cwd.clone(),
+            is_new,
+            model.clone(),
+            effort.clone(),
+            mode.clone(),
+        ));
+        Self::new(id, cwd, is_new, backend, model, effort, mode)
+    }
+
+    #[allow(dead_code)]
+    pub fn start_load(&mut self, ctx: &egui::Context) {
+        self.error = None;
+        self.loading = true;
+        let cfg = SessionConfig {
+            cwd: self.cwd.clone(),
+            session_id: self.id.clone(),
+            is_new: false,
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            mode: self.mode.clone(),
+        };
+        if let Err(e) = self.backend.start_load(&cfg, ctx) {
+            self.fail(format!("{e:#}"));
+        }
     }
 
     pub fn items(&self) -> &[Item] {

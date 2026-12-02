@@ -100,6 +100,12 @@ pub trait ChatBackend {
     /// Acrescenta a mensagem enviada pelo usuário na transcrição local.
     fn push_user_message(&mut self, text: String);
 
+    /// Inicia o carregamento assíncrono do histórico (ex.: `session/load` do ACP).
+    #[allow(dead_code)]
+    fn start_load(&mut self, _cfg: &SessionConfig, _ctx: &egui::Context) -> anyhow::Result<()> {
+        Ok(())
+    }
+
     /// Abre/retoma o processo se necessário e envia `text` como próximo turno.
     fn send_turn(
         &mut self,

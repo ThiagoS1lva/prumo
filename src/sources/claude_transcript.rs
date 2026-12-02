@@ -443,7 +443,7 @@ pub fn diff_for(name: &str, input: &Value) -> Option<Vec<DiffLine>> {
     }
 }
 
-fn line_diff(old: &str, new: &str) -> Vec<DiffLine> {
+pub fn line_diff(old: &str, new: &str) -> Vec<DiffLine> {
     similar::TextDiff::from_lines(old, new)
         .iter_all_changes()
         .map(|c| DiffLine {
