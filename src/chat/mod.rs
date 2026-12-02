@@ -1,5 +1,7 @@
-//! Chat com o Claude dentro do app, pelo `claude -p` em modo `stream-json`.
+//! Chat dentro do app, com camada comum (`backend`, `session`) e um adaptador por provider.
 
+pub mod backend;
+pub mod claude;
 pub mod process;
 pub mod protocol;
 pub mod session;

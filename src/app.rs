@@ -250,7 +250,7 @@ impl PrumoApp {
                 .and_then(|r| r.as_ref().ok())
                 .map(|items| items.as_ref().clone())
                 .unwrap_or_default();
-            let mut session = ChatSession::new(
+            let mut session = ChatSession::new_claude(
                 id.to_string(),
                 thread.cwd.clone(),
                 false,
@@ -269,28 +269,27 @@ impl PrumoApp {
         let focused = ctx.input(|i| i.focused);
         let idle = Duration::from_secs(self.config.idle_minutes.max(1) * 60);
         let selected = self.selected.as_ref().map(|(_, id)| id.clone());
-        let mut toasts = Vec::new();
+        let mut toasts: Vec<(String, String)> = Vec::new();
         let mut rate_limits = Vec::new();
-        let projects_dir =
-            crate::sources::claude_sessions::claude_dir().map(|d| d.join("projects"));
         for (id, chat) in &mut self.chats {
             let visible = focused && selected.as_deref() == Some(id.as_str());
+            let provider = chat.provider.label();
             for notice in chat.poll(ctx) {
                 match notice {
                     Notice::TurnDone { failed } => {
                         if !visible {
                             chat.unseen = true;
                             let title = if failed {
-                                "Claude parou com erro"
+                                format!("{provider} parou com erro")
                             } else {
-                                "Claude terminou"
+                                format!("{provider} terminou")
                             };
                             toasts.push((title, id.clone()));
                         }
                     }
                     Notice::NeedsApproval => {
                         if !visible {
-                            toasts.push(("Claude pede aprovação", id.clone()));
+                            toasts.push((format!("{provider} pede aprovação"), id.clone()));
                         }
                     }
                     Notice::RateLimit(rl) => rate_limits.push(rl),
@@ -300,9 +299,7 @@ impl PrumoApp {
                 chat.unseen = false;
             }
             chat.reap_idle(idle);
-            if let Some(dir) = &projects_dir {
-                chat.check_outside(dir);
-            }
+            chat.check_outside();
         }
         if self.config.notifications && !focused {
             for (title, id) in toasts {
@@ -311,14 +308,9 @@ impl PrumoApp {
                     .iter()
                     .find(|t| t.id == id)
                     .map(|t| t.title.clone())
+                    .or_else(|| self.chats.get(&id).and_then(|c| c.title.clone()))
                     .unwrap_or_else(|| "Nova conversa".into());
-                crate::alerts::show(
-                    &self.toast_app_id,
-                    crate::alerts::Alert {
-                        title: title.into(),
-                        body,
-                    },
-                );
+                crate::alerts::show(&self.toast_app_id, crate::alerts::Alert { title, body });
             }
         }
         for rl in rate_limits {
@@ -421,7 +413,7 @@ impl PrumoApp {
                 Action::Select(provider, id) => self.selected = Some((provider, id)),
                 Action::NewChat(cwd) => {
                     let id = uuid::Uuid::new_v4().to_string();
-                    let session = ChatSession::new(
+                    let session = ChatSession::new_claude(
                         id.clone(),
                         cwd,
                         true,

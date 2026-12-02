@@ -1,0 +1,136 @@
+//! Camada comum de chat: o trait `ChatBackend` e os tipos que a interface e o `ChatSession`
+//! usam sem saber se por trás roda o Claude (`stream-json`) ou o Antigravity (`agy acp`).
+
+use std::path::PathBuf;
+
+use eframe::egui;
+
+use super::protocol::RateLimit;
+use crate::model::Provider;
+use crate::sources::claude_transcript::{DiffLine, Item};
+
+/// Aprovação esperando resposta do usuário, já com o resumo e o diff para o cartão.
+pub struct Approval {
+    /// Identificador opaco usado pelo adaptador para casar a resposta com o pedido original.
+    pub id: String,
+    pub summary: String,
+    pub detail: String,
+    pub diff: Option<Vec<DiffLine>>,
+    /// Motivo digitado ao negar.
+    pub reason: String,
+    /// O provider oferece "Permitir sempre nesta conversa".
+    pub can_allow_always: bool,
+    /// O provider aceita um motivo textual ao negar.
+    pub supports_reason: bool,
+}
+
+pub enum Answer {
+    Allow,
+    AllowAlways,
+    Deny,
+}
+
+/// Opção de seletor (modelo ou esforço) exibida no compositor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectOption {
+    pub value: Option<String>,
+    pub label: String,
+}
+
+/// Parâmetros atuais da sessão passados ao adaptador quando ele precisa abrir ou retomar o processo.
+#[derive(Debug, Clone)]
+pub struct SessionConfig {
+    pub cwd: PathBuf,
+    pub session_id: String,
+    /// `true`: conversa ainda não persistida pelo provider.
+    pub is_new: bool,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// Modo canônico do Prumo (`default`, `acceptEdits`, `plan`, `bypassPermissions`).
+    pub mode: String,
+}
+
+/// Eventos comuns devolvidos pelo adaptador a cada `poll`.
+pub enum BackendEvent {
+    /// ID real da sessão, quando gerado pelo provider (ex.: `session/new` do ACP).
+    #[allow(dead_code)]
+    SessionId(String),
+    ActiveModel(String),
+    /// Modo canônico do Prumo em vigor.
+    ModeChanged(String),
+    /// Começou um novo bloco de texto parcial (zera o buffer).
+    StreamingReset,
+    /// Pedaço de texto parcial chegando.
+    StreamingDelta(String),
+    /// Bloco completo já foi gravado nos `items` do adaptador (limpa o buffer parcial).
+    StreamingClear,
+    Approval(Approval),
+    /// Tokens usados e tamanho da janela de contexto.
+    Context(u64, u64),
+    /// Título atualizado pelo provider (ex.: `session_info_update` do ACP).
+    #[allow(dead_code)]
+    Title(String),
+    /// Janelas de cota informadas ao vivo pelo chat (Claude `rate_limit_event`).
+    RateLimit(RateLimit),
+    /// Terminou o carregamento assíncrono do histórico (ex.: `session/load` do ACP).
+    #[allow(dead_code)]
+    HistoryLoaded {
+        error: Option<String>,
+    },
+    /// Fim de turno.
+    TurnDone {
+        failed: bool,
+        error: Option<String>,
+    },
+    /// O processo filho terminou; traz o fim do stderr.
+    Exited(String),
+}
+
+/// Adaptador por provider: encapsula processo, protocolo, transcrição ao vivo e detecção de
+/// alteração fora do Prumo.
+pub trait ChatBackend {
+    fn provider(&self) -> Provider;
+
+    /// Está com o processo filho vivo.
+    fn is_alive(&self) -> bool;
+
+    /// Itens da transcrição (histórico + turno atual).
+    fn items(&self) -> &[Item];
+
+    /// Acrescenta a mensagem enviada pelo usuário na transcrição local.
+    fn push_user_message(&mut self, text: String);
+
+    /// Abre/retoma o processo se necessário e envia `text` como próximo turno.
+    fn send_turn(
+        &mut self,
+        text: &str,
+        cfg: &SessionConfig,
+        ctx: &egui::Context,
+    ) -> anyhow::Result<()>;
+
+    fn interrupt(&mut self);
+
+    fn answer_approval(&mut self, approval_id: &str, answer: Answer, reason: &str);
+
+    /// Aplica um modo canônico do Prumo (`default`, `acceptEdits`, `plan`, `bypassPermissions`).
+    fn set_mode(&mut self, mode: &str, running: bool);
+
+    /// Aplica modelo e esforço escolhidos pelo usuário.
+    fn set_model_effort(&mut self, model: Option<&str>, effort: Option<&str>, running: bool);
+
+    /// Encerra o processo filho e limpa estado transitório de turno.
+    fn shutdown(&mut self);
+
+    /// Drena eventos pendentes do processo.
+    fn poll(&mut self) -> Vec<BackendEvent>;
+
+    /// Confere (com throttle interno) se a conversa mudou fora do Prumo.
+    /// `busy` indica turno rodando, aprovação pendente ou escrita recente do próprio chat.
+    fn check_outside(&mut self, busy: bool) -> bool;
+
+    /// Opções de modelo para o seletor do compositor.
+    fn available_models(&self) -> Vec<SelectOption>;
+
+    /// Opções de esforço para o seletor do compositor.
+    fn available_efforts(&self) -> Vec<SelectOption>;
+}

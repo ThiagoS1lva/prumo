@@ -1,33 +1,18 @@
-//! Uma conversa aberta no chat: o processo do `claude`, a transcrição ao vivo, a fila e as
-//! aprovações pendentes.
+//! Uma conversa aberta no chat: estado comum (fila, aprovações, texto parcial, avisos)
+//! independente do provider, delegando processo e protocolo ao `ChatBackend`.
 
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
-use serde_json::json;
 
-use super::process::{ClaudeProcess, Incoming, Options};
-use super::protocol::{self, Event, PermissionRequest, RateLimit};
-use crate::sources::claude_transcript::{self, DiffLine, Item, Live};
-
-/// Aprovação esperando resposta, já com o resumo e o diff para o cartão.
-pub struct Approval {
-    pub req: PermissionRequest,
-    pub summary: String,
-    pub detail: String,
-    pub diff: Option<Vec<DiffLine>>,
-    /// Motivo digitado ao negar.
-    pub reason: String,
-}
-
-pub enum Answer {
-    Allow,
-    AllowAlways,
-    Deny,
-}
+pub use super::backend::{Answer, Approval, SelectOption};
+use super::backend::{BackendEvent, ChatBackend, SessionConfig};
+use super::claude::ClaudeBackend;
+use super::protocol::RateLimit;
+use crate::model::Provider;
+use crate::sources::claude_transcript::Item;
 
 /// O que a sessão avisa ao app depois de ler os eventos.
 pub enum Notice {
@@ -37,13 +22,15 @@ pub enum Notice {
 }
 
 pub struct ChatSession {
+    pub provider: Provider,
     pub id: String,
     pub cwd: PathBuf,
-    /// Ainda não existe arquivo da sessão: o processo nasce com `--session-id`.
+    /// Ainda não existe conversa persistida pelo provider.
     pub is_new: bool,
-    process: Option<ClaudeProcess>,
+    backend: Box<dyn ChatBackend>,
     pub running: bool,
-    pub live: Live,
+    /// Carregando histórico inicial (ex.: `session/load` do ACP).
+    pub loading: bool,
     /// Texto da resposta chegando aos pedaços.
     pub streaming: Option<String>,
     pub approvals: Vec<Approval>,
@@ -51,31 +38,60 @@ pub struct ChatSession {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mode: String,
-    /// Modelo em uso, informado pelo `claude` no início do turno.
+    /// Modelo em uso, informado pelo provider no início do turno.
     pub active_model: Option<String>,
+    /// Título atualizado ao vivo pelo provider, quando houver.
+    pub title: Option<String>,
     /// Tokens usados e janela de contexto.
     pub context: Option<(u64, u64)>,
-    context_request: Option<String>,
-    /// Modelo ou esforço mudaram: o processo é reaberto antes da próxima mensagem.
-    restart_pending: bool,
     pub error: Option<String>,
     pub last_activity: Instant,
     /// Terminou um turno que o usuário ainda não viu.
     pub unseen: bool,
     pub draft: String,
-    /// Apareceram mensagens no arquivo da sessão que não vieram deste chat (terminal).
+    /// Apareceram mensagens gravadas fora deste chat (ex.: no terminal).
     pub changed_outside: bool,
-    file: Option<PathBuf>,
-    /// Última versão conhecida do arquivo: (mtime, tamanho, mensagens).
-    known: Option<(SystemTime, u64, usize)>,
-    last_check: Instant,
 }
 
-/// Depois do último evento, escritas no arquivo ainda são do próprio chat por este tempo.
+/// Depois do último evento, escritas no disco ainda são do próprio chat por este tempo.
 const OWN_WRITES: Duration = Duration::from_secs(5);
 
 impl ChatSession {
     pub fn new(
+        id: String,
+        cwd: PathBuf,
+        is_new: bool,
+        backend: Box<dyn ChatBackend>,
+        model: Option<String>,
+        effort: Option<String>,
+        mode: String,
+    ) -> Self {
+        Self {
+            provider: backend.provider(),
+            id,
+            cwd,
+            is_new,
+            backend,
+            running: false,
+            loading: false,
+            streaming: None,
+            approvals: Vec::new(),
+            queue: VecDeque::new(),
+            model,
+            effort,
+            mode,
+            active_model: None,
+            title: None,
+            context: None,
+            error: None,
+            last_activity: Instant::now(),
+            unseen: false,
+            draft: String::new(),
+            changed_outside: false,
+        }
+    }
+
+    pub fn new_claude(
         id: String,
         cwd: PathBuf,
         is_new: bool,
@@ -84,69 +100,29 @@ impl ChatSession {
         effort: Option<String>,
         mode: String,
     ) -> Self {
-        let live = Live::new(history, &cwd);
-        Self {
-            id,
-            cwd,
-            is_new,
-            process: None,
-            running: false,
-            live,
-            streaming: None,
-            approvals: Vec::new(),
-            queue: VecDeque::new(),
-            model,
-            effort,
-            mode,
-            active_model: None,
-            context: None,
-            context_request: None,
-            restart_pending: false,
-            error: None,
-            last_activity: Instant::now(),
-            unseen: false,
-            draft: String::new(),
-            changed_outside: false,
-            file: None,
-            known: None,
-            last_check: Instant::now(),
-        }
+        let backend = Box::new(ClaudeBackend::new(id.clone(), cwd.clone(), history));
+        Self::new(id, cwd, is_new, backend, model, effort, mode)
     }
 
-    /// Confere (no máximo uma vez por segundo) se o arquivo da sessão ganhou mensagens que não
-    /// vieram deste chat. Escritas que não são mensagens (título, estado) não contam.
-    pub fn check_outside(&mut self, projects_dir: &Path) {
-        if self.last_check.elapsed() < Duration::from_secs(1) {
-            return;
-        }
-        self.last_check = Instant::now();
-        if self.file.is_none() {
-            self.file =
-                crate::sources::claude_transcript::find_session_file(projects_dir, &self.id);
-        }
-        let Some(path) = &self.file else {
-            return;
-        };
-        let Ok(meta) = std::fs::metadata(path) else {
-            return;
-        };
-        let stamp = (
-            meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-            meta.len(),
-        );
-        if self.known.is_some_and(|(m, l, _)| (m, l) == stamp) {
-            return;
-        }
-        let count = count_messages(path);
+    pub fn items(&self) -> &[Item] {
+        self.backend.items()
+    }
+
+    pub fn available_models(&self) -> Vec<SelectOption> {
+        self.backend.available_models()
+    }
+
+    pub fn available_efforts(&self) -> Vec<SelectOption> {
+        self.backend.available_efforts()
+    }
+
+    /// Confere (com throttle do adaptador) se a conversa ganhou mensagens fora do Prumo.
+    pub fn check_outside(&mut self) {
         let busy =
             self.running || !self.approvals.is_empty() || self.last_activity.elapsed() < OWN_WRITES;
-        if let Some((_, _, before)) = self.known
-            && !busy
-            && count > before
-        {
+        if self.backend.check_outside(busy) {
             self.changed_outside = true;
         }
-        self.known = Some((stamp.0, stamp.1, count));
     }
 
     /// Envia a mensagem, ou põe na fila se um turno está rodando.
@@ -164,46 +140,28 @@ impl ChatSession {
 
     fn start_turn(&mut self, text: String, ctx: &egui::Context) {
         self.error = None;
-        if self.restart_pending {
-            self.process = None;
-            self.restart_pending = false;
-        }
-        if self.process.is_none() {
-            let opts = Options {
-                cwd: self.cwd.clone(),
-                session_id: self.id.clone(),
-                resume: !self.is_new,
-                model: self.model.clone(),
-                effort: self.effort.clone(),
-                permission_mode: self.mode.clone(),
-            };
-            match ClaudeProcess::spawn(&opts, ctx) {
-                Ok(p) => {
-                    self.process = Some(p);
-                    // Daqui em diante o arquivo existe: reabrir é com --resume.
-                    self.is_new = false;
-                }
-                Err(e) => {
-                    self.error = Some(format!("{e:#}"));
-                    return;
-                }
-            }
-        }
-        let line = protocol::user_message(&text);
-        if let Err(e) = self.process.as_mut().map(|p| p.send(&line)).transpose() {
-            self.fail(format!("Não foi possível enviar a mensagem: {e}"));
+        let cfg = SessionConfig {
+            cwd: self.cwd.clone(),
+            session_id: self.id.clone(),
+            is_new: self.is_new,
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            mode: self.mode.clone(),
+        };
+        if let Err(e) = self.backend.send_turn(&text, &cfg, ctx) {
+            self.fail(format!("{e:#}"));
             return;
         }
-        self.live.items.push(Item::User { text, images: 0 });
+        // Daqui em diante a sessão já existe: reabrir retoma a conversa.
+        self.is_new = false;
+        self.backend.push_user_message(text);
         self.running = true;
         self.last_activity = Instant::now();
     }
 
     pub fn interrupt(&mut self) {
-        if let Some(p) = &mut self.process
-            && self.running
-        {
-            let _ = p.control(json!({ "subtype": "interrupt" }));
+        if self.running {
+            self.backend.interrupt();
         }
     }
 
@@ -212,39 +170,24 @@ impl ChatSession {
             return;
         }
         let approval = self.approvals.remove(index);
-        let line = match answer {
-            Answer::Allow => protocol::allow(&approval.req, false),
-            Answer::AllowAlways => protocol::allow(&approval.req, true),
-            Answer::Deny => protocol::deny(&approval.req, &approval.reason),
-        };
-        if let Some(p) = &mut self.process {
-            let _ = p.send(&line);
-        }
+        self.backend
+            .answer_approval(&approval.id, answer, &approval.reason);
         self.last_activity = Instant::now();
     }
 
     pub fn set_mode(&mut self, mode: &str) {
         self.mode = mode.to_string();
-        if let Some(p) = &mut self.process {
-            let _ = p.control(json!({ "subtype": "set_permission_mode", "mode": mode }));
-        }
+        self.backend.set_mode(mode, self.running);
     }
 
-    /// Modelo e esforço valem a partir do próximo processo; com um processo vivo, ele é reaberto
-    /// (com `--resume`) antes da próxima mensagem.
     pub fn set_model_effort(&mut self, model: Option<String>, effort: Option<String>) {
         if model == self.model && effort == self.effort {
             return;
         }
         self.model = model;
         self.effort = effort;
-        if self.process.is_some() {
-            if self.running {
-                self.restart_pending = true;
-            } else {
-                self.process = None;
-            }
-        }
+        self.backend
+            .set_model_effort(self.model.as_deref(), self.effort.as_deref(), self.running);
     }
 
     pub fn cancel_queued(&mut self, index: usize) {
@@ -255,18 +198,19 @@ impl ChatSession {
 
     /// Encerra o processo se está parado há mais que `idle`. Nunca com turno rodando.
     pub fn reap_idle(&mut self, idle: Duration) {
-        if self.process.is_some()
+        if self.backend.is_alive()
             && !self.running
             && self.approvals.is_empty()
             && self.last_activity.elapsed() > idle
         {
-            self.process = None;
+            self.backend.shutdown();
         }
     }
 
     pub fn shutdown(&mut self) {
-        self.process = None;
+        self.backend.shutdown();
         self.running = false;
+        self.loading = false;
         self.approvals.clear();
         self.streaming = None;
     }
@@ -279,137 +223,74 @@ impl ChatSession {
     /// Lê os eventos que chegaram. Chamado a cada quadro.
     pub fn poll(&mut self, ctx: &egui::Context) -> Vec<Notice> {
         let mut notices = Vec::new();
-        while let Some(p) = &self.process {
-            let Ok(incoming) = p.rx.try_recv() else {
-                break;
-            };
+        for event in self.backend.poll() {
             self.last_activity = Instant::now();
-            match incoming {
-                Incoming::Event(event) => self.handle(event, ctx, &mut notices),
-                Incoming::Exited(stderr) => {
-                    let was_running = self.running;
-                    self.shutdown();
-                    if was_running {
-                        let detail = if stderr.is_empty() {
-                            String::new()
-                        } else {
-                            format!(": {}", stderr.lines().last().unwrap_or_default())
-                        };
-                        self.error = Some(format!("O claude terminou no meio do turno{detail}"));
-                        notices.push(Notice::TurnDone { failed: true });
-                    }
-                }
-            }
+            self.handle(event, ctx, &mut notices);
         }
         notices
     }
 
-    fn handle(&mut self, event: Event, ctx: &egui::Context, notices: &mut Vec<Notice>) {
+    fn handle(&mut self, event: BackendEvent, ctx: &egui::Context, notices: &mut Vec<Notice>) {
         match event {
-            Event::Init {
-                model,
-                permission_mode,
-                ..
-            } => {
-                self.active_model = Some(model);
-                self.mode = permission_mode;
+            BackendEvent::SessionId(id) => {
+                self.id = id;
+                self.is_new = false;
             }
-            Event::PermissionMode(mode) => self.mode = mode,
-            Event::TextStart => self.streaming = Some(String::new()),
-            Event::TextDelta(t) => self.streaming.get_or_insert_default().push_str(&t),
-            Event::Assistant(v) => {
-                // O bloco completo substitui o texto parcial.
-                self.streaming = None;
-                self.live.push(&v);
-            }
-            Event::User(v) => self.live.push(&v),
-            Event::Permission(req) => {
-                let cwd = self.cwd.clone();
-                let summary = claude_transcript::summarize(&req.tool_name, &req.input, &cwd);
-                self.approvals.push(Approval {
-                    summary,
-                    detail: claude_transcript::format_input(&req.tool_name, &req.input),
-                    diff: claude_transcript::diff_for(&req.tool_name, &req.input),
-                    reason: String::new(),
-                    req,
-                });
+            BackendEvent::ActiveModel(model) => self.active_model = Some(model),
+            BackendEvent::ModeChanged(mode) => self.mode = mode,
+            BackendEvent::StreamingReset => self.streaming = Some(String::new()),
+            BackendEvent::StreamingDelta(t) => self.streaming.get_or_insert_default().push_str(&t),
+            BackendEvent::StreamingClear => self.streaming = None,
+            BackendEvent::Approval(approval) => {
+                self.approvals.push(approval);
                 notices.push(Notice::NeedsApproval);
             }
-            Event::ControlResponse {
-                request_id,
-                response,
-            } => {
-                if self.context_request.as_deref() == Some(request_id.as_str()) {
-                    self.context_request = None;
-                    if let (Some(total), Some(max)) = (
-                        response.get("totalTokens").and_then(|v| v.as_u64()),
-                        response.get("maxTokens").and_then(|v| v.as_u64()),
-                    ) {
-                        self.context = Some((total, max));
-                    }
+            BackendEvent::Context(used, max) => self.context = Some((used, max)),
+            BackendEvent::Title(title) => self.title = Some(title),
+            BackendEvent::RateLimit(rl) => notices.push(Notice::RateLimit(rl)),
+            BackendEvent::HistoryLoaded { error } => {
+                self.loading = false;
+                if let Some(err) = error {
+                    self.error = Some(err);
                 }
             }
-            Event::RateLimit(rl) => notices.push(Notice::RateLimit(rl)),
-            Event::Result {
-                is_error,
-                subtype,
-                errors,
-            } => {
+            BackendEvent::TurnDone { failed, error } => {
                 self.running = false;
                 self.streaming = None;
                 self.approvals.clear();
-                // Interrupção já aparece como aviso na transcrição; outros erros vão para o topo.
-                if is_error && subtype != "error_during_execution" {
-                    self.error = Some(if errors.is_empty() {
-                        format!("O turno terminou com erro ({subtype})")
-                    } else {
-                        errors.join("\n")
-                    });
+                if let Some(err) = error {
+                    self.error = Some(err);
                 }
-                if let Some(p) = &mut self.process {
-                    self.context_request =
-                        p.control(json!({ "subtype": "get_context_usage" })).ok();
-                }
-                notices.push(Notice::TurnDone { failed: is_error });
+                notices.push(Notice::TurnDone { failed });
                 if let Some(next) = self.queue.pop_front() {
                     self.start_turn(next, ctx);
                 }
             }
+            BackendEvent::Exited(stderr) => {
+                let was_running = self.running;
+                self.shutdown();
+                if was_running {
+                    let detail = if stderr.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {}", stderr.lines().last().unwrap_or_default())
+                    };
+                    self.error = Some(format!(
+                        "O {} terminou no meio do turno{detail}",
+                        self.provider.label()
+                    ));
+                    notices.push(Notice::TurnDone { failed: true });
+                }
+            }
         }
     }
-}
-
-/// Mensagens (linhas `user`/`assistant`) gravadas no arquivo da sessão.
-fn count_messages(path: &Path) -> usize {
-    let Ok(file) = std::fs::File::open(path) else {
-        return 0;
-    };
-    BufReader::new(file)
-        .lines()
-        .map_while(Result::ok)
-        .filter(|l| {
-            l.contains("\"uuid\":")
-                && (l.contains("\"type\":\"user\"") || l.contains("\"type\":\"assistant\""))
-        })
-        .count()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
-
-    fn session(id: &str) -> ChatSession {
-        ChatSession::new(
-            id.into(),
-            PathBuf::from("."),
-            false,
-            Vec::new(),
-            None,
-            None,
-            "default".into(),
-        )
-    }
+    use std::path::Path;
 
     fn append(path: &Path, line: &str) {
         let mut f = std::fs::OpenOptions::new()
@@ -431,39 +312,143 @@ mod tests {
             r#"{"uuid":"a","type":"user","message":{"content":"oi"}}"#,
         );
 
-        let mut chat = session("s1");
-        let old = Instant::now() - Duration::from_secs(60);
-        chat.last_activity = old;
-        chat.last_check = old;
-        chat.check_outside(&dir);
-        assert!(!chat.changed_outside, "primeira leitura só registra");
+        let mut backend = ClaudeBackend::with_projects_dir(
+            "s1".into(),
+            PathBuf::from("."),
+            Vec::new(),
+            Some(dir.clone()),
+        );
+        backend.reset_check_timer();
+        assert!(
+            !backend.check_outside(false),
+            "primeira leitura só registra"
+        );
 
         // O título gerado depois do turno não é mensagem.
         append(&file, r#"{"type":"custom-title","customTitle":"x"}"#);
-        chat.last_check = old;
-        chat.check_outside(&dir);
-        assert!(!chat.changed_outside);
+        backend.reset_check_timer();
+        assert!(!backend.check_outside(false));
 
-        // Escrita do próprio chat (atividade recente) também não conta.
+        // Escrita do próprio chat (`busy = true`) também não conta.
         append(
             &file,
             r#"{"uuid":"b","type":"assistant","message":{"content":[]}}"#,
         );
-        chat.last_activity = Instant::now();
-        chat.last_check = old;
-        chat.check_outside(&dir);
-        assert!(!chat.changed_outside);
+        backend.reset_check_timer();
+        assert!(!backend.check_outside(true));
 
         // Mensagem nova com o chat parado: veio de fora.
         append(
             &file,
             r#"{"uuid":"c","type":"user","message":{"content":"do terminal"}}"#,
         );
-        chat.last_activity = old;
-        chat.last_check = old;
-        chat.check_outside(&dir);
-        assert!(chat.changed_outside);
+        backend.reset_check_timer();
+        assert!(backend.check_outside(false));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct FakeBackend {
+        items: Vec<Item>,
+        sent: Vec<String>,
+        answered: Vec<(String, String)>,
+        events: VecDeque<BackendEvent>,
+    }
+
+    impl FakeBackend {
+        fn new() -> Self {
+            Self {
+                items: Vec::new(),
+                sent: Vec::new(),
+                answered: Vec::new(),
+                events: VecDeque::new(),
+            }
+        }
+    }
+
+    impl ChatBackend for FakeBackend {
+        fn provider(&self) -> Provider {
+            Provider::Antigravity
+        }
+        fn is_alive(&self) -> bool {
+            !self.sent.is_empty()
+        }
+        fn items(&self) -> &[Item] {
+            &self.items
+        }
+        fn push_user_message(&mut self, text: String) {
+            self.items.push(Item::User { text, images: 0 });
+        }
+        fn send_turn(
+            &mut self,
+            text: &str,
+            _cfg: &SessionConfig,
+            _ctx: &egui::Context,
+        ) -> anyhow::Result<()> {
+            self.sent.push(text.to_string());
+            Ok(())
+        }
+        fn interrupt(&mut self) {}
+        fn answer_approval(&mut self, approval_id: &str, _answer: Answer, reason: &str) {
+            self.answered.push((approval_id.into(), reason.into()));
+        }
+        fn set_mode(&mut self, _mode: &str, _running: bool) {}
+        fn set_model_effort(
+            &mut self,
+            _model: Option<&str>,
+            _effort: Option<&str>,
+            _running: bool,
+        ) {
+        }
+        fn shutdown(&mut self) {}
+        fn poll(&mut self) -> Vec<BackendEvent> {
+            self.events.drain(..).collect()
+        }
+        fn check_outside(&mut self, _busy: bool) -> bool {
+            false
+        }
+        fn available_models(&self) -> Vec<SelectOption> {
+            Vec::new()
+        }
+        fn available_efforts(&self) -> Vec<SelectOption> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn fila_avanca_no_fim_do_turno_e_streaming_limpa() {
+        let ctx = egui::Context::default();
+        let mut fake = FakeBackend::new();
+        fake.events.push_back(BackendEvent::StreamingReset);
+        fake.events
+            .push_back(BackendEvent::StreamingDelta("olá".into()));
+        fake.events.push_back(BackendEvent::TurnDone {
+            failed: false,
+            error: None,
+        });
+
+        let mut session = ChatSession::new(
+            "t1".into(),
+            PathBuf::from("."),
+            true,
+            Box::new(fake),
+            None,
+            None,
+            "default".into(),
+        );
+        session.send("primeira".into(), &ctx);
+        session.send("segunda".into(), &ctx);
+        assert!(session.running);
+        assert_eq!(session.queue.len(), 1);
+        assert_eq!(session.items().len(), 1);
+
+        let notices = session.poll(&ctx);
+        assert_eq!(notices.len(), 1);
+        assert!(matches!(notices[0], Notice::TurnDone { failed: false }));
+        // A segunda mensagem saiu da fila e já começou outro turno.
+        assert!(session.running);
+        assert!(session.queue.is_empty());
+        assert_eq!(session.items().len(), 2);
+        assert!(session.streaming.is_none());
     }
 }

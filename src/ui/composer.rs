@@ -4,29 +4,50 @@
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, RichText};
 
 use crate::app::{Action, PrumoApp};
+use crate::chat::session::SelectOption;
 use crate::chat::{self, EFFORTS, MODELS, MODES};
+use crate::model::Provider;
 use crate::ui::style;
 
 impl PrumoApp {
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui, id: &str) {
-        let (model, effort, mode, running, context, outside) = match self.chats.get(id) {
-            Some(c) => (
-                c.model.clone(),
-                c.effort.clone(),
-                c.mode.clone(),
-                c.running,
-                c.context,
-                c.changed_outside,
-            ),
-            None => (
-                self.config.model.clone(),
-                self.config.effort.clone(),
-                self.config.permission_mode.clone(),
-                false,
-                None,
-                false,
-            ),
-        };
+        let (provider, model, effort, mode, running, context, outside, models, efforts) =
+            match self.chats.get(id) {
+                Some(c) => (
+                    c.provider,
+                    c.model.clone(),
+                    c.effort.clone(),
+                    c.mode.clone(),
+                    c.running,
+                    c.context,
+                    c.changed_outside,
+                    c.available_models(),
+                    c.available_efforts(),
+                ),
+                None => (
+                    Provider::Claude,
+                    self.config.model.clone(),
+                    self.config.effort.clone(),
+                    self.config.permission_mode.clone(),
+                    false,
+                    None,
+                    false,
+                    MODELS
+                        .iter()
+                        .map(|(v, l)| SelectOption {
+                            value: v.map(str::to_string),
+                            label: (*l).to_string(),
+                        })
+                        .collect(),
+                    EFFORTS
+                        .iter()
+                        .map(|(v, l)| SelectOption {
+                            value: v.map(str::to_string),
+                            label: (*l).to_string(),
+                        })
+                        .collect(),
+                ),
+            };
         if outside {
             egui::Frame::new()
                 .stroke(egui::Stroke::new(1.0, style::AMBER))
@@ -65,9 +86,12 @@ impl PrumoApp {
         };
 
         let hint = if running {
-            "Mensagem para depois deste turno (vai para a fila)"
+            "Mensagem para depois deste turno (vai para a fila)".to_string()
         } else {
-            "Mensagem para o Claude (Enter envia, Shift+Enter quebra a linha)"
+            format!(
+                "Mensagem para o {} (Enter envia, Shift+Enter quebra a linha)",
+                provider.label()
+            )
         };
         let edit = egui::TextEdit::multiline(draft)
             .id_salt(("compositor", id))
@@ -96,22 +120,29 @@ impl PrumoApp {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let mut new_model = model.clone();
+            let model_text = models
+                .iter()
+                .find(|o| o.value == model)
+                .map(|o| o.label.as_str())
+                .unwrap_or_else(|| chat::model_label(model.as_deref()));
             egui::ComboBox::from_id_salt(("modelo", id))
-                .selected_text(chat::model_label(model.as_deref()))
+                .selected_text(model_text)
                 .show_ui(ui, |ui| {
-                    for (value, label) in MODELS {
-                        ui.selectable_value(&mut new_model, value.map(str::to_string), label);
+                    for opt in &models {
+                        ui.selectable_value(&mut new_model, opt.value.clone(), &opt.label);
                     }
                 });
             let mut new_effort = effort.clone();
+            let effort_text = efforts
+                .iter()
+                .find(|o| o.value == effort)
+                .map(|o| o.label.as_str())
+                .unwrap_or_else(|| chat::effort_label(effort.as_deref()));
             egui::ComboBox::from_id_salt(("esforco", id))
-                .selected_text(format!(
-                    "Esforço: {}",
-                    chat::effort_label(effort.as_deref())
-                ))
+                .selected_text(format!("Esforço: {effort_text}"))
                 .show_ui(ui, |ui| {
-                    for (value, label) in EFFORTS {
-                        ui.selectable_value(&mut new_effort, value.map(str::to_string), label);
+                    for opt in &efforts {
+                        ui.selectable_value(&mut new_effort, opt.value.clone(), &opt.label);
                     }
                 });
             if new_model != model || new_effort != effort {

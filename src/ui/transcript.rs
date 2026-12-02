@@ -50,7 +50,16 @@ impl PrumoApp {
         // Com chat aberto, a sessão é a fonte; sem chat, o JSONL lido pelo `Transcript`.
         let chat = chats.get_mut(id);
         let items: Vec<Item> = match (&chat, thread) {
-            (Some(chat), _) => chat.live.items.clone(),
+            (Some(chat), _) => {
+                if chat.loading && chat.items().is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Lendo a conversa…").weak());
+                    });
+                    return;
+                }
+                chat.items().to_vec()
+            }
             (None, Some(thread)) => {
                 let Some(t) = transcript.as_mut() else {
                     return;
@@ -120,18 +129,25 @@ impl PrumoApp {
     }
 
     fn conversation_header(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
+        let provider = thread
+            .map(|t| t.provider)
+            .or_else(|| self.chats.get(id).map(|c| c.provider))
+            .unwrap_or(Provider::Claude);
         let cwd = thread
             .map(|t| t.cwd.clone())
             .or_else(|| self.chats.get(id).map(|c| c.cwd.clone()))
             .unwrap_or_default();
-        let title = thread.map_or("Nova conversa", |t| t.title.as_str());
-        let key = format!("{}:{id}", Provider::Claude.slug());
+        let title = thread
+            .map(|t| t.title.as_str())
+            .or_else(|| self.chats.get(id).and_then(|c| c.title.as_deref()))
+            .unwrap_or("Nova conversa");
+        let key = format!("{}:{id}", provider.slug());
         let pinned = self.config.pinned.contains(&key);
         let archived = self.config.archived.contains(&key);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.add(
-                egui::Image::new(widgets::logo(Provider::Claude))
+                egui::Image::new(widgets::logo(provider))
                     .fit_to_exact_size(egui::Vec2::splat(18.0)),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -150,7 +166,11 @@ impl PrumoApp {
                     }
                     if ui
                         .button("Continuar no terminal")
-                        .on_hover_text(format!("claude --resume {}", thread.id))
+                        .on_hover_text(format!(
+                            "{} --resume {}",
+                            thread.provider.binary(),
+                            thread.id
+                        ))
                         .clicked()
                     {
                         self.actions.push(Action::Resume(thread.clone()));
@@ -229,7 +249,7 @@ fn live_ui(
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(
-                        RichText::new("O Claude pede aprovação")
+                        RichText::new(format!("O {} pede aprovação", chat.provider.label()))
                             .color(style::AMBER)
                             .small(),
                     );
@@ -244,12 +264,13 @@ fn live_ui(
                         if ui.button(RichText::new("Permitir").strong()).clicked() {
                             actions.push(Action::AnswerApproval(id.into(), index, Answer::Allow));
                         }
-                        if ui
-                            .button("Permitir sempre nesta conversa")
-                            .on_hover_text(
-                                "Aplica a regra sugerida pelo Claude Code só nesta conversa",
-                            )
-                            .clicked()
+                        if approval.can_allow_always
+                            && ui
+                                .button("Permitir sempre nesta conversa")
+                                .on_hover_text(
+                                    "Aplica a regra sugerida pelo Claude Code só nesta conversa",
+                                )
+                                .clicked()
                         {
                             actions.push(Action::AnswerApproval(
                                 id.into(),
@@ -260,11 +281,13 @@ fn live_ui(
                         if ui.button("Negar").clicked() {
                             actions.push(Action::AnswerApproval(id.into(), index, Answer::Deny));
                         }
-                        ui.add(
-                            egui::TextEdit::singleline(&mut approval.reason)
-                                .hint_text("Motivo (opcional, ao negar)")
-                                .desired_width(f32::INFINITY),
-                        );
+                        if approval.supports_reason {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut approval.reason)
+                                    .hint_text("Motivo (opcional, ao negar)")
+                                    .desired_width(f32::INFINITY),
+                            );
+                        }
                     });
                 });
         });
