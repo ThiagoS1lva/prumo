@@ -98,6 +98,11 @@ impl PrumoApp {
         );
         let border = style::lerp_color(style::BORDER_STRONG, style::ACCENT, focus_t);
 
+        let quotes_snapshot: Vec<crate::chat::session::Quote> = match self.chats.get(id) {
+            Some(c) => c.quotes.clone(),
+            None => self.quotes.clone(),
+        };
+        let has_quotes = !quotes_snapshot.is_empty();
         let mut has_text = false;
 
         egui::Frame::new()
@@ -107,6 +112,77 @@ impl PrumoApp {
             .inner_margin(Margin::symmetric(12, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+
+                // Cartões de citações anexadas acima do editor.
+                if !quotes_snapshot.is_empty() {
+                    for (idx, q) in quotes_snapshot.iter().enumerate() {
+                        egui::Frame::new()
+                            .fill(style::BG_SIDEBAR)
+                            .stroke(Stroke::new(1.0, style::BORDER))
+                            .corner_radius(CornerRadius::same(7))
+                            .inner_margin(Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    let (bar_rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(3.0, 16.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(
+                                        bar_rect,
+                                        CornerRadius::same(2),
+                                        style::ACCENT,
+                                    );
+                                    let preview: String =
+                                        q.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if style::ghost_button(
+                                                ui,
+                                                RichText::new("x")
+                                                    .size(11.5)
+                                                    .color(style::TEXT_MUTED),
+                                            )
+                                            .on_hover_text("Remover citação")
+                                            .clicked()
+                                            {
+                                                self.actions
+                                                    .push(Action::RemoveQuote(id.into(), idx));
+                                            }
+                                            ui.with_layout(
+                                                egui::Layout::left_to_right(egui::Align::Center),
+                                                |ui| {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(&preview)
+                                                                .size(12.0)
+                                                                .italics()
+                                                                .color(style::TEXT_SECONDARY),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                },
+                                            );
+                                        },
+                                    );
+                                });
+                                if !q.comment.is_empty() {
+                                    ui.add_space(2.0);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&q.comment)
+                                                .size(12.5)
+                                                .color(style::TEXT_PRIMARY),
+                                        )
+                                        .wrap(),
+                                    );
+                                }
+                            });
+                        ui.add_space(4.0);
+                    }
+                    ui.add_space(2.0);
+                }
 
                 let (enter, shift_enter, esc) = ui.input(|i| {
                     (
@@ -160,7 +236,7 @@ impl PrumoApp {
 
                 let resp = output.response;
                 // Com a conversa alterada por fora, enviar espera Recarregar ou Ignorar.
-                has_text = !draft.trim().is_empty() && !outside;
+                has_text = (!draft.trim().is_empty() || has_quotes) && !outside;
                 if resp.has_focus() && enter && has_text {
                     self.actions.push(Action::SendChat(id.into()));
                 }

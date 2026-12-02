@@ -15,6 +15,39 @@ use super::protocol::RateLimit;
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
 
+/// Trecho citado de uma mensagem anterior, anexado ao compositor com comentário opcional.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Quote {
+    pub text: String,
+    pub comment: String,
+}
+
+impl Quote {
+    /// Formata uma lista de citações + texto do compositor no prompt enviado ao agente.
+    pub fn compose(quotes: &[Self], draft: &str) -> String {
+        let mut parts = Vec::new();
+        for q in quotes {
+            let quoted: String = q
+                .text
+                .trim()
+                .lines()
+                .map(|l| format!("> {l}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if q.comment.trim().is_empty() {
+                parts.push(quoted);
+            } else {
+                parts.push(format!("{quoted}\n\n{}", q.comment.trim()));
+            }
+        }
+        let draft = draft.trim();
+        if !draft.is_empty() {
+            parts.push(draft.to_string());
+        }
+        parts.join("\n\n")
+    }
+}
+
 /// O que a sessão avisa ao app depois de ler os eventos.
 pub enum Notice {
     TurnDone { failed: bool },
@@ -50,6 +83,8 @@ pub struct ChatSession {
     /// Terminou um turno que o usuário ainda não viu.
     pub unseen: bool,
     pub draft: String,
+    /// Trechos citados anexados à próxima mensagem.
+    pub quotes: Vec<Quote>,
     /// Apareceram mensagens gravadas fora deste chat (ex.: no terminal).
     pub changed_outside: bool,
 }
@@ -88,6 +123,7 @@ impl ChatSession {
             last_activity: Instant::now(),
             unseen: false,
             draft: String::new(),
+            quotes: Vec::new(),
             changed_outside: false,
         }
     }
@@ -486,5 +522,23 @@ mod tests {
         assert!(session.queue.is_empty());
         assert_eq!(session.items().len(), 2);
         assert!(session.streaming.is_none());
+    }
+
+    #[test]
+    fn quote_compoe_bloco_citado_com_comentario_e_rascunho() {
+        let quotes = vec![
+            Quote {
+                text: "linha 1\nlinha 2".into(),
+                comment: "explica isso".into(),
+            },
+            Quote {
+                text: "outro trecho".into(),
+                comment: String::new(),
+            },
+        ];
+        assert_eq!(
+            Quote::compose(&quotes, "minha pergunta"),
+            "> linha 1\n> linha 2\n\nexplica isso\n\n> outro trecho\n\nminha pergunta"
+        );
     }
 }

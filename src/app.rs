@@ -7,12 +7,21 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use eframe::egui;
 
-use crate::chat::session::{ChatSession, Notice};
+use crate::chat::session::{ChatSession, Notice, Quote};
 use crate::config::Config;
 use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
 use crate::projects::{self, ProjectView, Suggestion};
 use crate::sources::SourceError;
 use crate::worker::{Update, Workers};
+
+/// Popover flutuante de "Citar" aberto logo abaixo de um trecho selecionado na conversa.
+pub struct PendingQuote {
+    pub chat_id: String,
+    pub text: String,
+    pub comment: String,
+    pub pos: egui::Pos2,
+    pub just_opened: bool,
+}
 
 #[derive(Default)]
 pub struct UsageState {
@@ -46,6 +55,8 @@ pub enum Action {
     ToggleFavoriteModel(String),
     /// Envia o rascunho do chat (ou cria a sessão a partir da transcrição).
     SendChat(String),
+    AddQuote(String, Quote),
+    RemoveQuote(String, usize),
     Interrupt(String),
     AnswerApproval(String, usize, crate::chat::session::Answer),
     CancelQueued(String, usize),
@@ -100,6 +111,12 @@ pub struct PrumoApp {
     pub settings_open: bool,
     /// Rascunho do compositor de uma conversa sem chat aberto.
     pub draft: String,
+    /// Citações anexadas quando a conversa ainda não tem `ChatSession`.
+    pub quotes: Vec<Quote>,
+    /// Popover flutuante de "Citar" para texto selecionado na transcrição.
+    pub pending_quote: Option<PendingQuote>,
+    /// Área da transcrição no quadro atual (filtra seleções fora da conversa).
+    pub transcript_rect: Option<egui::Rect>,
     /// Estado da busca e aba ativa no seletor unificado de modelo/esforço.
     pub picker_search: String,
     pub picker_tab: crate::ui::model_picker::PickerTab,
@@ -144,6 +161,9 @@ impl PrumoApp {
             markdown: Default::default(),
             settings_open: false,
             draft: String::new(),
+            quotes: Vec::new(),
+            pending_quote: None,
+            transcript_rect: None,
             picker_search: String::new(),
             picker_tab: crate::ui::model_picker::PickerTab::Favorites,
             chats: HashMap::new(),
@@ -244,9 +264,11 @@ impl PrumoApp {
     fn send_chat(&mut self, id: &str, ctx: &egui::Context) {
         self.ensure_chat(id);
         if let Some(chat) = self.chats.get_mut(id) {
-            let text = crate::ui::composer::normalize_bullets_to_markdown(&std::mem::take(
+            let draft = crate::ui::composer::normalize_bullets_to_markdown(&std::mem::take(
                 &mut chat.draft,
             ));
+            let quotes = std::mem::take(&mut chat.quotes);
+            let text = Quote::compose(&quotes, &draft);
             chat.send(text, ctx);
         }
     }
@@ -276,6 +298,7 @@ impl PrumoApp {
                 self.config.permission_mode.clone(),
             );
             session.draft = std::mem::take(&mut self.draft);
+            session.quotes = std::mem::take(&mut self.quotes);
             self.chats.insert(id.to_string(), session);
         }
     }
@@ -498,6 +521,7 @@ impl PrumoApp {
                         ),
                     };
                     session.draft = old.draft;
+                    session.quotes = old.quotes;
                     self.chats.insert(id.clone(), session);
                     self.selected = Some((provider, id));
                     if self.config.last_provider != provider {
@@ -556,6 +580,22 @@ impl PrumoApp {
                     self.save_config();
                 }
                 Action::SendChat(id) => self.send_chat(&id, ctx),
+                Action::AddQuote(id, quote) => {
+                    if let Some(c) = self.chats.get_mut(&id) {
+                        c.quotes.push(quote);
+                    } else {
+                        self.quotes.push(quote);
+                    }
+                }
+                Action::RemoveQuote(id, index) => {
+                    let list = match self.chats.get_mut(&id) {
+                        Some(c) => &mut c.quotes,
+                        None => &mut self.quotes,
+                    };
+                    if index < list.len() {
+                        list.remove(index);
+                    }
+                }
                 Action::Interrupt(id) => {
                     if let Some(c) = self.chats.get_mut(&id) {
                         c.interrupt();
@@ -735,6 +775,7 @@ impl eframe::App for PrumoApp {
             self.settings(ui.ctx());
         }
 
+        self.transcript_rect = None;
         egui::CentralPanel::default().show(ui, |ui| {
             let thread = self.selected_thread().cloned();
             match self.selected.clone() {
@@ -770,6 +811,9 @@ impl eframe::App for PrumoApp {
                 _ => self.detail(ui),
             }
         });
+
+        self.check_quote_selection(&ctx);
+        self.quote_popover(&ctx);
 
         self.apply_actions(&ctx);
         // Os tempos relativos ("26m", "reseta em 2d 17h") andam sozinhos.
