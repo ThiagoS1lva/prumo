@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
     #[serde(default = "default_refresh_minutes")]
     pub refresh_minutes: u64,
+    /// Notificações do Windows quando uma janela passa do ritmo ou está quase no fim.
+    #[serde(default = "default_true")]
+    pub notifications: bool,
     /// Conversas fixadas no topo do projeto (chaves de `Thread::key`).
     #[serde(default)]
     pub pinned: Vec<String>,
@@ -30,10 +33,15 @@ fn default_refresh_minutes() -> u64 {
     5
 }
 
+fn default_true() -> bool {
+    true
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
             refresh_minutes: default_refresh_minutes(),
+            notifications: true,
             pinned: Vec::new(),
             archived: Vec::new(),
             projects: Vec::new(),

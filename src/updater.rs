@@ -19,6 +19,22 @@ fn manager() -> Option<UpdateManager> {
     UpdateManager::new(GithubSource::new(REPO_URL, None, false), None, None).ok()
 }
 
+/// O Prumo está rodando a partir de uma instalação do Velopack?
+pub fn installed() -> bool {
+    manager().is_some()
+}
+
+/// AppUserModelID para as notificações. Instalado, o Velopack registra `velopack.Prumo` no
+/// atalho e no processo, e o aviso aparece como "Prumo"; fora dele (ex.: `cargo run`), usa o ID do
+/// PowerShell, que sempre existe.
+pub fn toast_app_id() -> String {
+    if installed() {
+        "velopack.Prumo".into()
+    } else {
+        tauri_winrt_notification::Toast::POWERSHELL_APP_ID.into()
+    }
+}
+
 pub fn spawn(ctx: egui::Context, tx: Sender<Update>) {
     std::thread::Builder::new()
         .name("atualizacao".into())

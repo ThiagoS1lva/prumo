@@ -34,6 +34,8 @@ pub enum Action {
     OpenFolder(PathBuf),
     Resume(Thread),
     RefreshUsage,
+    ToggleNotifications,
+    TestNotification,
     ApplyUpdate,
 }
 
@@ -57,6 +59,8 @@ pub struct PrumoApp {
     /// Versão nova já baixada, esperando o usuário reiniciar.
     pub update_ready: Option<(String, Box<velopack::UpdateInfo>)>,
     ignored_dirs: Vec<PathBuf>,
+    alerts: crate::alerts::AlertTracker,
+    toast_app_id: String,
 }
 
 impl PrumoApp {
@@ -87,6 +91,8 @@ impl PrumoApp {
             actions: Vec::new(),
             update_ready: None,
             ignored_dirs,
+            alerts: Default::default(),
+            toast_app_id: crate::updater::toast_app_id(),
         }
     }
 
@@ -129,6 +135,15 @@ impl PrumoApp {
                     result,
                     at,
                 } => {
+                    if let Ok(usage) = &result {
+                        // O rastreador observa sempre (para não acumular avisos velhos), mas só
+                        // notifica com a opção ligada.
+                        for alert in self.alerts.observe(provider, usage, at) {
+                            if self.config.notifications {
+                                crate::alerts::show(&self.toast_app_id, alert);
+                            }
+                        }
+                    }
                     let state = self.usage.entry(provider).or_default();
                     state.loading = false;
                     state.result = Some(result);
@@ -213,6 +228,17 @@ impl PrumoApp {
                     self.status = crate::terminal::resume(&thread).err();
                 }
                 Action::RefreshUsage => self.workers.refresh_usage(),
+                Action::ToggleNotifications => {
+                    self.config.notifications = !self.config.notifications;
+                    self.save_config();
+                }
+                Action::TestNotification => crate::alerts::show(
+                    &self.toast_app_id,
+                    crate::alerts::Alert {
+                        title: "Prumo · aviso de teste".into(),
+                        body: "Assim aparecem os avisos de ritmo e de cota no fim.".into(),
+                    },
+                ),
                 Action::ApplyUpdate => {
                     if let Some((_, info)) = &self.update_ready {
                         // Em caso de sucesso o processo termina aqui e o Velopack reabre o app.

@@ -13,7 +13,23 @@ impl PrumoApp {
         let now = Utc::now();
         ui.separator();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Cotas").strong());
+            let notifications = self.config.notifications;
+            ui.label(RichText::new("Cotas").strong())
+                .on_hover_text("Botão direito: avisos do Windows")
+                .context_menu(|ui| {
+                    let mut on = notifications;
+                    if ui
+                        .checkbox(&mut on, "Avisos do Windows (ritmo e cota no fim)")
+                        .clicked()
+                    {
+                        self.actions.push(Action::ToggleNotifications);
+                        ui.close();
+                    }
+                    if ui.button("Testar aviso").clicked() {
+                        self.actions.push(Action::TestNotification);
+                        ui.close();
+                    }
+                });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .small_button("Atualizar")

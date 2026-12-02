@@ -150,6 +150,11 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 - Botão "Atualizar" e indicação "atualizado há X min".
 - Erros visíveis e específicos: "Claude não encontrado no PATH", "Faça login no Claude", "Formato do /usage mudou".
 
+### Avisos do Windows
+- Notificação quando uma janela passa para "Acima do ritmo" e quando restam 10% ou menos, uma vez por janela (volta a valer depois do reset). A primeira leitura depois de abrir o app só serve de referência.
+- Liga e desliga no botão direito em "Cotas" (`notifications` no `config.toml`), onde também há "Testar aviso".
+- AppUserModelID `velopack.Prumo` quando instalado; fora da instalação, o do PowerShell.
+
 ### Painel principal (thread selecionada)
 - Título, projeto, provider, modelo, data de criação e última atividade, gasto estimado.
 - Botão **"Continuar no terminal"**: `wt -d <pasta> claude --resume <id>` ou `wt -d <pasta> agy --resume <id>`. Sem o `wt`, cai para `cmd /c start`.
@@ -228,6 +233,5 @@ Itens conscientemente deixados de fora da v0.1. Mantenha esta lista atualizada.
 - **Sidebar:** busca, fixar, arquivar e ordenação manual de projetos.
 - Estimativa local de tokens do Antigravity.
 - Ação "Ignorar" nas sugestões (hoje só some quando a pasta deixa de existir ou vira projeto).
-- Notificações (por exemplo, "acima do ritmo na semanal").
 - **Assinatura de código**, só se o teste de bloqueio da fase 0 falhar: SignPath Foundation (gratuito para open source, sujeito a aprovação), Azure Trusted Signing (pago, conferir se atende pessoa física no Brasil) ou pedir liberação à TI.
 - Tema claro.
