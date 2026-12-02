@@ -6,7 +6,6 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, Color32, CornerRadius, CursorIcon, FontId, Margin, RichText, Stroke};
-use egui_commonmark::CommonMarkViewer;
 use regex::Regex;
 
 use crate::app::PrumoApp;
@@ -304,7 +303,7 @@ impl PrumoApp {
                     ui.scope(|ui| {
                         ui.visuals_mut().widgets.noninteractive.fg_stroke.color =
                             Color32::from_gray(232);
-                        CommonMarkViewer::new().show(ui, &mut self.markdown, &formatted);
+                        style::markdown_viewer().show(ui, &mut self.markdown, &formatted);
                     });
                 }
                 ui.add_space(16.0);

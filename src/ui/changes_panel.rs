@@ -30,12 +30,6 @@ const MAX_DIFF_LINES: usize = 2000;
 /// Pedido de commit lista no máximo estes arquivos.
 const MAX_FILES_IN_REQUEST: usize = 40;
 
-const ADDED_BG: Color32 = Color32::from_rgba_premultiplied(20, 60, 30, 90);
-const REMOVED_BG: Color32 = Color32::from_rgba_premultiplied(75, 25, 25, 90);
-const ADDED_FG: Color32 = Color32::from_rgb(126, 231, 135);
-const REMOVED_FG: Color32 = Color32::from_rgb(255, 161, 152);
-const SELECTED_BG: Color32 = Color32::from_rgba_premultiplied(30, 52, 82, 110);
-
 /// Arquivo dentro de uma seção: a comparação e o caminho novo.
 pub type FileKey = (DiffSource, String);
 
@@ -261,7 +255,7 @@ fn kind_color(kind: ChangeKind) -> Color32 {
         ChangeKind::Modified | ChangeKind::TypeChanged => style::AMBER,
         ChangeKind::Added | ChangeKind::Untracked | ChangeKind::Copied => style::GREEN,
         ChangeKind::Deleted | ChangeKind::Conflict => style::RED,
-        ChangeKind::Renamed => style::ACCENT,
+        ChangeKind::Renamed => style::TEXT_SECONDARY,
     }
 }
 
@@ -406,9 +400,12 @@ impl PrumoApp {
                     } else {
                         format!("Citar {n} linhas")
                     };
-                    if style::ghost_button(ui, RichText::new(label).size(11.5).color(style::ACCENT))
-                        .on_hover_text("Leva as linhas marcadas ao compositor da conversa")
-                        .clicked()
+                    if style::ghost_button(
+                        ui,
+                        RichText::new(label).size(11.5).color(style::accent(ui)),
+                    )
+                    .on_hover_text("Leva as linhas marcadas ao compositor da conversa")
+                    .clicked()
                         && let Some((_, DiffEntry::Ready { diff, .. })) =
                             self.changes.diffs.get(&sel.key)
                     {
@@ -581,6 +578,7 @@ impl PrumoApp {
             return;
         }
         let painter = ui.painter().clone();
+        let accent = style::accent(ui);
         let cy = rect.center().y;
         match row {
             Row::Section(index) => {
@@ -590,9 +588,9 @@ impl PrumoApp {
                     &data.branch
                 };
                 let title = if *index == 0 {
-                    "ALTERAÇÕES"
+                    "Alterações"
                 } else {
-                    "COMMITADO NA BRANCH"
+                    "Commitado na branch"
                 };
                 let collapsed = self.changes.collapsed[*index];
                 paint_chevron(&painter, pos2(view.left() + 7.0, cy), !collapsed);
@@ -623,7 +621,7 @@ impl PrumoApp {
                         Align2::RIGHT_CENTER,
                         label,
                         FontId::proportional(11.5),
-                        style::ACCENT,
+                        accent,
                     );
                 }
                 if *index == 1
@@ -736,7 +734,7 @@ impl PrumoApp {
                     }
                     Note::Big(n) => (
                         format!("Diff grande ({n} linhas) · Mostrar mesmo assim"),
-                        style::ACCENT,
+                        accent,
                     ),
                 };
                 if matches!(note, Note::Big(_)) && resp.hovered() {
@@ -763,19 +761,19 @@ impl PrumoApp {
                     .as_ref()
                     .is_some_and(|s| &s.key == key && (s.start..=s.end).contains(n));
                 let (fg, bg, prefix) = match line.kind {
-                    DiffLineKind::Added => (ADDED_FG, ADDED_BG, "+"),
-                    DiffLineKind::Removed => (REMOVED_FG, REMOVED_BG, "-"),
+                    DiffLineKind::Added => (style::GREEN, style::DIFF_ADDED_BG, "+"),
+                    DiffLineKind::Removed => (style::RED, style::DIFF_REMOVED_BG, "-"),
                     DiffLineKind::Context => (style::TEXT_SECONDARY, Color32::TRANSPARENT, " "),
-                    DiffLineKind::Hunk => (style::ACCENT, style::BG_SURFACE, ""),
+                    DiffLineKind::Hunk => (style::TEXT_MUTED, style::BG_SURFACE, ""),
                     DiffLineKind::Note => (style::TEXT_MUTED, Color32::TRANSPARENT, ""),
                 };
                 painter.rect_filled(rect, CornerRadius::ZERO, bg);
                 if selected {
-                    painter.rect_filled(rect, CornerRadius::ZERO, SELECTED_BG);
+                    painter.rect_filled(rect, CornerRadius::ZERO, style::BG_ACTIVE);
                     painter.rect_filled(
                         Rect::from_min_size(rect.min, Vec2::new(2.0, rect.height())),
                         CornerRadius::ZERO,
-                        style::ACCENT,
+                        accent,
                     );
                 }
                 let num_font = FontId::monospace(11.0);

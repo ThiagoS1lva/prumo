@@ -3,7 +3,7 @@
 
 use chrono::Utc;
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Margin, Rect, RichText, Sense, Stroke, pos2,
+    self, Align2, CornerRadius, FontId, Margin, Rect, RichText, Sense, Stroke, pos2,
 };
 
 use crate::app::{Action, PrumoApp};
@@ -209,7 +209,9 @@ impl PrumoApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if style::ghost_button(
                     ui,
-                    RichText::new("Gerenciar…").size(11.5).color(style::ACCENT),
+                    RichText::new("Gerenciar…")
+                        .size(11.5)
+                        .color(style::accent(ui)),
                 )
                 .on_hover_text("Abrir gerenciador completo de servidores MCP")
                 .clicked()
@@ -264,7 +266,7 @@ impl PrumoApp {
                     let dot_color = if !is_active {
                         style::TEXT_MUTED
                     } else if project_only_agy {
-                        style::ACCENT
+                        style::ACCENT_ANTIGRAVITY
                     } else {
                         mcp_modal::status_color(base_status)
                     };
@@ -350,7 +352,7 @@ impl PrumoApp {
                             ui.label(
                                 RichText::new("proj")
                                     .size(10.0)
-                                    .color(style::ACCENT),
+                                    .color(style::TEXT_SECONDARY),
                             );
                         } else if !s.tools.is_empty() {
                             ui.label(
@@ -422,7 +424,7 @@ fn context_row(ui: &mut egui::Ui, context: Option<(u64, u64)>) {
             } else if target > 0.80 {
                 style::AMBER
             } else {
-                Color32::from_rgb(225, 228, 235)
+                style::TEXT_SECONDARY
             };
             painter.rect_filled(fill, CornerRadius::same(2), fill_color);
         }

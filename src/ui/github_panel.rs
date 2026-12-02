@@ -136,7 +136,7 @@ impl PrumoApp {
                         ui,
                         RichText::new("Ligar nas configurações")
                             .size(11.5)
-                            .color(style::ACCENT),
+                            .color(style::accent(ui)),
                     )
                     .clicked()
                     {
@@ -157,7 +157,7 @@ impl PrumoApp {
                         ui,
                         RichText::new("Ligar neste projeto")
                             .size(11.5)
-                            .color(style::ACCENT),
+                            .color(style::accent(ui)),
                     )
                     .clicked()
                     {
@@ -239,7 +239,7 @@ fn show_snapshot(
 
     // Seção PR da branch.
     ui.add_space(8.0);
-    section_label(ui, "PULL REQUEST");
+    section_label(ui, "Pull request");
     ui.add_space(4.0);
     if let Some(pr) = &snap.pr {
         egui::Frame::new()
@@ -256,7 +256,7 @@ fn show_snapshot(
                                 RichText::new(format!("#{}", pr.number))
                                     .size(12.0)
                                     .strong()
-                                    .color(style::ACCENT),
+                                    .color(style::accent(ui)),
                             )
                             .sense(Sense::click()),
                         )
@@ -312,7 +312,7 @@ fn show_snapshot(
                 ui,
                 RichText::new("Pedir ao agente para abrir o PR")
                     .size(11.5)
-                    .color(style::ACCENT),
+                    .color(style::accent(ui)),
             )
             .on_hover_text(
                 "Preenche o compositor com o pedido de abertura de PR (não envia sozinho)",
@@ -341,9 +341,9 @@ fn show_snapshot(
     section_label(
         ui,
         if showing_all {
-            "CI · RECENTES NO REPOSITÓRIO"
+            "CI · Recentes no repositório"
         } else {
-            "CI · ACTIONS"
+            "CI · Actions"
         },
     );
     ui.add_space(4.0);
@@ -362,7 +362,7 @@ fn show_snapshot(
 
     // Seção Issues atribuídas ao usuário.
     ui.add_space(10.0);
-    section_label(ui, "ISSUES ATRIBUÍDAS");
+    section_label(ui, "Issues atribuídas");
     ui.add_space(4.0);
     if snap.issues.is_empty() {
         ui.label(
@@ -399,7 +399,7 @@ fn issue_card(
                             RichText::new(format!("#{}", issue.number))
                                 .size(11.5)
                                 .strong()
-                                .color(style::ACCENT),
+                                .color(style::accent(ui)),
                         )
                         .sense(Sense::click()),
                     )
@@ -440,7 +440,7 @@ fn issue_card(
                 ui,
                 RichText::new("Começar conversa")
                     .size(11.0)
-                    .color(style::ACCENT),
+                    .color(style::accent(ui)),
             )
             .on_hover_text("Abre uma conversa nova preenchida com o contexto desta issue")
             .clicked()
@@ -556,7 +556,7 @@ fn run_row(
                 ui,
                 RichText::new("Corrigir no chat")
                     .size(11.0)
-                    .color(style::ACCENT),
+                    .color(style::accent(ui)),
             )
             .on_hover_text("Baixa o log de falha e insere no compositor para você revisar e enviar")
             .clicked()

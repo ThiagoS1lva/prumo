@@ -101,11 +101,8 @@ impl PrumoApp {
         };
         if outside {
             egui::Frame::new()
-                .fill(Color32::from_rgba_unmultiplied(251, 191, 36, 16))
-                .stroke(Stroke::new(
-                    1.0,
-                    Color32::from_rgba_unmultiplied(251, 191, 36, 110),
-                ))
+                .fill(style::status_bg(style::AMBER))
+                .stroke(Stroke::new(1.0, style::status_line(style::AMBER)))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
@@ -140,7 +137,7 @@ impl PrumoApp {
             focused,
             0.15,
         );
-        let border = style::lerp_color(style::BORDER_STRONG, style::ACCENT, focus_t);
+        let border = style::lerp_color(style::BORDER_STRONG, style::accent_line(ui), focus_t);
 
         // Ctrl+V com imagem na área de transferência (print, Ferramenta de Captura): o
         // `egui-winit` manda `PasteImage` quando não há texto junto.
@@ -322,7 +319,7 @@ impl PrumoApp {
                                     ui.painter().rect_filled(
                                         bar_rect,
                                         CornerRadius::same(2),
-                                        style::ACCENT,
+                                        style::accent(ui),
                                     );
                                     let preview: String =
                                         q.text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -400,7 +397,7 @@ impl PrumoApp {
                     )
                 };
                 let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
-                    let job = markdown_layout_job(buf.as_str(), wrap_width);
+                    let job = markdown_layout_job(buf.as_str(), wrap_width, style::accent(ui));
                     ui.fonts_mut(|f| f.layout_job(job))
                 };
                 let mut output = egui::TextEdit::multiline(draft)
@@ -844,7 +841,7 @@ fn slash_command_row(
             slash_name,
             FontId::new(13.0, style::bold_family()),
             if selected {
-                style::ACCENT
+                style::accent(ui)
             } else {
                 Color32::WHITE
             },
@@ -870,11 +867,8 @@ fn slash_command_row(
                 pos2(right_limit - badge_w, top_y - badge_h / 2.0),
                 egui::vec2(badge_w, badge_h),
             );
-            ui.painter().rect_filled(
-                badge_rect,
-                CornerRadius::same(4),
-                Color32::from_rgba_unmultiplied(148, 163, 184, 24),
-            );
+            ui.painter()
+                .rect_filled(badge_rect, CornerRadius::same(4), style::BG_ACTIVE);
             ui.painter().galley(
                 pos2(
                     badge_rect.left() + 5.0,
@@ -1012,7 +1006,7 @@ fn char_to_byte_index(s: &str, char_idx: usize) -> usize {
 
 /// Destaque de Markdown ao vivo para o `TextEdit`, preservando cada caractere 1-para-1 para não
 /// deslocar o cursor nem a seleção.
-fn markdown_layout_job(text: &str, wrap_width: f32) -> LayoutJob {
+fn markdown_layout_job(text: &str, wrap_width: f32, accent_color: Color32) -> LayoutJob {
     let mut job = LayoutJob {
         wrap: TextWrapping {
             max_width: wrap_width,
@@ -1029,11 +1023,11 @@ fn markdown_layout_job(text: &str, wrap_width: f32) -> LayoutJob {
         FontId::new(13.5, FontFamily::Proportional),
         style::TEXT_MUTED,
     );
-    let accent = TextFormat::simple(FontId::new(13.5, FontFamily::Proportional), style::ACCENT);
+    let accent = TextFormat::simple(FontId::new(13.5, FontFamily::Proportional), accent_color);
     let bullet_fmt = TextFormat::simple(FontId::new(15.0, style::bold_family()), Color32::WHITE);
     let italic_fmt = TextFormat {
         font_id: FontId::new(13.5, FontFamily::Proportional),
-        color: Color32::from_rgb(225, 229, 238),
+        color: style::TEXT_PRIMARY,
         italics: true,
         ..Default::default()
     };
@@ -1045,13 +1039,13 @@ fn markdown_layout_job(text: &str, wrap_width: f32) -> LayoutJob {
     };
     let code_block = TextFormat {
         font_id: FontId::new(12.5, FontFamily::Monospace),
-        color: Color32::from_rgb(203, 213, 225),
+        color: style::TEXT_SECONDARY,
         background: style::BG_CODE,
         ..Default::default()
     };
     let inline_code = TextFormat {
         font_id: FontId::new(12.5, FontFamily::Monospace),
-        color: Color32::from_rgb(147, 197, 253),
+        color: style::TEXT_PRIMARY,
         background: style::BG_CODE,
         ..Default::default()
     };
@@ -1080,7 +1074,7 @@ fn markdown_layout_job(text: &str, wrap_width: f32) -> LayoutJob {
                         job.append(&chunk[..indent_len], 0.0, body.clone());
                     }
                     let slash_fmt =
-                        TextFormat::simple(FontId::new(13.5, style::bold_family()), style::ACCENT);
+                        TextFormat::simple(FontId::new(13.5, style::bold_family()), accent_color);
                     job.append(token, 0.0, slash_fmt);
                     append_inline_markdown(
                         &trimmed[token_end..],
@@ -1360,7 +1354,7 @@ mod tests {
     fn markdown_layouter_preserva_texto_exato() {
         let input =
             "# Título\n• item com `codigo`, **negrito** e *italico*\n```rust\nfn a() {}\n```\n";
-        let job = markdown_layout_job(input, 400.0);
+        let job = markdown_layout_job(input, 400.0, style::ACCENT_CLAUDE);
         assert_eq!(job.text, input);
         assert!(job.sections.len() >= 6);
     }

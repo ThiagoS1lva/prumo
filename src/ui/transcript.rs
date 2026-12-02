@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use eframe::egui::{self, Color32, RichText};
-use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
+use egui_commonmark::CommonMarkCache;
 
 use crate::app::{Action, PrumoApp};
 use crate::chat::session::{Answer, ChatSession};
@@ -27,10 +27,6 @@ const MAX_DIFF_LINES: usize = 400;
 const OVERSCAN: f32 = 600.0;
 
 const ASSISTANT_FG: Color32 = Color32::from_gray(232);
-const ADDED_BG: Color32 = Color32::from_rgba_premultiplied(20, 60, 30, 90);
-const REMOVED_BG: Color32 = Color32::from_rgba_premultiplied(75, 25, 25, 90);
-const ADDED_FG: Color32 = Color32::from_rgb(126, 231, 135);
-const REMOVED_FG: Color32 = Color32::from_rgb(255, 161, 152);
 
 impl PrumoApp {
     pub(crate) fn conversation(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
@@ -70,11 +66,11 @@ impl PrumoApp {
             egui::Id::unique("soltar_imagens"),
         ));
         let rect = area.shrink(8.0);
-        painter.rect_filled(rect, 12, Color32::from_rgba_unmultiplied(15, 17, 21, 210));
+        painter.rect_filled(rect, 12, style::BG_BASE.gamma_multiply(0.82));
         painter.rect_stroke(
             rect,
             12,
-            egui::Stroke::new(1.5, style::ACCENT),
+            egui::Stroke::new(1.5, style::accent_in(ctx)),
             egui::StrokeKind::Inside,
         );
         let text = if self.chats.get(id).is_none_or(|c| c.supports_images()) {
@@ -509,7 +505,7 @@ fn live_ui(
             ui.visuals_mut().widgets.noninteractive.fg_stroke.color = ASSISTANT_FG;
             let linked = md_viewer::linkify_md_mentions(text, cwd, Some(id));
             let formatted = preserve_chat_line_breaks(&linked);
-            CommonMarkViewer::new().show(ui, cache, &formatted);
+            style::markdown_viewer().show(ui, cache, &formatted);
         });
     }
 
@@ -518,10 +514,7 @@ fn live_ui(
         ui.push_id(("aprovacao", index), |ui| {
             egui::Frame::new()
                 .fill(style::BG_SURFACE)
-                .stroke(egui::Stroke::new(
-                    1.0,
-                    Color32::from_rgba_unmultiplied(251, 191, 36, 120),
-                ))
+                .stroke(egui::Stroke::new(1.0, style::accent_line(ui)))
                 .corner_radius(10)
                 .inner_margin(14)
                 .show(ui, |ui| {
@@ -1154,7 +1147,7 @@ fn item_ui(
                     }
                     if !text.is_empty() {
                         let formatted = layout.formatted(text, cwd, id);
-                        CommonMarkViewer::new().show(ui, cache, &formatted);
+                        style::markdown_viewer().show(ui, cache, &formatted);
                     }
                 });
         }
@@ -1162,7 +1155,7 @@ fn item_ui(
             // Resposta do modelo um tom acima do texto normal da interface, para ler melhor.
             ui.visuals_mut().widgets.noninteractive.fg_stroke.color = ASSISTANT_FG;
             let formatted = layout.formatted(text, cwd, id);
-            CommonMarkViewer::new().show(ui, cache, &formatted);
+            style::markdown_viewer().show(ui, cache, &formatted);
         }
         Item::Thinking { text } => {
             ui.horizontal(|ui| {
@@ -1278,8 +1271,8 @@ fn diff_ui(ui: &mut egui::Ui, diff: &[DiffLine]) {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for line in diff.iter().take(MAX_DIFF_LINES) {
                         let (prefix, fg, bg) = match line.kind {
-                            DiffKind::Added => ("+ ", ADDED_FG, ADDED_BG),
-                            DiffKind::Removed => ("- ", REMOVED_FG, REMOVED_BG),
+                            DiffKind::Added => ("+ ", style::GREEN, style::DIFF_ADDED_BG),
+                            DiffKind::Removed => ("- ", style::RED, style::DIFF_REMOVED_BG),
                             DiffKind::Same => {
                                 ("  ", ui.visuals().weak_text_color(), Color32::TRANSPARENT)
                             }

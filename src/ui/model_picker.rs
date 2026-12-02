@@ -213,7 +213,7 @@ impl PrumoApp {
                             });
                             ui.add_space(4.0);
                             let line_color = if search_focused {
-                                style::ACCENT
+                                style::accent_line(ui)
                             } else {
                                 style::BORDER
                             };
@@ -470,7 +470,7 @@ fn rail_star_button(ui: &mut Ui, active: bool) -> Response {
                 pos2(rect.right() + 3.5, rect.bottom() - 5.0),
             );
             ui.painter()
-                .rect_filled(bar, CornerRadius::same(2), style::ACCENT);
+                .rect_filled(bar, CornerRadius::same(2), style::accent(ui));
         }
     }
     resp
@@ -496,7 +496,7 @@ fn rail_provider_button(ui: &mut Ui, provider: Provider, active: bool) -> Respon
                 pos2(rect.right() + 3.5, rect.bottom() - 5.0),
             );
             ui.painter()
-                .rect_filled(bar, CornerRadius::same(2), style::ACCENT);
+                .rect_filled(bar, CornerRadius::same(2), style::accent(ui));
         }
     }
     resp
