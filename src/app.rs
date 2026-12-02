@@ -92,6 +92,16 @@ pub enum Action {
     ReloadChat(String),
     IgnoreOutsideChange(String),
     OpenFolder(PathBuf),
+    /// Abre ou fecha o painel "Alterações" (`None`: projeto da conversa selecionada).
+    ToggleChanges(Option<PathBuf>),
+    /// Abre o painel "Alterações" no projeto (sem alternar).
+    OpenChanges(PathBuf),
+    CloseChanges,
+    /// Relê o Git do projeto agora.
+    RefreshGit(PathBuf),
+    /// Leva texto e/ou citação ao compositor da conversa selecionada, se for do projeto, ou de
+    /// uma conversa nova nele. Nunca envia sozinho.
+    PrefillChat(PathBuf, String, Option<Quote>),
     Resume(Thread),
     RefreshUsage,
     ToggleNotifications,
@@ -185,6 +195,8 @@ pub struct PrumoApp {
     pub md_viewer: crate::ui::md_viewer::MdViewerState,
     /// Estado do gerenciador de MCPs (seção em Cotas + modal completo).
     pub mcp: crate::ui::mcp_modal::McpUiState,
+    /// Painel lateral "Alterações" (arquivos alterados e diffs do Git).
+    pub changes: crate::ui::changes_panel::ChangesState,
     /// Cache de comandos `/` recebidos ao vivo dos harnesses ou do probe, por `(provider, cwd)`.
     command_cache: HashMap<(Provider, Option<PathBuf>), Vec<SlashCommand>>,
     /// Cache preguiçoso da varredura local de skills em disco (evita I/O a cada frame).
@@ -263,6 +275,7 @@ impl PrumoApp {
             slash_menu: Default::default(),
             md_viewer: Default::default(),
             mcp: Default::default(),
+            changes: Default::default(),
             command_cache: HashMap::new(),
             local_command_cache: HashMap::new(),
             chats: HashMap::new(),
@@ -328,7 +341,22 @@ impl PrumoApp {
                     state.at = Some(at);
                 }
                 Update::Git { path, result, at } => {
+                    if self.changes.project.as_ref() == Some(&path) {
+                        match &result {
+                            Ok(None) => self.changes.apply(
+                                Err(SourceError::new("Esta pasta não está num repositório Git")),
+                                at,
+                            ),
+                            Err(e) => self.changes.apply(Err(e.clone()), at),
+                            Ok(Some(_)) => {}
+                        }
+                    }
                     self.git.insert(path, GitEntry { result, at });
+                }
+                Update::GitChanges { path, result, at } => {
+                    if self.changes.project.as_ref() == Some(&path) {
+                        self.changes.apply(result, at);
+                    }
                 }
                 Update::Commands {
                     provider,
@@ -622,6 +650,91 @@ impl PrumoApp {
             session.quotes = std::mem::take(&mut self.quotes);
             session.attachments = std::mem::take(&mut self.attachments);
             self.chats.insert(id.to_string(), session);
+        }
+    }
+
+    /// Abre uma conversa nova (ainda sem sessão do provider) no projeto e a seleciona.
+    fn new_chat(&mut self, provider: Provider, cwd: PathBuf) -> String {
+        self.md_viewer.close();
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut session = match provider {
+            Provider::Claude => ChatSession::new_claude(
+                id.clone(),
+                cwd,
+                true,
+                Vec::new(),
+                self.config.model.clone(),
+                self.config.effort.clone(),
+                self.config.permission_mode.clone(),
+            ),
+            Provider::Antigravity => ChatSession::new_antigravity(
+                id.clone(),
+                cwd,
+                true,
+                self.config.agy_model.clone(),
+                self.config.agy_effort.clone(),
+                self.config.agy_permission_mode.clone(),
+            ),
+        };
+        self.apply_project_mcp(&mut session);
+        self.chats.insert(id.clone(), session);
+        self.selected = Some((provider, id.clone()));
+        if self.config.last_provider != provider {
+            self.config.last_provider = provider;
+            self.save_config();
+        }
+        id
+    }
+
+    /// Projeto da conversa selecionada (o primeiro da sidebar, sem seleção).
+    pub(crate) fn current_project(&self) -> Option<PathBuf> {
+        let from_selected = self.selected.as_ref().and_then(|(_, id)| {
+            self.views
+                .iter()
+                .find(|v| v.threads.iter().any(|t| &t.id == id))
+                .map(|v| v.path.clone())
+                .or_else(|| {
+                    let cwd = projects::norm(&self.chats.get(id)?.cwd);
+                    self.views
+                        .iter()
+                        .find(|v| projects::is_within(&cwd, &projects::norm(&v.path)))
+                        .map(|v| v.path.clone())
+                })
+        });
+        from_selected.or_else(|| self.views.first().map(|v| v.path.clone()))
+    }
+
+    /// Leva texto e/ou citação ao compositor: da conversa selecionada se ela for do projeto,
+    /// senão de uma conversa nova nele. O usuário revisa e envia.
+    fn prefill_chat(&mut self, project: PathBuf, text: String, quote: Option<Quote>) {
+        let project_key = projects::norm(&project);
+        let target = self
+            .selected
+            .as_ref()
+            .map(|(_, id)| id.clone())
+            .filter(|id| {
+                self.active_cwd(id)
+                    .is_some_and(|cwd| projects::is_within(&projects::norm(&cwd), &project_key))
+            });
+        let id = match target {
+            Some(id) => id,
+            None => self.new_chat(self.config.last_provider, project),
+        };
+        let (draft, quotes) = match self.chats.get_mut(&id) {
+            Some(c) => (&mut c.draft, &mut c.quotes),
+            None => (&mut self.draft, &mut self.quotes),
+        };
+        let text = text.trim();
+        if !text.is_empty() {
+            if draft.trim().is_empty() {
+                *draft = text.to_string();
+            } else {
+                draft.push_str("\n\n");
+                draft.push_str(text);
+            }
+        }
+        if let Some(q) = quote {
+            quotes.push(q);
         }
     }
 
@@ -937,34 +1050,29 @@ impl PrumoApp {
                 }
                 Action::CancelDeleteThreads => self.confirm_delete = None,
                 Action::NewChat(provider, cwd) => {
-                    self.md_viewer.close();
-                    let id = uuid::Uuid::new_v4().to_string();
-                    let mut session = match provider {
-                        Provider::Claude => ChatSession::new_claude(
-                            id.clone(),
-                            cwd,
-                            true,
-                            Vec::new(),
-                            self.config.model.clone(),
-                            self.config.effort.clone(),
-                            self.config.permission_mode.clone(),
-                        ),
-                        Provider::Antigravity => ChatSession::new_antigravity(
-                            id.clone(),
-                            cwd,
-                            true,
-                            self.config.agy_model.clone(),
-                            self.config.agy_effort.clone(),
-                            self.config.agy_permission_mode.clone(),
-                        ),
-                    };
-                    self.apply_project_mcp(&mut session);
-                    self.chats.insert(id.clone(), session);
-                    self.selected = Some((provider, id));
-                    if self.config.last_provider != provider {
-                        self.config.last_provider = provider;
-                        self.save_config();
+                    self.new_chat(provider, cwd);
+                }
+                Action::ToggleChanges(project) => {
+                    let project = project.or_else(|| self.current_project());
+                    if self.changes.open && (project.is_none() || project == self.changes.project) {
+                        self.changes.close();
+                        self.workers.watch_git_changes(None);
+                    } else if let Some(project) = project {
+                        self.changes.open_for(project.clone());
+                        self.workers.watch_git_changes(Some(project));
                     }
+                }
+                Action::OpenChanges(project) => {
+                    self.changes.open_for(project.clone());
+                    self.workers.watch_git_changes(Some(project));
+                }
+                Action::CloseChanges => {
+                    self.changes.close();
+                    self.workers.watch_git_changes(None);
+                }
+                Action::RefreshGit(project) => self.workers.refresh_git(project),
+                Action::PrefillChat(project, text, quote) => {
+                    self.prefill_chat(project, text, quote);
                 }
                 Action::SwitchNewChatProvider(id, provider) => {
                     let Some(old) = self.chats.remove(&id) else {
@@ -1305,8 +1413,18 @@ impl eframe::App for PrumoApp {
                 .show(ui, |ui| self.sidebar(ui));
         }
 
-        // Leitor de `.md` declarado primeiro para ficar sempre na extrema direita.
-        if self.md_viewer.open {
+        if ctx.input_mut(|i| {
+            i.consume_key(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                egui::Key::G,
+            )
+        }) {
+            self.actions.push(Action::ToggleChanges(None));
+        }
+
+        // Leitor de `.md` e "Alterações" dividem o painel da direita, declarado primeiro para
+        // ficar sempre na extrema direita.
+        if self.md_viewer.open || self.changes.open {
             egui::Panel::right("leitor_md")
                 .resizable(true)
                 .default_size(440.0)
@@ -1317,7 +1435,7 @@ impl eframe::App for PrumoApp {
                         .stroke(egui::Stroke::new(1.0, crate::ui::style::BORDER))
                         .inner_margin(egui::Margin::symmetric(14, 12)),
                 )
-                .show(ui, |ui| self.md_viewer_panel(ui));
+                .show(ui, |ui| self.side_panel(ui));
         }
 
         // Cotas abre seu próprio espaço dedicado quando ativado pelo ícone da barra superior,

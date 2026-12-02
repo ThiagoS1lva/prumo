@@ -43,15 +43,17 @@ pub fn run(
     // Lê as saídas em threads para o processo não travar com o pipe cheio.
     let mut stdout = child.stdout.take().expect("stdout piped");
     let mut stderr = child.stderr.take().expect("stderr piped");
+    // Bytes convertidos com perdas: um diff de arquivo em CP1252 (comum no Protheus) não pode
+    // apagar a saída inteira por não ser UTF-8 válido.
     let out_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
+        let mut b = Vec::new();
+        let _ = stdout.read_to_end(&mut b);
+        String::from_utf8_lossy(&b).into_owned()
     });
     let err_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stderr.read_to_string(&mut s);
-        s
+        let mut b = Vec::new();
+        let _ = stderr.read_to_end(&mut b);
+        String::from_utf8_lossy(&b).into_owned()
     });
 
     let started = Instant::now();

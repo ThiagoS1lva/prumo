@@ -1,0 +1,5 @@
+check	Run cargo clippy --all-targets -- -D warnings	﻿2026-12-02T17:51:04.1896646Z ##[group]Run cargo clippy --all-targets -- -D warnings
+check	Run cargo clippy --all-targets -- -D warnings	2026-12-02T17:51:04.1897048Z [36;1mcargo clippy --all-targets -- -D warnings[0m
+check	Run cargo clippy --all-targets -- -D warnings	2026-12-02T17:51:29.1878771Z [1m[91merror[0m: could not compile `prumo` (bin "prumo") due to 1 previous error
+check	Run cargo clippy --all-targets -- -D warnings	2026-12-02T17:51:29.1879212Z [1m[93mwarning[0m: build failed, waiting for other jobs to finish...
+check	Run cargo clippy --all-targets -- -D warnings	2026-12-02T17:51:29.6550100Z ##[error]Process completed with exit code 1.

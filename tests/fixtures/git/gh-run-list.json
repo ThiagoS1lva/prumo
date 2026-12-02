@@ -1,0 +1,46 @@
+[
+  {
+    "conclusion": "failure",
+    "createdAt": "2026-12-02T17:50:09Z",
+    "databaseId": 46934759519,
+    "event": "push",
+    "headBranch": "v0.3.10",
+    "headSha": "892f4309bafc18e4f7701dbd7ef784968cb246a7",
+    "status": "completed",
+    "url": "https://github.com/owner/repo/actions/runs/46934759519",
+    "workflowName": "CI"
+  },
+  {
+    "conclusion": "success",
+    "createdAt": "2026-12-02T17:50:09Z",
+    "databaseId": 46934759431,
+    "event": "push",
+    "headBranch": "v0.3.10",
+    "headSha": "892f4309bafc18e4f7701dbd7ef784968cb246a7",
+    "status": "completed",
+    "url": "https://github.com/owner/repo/actions/runs/46934759431",
+    "workflowName": "Release"
+  },
+  {
+    "conclusion": "failure",
+    "createdAt": "2026-12-02T17:50:06Z",
+    "databaseId": 46934756573,
+    "event": "push",
+    "headBranch": "main",
+    "headSha": "892f4309bafc18e4f7701dbd7ef784968cb246a7",
+    "status": "completed",
+    "url": "https://github.com/owner/repo/actions/runs/46934756573",
+    "workflowName": "CI"
+  },
+  {
+    "conclusion": "",
+    "createdAt": "2026-12-02T18:01:00Z",
+    "databaseId": 46935000001,
+    "event": "push",
+    "headBranch": "main",
+    "headSha": "74455c694dce29c26612f8acc2313c2a873c54eb",
+    "status": "in_progress",
+    "url": "https://github.com/owner/repo/actions/runs/46935000001",
+    "workflowName": "CI"
+  }
+]

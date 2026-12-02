@@ -271,8 +271,9 @@ impl PrumoApp {
                 }
             }
 
-            // Cabeçalho do projeto: monograma, nome e estado do Git. Clique recolhe; botão
-            // direito abre o menu.
+            // Cabeçalho do projeto: monograma, nome e estado do Git. Clique recolhe (no crachá do
+            // Git, abre as alterações); botão direito abre o menu.
+            let mut badge_rect: Option<egui::Rect> = None;
             let header = ui
                 .horizontal(|ui| {
                     widgets::monogram(ui, &view.name, 20.0);
@@ -304,7 +305,7 @@ impl PrumoApp {
                         );
                     });
                     if let Some(badge) = badge {
-                        badge.show(ui);
+                        badge_rect = Some(badge.show(ui).rect);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         widgets::collapse_arrow(ui, collapsed);
@@ -334,12 +335,22 @@ impl PrumoApp {
                 .interact(Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(hover);
-            if header.clicked() && !searching {
+            let on_badge = header
+                .interact_pointer_pos()
+                .zip(badge_rect)
+                .is_some_and(|(p, r)| r.expand(3.0).contains(p));
+            if header.clicked() && on_badge {
+                self.actions.push(Action::OpenChanges(view.path.clone()));
+            } else if header.clicked() && !searching {
                 self.actions.push(Action::ToggleCollapse(view.config_index));
             }
             header.context_menu(|ui| {
                 if ui.button("Abrir pasta").clicked() {
                     self.actions.push(Action::OpenFolder(view.path.clone()));
+                    ui.close();
+                }
+                if git.is_some() && ui.button("Ver alterações").clicked() {
+                    self.actions.push(Action::OpenChanges(view.path.clone()));
                     ui.close();
                 }
                 ui.separator();

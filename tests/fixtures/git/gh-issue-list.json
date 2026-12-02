@@ -1,0 +1,27 @@
+[
+  {
+    "assignees": [
+      {
+        "login": "dev"
+      }
+    ],
+    "author": {
+      "is_bot": false,
+      "login": "dev"
+    },
+    "body": "### Problema\n\nO CI falha no clippy quando a assinatura tem tupla aninhada.\n",
+    "labels": [
+      {
+        "id": "LA_kwDO000001",
+        "name": "bug",
+        "description": "Algo nao funciona",
+        "color": "d73a4a"
+      }
+    ],
+    "number": 17,
+    "state": "OPEN",
+    "title": "Corrigir aviso clippy::type_complexity",
+    "updatedAt": "2026-12-02T17:04:07Z",
+    "url": "https://github.com/owner/repo/issues/17"
+  }
+]

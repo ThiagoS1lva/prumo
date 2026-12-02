@@ -12,7 +12,7 @@ use notify::Watcher;
 
 use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
 use crate::sources::commands::{self, SlashCommand};
-use crate::sources::git::{self, GitStatus};
+use crate::sources::git::{self, GitChanges, GitStatus};
 use crate::sources::{SourceError, agy_sessions, agy_usage, claude_sessions, claude_usage};
 
 pub enum Update {
@@ -39,6 +39,12 @@ pub enum Update {
         result: Result<Option<GitStatus>, SourceError>,
         at: DateTime<Utc>,
     },
+    /// Arquivos alterados do projeto aberto no painel "Alterações".
+    GitChanges {
+        path: PathBuf,
+        result: Result<GitChanges, SourceError>,
+        at: DateTime<Utc>,
+    },
     /// Lista de comandos `/` e skills descoberta via probe em segundo plano.
     Commands {
         provider: Provider,
@@ -63,6 +69,8 @@ enum GitCmd {
     SetProjects(Vec<PathBuf>),
     /// Reler o projeto que contém esta pasta (ex.: fim de turno de um chat nela).
     Refresh(PathBuf),
+    /// Projeto cujo painel "Alterações" está aberto (lista os arquivos a cada leitura).
+    WatchChanges(Option<PathBuf>),
 }
 
 pub struct Workers {
@@ -91,6 +99,11 @@ impl Workers {
     /// Informa as pastas dos projetos ao worker do Git (lista igual à anterior não faz nada).
     pub fn set_git_projects(&self, paths: Vec<PathBuf>) {
         let _ = self.git_cmds.send(GitCmd::SetProjects(paths));
+    }
+
+    /// Liga a lista de alterações do projeto (painel aberto) ou desliga (`None`).
+    pub fn watch_git_changes(&self, project: Option<PathBuf>) {
+        let _ = self.git_cmds.send(GitCmd::WatchChanges(project));
     }
 
     /// Relê o estado do Git do projeto que contém `path`.
@@ -274,6 +287,7 @@ fn spawn_git(ctx: egui::Context, tx: Sender<Update>, cmd_rx: Receiver<GitCmd>) {
             let mut flush_at: Option<Instant> = None;
             let mut next_poll = Instant::now() + GIT_POLL;
             let mut last_flush = Instant::now() - GIT_MIN_GAP;
+            let mut changes_of: Option<PathBuf> = None;
             loop {
                 let deadline = flush_at.map_or(next_poll, |f| f.min(next_poll));
                 let timeout = deadline.saturating_duration_since(Instant::now());
@@ -313,6 +327,15 @@ fn spawn_git(ctx: egui::Context, tx: Sender<Update>, cmd_rx: Receiver<GitCmd>) {
                             }
                             flush_at.get_or_insert(Instant::now() + GIT_REFRESH_DELAY);
                         }
+                        Ok(GitCmd::WatchChanges(project)) => {
+                            if project != changes_of {
+                                if let Some(p) = &project {
+                                    pending.insert(p.clone());
+                                    flush_at = Some(Instant::now());
+                                }
+                                changes_of = project;
+                            }
+                        }
                         Err(_) => return,
                     },
                     recv(fs_rx) -> ev => {
@@ -347,6 +370,18 @@ fn spawn_git(ctx: egui::Context, tx: Sender<Update>, cmd_rx: Receiver<GitCmd>) {
                     last_flush = now;
                     for path in pending.drain() {
                         let result = git::status(&path);
+                        if changes_of.as_ref() == Some(&path)
+                            && let Ok(Some(status)) = &result
+                        {
+                            let update = Update::GitChanges {
+                                path: path.clone(),
+                                result: git::changes(&path, status),
+                                at: Utc::now(),
+                            };
+                            if tx.send(update).is_err() {
+                                return;
+                            }
+                        }
                         let update = Update::Git {
                             path,
                             result,
