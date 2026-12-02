@@ -189,12 +189,19 @@ impl PrumoApp {
                         want_all = true;
                     }
                     transcript_layout.prepare(id, show_thinking, ui.available_width());
+                    // Agente agindo agora (rodando e sem texto chegando): o último grupo de
+                    // ações mostra no cabeçalho o que está em andamento.
+                    let live = loaded.is_none()
+                        && chat.as_deref().is_some_and(|c| {
+                            c.running && c.streaming.as_deref().is_none_or(str::is_empty)
+                        });
                     items_ui(
                         ui,
                         &visible,
                         hidden,
                         transcript_layout,
                         virtualize,
+                        live,
                         markdown,
                         images,
                         cwd.as_deref(),
@@ -856,8 +863,70 @@ fn fingerprint(item: &Item) -> u64 {
     h.finish()
 }
 
+/// Ferramentas e raciocínio: o que o agente faz entre um texto e outro.
+fn is_action(item: &Item) -> bool {
+    matches!(item, Item::Tool(_) | Item::Thinking { .. })
+}
+
+/// Trecho da transcrição desenhado como uma linha: um item sozinho ou uma sequência de ações
+/// seguidas (índices em `visible`), que vira um grupo recolhido.
+#[derive(Debug, PartialEq)]
+enum Segment {
+    Single(usize),
+    Actions(std::ops::Range<usize>),
+}
+
+impl Segment {
+    fn start(&self) -> usize {
+        match self {
+            Self::Single(i) => *i,
+            Self::Actions(r) => r.start,
+        }
+    }
+}
+
+/// Junta as ações seguidas a partir de `skip`. Uma ação sozinha fica como está: embrulhá-la
+/// não economiza espaço.
+fn segments(visible: &[&Item], skip: usize) -> Vec<Segment> {
+    let mut out = Vec::new();
+    let mut i = skip;
+    while i < visible.len() {
+        let start = i;
+        i += 1;
+        if is_action(visible[start]) {
+            while i < visible.len() && is_action(visible[i]) {
+                i += 1;
+            }
+        }
+        out.push(if i - start > 1 {
+            Segment::Actions(start..i)
+        } else {
+            Segment::Single(start)
+        });
+    }
+    out
+}
+
+/// Impressão digital do segmento. A de um grupo combina a dos itens (o grupo aberto cresce
+/// junto) e se ele está ao vivo (muda o cabeçalho). Abrir ou fechar o grupo não entra: isso só
+/// acontece com ele na tela, e a altura nova é medida de novo antes de valer para pular.
+fn segment_fingerprint(visible: &[&Item], segment: &Segment, live: bool) -> u64 {
+    match segment {
+        Segment::Single(i) => fingerprint(visible[*i]),
+        Segment::Actions(range) => {
+            let mut h = DefaultHasher::new();
+            ("grupo", range.len(), live).hash(&mut h);
+            for item in &visible[range.clone()] {
+                fingerprint(item).hash(&mut h);
+            }
+            h.finish()
+        }
+    }
+}
+
 /// Desenha os itens a partir de `skip`. Os já medidos e longe da área visível viram só um
-/// espaço da mesma altura, e a barra de rolagem continua certa.
+/// espaço da mesma altura, e a barra de rolagem continua certa. `live` diz que o agente está
+/// agindo agora: o último grupo de ações mostra no cabeçalho o que está fazendo.
 #[allow(clippy::too_many_arguments)]
 fn items_ui(
     ui: &mut egui::Ui,
@@ -865,6 +934,7 @@ fn items_ui(
     skip: usize,
     layout: &mut TranscriptLayout,
     virtualize: bool,
+    live: bool,
     cache: &mut CommonMarkCache,
     images: &mut ImageCache,
     cwd: Option<&Path>,
@@ -874,8 +944,12 @@ fn items_ui(
     // Escopo próprio: pular ou desenhar itens não muda os ids automáticos do que vem depois.
     ui.push_id("itens", |ui| {
         let view = ui.clip_rect().expand2(egui::vec2(0.0, OVERSCAN));
-        for (i, item) in visible.iter().copied().enumerate().skip(skip) {
-            let fp = fingerprint(item);
+        for segment in segments(visible, skip) {
+            // Alturas e ids pelo índice do primeiro item: estáveis quando o grupo cresce.
+            let i = segment.start();
+            let trailing_live =
+                live && matches!(&segment, Segment::Actions(r) if r.end == visible.len());
+            let fp = segment_fingerprint(visible, &segment, trailing_live);
             let top = ui.cursor().top();
             if virtualize
                 && let Some(height) = layout.height(i, fp)
@@ -884,11 +958,8 @@ fn items_ui(
                 ui.add_space(height);
                 continue;
             }
-            // Ferramentas e raciocínio seguidos ficam juntos; o resto respira.
-            let compact = matches!(item, Item::Tool(_) | Item::Thinking { .. });
-            let prev_compact =
-                i > 0 && matches!(visible[i - 1], Item::Tool(_) | Item::Thinking { .. });
-            if !(compact && prev_compact) {
+            // Ações seguidas ficam juntas; o resto respira.
+            if !(is_action(visible[i]) && i > 0 && is_action(visible[i - 1])) {
                 ui.add_space(8.0);
             }
             // Cada item numa sub-UI de largura fixa: uma tabela ou linha de código larga pode
@@ -902,12 +973,157 @@ fn items_ui(
             let item_id = ui.scope_id().with(("item", i));
             let mut child =
                 ui.new_child(egui::UiBuilder::new().scope_id(item_id).max_rect(max_rect));
-            item_ui(&mut child, item, cache, images, layout, cwd, id);
+            match &segment {
+                Segment::Single(i) => {
+                    item_ui(&mut child, visible[*i], cache, images, layout, cwd, id);
+                }
+                Segment::Actions(range) => actions_ui(
+                    &mut child,
+                    visible,
+                    range.clone(),
+                    trailing_live,
+                    cache,
+                    images,
+                    layout,
+                    cwd,
+                    id,
+                ),
+            }
             let mut used = child.min_rect();
             used.set_width(used.width().min(width));
             ui.advance_cursor_after_rect(used);
             layout.set_height(i, fp, ui.cursor().top() - top);
         }
+    });
+}
+
+/// "3 comandos, 1 edição, raciocínio": o que um grupo de ações fez, por tipo.
+fn actions_summary(items: &[&Item]) -> String {
+    use widgets::ToolIcon;
+    let kinds = [
+        (ToolIcon::Run, "comando", "comandos"),
+        (ToolIcon::Read, "leitura", "leituras"),
+        (ToolIcon::Search, "busca", "buscas"),
+        (ToolIcon::Write, "edição", "edições"),
+        (ToolIcon::Other, "outra ação", "outras ações"),
+    ];
+    let mut counts = [0usize; 5];
+    let mut thinking = false;
+    for item in items {
+        match item {
+            Item::Tool(tool) => {
+                let icon = ToolIcon::for_tool(&tool.name, &tool.summary);
+                if let Some(k) = kinds.iter().position(|(kind, ..)| *kind == icon) {
+                    counts[k] += 1;
+                }
+            }
+            Item::Thinking { .. } => thinking = true,
+            _ => {}
+        }
+    }
+    let mut parts: Vec<String> = kinds
+        .iter()
+        .zip(counts)
+        .filter(|(_, n)| *n > 0)
+        .map(|((_, one, many), n)| format!("{n} {}", if n == 1 { one } else { many }))
+        .collect();
+    if thinking {
+        parts.push(if parts.is_empty() {
+            "Raciocínio".into()
+        } else {
+            "raciocínio".into()
+        });
+    }
+    parts.join(", ")
+}
+
+/// Corta um texto de uma linha no limite de caracteres, com reticências.
+fn truncate_line(text: &str, max: usize) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    if line.chars().count() > max || line.len() < text.trim_end().len() {
+        let cut: String = line.chars().take(max).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        line.to_string()
+    }
+}
+
+/// Sequência de ações recolhida numa linha, sempre fechada de início. Aberta, mostra cada ação
+/// como uma linha comum. Ao vivo, o cabeçalho traz também a ação em andamento.
+#[allow(clippy::too_many_arguments)]
+fn actions_ui(
+    ui: &mut egui::Ui,
+    visible: &[&Item],
+    range: std::ops::Range<usize>,
+    live: bool,
+    cache: &mut CommonMarkCache,
+    images: &mut ImageCache,
+    layout: &mut TranscriptLayout,
+    cwd: Option<&Path>,
+    id: &str,
+) {
+    let items = &visible[range.clone()];
+    let tools = || {
+        items.iter().filter_map(|i| match i {
+            Item::Tool(t) => Some(t),
+            _ => None,
+        })
+    };
+    let failed = tools()
+        .filter(|t| t.result.as_ref().is_some_and(|r| r.is_error))
+        .count();
+    let pending = tools().any(|t| t.result.is_none());
+    let last = items.last().copied();
+    let icon = match last {
+        Some(Item::Tool(t)) => widgets::ToolIcon::for_tool(&t.name, &t.summary),
+        _ => widgets::ToolIcon::Thinking,
+    };
+    let icon_color = if failed > 0 {
+        style::RED
+    } else if live || pending || tools().next().is_none() {
+        style::TEXT_MUTED
+    } else {
+        style::GREEN
+    };
+
+    let style_ref = ui.style().clone();
+    let mut job = egui::text::LayoutJob::default();
+    let mut append = |text: RichText| {
+        text.append_to(
+            &mut job,
+            &style_ref,
+            egui::FontSelection::Default,
+            egui::Align::Center,
+        );
+    };
+    append(RichText::new(actions_summary(items)).color(style::TEXT_SECONDARY));
+    if failed > 0 {
+        let word = if failed == 1 { "falhou" } else { "falharam" };
+        append(RichText::new(format!(" · {failed} {word}")).color(style::RED));
+    }
+    if live {
+        let current = match last {
+            Some(Item::Tool(t)) => truncate_line(&t.summary.replace('`', ""), 80),
+            _ => "Raciocinando…".into(),
+        };
+        append(RichText::new(format!(" · {current}")).color(style::TEXT_MUTED));
+    }
+
+    ui.horizontal(|ui| {
+        widgets::paint_tool_icon(ui, icon, icon_color);
+        egui::CollapsingHeader::new(job)
+            .id_salt("grupo")
+            .default_open(false)
+            .show(ui, |ui| {
+                for (i, item) in range.clone().zip(items) {
+                    // Id fixo por item, como na lista de fora: mantém aberto/fechado e seleção.
+                    ui.push_id(("item", i), |ui| {
+                        item_ui(ui, item, cache, images, layout, cwd, id);
+                    });
+                }
+            })
+            .header_response
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
     });
 }
 
@@ -1190,6 +1406,149 @@ mod tests {
         assert!(out.contains("| A | B |\n| - | - |\n| 1 | 2 |"));
     }
 
+    fn tool(name: &str, summary: &str, is_error: Option<bool>) -> Item {
+        use crate::sources::claude_transcript::ToolResult;
+        Item::Tool(Box::new(Tool {
+            id: summary.into(),
+            name: name.into(),
+            summary: summary.into(),
+            input: "entrada".into(),
+            diff: None,
+            result: is_error.map(|is_error| ToolResult {
+                text: "saída".into(),
+                is_error,
+            }),
+        }))
+    }
+
+    fn thinking() -> Item {
+        Item::Thinking {
+            text: "pensando".into(),
+        }
+    }
+
+    fn assistant() -> Item {
+        Item::Assistant {
+            text: "texto".into(),
+        }
+    }
+
+    #[test]
+    fn agrupa_acoes_seguidas_e_deixa_acao_sozinha_como_esta() {
+        let items = [
+            assistant(),
+            tool("Bash", "Rodou `ls`", Some(false)),
+            thinking(),
+            tool("Read", "Leu `a.rs`", Some(false)),
+            assistant(),
+            tool("Bash", "Rodou `ls`", Some(false)),
+            Item::Notice {
+                text: "Interrompido".into(),
+                detail: None,
+            },
+            thinking(),
+            thinking(),
+        ];
+        let visible: Vec<&Item> = items.iter().collect();
+        assert_eq!(
+            segments(&visible, 0),
+            vec![
+                Segment::Single(0),
+                Segment::Actions(1..4),
+                Segment::Single(4),
+                Segment::Single(5),
+                Segment::Single(6),
+                Segment::Actions(7..9),
+            ]
+        );
+        // "Mostrar anteriores" cortando no meio de um grupo: o resto vira grupo a partir dali.
+        assert_eq!(
+            segments(&visible, 2),
+            vec![
+                Segment::Actions(2..4),
+                Segment::Single(4),
+                Segment::Single(5),
+                Segment::Single(6),
+                Segment::Actions(7..9),
+            ]
+        );
+    }
+
+    #[test]
+    fn resume_grupo_por_tipo_de_acao() {
+        let items = [
+            tool("Bash", "Rodou `ls`", Some(false)),
+            thinking(),
+            tool("Bash", "Rodou `cargo test`", Some(true)),
+            tool("Write", "Escreveu `a.py`", Some(false)),
+            tool("Read", "Leu `b.rs`", None),
+        ];
+        let visible: Vec<&Item> = items.iter().collect();
+        assert_eq!(
+            actions_summary(&visible),
+            "2 comandos, 1 leitura, 1 edição, raciocínio"
+        );
+        let only_thinking = [thinking(), thinking()];
+        let visible: Vec<&Item> = only_thinking.iter().collect();
+        assert_eq!(actions_summary(&visible), "Raciocínio");
+    }
+
+    #[test]
+    fn corta_linha_longa_ou_com_quebra() {
+        assert_eq!(truncate_line("Rodou ls", 80), "Rodou ls");
+        assert_eq!(truncate_line("abcdef", 3), "abc…");
+        assert_eq!(truncate_line("linha 1\nlinha 2", 80), "linha 1…");
+    }
+
+    /// O grupo nasce fechado: seis ações ocupam a altura de uma.
+    #[test]
+    fn grupo_de_acoes_comeca_fechado() {
+        let many: Vec<Item> = (0..6)
+            .map(|n| tool("Bash", &format!("Rodou `cmd {n}`"), Some(false)))
+            .collect();
+        let one = [tool("Bash", "Rodou `cmd`", Some(false))];
+        let ctx = egui::Context::default();
+        let mut cache = CommonMarkCache::default();
+        let mut images = ImageCache::default();
+        let mut height = |items: &[Item], live: bool| {
+            let visible: Vec<&Item> = items.iter().collect();
+            let mut layout = TranscriptLayout::default();
+            let mut h = 0.0;
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 700.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    let top = ui.cursor().top();
+                    items_ui(
+                        ui,
+                        &visible,
+                        0,
+                        &mut layout,
+                        false,
+                        live,
+                        &mut cache,
+                        &mut images,
+                        None,
+                        "t",
+                    );
+                    h = ui.cursor().top() - top;
+                });
+                // Os ícones sobem textura; sem isto o drop do `TexturesDelta` entra em pânico.
+                out.textures_delta.clear();
+            }
+            h
+        };
+        let single = height(&one, false);
+        assert!(single > 0.0);
+        assert!((height(&many, false) - single).abs() < 1.0);
+        assert!((height(&many, true) - single).abs() < 1.0);
+    }
+
     /// Selecionar texto numa conversa longa (com itens pulados fora da tela) tem que funcionar:
     /// é a seleção que abre o "Citar". Regressão: o id dos itens dependia de quantos tinham sido
     /// pulados, mudava quando a seleção desligava a virtualização, e o egui desfazia a seleção.
@@ -1235,6 +1594,7 @@ mod tests {
                                 0,
                                 &mut layout,
                                 virtualize,
+                                false,
                                 &mut cache,
                                 &mut images,
                                 None,
@@ -1375,6 +1735,7 @@ mod bench {
                                 hidden,
                                 &mut layout,
                                 virtualize,
+                                false,
                                 &mut cache,
                                 &mut images,
                                 None,
