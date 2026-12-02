@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::model::Provider;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default = "default_refresh_minutes")]
@@ -15,15 +17,27 @@ pub struct Config {
     /// Minutos sem atividade até encerrar o processo de um chat parado.
     #[serde(default = "default_idle_minutes")]
     pub idle_minutes: u64,
-    /// Modo de permissão de uma conversa nova (o último usado).
+    /// Último provider escolhido para conversa nova (usado pelo Ctrl+N).
+    #[serde(default = "default_provider")]
+    pub last_provider: Provider,
+    /// Modo de permissão de uma conversa nova do Claude (o último usado).
     #[serde(default = "default_permission_mode")]
     pub permission_mode: String,
-    /// Modelo padrão do chat; vazio usa o padrão do Claude Code.
+    /// Modelo padrão do Claude; vazio usa o padrão do Claude Code.
     #[serde(default)]
     pub model: Option<String>,
-    /// Esforço padrão do chat; vazio usa o padrão do Claude Code.
+    /// Esforço padrão do Claude; vazio usa o padrão do Claude Code.
     #[serde(default)]
     pub effort: Option<String>,
+    /// Modo de permissão de uma conversa nova do Antigravity (o último usado).
+    #[serde(default = "default_permission_mode")]
+    pub agy_permission_mode: String,
+    /// Modelo padrão do Antigravity; vazio usa o padrão do `agy`.
+    #[serde(default)]
+    pub agy_model: Option<String>,
+    /// Esforço (`thought_level`) padrão do Antigravity; vazio usa o padrão do `agy`.
+    #[serde(default)]
+    pub agy_effort: Option<String>,
     /// Mostrar os blocos de raciocínio (thinking) na transcrição.
     #[serde(default = "default_true")]
     pub show_thinking: bool,
@@ -62,6 +76,10 @@ fn default_permission_mode() -> String {
     "bypassPermissions".into()
 }
 
+fn default_provider() -> Provider {
+    Provider::Claude
+}
+
 fn default_true() -> bool {
     true
 }
@@ -72,9 +90,13 @@ impl Default for Config {
             refresh_minutes: default_refresh_minutes(),
             notifications: true,
             idle_minutes: default_idle_minutes(),
+            last_provider: default_provider(),
             permission_mode: default_permission_mode(),
             model: None,
             effort: None,
+            agy_permission_mode: default_permission_mode(),
+            agy_model: None,
+            agy_effort: None,
             show_thinking: true,
             manual_project_order: false,
             ignored_suggestions: Vec::new(),

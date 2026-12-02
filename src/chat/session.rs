@@ -105,7 +105,6 @@ impl ChatSession {
         Self::new(id, cwd, is_new, backend, model, effort, mode)
     }
 
-    #[allow(dead_code)]
     pub fn new_antigravity(
         id: String,
         cwd: PathBuf,
@@ -125,7 +124,6 @@ impl ChatSession {
         Self::new(id, cwd, is_new, backend, model, effort, mode)
     }
 
-    #[allow(dead_code)]
     pub fn start_load(&mut self, ctx: &egui::Context) {
         self.error = None;
         self.loading = true;

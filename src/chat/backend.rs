@@ -101,7 +101,6 @@ pub trait ChatBackend {
     fn push_user_message(&mut self, text: String);
 
     /// Inicia o carregamento assíncrono do histórico (ex.: `session/load` do ACP).
-    #[allow(dead_code)]
     fn start_load(&mut self, _cfg: &SessionConfig, _ctx: &egui::Context) -> anyhow::Result<()> {
         Ok(())
     }

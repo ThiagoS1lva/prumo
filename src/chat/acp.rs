@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use crossbeam_channel::{Receiver, unbounded};
@@ -17,6 +18,7 @@ use super::acp_protocol::{
 };
 use super::backend::{Answer, Approval, BackendEvent, ChatBackend, SelectOption, SessionConfig};
 use crate::model::Provider;
+use crate::sources::agy_sessions;
 use crate::sources::claude_transcript::{self, DiffLine, Item, Tool, ToolResult};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -215,6 +217,10 @@ pub struct AcpBackend {
     /// Lista dinâmica de modelos-base e níveis de raciocínio vinda de `configOptions`.
     models: Vec<(String, String)>,
     efforts: Vec<(String, String)>,
+    /// Bancos `conversation_summaries.db` consultados para detectar alteração fora do Prumo.
+    db_paths: Vec<PathBuf>,
+    known_modified: Option<String>,
+    last_check: Instant,
 }
 
 impl AcpBackend {
@@ -225,6 +231,26 @@ impl AcpBackend {
         model: Option<String>,
         effort: Option<String>,
         mode: String,
+    ) -> Self {
+        Self::with_db_paths(
+            id,
+            cwd,
+            is_new,
+            model,
+            effort,
+            mode,
+            agy_sessions::db_paths(),
+        )
+    }
+
+    pub(crate) fn with_db_paths(
+        id: String,
+        cwd: PathBuf,
+        is_new: bool,
+        model: Option<String>,
+        effort: Option<String>,
+        mode: String,
+        db_paths: Vec<PathBuf>,
     ) -> Self {
         Self {
             cwd,
@@ -252,6 +278,9 @@ impl AcpBackend {
                 .iter()
                 .map(|(v, l)| ((*v).into(), (*l).into()))
                 .collect(),
+            db_paths,
+            known_modified: None,
+            last_check: Instant::now(),
         }
     }
 
@@ -805,9 +834,21 @@ impl ChatBackend for AcpBackend {
         out
     }
 
-    fn check_outside(&mut self, _busy: bool) -> bool {
-        // Implementado na Fase 5 via `last_modified_time` no `conversation_summaries.db`.
-        false
+    fn check_outside(&mut self, busy: bool) -> bool {
+        if self.is_new || self.last_check.elapsed() < Duration::from_secs(2) {
+            return false;
+        }
+        self.last_check = Instant::now();
+        let Some(modified) = agy_sessions::last_modified_time(&self.db_paths, &self.session_id)
+        else {
+            return false;
+        };
+        let changed = self
+            .known_modified
+            .as_deref()
+            .is_some_and(|prev| !busy && prev != modified);
+        self.known_modified = Some(modified);
+        changed
     }
 
     fn available_models(&self) -> Vec<SelectOption> {
@@ -1033,5 +1074,57 @@ mod tests {
         backend.set_mode("default", false);
         assert_eq!(backend.mode, "default");
         assert!(!backend.restart_pending);
+    }
+
+    #[test]
+    fn alteracao_por_fora_usa_last_modified_time_do_banco() {
+        let dir = std::env::temp_dir().join(format!("prumo-agy-fora-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let db = dir.join("conversation_summaries.db");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            r#"CREATE TABLE conversation_summaries (
+                conversation_id text PRIMARY KEY,
+                last_modified_time datetime NOT NULL
+            );
+            INSERT INTO conversation_summaries VALUES ('c1', '2026-12-02 01:00:00+00:00');"#,
+        )
+        .unwrap();
+
+        let mut backend = AcpBackend::with_db_paths(
+            "c1".into(),
+            PathBuf::from("."),
+            false,
+            None,
+            None,
+            "default".into(),
+            vec![db.clone()],
+        );
+        backend.last_check = Instant::now() - Duration::from_secs(10);
+        assert!(
+            !backend.check_outside(false),
+            "primeira leitura só registra"
+        );
+
+        // Mudança com o chat ocupado não acende o aviso.
+        conn.execute(
+            "UPDATE conversation_summaries SET last_modified_time = '2026-12-02 01:01:00+00:00' WHERE conversation_id = 'c1'",
+            [],
+        )
+        .unwrap();
+        backend.last_check = Instant::now() - Duration::from_secs(10);
+        assert!(!backend.check_outside(true));
+
+        // Mudança com o chat parado acende o aviso.
+        conn.execute(
+            "UPDATE conversation_summaries SET last_modified_time = '2026-12-02 01:02:00+00:00' WHERE conversation_id = 'c1'",
+            [],
+        )
+        .unwrap();
+        backend.last_check = Instant::now() - Duration::from_secs(10);
+        assert!(backend.check_outside(false));
+
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

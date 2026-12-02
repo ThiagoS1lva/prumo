@@ -36,6 +36,8 @@ pub enum Update {
 enum UsageCmd {
     /// Sondar agora (botão "Atualizar").
     Now,
+    /// Sondar só o Antigravity após um turno (no máximo uma vez por minuto).
+    AntigravityTurnDone,
     /// Novo intervalo entre sondagens, em minutos.
     Interval(u64),
 }
@@ -61,6 +63,11 @@ impl Workers {
     /// Pede uma nova sondagem das cotas agora (botão "Atualizar").
     pub fn refresh_usage(&self) {
         let _ = self.usage_cmds.send(UsageCmd::Now);
+    }
+
+    /// Avisa que um turno do Antigravity terminou: dispara `/usage` no máximo uma vez por minuto.
+    pub fn notify_agy_turn_done(&self) {
+        let _ = self.usage_cmds.send(UsageCmd::AntigravityTurnDone);
     }
 
     /// Muda o intervalo das sondagens automáticas (vale a partir da próxima espera).
@@ -123,29 +130,31 @@ fn spawn_usage(
 ) {
     let minutes = |m: u64| Duration::from_secs(m.max(1) * 60);
     let mut interval = minutes(refresh_minutes);
+    let agy_cooldown = Duration::from_secs(60);
+    let probe_one = |provider: Provider, tx: Sender<Update>, ctx: egui::Context, dir: PathBuf| {
+        std::thread::spawn(move || {
+            let _ = tx.send(Update::UsageStarted(provider));
+            ctx.request_repaint();
+            let result = match provider {
+                Provider::Claude => claude_usage::fetch(&dir),
+                Provider::Antigravity => agy_usage::fetch(&dir),
+            };
+            let _ = tx.send(Update::Usage {
+                provider,
+                result,
+                at: Utc::now(),
+            });
+            ctx.request_repaint();
+        })
+    };
     std::thread::Builder::new()
         .name("cotas".into())
         .spawn(move || {
             loop {
+                let mut last_agy = std::time::Instant::now();
                 let handles: Vec<_> = [Provider::Claude, Provider::Antigravity]
                     .into_iter()
-                    .map(|provider| {
-                        let (tx, ctx, dir) = (tx.clone(), ctx.clone(), probe_dir.clone());
-                        std::thread::spawn(move || {
-                            let _ = tx.send(Update::UsageStarted(provider));
-                            ctx.request_repaint();
-                            let result = match provider {
-                                Provider::Claude => claude_usage::fetch(&dir),
-                                Provider::Antigravity => agy_usage::fetch(&dir),
-                            };
-                            let _ = tx.send(Update::Usage {
-                                provider,
-                                result,
-                                at: Utc::now(),
-                            });
-                            ctx.request_repaint();
-                        })
-                    })
+                    .map(|provider| probe_one(provider, tx.clone(), ctx.clone(), probe_dir.clone()))
                     .collect();
                 for h in handles {
                     let _ = h.join();
@@ -160,6 +169,17 @@ fn spawn_usage(
                             // Cliques repetidos em "Atualizar" viram uma sondagem só.
                             while refresh_rx.try_recv().is_ok() {}
                             break;
+                        }
+                        Ok(UsageCmd::AntigravityTurnDone) => {
+                            if last_agy.elapsed() >= agy_cooldown {
+                                last_agy = std::time::Instant::now();
+                                let _ = probe_one(
+                                    Provider::Antigravity,
+                                    tx.clone(),
+                                    ctx.clone(),
+                                    probe_dir.clone(),
+                                );
+                            }
                         }
                         Ok(UsageCmd::Interval(m)) => {
                             interval = minutes(m);

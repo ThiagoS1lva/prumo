@@ -3,6 +3,7 @@
 use eframe::egui::{self, RichText};
 
 use crate::app::{Action, PrumoApp};
+use crate::chat::acp::{DEFAULT_AGY_EFFORTS, DEFAULT_AGY_MODELS};
 use crate::chat::{self, EFFORTS, MODELS, MODES};
 
 const REFRESH_OPTIONS: [u64; 4] = [5, 10, 15, 30];
@@ -15,7 +16,7 @@ impl PrumoApp {
             ui.heading("Configurações");
             ui.add_space(12.0);
 
-            section(ui, "Chat (vale para conversas novas)");
+            section(ui, "Claude (conversas novas)");
             egui::Grid::new("chat_padroes")
                 .num_columns(2)
                 .spacing([12.0, 6.0])
@@ -60,7 +61,90 @@ impl PrumoApp {
                             }
                         });
                     ui.end_row();
+                });
+            ui.add_space(10.0);
 
+            section(ui, "Antigravity (conversas novas)");
+            egui::Grid::new("agy_padroes")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Modelo");
+                    let current = self.config.agy_model.clone();
+                    let agy_model_label = current
+                        .as_deref()
+                        .and_then(|id| {
+                            DEFAULT_AGY_MODELS
+                                .iter()
+                                .find(|(v, _)| *v == id)
+                                .map(|(_, l)| *l)
+                        })
+                        .or(current.as_deref())
+                        .unwrap_or("Padrão do Antigravity");
+                    egui::ComboBox::from_id_salt("agy_modelo_padrao")
+                        .selected_text(agy_model_label)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(current.is_none(), "Padrão do Antigravity")
+                                .clicked()
+                            {
+                                self.actions.push(Action::SetAgyDefaultModel(None));
+                            }
+                            for (value, label) in DEFAULT_AGY_MODELS {
+                                let val = Some(value.to_string());
+                                if ui.selectable_label(current == val, label).clicked() {
+                                    self.actions.push(Action::SetAgyDefaultModel(val));
+                                }
+                            }
+                        });
+                    ui.end_row();
+
+                    ui.label("Esforço");
+                    let current = self.config.agy_effort.clone();
+                    let agy_effort_label = current
+                        .as_deref()
+                        .and_then(|id| {
+                            DEFAULT_AGY_EFFORTS
+                                .iter()
+                                .find(|(v, _)| *v == id)
+                                .map(|(_, l)| *l)
+                        })
+                        .or(current.as_deref())
+                        .unwrap_or("Padrão");
+                    egui::ComboBox::from_id_salt("agy_esforco_padrao")
+                        .selected_text(agy_effort_label)
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(current.is_none(), "Padrão").clicked() {
+                                self.actions.push(Action::SetAgyDefaultEffort(None));
+                            }
+                            for (value, label) in DEFAULT_AGY_EFFORTS {
+                                let val = Some(value.to_string());
+                                if ui.selectable_label(current == val, label).clicked() {
+                                    self.actions.push(Action::SetAgyDefaultEffort(val));
+                                }
+                            }
+                        });
+                    ui.end_row();
+
+                    ui.label("Permissões");
+                    let current = self.config.agy_permission_mode.clone();
+                    egui::ComboBox::from_id_salt("agy_modo_padrao")
+                        .selected_text(chat::mode_label(&current))
+                        .show_ui(ui, |ui| {
+                            for (value, label) in MODES {
+                                if ui.selectable_label(current == value, label).clicked() {
+                                    self.actions.push(Action::SetAgyDefaultMode(value.into()));
+                                }
+                            }
+                        });
+                    ui.end_row();
+                });
+            ui.add_space(10.0);
+
+            egui::Grid::new("chat_inatividade")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
                     ui.label("Encerrar parado após");
                     let current = self.config.idle_minutes;
                     let label = IDLE_OPTIONS

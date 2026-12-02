@@ -36,8 +36,8 @@ pub enum Action {
     TogglePin(String),
     ToggleArchive(String),
     Select(Provider, String),
-    /// Chat novo na pasta do projeto.
-    NewChat(PathBuf),
+    /// Chat novo na pasta do projeto, com o provider escolhido.
+    NewChat(Provider, PathBuf),
     /// Envia o rascunho do chat (ou cria a sessão a partir da transcrição).
     SendChat(String),
     Interrupt(String),
@@ -49,6 +49,9 @@ pub enum Action {
     SetDefaultModel(Option<String>),
     SetDefaultEffort(Option<String>),
     SetDefaultMode(String),
+    SetAgyDefaultModel(Option<String>),
+    SetAgyDefaultEffort(Option<String>),
+    SetAgyDefaultMode(String),
     ConfirmClose,
     CancelClose,
     /// Descarta o chat e relê a conversa do arquivo (mudou fora do Prumo).
@@ -271,12 +274,17 @@ impl PrumoApp {
         let selected = self.selected.as_ref().map(|(_, id)| id.clone());
         let mut toasts: Vec<(String, String)> = Vec::new();
         let mut rate_limits = Vec::new();
+        let mut agy_turn_done = false;
+        let mut rekey: Vec<(String, String, Provider)> = Vec::new();
         for (id, chat) in &mut self.chats {
             let visible = focused && selected.as_deref() == Some(id.as_str());
             let provider = chat.provider.label();
             for notice in chat.poll(ctx) {
                 match notice {
                     Notice::TurnDone { failed } => {
+                        if chat.provider == Provider::Antigravity {
+                            agy_turn_done = true;
+                        }
                         if !visible {
                             chat.unseen = true;
                             let title = if failed {
@@ -284,12 +292,12 @@ impl PrumoApp {
                             } else {
                                 format!("{provider} terminou")
                             };
-                            toasts.push((title, id.clone()));
+                            toasts.push((title, chat.id.clone()));
                         }
                     }
                     Notice::NeedsApproval => {
                         if !visible {
-                            toasts.push((format!("{provider} pede aprovação"), id.clone()));
+                            toasts.push((format!("{provider} pede aprovação"), chat.id.clone()));
                         }
                     }
                     Notice::RateLimit(rl) => rate_limits.push(rl),
@@ -300,6 +308,20 @@ impl PrumoApp {
             }
             chat.reap_idle(idle);
             chat.check_outside();
+            if chat.id != *id {
+                rekey.push((id.clone(), chat.id.clone(), chat.provider));
+            }
+        }
+        for (old_id, new_id, provider) in rekey {
+            if let Some(chat) = self.chats.remove(&old_id) {
+                self.chats.insert(new_id.clone(), chat);
+            }
+            if self.selected.as_ref() == Some(&(provider, old_id)) {
+                self.selected = Some((provider, new_id));
+            }
+        }
+        if agy_turn_done {
+            self.workers.notify_agy_turn_done();
         }
         if self.config.notifications && !focused {
             for (title, id) in toasts {
@@ -411,19 +433,33 @@ impl PrumoApp {
                     self.save_config();
                 }
                 Action::Select(provider, id) => self.selected = Some((provider, id)),
-                Action::NewChat(cwd) => {
+                Action::NewChat(provider, cwd) => {
                     let id = uuid::Uuid::new_v4().to_string();
-                    let session = ChatSession::new_claude(
-                        id.clone(),
-                        cwd,
-                        true,
-                        Vec::new(),
-                        self.config.model.clone(),
-                        self.config.effort.clone(),
-                        self.config.permission_mode.clone(),
-                    );
+                    let session = match provider {
+                        Provider::Claude => ChatSession::new_claude(
+                            id.clone(),
+                            cwd,
+                            true,
+                            Vec::new(),
+                            self.config.model.clone(),
+                            self.config.effort.clone(),
+                            self.config.permission_mode.clone(),
+                        ),
+                        Provider::Antigravity => ChatSession::new_antigravity(
+                            id.clone(),
+                            cwd,
+                            true,
+                            self.config.agy_model.clone(),
+                            self.config.agy_effort.clone(),
+                            self.config.agy_permission_mode.clone(),
+                        ),
+                    };
                     self.chats.insert(id.clone(), session);
-                    self.selected = Some((Provider::Claude, id));
+                    self.selected = Some((provider, id));
+                    if self.config.last_provider != provider {
+                        self.config.last_provider = provider;
+                        self.save_config();
+                    }
                 }
                 Action::SendChat(id) => self.send_chat(&id, ctx),
                 Action::Interrupt(id) => {
@@ -443,11 +479,17 @@ impl PrumoApp {
                 }
                 Action::SetChatMode(id, mode) => {
                     self.ensure_chat(&id);
-                    if let Some(c) = self.chats.get_mut(&id) {
+                    let provider = if let Some(c) = self.chats.get_mut(&id) {
                         c.set_mode(&mode);
+                        c.provider
+                    } else {
+                        Provider::Claude
+                    };
+                    // Conversa nova começa no último modo usado daquele provider.
+                    match provider {
+                        Provider::Claude => self.config.permission_mode = mode,
+                        Provider::Antigravity => self.config.agy_permission_mode = mode,
                     }
-                    // Conversa nova começa no último modo usado.
-                    self.config.permission_mode = mode;
                     self.save_config();
                 }
                 Action::SetChatModelEffort(id, model, effort) => {
@@ -470,6 +512,18 @@ impl PrumoApp {
                 }
                 Action::SetDefaultMode(m) => {
                     self.config.permission_mode = m;
+                    self.save_config();
+                }
+                Action::SetAgyDefaultModel(m) => {
+                    self.config.agy_model = m;
+                    self.save_config();
+                }
+                Action::SetAgyDefaultEffort(e) => {
+                    self.config.agy_effort = e;
+                    self.save_config();
+                }
+                Action::SetAgyDefaultMode(m) => {
+                    self.config.agy_permission_mode = m;
                     self.save_config();
                 }
                 Action::ConfirmClose => {
@@ -567,6 +621,25 @@ impl eframe::App for PrumoApp {
                         && self.transcript.as_ref().is_none_or(|t| t.id != thread.id)
                     {
                         self.transcript = Some(crate::transcript::Transcript::new(thread));
+                    }
+                    self.conversation(ui, &id, thread.as_ref());
+                }
+                Some((Provider::Antigravity, id))
+                    if thread.is_some() || self.chats.contains_key(&id) =>
+                {
+                    if !self.chats.contains_key(&id)
+                        && let Some(thread) = &thread
+                    {
+                        let mut session = ChatSession::new_antigravity(
+                            id.clone(),
+                            thread.cwd.clone(),
+                            false,
+                            self.config.agy_model.clone(),
+                            self.config.agy_effort.clone(),
+                            self.config.agy_permission_mode.clone(),
+                        );
+                        session.start_load(&ctx);
+                        self.chats.insert(id.clone(), session);
                     }
                     self.conversation(ui, &id, thread.as_ref());
                 }

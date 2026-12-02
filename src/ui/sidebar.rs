@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use eframe::egui::{self, RichText, Sense};
 
 use crate::app::{Action, PrumoApp};
-use crate::model::Thread;
+use crate::model::{Provider, Thread};
 use crate::projects::{self, project_name};
 use crate::ui::widgets::{self, RowStatus, RowStyle};
 
@@ -29,7 +29,8 @@ impl PrumoApp {
                 })
                 .or_else(|| self.views.first().map(|v| v.path.clone()));
             if let Some(cwd) = cwd {
-                self.actions.push(Action::NewChat(cwd));
+                self.actions
+                    .push(Action::NewChat(self.config.last_provider, cwd));
             }
         }
 
@@ -189,13 +190,28 @@ impl PrumoApp {
                     ui.add(egui::Label::new(RichText::new(&view.name).strong()).truncate());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         widgets::collapse_arrow(ui, collapsed);
-                        if view.path.is_dir()
-                            && ui
+                        if view.path.is_dir() {
+                            let btn = ui
                                 .small_button("+")
-                                .on_hover_text("Nova conversa neste projeto (Ctrl+N)")
-                                .clicked()
-                        {
-                            self.actions.push(Action::NewChat(view.path.clone()));
+                                .on_hover_text("Nova conversa neste projeto (Ctrl+N)");
+                            egui::Popup::menu(&btn).show(|ui| {
+                                for provider in [Provider::Claude, Provider::Antigravity] {
+                                    let clicked = ui
+                                        .horizontal(|ui| {
+                                            ui.add(
+                                                egui::Image::new(widgets::logo(provider))
+                                                    .fit_to_exact_size(egui::Vec2::splat(14.0)),
+                                            );
+                                            ui.button(provider.label()).clicked()
+                                        })
+                                        .inner;
+                                    if clicked {
+                                        self.actions
+                                            .push(Action::NewChat(provider, view.path.clone()));
+                                        ui.close();
+                                    }
+                                }
+                            });
                         }
                         if collapsed && !listing.normal.is_empty() {
                             ui.label(RichText::new(listing.normal.len().to_string()).weak());

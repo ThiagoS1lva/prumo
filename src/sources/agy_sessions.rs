@@ -60,6 +60,36 @@ pub fn read_all(paths: &[PathBuf]) -> Result<Vec<Thread>, SourceError> {
     Ok(by_id.into_values().collect())
 }
 
+/// Lê o `last_modified_time` mais recente de `conversation_id` entre os bancos informados.
+/// Usado para detectar alterações feitas fora do Prumo (IDE ou terminal).
+pub fn last_modified_time(paths: &[PathBuf], conversation_id: &str) -> Option<String> {
+    let mut latest: Option<(DateTime<Utc>, String)> = None;
+    for path in paths {
+        let Ok(conn) = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ) else {
+            continue;
+        };
+        let _ = conn.busy_timeout(std::time::Duration::from_millis(500));
+        let Ok(raw) = conn.query_row(
+            "SELECT last_modified_time FROM conversation_summaries WHERE conversation_id = ?1",
+            [conversation_id],
+            |r| r.get::<_, String>(0),
+        ) else {
+            continue;
+        };
+        if let Some(dt) = parse_time(&raw) {
+            if latest.as_ref().is_none_or(|(prev, _)| dt > *prev) {
+                latest = Some((dt, raw));
+            }
+        } else if latest.is_none() && !raw.is_empty() {
+            latest = Some((DateTime::<Utc>::MIN_UTC, raw));
+        }
+    }
+    latest.map(|(_, raw)| raw)
+}
+
 pub fn read_db(path: &Path) -> rusqlite::Result<Vec<Thread>> {
     let conn = Connection::open_with_flags(
         path,
@@ -70,11 +100,11 @@ pub fn read_db(path: &Path) -> rusqlite::Result<Vec<Thread>> {
 }
 
 fn read_conn(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
-    // nesting_depth > 0 são subagentes, que não aparecem na sidebar.
+    // nesting_depth > 0 são subagentes; step_count = 0 são conversas vazias criadas por session/new.
     let mut stmt = conn.prepare(
         "SELECT conversation_id, title, preview, last_modified_time, workspace_uris
          FROM conversation_summaries
-         WHERE nesting_depth = 0",
+         WHERE nesting_depth = 0 AND step_count > 0",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
@@ -182,12 +212,13 @@ mod tests {
             r#"CREATE TABLE conversation_summaries (
                 conversation_id text, title text NOT NULL DEFAULT "", preview text NOT NULL DEFAULT "",
                 last_modified_time datetime NOT NULL, workspace_uris text NOT NULL,
-                nesting_depth integer NOT NULL DEFAULT 0);
+                nesting_depth integer NOT NULL DEFAULT 0, step_count integer NOT NULL DEFAULT 1);
             INSERT INTO conversation_summaries VALUES
-              ('a', 'Gerenciamento de Favelas', '', '2026-11-22 13:48:57.6597463+00:00', '["file:///d%3A/Documents/GitHub/rio-dominion"]', 0),
-              ('b', '', 'Primeira   mensagem', '2026-11-21 21:40:49.4159698+00:00', '["file:///C:/Users/Thiago"]', 0),
-              ('c', 'Subagente', '', '2026-11-21 21:40:49+00:00', '["file:///C:/x"]', 1),
-              ('d', 'Sem pasta', '', '2026-11-21 21:40:49+00:00', '[]', 0);"#,
+              ('a', 'Gerenciamento de Favelas', '', '2026-11-22 13:48:57.6597463+00:00', '["file:///d%3A/Documents/GitHub/rio-dominion"]', 0, 5),
+              ('b', '', 'Primeira   mensagem', '2026-11-21 21:40:49.4159698+00:00', '["file:///C:/Users/Thiago"]', 0, 2),
+              ('c', 'Subagente', '', '2026-11-21 21:40:49+00:00', '["file:///C:/x"]', 1, 3),
+              ('d', 'Sem pasta', '', '2026-11-21 21:40:49+00:00', '[]', 0, 1),
+              ('e', 'Vazia do session/new', '', '2026-11-21 21:40:49+00:00', '["file:///C:/x"]', 0, 0);"#,
         )
         .unwrap();
         conn
