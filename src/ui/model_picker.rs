@@ -258,10 +258,9 @@ impl PrumoApp {
                                         return;
                                     }
 
-                                    let mut close_popup = false;
                                     for entry in &entries {
-                                        let is_selected = entry.provider == provider
-                                            && entry.value == model;
+                                        let is_selected =
+                                            entry.provider == provider && entry.value == model;
                                         let fav_idx = self
                                             .config
                                             .favorite_models
@@ -290,16 +289,13 @@ impl PrumoApp {
                                                 entry.fav_key.clone(),
                                             ));
                                         } else if row_clicked && allowed {
+                                            // Não fecha o popover: permite escolher modelo e esforço juntos.
                                             self.actions.push(Action::PickChatModel(
                                                 id.into(),
                                                 entry.provider,
                                                 entry.value.clone(),
                                             ));
-                                            close_popup = true;
                                         }
-                                    }
-                                    if close_popup {
-                                        ui.close();
                                     }
                                 });
                         },
@@ -334,12 +330,12 @@ impl PrumoApp {
                             for opt in &efforts {
                                 let active = opt.value == effort;
                                 if effort_row(ui, &opt.label, active).clicked() {
+                                    // Mantém aberto até o usuário clicar fora.
                                     self.actions.push(Action::SetChatModelEffort(
                                         id.into(),
                                         model.clone(),
                                         opt.value.clone(),
                                     ));
-                                    ui.close();
                                 }
                             }
                         },
@@ -532,11 +528,19 @@ fn model_row(
         resp.clone().on_hover_cursor(CursorIcon::PointingHand);
     }
 
+    let hover_t = ui.ctx().animate_bool_with_time(
+        ui.make_persistent_id(("model_row_hover", provider, label)),
+        row_hovered && allowed,
+        0.12,
+    );
     if ui.is_rect_visible(rect) {
-        if row_hovered && allowed {
+        if hover_t > 0.01 {
             let inner = rect.shrink2(egui::vec2(6.0, 1.0));
-            ui.painter()
-                .rect_filled(inner, CornerRadius::same(6), style::BG_SURFACE_HOVER);
+            ui.painter().rect_filled(
+                inner,
+                CornerRadius::same(6),
+                style::lerp_color(Color32::TRANSPARENT, style::BG_SURFACE_HOVER, hover_t),
+            );
         }
         let icon =
             Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(14.0));
@@ -610,11 +614,19 @@ fn model_row(
 fn effort_row(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(154.0, 30.0), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    let hover_t = ui.ctx().animate_bool_with_time(
+        ui.make_persistent_id(("effort_row_hover", label)),
+        resp.hovered(),
+        0.12,
+    );
     if ui.is_rect_visible(rect) {
-        if resp.hovered() {
+        if hover_t > 0.01 {
             let inner = rect.shrink2(egui::vec2(6.0, 1.0));
-            ui.painter()
-                .rect_filled(inner, CornerRadius::same(6), style::BG_SURFACE_HOVER);
+            ui.painter().rect_filled(
+                inner,
+                CornerRadius::same(6),
+                style::lerp_color(Color32::TRANSPARENT, style::BG_SURFACE_HOVER, hover_t),
+            );
         }
         let fg = if selected {
             Color32::WHITE

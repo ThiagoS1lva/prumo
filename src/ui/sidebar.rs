@@ -71,11 +71,6 @@ impl PrumoApp {
         self.search_box(ui);
         ui.add_space(6.0);
 
-        egui::Panel::bottom("cotas")
-            .resizable(false)
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 6)))
-            .show(ui, |ui| self.usage_panel(ui));
-
         egui::CentralPanel::no_frame().show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])

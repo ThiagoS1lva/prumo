@@ -149,6 +149,11 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
     if !ui.is_rect_visible(rect) {
         return response;
     }
+    let hover_t = ui.ctx().animate_bool_with_time(
+        ui.make_persistent_id(("row_hover", thread.provider, &thread.id)),
+        response.hovered(),
+        0.12,
+    );
     if selected {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(6), style::BG_SURFACE_ACTIVE);
@@ -159,9 +164,9 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
         );
         ui.painter()
             .rect_filled(bar, CornerRadius::same(2), style::ACCENT);
-    } else if response.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), style::BG_SURFACE_HOVER);
+    } else if hover_t > 0.01 {
+        let fill = style::lerp_color(Color32::TRANSPARENT, style::BG_SURFACE_HOVER, hover_t);
+        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     }
 
     let pad = 8.0;
@@ -227,39 +232,61 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
     response.on_hover_text(&thread.title)
 }
 
-/// Uma janela de cota: rótulo, barra de "restante" com o tracinho do ritmo e a % restante.
+/// Uma janela de cota: rótulo, barra animada de "restante" com o tracinho bem visível do ritmo e %.
 pub fn usage_bar(
     ui: &mut Ui,
+    provider: Provider,
+    group: Option<&str>,
     window: &UsageWindow,
     now: DateTime<Utc>,
     extra: Option<&str>,
 ) -> Response {
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), Sense::hover());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), Sense::hover());
     let pace = pace::compute(window, now);
     let remaining = (100.0 - window.used_percent).clamp(0.0, 100.0);
+    let anim_frac = ui.ctx().animate_value_with_time(
+        ui.make_persistent_id(("usage_bar", provider, group, &window.label)),
+        remaining as f32 / 100.0,
+        0.22,
+    );
 
     if ui.is_rect_visible(rect) {
-        let visuals = ui.visuals();
         let painter = ui.painter();
-        let font = FontId::proportional(12.5);
-        let text = visuals.text_color();
-        let label_w = 62.0;
-        let pct_w = 40.0;
+        let font = FontId::proportional(12.0);
+        let label_w = 64.0;
+        let pct_w = 36.0;
 
-        painter.text(
-            pos2(rect.left() + 4.0, rect.center().y),
-            Align2::LEFT_CENTER,
+        let label = truncated(
+            ui,
             &window.label,
             font.clone(),
-            visuals.weak_text_color(),
+            style::TEXT_SECONDARY,
+            label_w - 6.0,
         );
-        let pct_color = match pace.map(|p| p.status) {
-            Some(PaceStatus::Ahead) => style::AMBER,
-            _ => text,
+        painter.galley(
+            pos2(rect.left(), rect.center().y - label.size().y / 2.0),
+            label,
+            style::TEXT_SECONDARY,
+        );
+
+        let critical = remaining <= 15.0;
+        let accent_color = if critical {
+            style::RED
+        } else if matches!(pace.map(|p| p.status), Some(PaceStatus::Ahead)) {
+            style::AMBER
+        } else {
+            Color32::from_rgb(225, 228, 235)
+        };
+        let pct_color = if critical {
+            style::RED
+        } else if matches!(pace.map(|p| p.status), Some(PaceStatus::Ahead)) {
+            style::AMBER
+        } else {
+            style::TEXT_PRIMARY
         };
         painter.text(
-            pos2(rect.right() - 2.0, rect.center().y),
+            pos2(rect.right(), rect.center().y),
             Align2::RIGHT_CENTER,
             format!("{remaining:.0}%"),
             font,
@@ -267,25 +294,21 @@ pub fn usage_bar(
         );
 
         let bar = Rect::from_min_max(
-            pos2(rect.left() + label_w, rect.center().y - 2.5),
-            pos2(rect.right() - pct_w, rect.center().y + 2.5),
+            pos2(rect.left() + label_w, rect.center().y - 2.0),
+            pos2(rect.right() - pct_w, rect.center().y + 2.0),
         );
-        painter.rect_filled(bar, CornerRadius::same(3), visuals.widgets.inactive.bg_fill);
-        let fill_color = match pace.map(|p| p.status) {
-            Some(PaceStatus::Ahead) => style::AMBER,
-            _ => Color32::from_gray(225),
-        };
-        if remaining > 0.0 {
+        painter.rect_filled(bar, CornerRadius::same(2), style::BG_SURFACE_ACTIVE);
+        if anim_frac > 0.002 {
             let mut fill = bar;
-            fill.set_right(bar.left() + bar.width() * (remaining as f32 / 100.0));
-            painter.rect_filled(fill, CornerRadius::same(3), fill_color);
+            fill.set_right(bar.left() + bar.width() * anim_frac);
+            painter.rect_filled(fill, CornerRadius::same(2), accent_color);
         }
-        // Tracinho: onde a barra deveria estar se o uso fosse uniforme ao longo da janela.
+        // Tracinho vertical bem visível (claro, sobressaindo tanto na barra cheia quanto no trilho).
         if let Some(p) = pace {
             let x = bar.left() + bar.width() * (p.window_remaining_percent() as f32 / 100.0);
             painter.line_segment(
-                [pos2(x, bar.top() - 3.0), pos2(x, bar.bottom() + 3.0)],
-                Stroke::new(2.0, ui.visuals().extreme_bg_color),
+                [pos2(x, bar.top() - 4.0), pos2(x, bar.bottom() + 4.0)],
+                Stroke::new(1.8, Color32::from_rgba_unmultiplied(215, 222, 235, 220)),
             );
         }
     }

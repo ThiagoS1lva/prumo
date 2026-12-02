@@ -128,8 +128,25 @@ pub fn apply(ctx: &egui::Context) {
     });
 }
 
-/// Carrega `Segoe UI` e `Cascadia Mono`/`Consolas` da pasta de fontes do Windows, mantendo as
-/// fontes embutidas do egui como fallback para símbolos.
+/// Família de fonte em negrito real (`Segoe UI Bold`), com fallback para `Proportional`.
+pub fn bold_family() -> FontFamily {
+    FontFamily::Name("bold".into())
+}
+
+/// Interpola linearmente duas cores RGBA (usado em micro-animações de hover/foco).
+pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgba_unmultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+
+/// Carrega `Segoe UI`, `Segoe UI Bold` e `Cascadia Mono`/`Consolas` da pasta de fontes do Windows,
+/// mantendo as fontes embutidas do egui como fallback para símbolos.
 fn install_windows_fonts(ctx: &egui::Context) {
     let fonts_dir = std::env::var_os("WINDIR")
         .map(PathBuf::from)
@@ -148,6 +165,21 @@ fn install_windows_fonts(ctx: &egui::Context) {
             .insert(0, "segoe_ui".into());
         changed = true;
     }
+
+    let mut bold_chain = defs
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(bytes) = first_font(&fonts_dir, &["segoeuib.ttf", "seguisb.ttf"]) {
+        defs.font_data.insert(
+            "segoe_ui_bold".into(),
+            Arc::new(FontData::from_owned(bytes)),
+        );
+        bold_chain.insert(0, "segoe_ui_bold".into());
+        changed = true;
+    }
+    defs.families.insert(bold_family(), bold_chain);
 
     if let Some(bytes) = first_font(
         &fonts_dir,

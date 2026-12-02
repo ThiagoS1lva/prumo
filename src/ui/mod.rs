@@ -1,6 +1,6 @@
 //! Painéis e widgets da UI. Strings em PT-BR direto no código.
 
-mod composer;
+pub mod composer;
 mod detail;
 pub mod model_picker;
 mod settings;

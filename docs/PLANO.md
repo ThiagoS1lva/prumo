@@ -232,7 +232,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 Itens conscientemente deixados de fora da v0.1. Mantenha esta lista atualizada.
 
 - **v0.3, chat do Antigravity:** planejado em [`docs/v0.3.md`](v0.3.md). A v0.2 não sai sozinha; a próxima release é a 0.3.0.
-- **v0.4, UI/UX minimalista, mas bonito:** planejado em [`docs/v0.4.md`](v0.4.md).
+- **v0.3.1, UI/UX minimalista, mas bonito:** planejado em [`docs/v0.4.md`](v0.4.md).
 - Anexar imagens no chat.
 - Slash commands personalizados no compositor.
 - Botão de compactar a conversa (`/compact`) ao lado da barra de contexto.

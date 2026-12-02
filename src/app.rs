@@ -247,7 +247,9 @@ impl PrumoApp {
     fn send_chat(&mut self, id: &str, ctx: &egui::Context) {
         self.ensure_chat(id);
         if let Some(chat) = self.chats.get_mut(id) {
-            let text = std::mem::take(&mut chat.draft);
+            let text = crate::ui::composer::normalize_bullets_to_markdown(&std::mem::take(
+                &mut chat.draft,
+            ));
             chat.send(text, ctx);
         }
     }
@@ -715,10 +717,25 @@ impl eframe::App for PrumoApp {
 
         egui::Panel::left("sidebar")
             .resizable(true)
-            .default_size(300.0)
-            .size_range(220.0..=520.0)
+            .default_size(280.0)
+            .size_range(220.0..=480.0)
             .frame(crate::ui::style::sidebar_frame(ui.ctx()))
             .show(ui, |ui| self.sidebar(ui));
+
+        egui::Panel::right("painel_cotas")
+            .resizable(false)
+            .default_size(264.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(crate::ui::style::BG_BASE)
+                    .inner_margin(egui::Margin {
+                        left: 8,
+                        right: 12,
+                        top: 12,
+                        bottom: 12,
+                    }),
+            )
+            .show(ui, |ui| self.usage_panel(ui));
 
         if self.settings_open {
             self.settings(ui.ctx());
