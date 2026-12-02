@@ -17,7 +17,9 @@
 | Relação com o t7code | Só referência. Nada é compartilhado (banco, formato, código). |
 | Configuração | Por máquina, em `%APPDATA%\prumo\config.toml`, sem sincronização. |
 | Escopo v0.1 | Somente leitura: sidebar por projeto + painel de pace + detalhes da thread com "Continuar no terminal". |
-| Escopo v0.2 | Chat dentro do app. Detalhes decididos num novo grill quando a v0.1 estiver pronta. |
+| Escopo v0.2 | Chat do Claude dentro do app, para substituir o terminal no dia a dia (como o T3 Code). Decidido no grill de 01/12/2026; detalhes na seção 10. |
+| Escopo v0.3 | Chat do Antigravity via `agy acp`, com novo grill antes de começar. |
+| Worktrees | Não existem no Prumo (decisão, não pendência). |
 | **Credenciais** | **O Prumo nunca lê nem usa tokens OAuth.** Toda informação de cota vem dos binários oficiais (`claude`, `agy`). Os dois fornecedores proíbem usar o token da assinatura em ferramentas de terceiros, sob risco de suspensão da conta. |
 
 ## 2. Arquitetura
@@ -211,7 +213,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 ### Fase 6: distribuição
 - [x] Integração com o Velopack (checagem de update ao abrir), testada com a versão portátil gerada localmente.
 - [x] `release.yml`.
-- [ ] Primeira tag `v0.1.0`, instalada nos dois PCs.
+- [x] Primeira tag `v0.1.0` publicada (01/12/2026). Falta instalar nos dois PCs.
 
 ## 8. Riscos
 
@@ -229,15 +231,51 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 Itens conscientemente deixados de fora da v0.1. Mantenha esta lista atualizada.
 
-- **v0.2, chat no app** (novo grill antes de começar):
-  - Claude via `claude --input-format stream-json --output-format stream-json`; Antigravity via `agy acp` (JSON-RPC por stdio, permitido pelos termos).
-  - Modos de permissão e aprovações.
-  - Worktrees.
-  - Transcrição renderizada em markdown.
-  - Barra de Contexto da conversa.
-  - Eventos de rate limit ao vivo durante os turnos.
+- **v0.3, chat do Antigravity** via `agy acp` (JSON-RPC por stdio, permitido pelos termos). Novo grill antes; conferir se dá para ler o conteúdo das conversas do Antigravity (o banco só tem título e prévia).
+- Anexar imagens no chat.
+- Slash commands personalizados no compositor.
+- Botão de compactar a conversa (`/compact`) ao lado da barra de contexto.
 - **Plano B da cota do Claude:** o pedido de controle "usage" via `stream-json`, o mesmo que o Agent SDK usa. Dá dados estruturados, mas a API é marcada como experimental.
 - Estimativa local de tokens do Antigravity.
 - **Assinatura de código**, só se o teste de bloqueio da fase 0 falhar: SignPath Foundation (gratuito para open source, sujeito a aprovação), Azure Trusted Signing (pago, conferir se atende pessoa física no Brasil) ou pedir liberação à TI.
 - Tema claro.
 - Arrastar e soltar para reordenar projetos (hoje: "Mover para cima/baixo" no menu do projeto).
+
+## 10. v0.2: chat do Claude
+
+Decidido no grill de 01/12/2026. O chat substitui o terminal no dia a dia; "Continuar no terminal" fica como saída.
+
+### Princípios
+- As conversas do Prumo são **sessões normais do Claude Code** (`~/.claude/projects/...`): aparecem na sidebar sozinhas e são retomáveis nos dois sentidos (`claude --resume` no terminal, ou abrir no Prumo uma conversa do terminal).
+- Protocolo: `claude --input-format stream-json --output-format stream-json`, com aprovações pelo pedido de controle `can_use_tool` (`--permission-prompt-tool stdio`, o mesmo que o Agent SDK usa). Nada de token nem de SDK.
+- Antigravity fica na v0.3; a arquitetura já nasce preparada para mais de um provider.
+
+### v0.2.0: transcrição somente leitura
+- Clicar numa conversa do Claude mostra a **transcrição** lida do JSONL; os detalhes de hoje viram um cabeçalho compacto (com "Continuar no terminal", fixar e arquivar). O Antigravity continua com a tela de detalhes.
+- Respostas em markdown com blocos de código destacados.
+- Ferramentas como linhas recolhidas ("Leu `src/app.rs`", "Rodou `cargo test`"); expandidas mostram a saída e, nas edições, o diff colorido. Raciocínio (thinking) e subagentes também recolhidos.
+- Atualizar as actions do GitHub (`checkout`, `setup-dotnet`) para versões fora do Node 20.
+- Serve de primeiro teste real do auto-update a partir da v0.1.0.
+
+### v0.2.1: chat
+- **Compositor** embaixo, várias linhas: Enter envia, Shift+Enter quebra a linha. Durante um turno, Enviar vira **Parar**; Esc também interrompe.
+- Seletores de **modelo** ("Padrão do Claude Code", `opus`, `sonnet`, `haiku`, `fable`) e **esforço** ("Padrão", `low`, `medium`, `high`, `xhigh`, `max`). Padrão = não passar a flag, respeitando o `settings.json` do Claude Code.
+- **Modos de permissão:** Supervisionado, Aceitar edições, Plano e Acesso total. Padrão **Acesso total**; conversa nova começa no último modo usado.
+- **Cartão de aprovação** na transcrição: comando ou diff, com Permitir, Permitir sempre nesta conversa e Negar (motivo opcional).
+- **Fila:** mensagem enviada durante um turno fica "na fila" e vai quando o turno acabar; dá para cancelar.
+- **Barra de contexto** ao lado do compositor (pelo `usage` do último turno), âmbar acima de 80%, tokens no tooltip.
+- **Rate limit ao vivo:** os eventos do `stream-json` atualizam o painel de cotas do Claude na hora; a sonda de 5 min continua para quando nada estiver rodando.
+- **Vários chats em paralelo.** Estado na linha da sidebar: spinner rodando, âmbar esperando aprovação, ponto **azul** terminou e não foi visto.
+- **Toast** quando um turno termina ou pede aprovação, só com a janela fora de foco (mesma chave "Avisos do Windows").
+- **Processos:** um `claude` vivo por conversa aberta. Parado por 15 min (configurável: 15 min, 30 min, 1 h), é encerrado e volta com `--resume` na próxima mensagem. Com o agente trabalhando, **nunca** é encerrado.
+- Fechar o Prumo com conversa rodando pede confirmação ("N conversas estão rodando. Fechar mesmo assim interrompe todas.").
+- **Conversa nova:** "+" no cabeçalho do projeto ou Ctrl+N (no projeto da conversa selecionada). A sessão só é criada na primeira mensagem.
+- **Alteração por fora:** se o JSONL de uma conversa aberta mudar fora do Prumo, aviso "Conversa alterada fora do Prumo" com Recarregar. Sem trava; enviar nesse estado avisa antes.
+- **Modal de configurações** (engrenagem na sidebar): tempo de inatividade, modo de permissão padrão, modelo e esforço padrão, avisos do Windows e intervalo das cotas (o que hoje está no menu de "Cotas" passa para lá).
+
+### Desenvolvimento
+- Capturar o protocolo conversando de verdade com o `claude` usando **haiku**, numa pasta descartável. As transcrições vão anonimizadas para `tests/fixtures/` e alimentam os testes.
+
+### Fases
+- [ ] v0.2.0: leitor da transcrição (JSONL → blocos), render em markdown, ferramentas/diff recolhidos, cabeçalho compacto, actions atualizadas, tag.
+- [ ] v0.2.1: captura do protocolo, processo `claude` por conversa, compositor, aprovações, fila, estados na sidebar, barra de contexto, rate limit ao vivo, toasts, modal de configurações, tag.
