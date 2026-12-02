@@ -562,6 +562,13 @@ impl PrumoApp {
 
     /// Abre a sessão de chat de uma conversa existente (sem processo ainda), com o histórico
     /// já lido e o rascunho do compositor.
+    fn apply_project_mcp(&self, session: &mut ChatSession) {
+        if let Some(proj) = self.config.find_project(&session.cwd) {
+            session.mcp_disabled = proj.mcp_disabled.clone();
+            session.mcp_enabled = proj.mcp_enabled.clone();
+        }
+    }
+
     fn ensure_chat(&mut self, id: &str) {
         if !self.chats.contains_key(id) {
             let Some(thread) = self.threads.iter().find(|t| t.id == id).cloned() else {
@@ -584,6 +591,7 @@ impl PrumoApp {
                 self.config.effort.clone(),
                 self.config.permission_mode.clone(),
             );
+            self.apply_project_mcp(&mut session);
             session.draft = std::mem::take(&mut self.draft);
             session.quotes = std::mem::take(&mut self.quotes);
             session.attachments = std::mem::take(&mut self.attachments);
@@ -599,6 +607,7 @@ impl PrumoApp {
         let mut toasts: Vec<(String, String)> = Vec::new();
         let mut rate_limits = Vec::new();
         let mut live_commands: Vec<(Provider, PathBuf, Vec<SlashCommand>)> = Vec::new();
+        let mut live_mcp_status = Vec::new();
         let mut agy_turn_done = false;
         let mut rekey: Vec<(String, String, Provider)> = Vec::new();
         for (id, chat) in &mut self.chats {
@@ -629,6 +638,7 @@ impl PrumoApp {
                     Notice::Commands(cmds) => {
                         live_commands.push((chat.provider, chat.cwd.clone(), cmds));
                     }
+                    Notice::McpStatus(list) => live_mcp_status.push(list),
                 }
             }
             if visible {
@@ -668,6 +678,9 @@ impl PrumoApp {
         }
         for (provider, cwd, cmds) in live_commands {
             self.cache_commands(provider, Some(cwd), cmds);
+        }
+        for list in live_mcp_status {
+            self.mcp.apply_live_claude_status(list);
         }
         // Com chat aberto, um quadro por segundo mantém a checagem de "alterada fora" e a
         // inatividade em dia sem depender do watcher de arquivos.
@@ -894,7 +907,7 @@ impl PrumoApp {
                 Action::NewChat(provider, cwd) => {
                     self.md_viewer.close();
                     let id = uuid::Uuid::new_v4().to_string();
-                    let session = match provider {
+                    let mut session = match provider {
                         Provider::Claude => ChatSession::new_claude(
                             id.clone(),
                             cwd,
@@ -913,6 +926,7 @@ impl PrumoApp {
                             self.config.agy_permission_mode.clone(),
                         ),
                     };
+                    self.apply_project_mcp(&mut session);
                     self.chats.insert(id.clone(), session);
                     self.selected = Some((provider, id));
                     if self.config.last_provider != provider {
@@ -946,6 +960,7 @@ impl PrumoApp {
                     session.draft = old.draft;
                     session.quotes = old.quotes;
                     session.attachments = old.attachments;
+                    self.apply_project_mcp(&mut session);
                     self.chats.insert(id.clone(), session);
                     self.selected = Some((provider, id));
                     if self.config.last_provider != provider {
@@ -991,6 +1006,7 @@ impl PrumoApp {
                             session.draft = old.draft;
                             session.quotes = old.quotes;
                             session.attachments = old.attachments;
+                            self.apply_project_mcp(&mut session);
                             self.chats.insert(id.clone(), session);
                             self.selected = Some((provider, id));
                             self.config.last_provider = provider;
@@ -1166,12 +1182,39 @@ impl PrumoApp {
                     self.mcp.request_refresh(self.selected_cwd(), ctx);
                 }
                 Action::ToggleProjectClaudeMcp(cwd, name) => {
-                    self.config.toggle_project_claude_mcp(&cwd, &name);
+                    let now_enabled = self.config.toggle_project_claude_mcp(&cwd, &name);
                     self.save_config();
+                    let target = projects::norm(&cwd);
+                    let (disabled, enabled) = self
+                        .config
+                        .find_project(&cwd)
+                        .map(|p| (p.mcp_disabled.clone(), p.mcp_enabled.clone()))
+                        .unwrap_or_default();
+                    for chat in self.chats.values_mut() {
+                        if chat.provider == Provider::Claude && projects::norm(&chat.cwd) == target
+                        {
+                            chat.mcp_disabled = disabled.clone();
+                            chat.mcp_enabled = enabled.clone();
+                            chat.toggle_mcp(&name, now_enabled);
+                        }
+                    }
                 }
                 Action::ToggleProjectAgyMcp(cwd, name) => {
                     self.config.toggle_project_agy_mcp(&cwd, &name);
                     self.save_config();
+                    let target = projects::norm(&cwd);
+                    let (disabled, enabled) = self
+                        .config
+                        .find_project(&cwd)
+                        .map(|p| (p.mcp_disabled.clone(), p.mcp_enabled.clone()))
+                        .unwrap_or_default();
+                    for chat in self.chats.values_mut() {
+                        if chat.provider == Provider::Antigravity
+                            && projects::norm(&chat.cwd) == target
+                        {
+                            chat.set_mcp_overrides(disabled.clone(), enabled.clone());
+                        }
+                    }
                 }
                 Action::ToggleGlobalAgyMcp(name, enabled) => {
                     let cwd = self.active_mcp_cwd();
@@ -1299,6 +1342,7 @@ impl eframe::App for PrumoApp {
                             self.config.agy_effort.clone(),
                             self.config.agy_permission_mode.clone(),
                         );
+                        self.apply_project_mcp(&mut session);
                         session.start_load(&ctx);
                         self.chats.insert(id.clone(), session);
                     }

@@ -18,7 +18,7 @@ use super::protocol::{self, Event, PermissionRequest};
 use super::{EFFORTS, MODELS};
 use crate::model::Provider;
 use crate::sources::claude_transcript::{self, Item, Live};
-use crate::sources::commands;
+use crate::sources::{commands, mcp};
 
 /// Data de modificação e tamanho do JSONL.
 type Stamp = (SystemTime, u64);
@@ -30,6 +30,10 @@ pub struct ClaudeBackend {
     live: Live,
     pending_approvals: HashMap<String, PermissionRequest>,
     context_request: Option<String>,
+    /// Pedido `mcp_status` em andamento no `stream-json`.
+    mcp_status_request: Option<String>,
+    /// Arquivo temporário `--mcp-config` criado para esta sessão (removido ao encerrar).
+    temp_mcp_config: Option<PathBuf>,
     /// Comandos `/` e skills devolvidos no `control_response` do `initialize`.
     commands: Vec<SlashCommand>,
     /// Modelo ou esforço mudaram durante um turno: reabre o processo antes da próxima mensagem.
@@ -66,6 +70,8 @@ impl ClaudeBackend {
             live,
             pending_approvals: HashMap::new(),
             context_request: None,
+            mcp_status_request: None,
+            temp_mcp_config: None,
             commands: Vec::new(),
             restart_pending: false,
             projects_dir,
@@ -160,6 +166,15 @@ impl ClaudeBackend {
                         self.commands = cmds.clone();
                         out.push(BackendEvent::Commands(cmds));
                     }
+                    if let Some(p) = &mut self.process {
+                        self.mcp_status_request =
+                            p.control(json!({ "subtype": "mcp_status" })).ok();
+                    }
+                }
+                if self.mcp_status_request.as_deref() == Some(request_id.as_str()) {
+                    self.mcp_status_request = None;
+                    let list = mcp::parse_claude_mcp_status_response(&response);
+                    out.push(BackendEvent::McpStatus(list));
                 }
                 if self.context_request.as_deref() == Some(request_id.as_str()) {
                     self.context_request = None;
@@ -230,6 +245,25 @@ impl ChatBackend for ClaudeBackend {
             self.restart_pending = false;
         }
         if self.process.is_none() {
+            if let Some(old) = self.temp_mcp_config.take() {
+                mcp::cleanup_claude_session_mcp_config(&old);
+            }
+            let (mcp_config, strict_mcp_config) = if !cfg.mcp_disabled.is_empty() {
+                let servers = mcp::discover_claude_local(Some(&cfg.cwd));
+                match mcp::write_claude_session_mcp_config(
+                    &cfg.session_id,
+                    &servers,
+                    &cfg.mcp_disabled,
+                ) {
+                    Ok(path) => {
+                        self.temp_mcp_config = Some(path.clone());
+                        (Some(path), true)
+                    }
+                    Err(_) => (None, false),
+                }
+            } else {
+                (None, false)
+            };
             let opts = Options {
                 cwd: cfg.cwd.clone(),
                 session_id: cfg.session_id.clone(),
@@ -237,6 +271,8 @@ impl ChatBackend for ClaudeBackend {
                 model: cfg.model.clone(),
                 effort: cfg.effort.clone(),
                 permission_mode: cfg.mode.clone(),
+                mcp_config,
+                strict_mcp_config,
             };
             self.process = Some(ClaudeProcess::spawn(&opts, ctx)?);
         }
@@ -290,10 +326,25 @@ impl ChatBackend for ClaudeBackend {
         }
     }
 
+    fn toggle_mcp(&mut self, name: &str, enabled: bool, _running: bool) {
+        if let Some(p) = &mut self.process {
+            let _ = p.control(json!({
+                "subtype": "mcp_toggle",
+                "serverName": name,
+                "enabled": enabled,
+            }));
+            self.mcp_status_request = p.control(json!({ "subtype": "mcp_status" })).ok();
+        }
+    }
+
     fn shutdown(&mut self) {
         self.process = None;
         self.pending_approvals.clear();
         self.context_request = None;
+        self.mcp_status_request = None;
+        if let Some(old) = self.temp_mcp_config.take() {
+            mcp::cleanup_claude_session_mcp_config(&old);
+        }
     }
 
     fn poll(&mut self) -> Vec<BackendEvent> {
@@ -381,6 +432,14 @@ impl ChatBackend for ClaudeBackend {
 
     fn available_commands(&self) -> &[SlashCommand] {
         &self.commands
+    }
+}
+
+impl Drop for ClaudeBackend {
+    fn drop(&mut self) {
+        if let Some(old) = self.temp_mcp_config.take() {
+            mcp::cleanup_claude_session_mcp_config(&old);
+        }
     }
 }
 

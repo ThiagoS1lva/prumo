@@ -15,6 +15,7 @@ use super::claude::ClaudeBackend;
 use super::protocol::RateLimit;
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
+use crate::sources::mcp::LiveMcpStatus;
 
 /// Trecho citado de uma mensagem anterior, anexado ao compositor com comentário opcional.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +63,7 @@ pub enum Notice {
     NeedsApproval,
     RateLimit(RateLimit),
     Commands(Vec<SlashCommand>),
+    McpStatus(Vec<LiveMcpStatus>),
 }
 
 pub struct ChatSession {
@@ -98,6 +100,10 @@ pub struct ChatSession {
     pub attachments: Vec<PendingAttachment>,
     /// Apareceram mensagens gravadas fora deste chat (ex.: no terminal).
     pub changed_outside: bool,
+    /// Servidores MCP do Claude desabilitados neste projeto.
+    pub mcp_disabled: Vec<String>,
+    /// Servidores MCP do Antigravity injetados só neste projeto.
+    pub mcp_enabled: Vec<String>,
 }
 
 /// Depois do último evento, escritas no disco ainda são do próprio chat por este tempo.
@@ -137,6 +143,8 @@ impl ChatSession {
             quotes: Vec::new(),
             attachments: Vec::new(),
             changed_outside: false,
+            mcp_disabled: Vec::new(),
+            mcp_enabled: Vec::new(),
         }
     }
 
@@ -182,6 +190,8 @@ impl ChatSession {
             model: self.model.clone(),
             effort: self.effort.clone(),
             mode: self.mode.clone(),
+            mcp_disabled: self.mcp_disabled.clone(),
+            mcp_enabled: self.mcp_enabled.clone(),
         };
         if let Err(e) = self.backend.start_load(&cfg, ctx) {
             self.fail(format!("{e:#}"));
@@ -242,6 +252,8 @@ impl ChatSession {
             model: self.model.clone(),
             effort: self.effort.clone(),
             mode: self.mode.clone(),
+            mcp_disabled: self.mcp_disabled.clone(),
+            mcp_enabled: self.mcp_enabled.clone(),
         };
         if let Err(e) = self.backend.send_turn(&msg.text, &msg.images, &cfg, ctx) {
             self.fail(format!("{e:#}"));
@@ -283,6 +295,17 @@ impl ChatSession {
         self.effort = effort;
         self.backend
             .set_model_effort(self.model.as_deref(), self.effort.as_deref(), self.running);
+    }
+
+    pub fn set_mcp_overrides(&mut self, disabled: Vec<String>, enabled: Vec<String>) {
+        self.mcp_disabled = disabled;
+        self.mcp_enabled = enabled;
+        self.backend
+            .set_mcp_overrides(&self.mcp_disabled, &self.mcp_enabled, self.running);
+    }
+
+    pub fn toggle_mcp(&mut self, name: &str, enabled: bool) {
+        self.backend.toggle_mcp(name, enabled, self.running);
     }
 
     pub fn cancel_queued(&mut self, index: usize) {
@@ -344,6 +367,7 @@ impl ChatSession {
             BackendEvent::Title(title) => self.title = Some(title),
             BackendEvent::RateLimit(rl) => notices.push(Notice::RateLimit(rl)),
             BackendEvent::Commands(cmds) => notices.push(Notice::Commands(cmds)),
+            BackendEvent::McpStatus(list) => notices.push(Notice::McpStatus(list)),
             BackendEvent::HistoryLoaded { error } => {
                 self.loading = false;
                 if let Some(err) = error {

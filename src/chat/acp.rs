@@ -238,6 +238,8 @@ pub struct AcpBackend {
     efforts: Vec<(String, String)>,
     /// Comandos `/` e skills enviados ao vivo em `available_commands_update`.
     commands: Vec<SlashCommand>,
+    /// Servidores MCP do Antigravity (desabilitados globalmente) a injetar via ACP `mcpServers`.
+    mcp_enabled: Vec<String>,
     /// Bancos `conversation_summaries.db` consultados para detectar alteração fora do Prumo.
     db_paths: Vec<PathBuf>,
     known_modified: Option<String>,
@@ -302,6 +304,7 @@ impl AcpBackend {
                 .map(|(v, l)| ((*v).into(), (*l).into()))
                 .collect(),
             commands: Vec::new(),
+            mcp_enabled: Vec::new(),
             db_paths,
             known_modified: None,
             last_check: Instant::now(),
@@ -587,6 +590,12 @@ impl AcpBackend {
                         .unwrap_or(false),
                 );
                 let is_load = !self.is_new;
+                let mcp_servers = if self.mcp_enabled.is_empty() {
+                    Vec::new()
+                } else {
+                    let agy = crate::sources::mcp::discover_agy_local();
+                    crate::sources::mcp::build_acp_mcp_servers(&agy, &self.mcp_enabled)
+                };
                 let (method, params) = if is_load {
                     self.items.clear();
                     self.tools.clear();
@@ -595,7 +604,7 @@ impl AcpBackend {
                         json!({
                             "sessionId": self.session_id,
                             "cwd": self.cwd.to_string_lossy(),
-                            "mcpServers": [],
+                            "mcpServers": mcp_servers,
                         }),
                     )
                 } else {
@@ -603,7 +612,7 @@ impl AcpBackend {
                         "session/new",
                         json!({
                             "cwd": self.cwd.to_string_lossy(),
-                            "mcpServers": [],
+                            "mcpServers": mcp_servers,
                         }),
                     )
                 };
@@ -733,6 +742,7 @@ impl ChatBackend for AcpBackend {
         self.model = cfg.model.clone();
         self.effort = cfg.effort.clone();
         self.mode = cfg.mode.clone();
+        self.mcp_enabled = cfg.mcp_enabled.clone();
         if self.process.is_none() {
             self.spawn_and_init(ctx)?;
         }
@@ -750,6 +760,7 @@ impl ChatBackend for AcpBackend {
         self.model = cfg.model.clone();
         self.effort = cfg.effort.clone();
         self.mode = cfg.mode.clone();
+        self.mcp_enabled = cfg.mcp_enabled.clone();
         if self.restart_pending {
             self.shutdown();
             self.restart_pending = false;
@@ -855,6 +866,20 @@ impl ChatBackend for AcpBackend {
         }
     }
 
+    fn set_mcp_overrides(&mut self, _disabled: &[String], enabled: &[String], running: bool) {
+        if self.mcp_enabled == enabled {
+            return;
+        }
+        self.mcp_enabled = enabled.to_vec();
+        if self.process.is_some() {
+            if running {
+                self.restart_pending = true;
+            } else {
+                self.shutdown();
+            }
+        }
+    }
+
     fn shutdown(&mut self) {
         self.process = None;
         self.phase = Phase::Idle;
@@ -956,6 +981,11 @@ fn rel_path(path: &str, cwd: &Path) -> String {
 }
 
 fn summarize_tool(tc: &ToolCall, cwd: &Path) -> String {
+    if let Some((server, tool)) =
+        crate::sources::mcp::format_mcp_tool_name(&tc.name, Some(&tc.args))
+    {
+        return format!("{server} · {tool}");
+    }
     let str_arg = |k: &str| tc.args.get(k).and_then(Value::as_str);
     match tc.name.as_str() {
         "run_command" => {
@@ -1183,5 +1213,40 @@ mod tests {
 
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resume_chamadas_mcp_como_servidor_e_ferramenta() {
+        let direct = ToolCall {
+            id: "1".into(),
+            name: "mcp_prumo-teste_ping".into(),
+            title: "Run mcp_prumo-teste_ping".into(),
+            kind: "other".into(),
+            status: "completed".into(),
+            args: json!({}),
+            raw_output: Some(json!("pong")),
+            diff: None,
+            text_output: Some("pong".into()),
+        };
+        assert_eq!(
+            summarize_tool(&direct, Path::new(".")),
+            "prumo-teste · ping"
+        );
+
+        let lazy = ToolCall {
+            id: "2".into(),
+            name: "call_mcp_tool".into(),
+            title: "call_mcp_tool".into(),
+            kind: "other".into(),
+            status: "completed".into(),
+            args: json!({ "ServerName": "supabase", "ToolName": "list_tables" }),
+            raw_output: None,
+            diff: None,
+            text_output: None,
+        };
+        assert_eq!(
+            summarize_tool(&lazy, Path::new(".")),
+            "supabase · list_tables"
+        );
     }
 }

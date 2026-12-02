@@ -347,6 +347,13 @@ impl McpUiState {
         &server.status
     }
 
+    /// Aplica status ao vivo vindo do `mcp_status` de uma sessão ativa do Claude.
+    pub fn apply_live_claude_status(&mut self, list: Vec<mcp::LiveMcpStatus>) {
+        for item in list {
+            self.health_overrides.insert(item.name, item.status);
+        }
+    }
+
     pub fn spawn_save(
         &mut self,
         entries: Vec<(String, McpTransport)>,
