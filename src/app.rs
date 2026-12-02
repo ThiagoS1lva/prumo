@@ -2,12 +2,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use eframe::egui;
 
-use crate::chat::session::{ChatSession, Notice, Quote, SlashCommand};
+use crate::chat::attachment::{self, PendingAttachment, Prepared};
+use crate::chat::session::{ChatSession, Notice, Outgoing, Quote, SlashCommand};
 use crate::config::Config;
 use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
 use crate::projects::{self, ProjectView, Suggestion};
@@ -65,6 +67,13 @@ pub enum Action {
     SendChat(String),
     AddQuote(String, Quote),
     RemoveQuote(String, usize),
+    /// Arquivos soltos na conversa ou escolhidos no seletor.
+    AttachFiles(String, Vec<PathBuf>),
+    /// Imagem colada com Ctrl+V.
+    AttachPasted(String, Arc<egui::ColorImage>),
+    RemoveAttachment(String, u64),
+    /// Abre o seletor de imagens (numa thread, para a janela continuar desenhando).
+    PickImages(String),
     Interrupt(String),
     AnswerApproval(String, usize, crate::chat::session::Answer),
     CancelQueued(String, usize),
@@ -131,6 +140,17 @@ pub struct PrumoApp {
     pub draft: String,
     /// Citações anexadas quando a conversa ainda não tem `ChatSession`.
     pub quotes: Vec<Quote>,
+    /// Imagens anexadas quando a conversa ainda não tem `ChatSession`.
+    pub attachments: Vec<PendingAttachment>,
+    /// Texturas das imagens do chat (miniaturas e visualizador).
+    pub images: crate::ui::images::ImageCache,
+    /// Aviso do compositor sobre anexos (formato recusado, limite), some sozinho.
+    pub attach_notice: Option<(String, Instant)>,
+    attach_seq: u64,
+    attach_tx: crossbeam_channel::Sender<(u64, Result<Prepared, String>)>,
+    attach_rx: crossbeam_channel::Receiver<(u64, Result<Prepared, String>)>,
+    picked_tx: crossbeam_channel::Sender<(String, Vec<PathBuf>)>,
+    picked_rx: crossbeam_channel::Receiver<(String, Vec<PathBuf>)>,
     /// Popover flutuante de "Citar" para texto selecionado na transcrição.
     pub pending_quote: Option<PendingQuote>,
     /// Área da transcrição no quadro atual (filtra seleções fora da conversa).
@@ -175,6 +195,8 @@ impl PrumoApp {
         let probe_dir = crate::config::probe_dir();
         let ignored_dirs = vec![probe_dir.clone(), std::env::temp_dir()];
         let workers = Workers::start(cc.egui_ctx.clone(), config.refresh_minutes, probe_dir);
+        let (attach_tx, attach_rx) = crossbeam_channel::unbounded();
+        let (picked_tx, picked_rx) = crossbeam_channel::unbounded();
         Self {
             config,
             workers,
@@ -203,6 +225,14 @@ impl PrumoApp {
             show_usage_panel: false,
             draft: String::new(),
             quotes: Vec::new(),
+            attachments: Vec::new(),
+            images: Default::default(),
+            attach_notice: None,
+            attach_seq: 0,
+            attach_tx,
+            attach_rx,
+            picked_tx,
+            picked_rx,
             pending_quote: None,
             transcript_rect: None,
             settled_selection,
@@ -351,12 +381,140 @@ impl PrumoApp {
 
         self.ensure_chat(id);
         if let Some(chat) = self.chats.get_mut(id) {
+            // Imagem ainda em preparo: o botão já fica desligado, mas o Enter chega aqui.
+            if chat.attachments.iter().any(|a| a.ready.is_none()) {
+                return;
+            }
             let draft = crate::ui::composer::normalize_bullets_to_markdown(&std::mem::take(
                 &mut chat.draft,
             ));
             let quotes = std::mem::take(&mut chat.quotes);
+            let images = std::mem::take(&mut chat.attachments)
+                .into_iter()
+                .filter_map(|a| a.ready)
+                .collect();
             let text = Quote::compose(&quotes, &draft);
-            chat.send(text, ctx);
+            chat.send(Outgoing { text, images }, ctx);
+        }
+    }
+
+    /// Lista de anexos do compositor da conversa (da sessão, ou do app sem chat aberto).
+    pub(crate) fn attachments_of(&self, id: &str) -> &[PendingAttachment] {
+        match self.chats.get(id) {
+            Some(c) => &c.attachments,
+            None => &self.attachments,
+        }
+    }
+
+    fn attachments_mut(&mut self, id: &str) -> &mut Vec<PendingAttachment> {
+        match self.chats.get_mut(id) {
+            Some(c) => &mut c.attachments,
+            None => &mut self.attachments,
+        }
+    }
+
+    fn notice(&mut self, text: impl Into<String>) {
+        self.attach_notice = Some((text.into(), Instant::now()));
+    }
+
+    /// Começa a preparar as imagens numa thread cada; a miniatura aparece quando ficar pronta.
+    fn attach(
+        &mut self,
+        id: &str,
+        files: Vec<PathBuf>,
+        pasted: Vec<Arc<egui::ColorImage>>,
+        ctx: &egui::Context,
+    ) {
+        if !self.chats.get(id).is_none_or(|c| c.supports_images()) {
+            self.notice("Este modelo não aceita imagens");
+            return;
+        }
+        let mut refused = Vec::new();
+        let mut jobs: Vec<Box<dyn FnOnce() -> Result<Prepared, String> + Send>> = Vec::new();
+        for path in files {
+            if attachment::has_image_extension(&path) {
+                jobs.push(Box::new(move || attachment::prepare_file(&path)));
+            } else {
+                refused.push(
+                    path.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                );
+            }
+        }
+        for image in pasted {
+            jobs.push(Box::new(move || attachment::prepare_color_image(&image)));
+        }
+        let room = attachment::MAX_PER_MESSAGE.saturating_sub(self.attachments_of(id).len());
+        let over = jobs.len() > room;
+        for job in jobs.into_iter().take(room) {
+            self.attach_seq += 1;
+            let seq = self.attach_seq;
+            self.attachments_mut(id).push(PendingAttachment {
+                id: seq,
+                ready: None,
+            });
+            let tx = self.attach_tx.clone();
+            let ctx = ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name("anexo".into())
+                .spawn(move || {
+                    let _ = tx.send((seq, job()));
+                    ctx.request_repaint();
+                });
+        }
+        if over {
+            self.notice(format!(
+                "Até {} imagens por mensagem",
+                attachment::MAX_PER_MESSAGE
+            ));
+        } else if !refused.is_empty() {
+            self.notice(format!(
+                "{}: formato não suportado (use PNG, JPEG, GIF ou WebP)",
+                refused.join(", ")
+            ));
+        }
+    }
+
+    /// Recebe as imagens preparadas e os arquivos escolhidos no seletor.
+    fn poll_attachments(&mut self, ctx: &egui::Context) {
+        let picked: Vec<_> = self.picked_rx.try_iter().collect();
+        for (id, files) in picked {
+            self.attach(&id, files, Vec::new(), ctx);
+        }
+        let done: Vec<_> = self.attach_rx.try_iter().collect();
+        let mut errors = Vec::new();
+        for (seq, result) in done {
+            let list = std::iter::once(&mut self.attachments)
+                .chain(self.chats.values_mut().map(|c| &mut c.attachments))
+                .find(|l| l.iter().any(|a| a.id == seq));
+            // Removido pelo usuário antes de ficar pronto.
+            let Some(list) = list else {
+                continue;
+            };
+            match result {
+                Ok(prepared) => {
+                    self.images
+                        .insert_thumb(ctx, prepared.attachment.key, prepared.thumb);
+                    if let Some(a) = list.iter_mut().find(|a| a.id == seq) {
+                        a.ready = Some(prepared.attachment);
+                    }
+                }
+                Err(e) => {
+                    list.retain(|a| a.id != seq);
+                    errors.push(e);
+                }
+            }
+        }
+        if let Some(e) = errors.pop() {
+            self.notice(e);
+        }
+        if self
+            .attach_notice
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(6))
+        {
+            self.attach_notice = None;
         }
     }
 
@@ -421,6 +579,7 @@ impl PrumoApp {
             );
             session.draft = std::mem::take(&mut self.draft);
             session.quotes = std::mem::take(&mut self.quotes);
+            session.attachments = std::mem::take(&mut self.attachments);
             self.chats.insert(id.to_string(), session);
         }
     }
@@ -779,6 +938,7 @@ impl PrumoApp {
                     };
                     session.draft = old.draft;
                     session.quotes = old.quotes;
+                    session.attachments = old.attachments;
                     self.chats.insert(id.clone(), session);
                     self.selected = Some((provider, id));
                     if self.config.last_provider != provider {
@@ -822,6 +982,8 @@ impl PrumoApp {
                                 ),
                             };
                             session.draft = old.draft;
+                            session.quotes = old.quotes;
+                            session.attachments = old.attachments;
                             self.chats.insert(id.clone(), session);
                             self.selected = Some((provider, id));
                             self.config.last_provider = provider;
@@ -843,6 +1005,28 @@ impl PrumoApp {
                     } else {
                         self.quotes.push(quote);
                     }
+                }
+                Action::AttachFiles(id, files) => self.attach(&id, files, Vec::new(), ctx),
+                Action::AttachPasted(id, image) => self.attach(&id, Vec::new(), vec![image], ctx),
+                Action::RemoveAttachment(id, seq) => {
+                    self.attachments_mut(&id).retain(|a| a.id != seq);
+                }
+                Action::PickImages(id) => {
+                    let tx = self.picked_tx.clone();
+                    let ctx = ctx.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("seletor-imagens".into())
+                        .spawn(move || {
+                            let files = rfd::FileDialog::new()
+                                .set_title("Anexar imagens")
+                                .add_filter("Imagens", &attachment::EXTENSIONS)
+                                .pick_files()
+                                .unwrap_or_default();
+                            if !files.is_empty() {
+                                let _ = tx.send((id, files));
+                                ctx.request_repaint();
+                            }
+                        });
                 }
                 Action::RemoveQuote(id, index) => {
                     let list = match self.chats.get_mut(&id) {
@@ -993,6 +1177,8 @@ impl eframe::App for PrumoApp {
         self.drain_updates();
         let ctx = ui.ctx().clone();
         self.poll_chats(&ctx);
+        self.images.poll(&ctx);
+        self.poll_attachments(&ctx);
 
         // Fechar com chat rodando pede confirmação.
         if ctx.input(|i| i.viewport().close_requested())
@@ -1095,6 +1281,7 @@ impl eframe::App for PrumoApp {
             }
         });
 
+        self.images.viewer_ui(&ctx);
         self.intercept_markdown_links(&ctx);
         self.check_quote_selection(&ctx);
         self.quote_popover(&ctx);

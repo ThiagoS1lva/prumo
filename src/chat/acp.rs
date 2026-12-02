@@ -1,9 +1,9 @@
 //! Adaptador de chat do Antigravity (`agy acp`, JSON-RPC 2.0 por stdio).
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,9 +16,11 @@ use super::acp_protocol::{
     self, ConfigOption, Message, PermissionRequest, ToolCall, Update, from_acp_mode,
     normalize_path, parse_config_options, to_acp_mode,
 };
+use super::attachment::Attachment;
 use super::backend::{
     Answer, Approval, BackendEvent, ChatBackend, SelectOption, SessionConfig, SlashCommand,
 };
+use super::process::StdinWriter;
 use crate::model::Provider;
 use crate::sources::agy_sessions;
 use crate::sources::claude_transcript::{self, DiffLine, Item, Tool, ToolResult};
@@ -53,7 +55,7 @@ enum AcpIncoming {
 
 struct AcpProcess {
     child: Child,
-    stdin: ChildStdin,
+    stdin: StdinWriter,
     rx: Receiver<AcpIncoming>,
     next_id: u64,
 }
@@ -123,16 +125,27 @@ impl AcpProcess {
 
         Ok(Self {
             child,
-            stdin,
+            stdin: StdinWriter::spawn(stdin, "agy")?,
             rx,
             next_id: 0,
         })
     }
 
     fn send_raw(&mut self, line: &str) -> std::io::Result<()> {
-        self.stdin.write_all(line.as_bytes())?;
-        self.stdin.write_all(b"\n")?;
-        self.stdin.flush()
+        self.stdin.send(line.to_string())
+    }
+
+    /// Pedido com `params` montado na thread de escrita (prompt com imagens).
+    fn request_with(
+        &mut self,
+        method: &'static str,
+        params: impl FnOnce() -> Value + Send + 'static,
+    ) -> std::io::Result<u64> {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.stdin
+            .send_with(move || acp_protocol::request(id, method, params()))?;
+        Ok(id)
     }
 
     fn request(&mut self, method: &str, params: Value) -> std::io::Result<u64> {
@@ -207,7 +220,9 @@ pub struct AcpBackend {
     process: Option<AcpProcess>,
     phase: Phase,
     /// Prompt aguardando o fim do handshake (`initialize` + `session/new` ou `session/load`).
-    pending_prompt: Option<String>,
+    pending_prompt: Option<(String, Vec<Attachment>)>,
+    /// `promptCapabilities.image` do `initialize`; `None` antes do handshake.
+    image_support: Option<bool>,
     /// ID da requisição `session/prompt` em andamento.
     prompt_id: Option<u64>,
     items: Vec<Item>,
@@ -215,6 +230,8 @@ pub struct AcpBackend {
     /// Acumulador do bloco de chunks atual (usuário, pensamento ou texto do agente).
     chunk_kind: Option<ChunkKind>,
     chunk_buf: String,
+    /// Imagens do bloco de usuário em aberto (histórico do `session/load`).
+    chunk_images: Vec<Attachment>,
     pending_approvals: HashMap<String, PendingApproval>,
     /// Lista dinâmica de modelos-base e níveis de raciocínio vinda de `configOptions`.
     models: Vec<(String, String)>,
@@ -268,11 +285,13 @@ impl AcpBackend {
             process: None,
             phase: Phase::Idle,
             pending_prompt: None,
+            image_support: None,
             prompt_id: None,
             items: Vec::new(),
             tools: HashMap::new(),
             chunk_kind: None,
             chunk_buf: String::new(),
+            chunk_images: Vec::new(),
             pending_approvals: HashMap::new(),
             models: DEFAULT_AGY_MODELS
                 .iter()
@@ -307,12 +326,13 @@ impl AcpBackend {
             return;
         };
         let text = std::mem::take(&mut self.chunk_buf);
+        let images = std::mem::take(&mut self.chunk_images);
         let trimmed = text.trim();
-        if !trimmed.is_empty() {
+        if !trimmed.is_empty() || !images.is_empty() {
             match kind {
                 ChunkKind::User => self.items.push(Item::User {
                     text: trimmed.to_string(),
-                    images: 0,
+                    images,
                 }),
                 ChunkKind::Thought => self.items.push(Item::Thinking {
                     text: trimmed.to_string(),
@@ -405,17 +425,24 @@ impl AcpBackend {
         }
     }
 
-    fn send_prompt_now(&mut self, text: &str) -> std::io::Result<()> {
+    fn send_prompt_now(&mut self, text: &str, images: &[Attachment]) -> std::io::Result<()> {
         let Some(p) = &mut self.process else {
             return Ok(());
         };
-        let id = p.request(
-            "session/prompt",
-            json!({
-                "sessionId": self.session_id,
-                "prompt": [{ "type": "text", "text": text }],
-            }),
-        )?;
+        let id = if images.is_empty() {
+            p.request(
+                "session/prompt",
+                acp_protocol::prompt_params(&self.session_id, text, &[]),
+            )?
+        } else {
+            // Base64 de megabytes: montado na thread de escrita, não na da UI.
+            let session = self.session_id.clone();
+            let text = text.to_string();
+            let images = images.to_vec();
+            p.request_with("session/prompt", move || {
+                acp_protocol::prompt_params(&session, &text, &images)
+            })?
+        };
         self.prompt_id = Some(id);
         Ok(())
     }
@@ -507,6 +534,10 @@ impl AcpBackend {
     fn handle_update(&mut self, upd: Update, out: &mut Vec<BackendEvent>) {
         match upd {
             Update::UserChunk(t) => self.push_chunk(ChunkKind::User, &t, out),
+            Update::UserImage(img) => {
+                self.push_chunk(ChunkKind::User, "", out);
+                self.chunk_images.push(img);
+            }
             Update::ThoughtChunk(t) => self.push_chunk(ChunkKind::Thought, &t, out),
             Update::AgentChunk(t) => self.push_chunk(ChunkKind::Agent, &t, out),
             Update::ToolCall(tc) => {
@@ -548,6 +579,13 @@ impl AcpBackend {
                     self.fail_handshake(format!("initialize falhou: {}", err.message), out);
                     return;
                 }
+                self.image_support = Some(
+                    result
+                        .as_ref()
+                        .and_then(|r| r.pointer("/agentCapabilities/promptCapabilities/image"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                );
                 let is_load = !self.is_new;
                 let (method, params) = if is_load {
                     self.items.clear();
@@ -614,8 +652,8 @@ impl AcpBackend {
                 if is_load {
                     out.push(BackendEvent::HistoryLoaded { error: None });
                 }
-                if let Some(prompt) = self.pending_prompt.take()
-                    && let Err(e) = self.send_prompt_now(&prompt)
+                if let Some((text, images)) = self.pending_prompt.take()
+                    && let Err(e) = self.send_prompt_now(&text, &images)
                 {
                     out.push(BackendEvent::TurnDone {
                         failed: true,
@@ -684,8 +722,8 @@ impl ChatBackend for AcpBackend {
         &self.items
     }
 
-    fn push_user_message(&mut self, text: String) {
-        self.items.push(Item::User { text, images: 0 });
+    fn push_user_message(&mut self, text: String, images: Vec<Attachment>) {
+        self.items.push(Item::User { text, images });
     }
 
     fn start_load(&mut self, cfg: &SessionConfig, ctx: &egui::Context) -> anyhow::Result<()> {
@@ -704,6 +742,7 @@ impl ChatBackend for AcpBackend {
     fn send_turn(
         &mut self,
         text: &str,
+        images: &[Attachment],
         cfg: &SessionConfig,
         ctx: &egui::Context,
     ) -> anyhow::Result<()> {
@@ -716,16 +755,16 @@ impl ChatBackend for AcpBackend {
             self.restart_pending = false;
         }
         if self.process.is_none() {
-            self.pending_prompt = Some(text.to_string());
+            self.pending_prompt = Some((text.to_string(), images.to_vec()));
             self.spawn_and_init(ctx)?;
             return Ok(());
         }
         match self.phase {
             Phase::Ready => self
-                .send_prompt_now(text)
+                .send_prompt_now(text, images)
                 .map_err(|e| anyhow::anyhow!("Não foi possível enviar a mensagem: {e}")),
             _ => {
-                self.pending_prompt = Some(text.to_string());
+                self.pending_prompt = Some((text.to_string(), images.to_vec()));
                 Ok(())
             }
         }
@@ -882,6 +921,11 @@ impl ChatBackend for AcpBackend {
             label: l.clone(),
         }));
         out
+    }
+
+    fn supports_images(&self) -> bool {
+        // Antes do handshake não se sabe; as versões atuais do `agy` aceitam.
+        self.image_support != Some(false)
     }
 
     fn available_commands(&self) -> &[SlashCommand] {

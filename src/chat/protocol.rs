@@ -10,6 +10,8 @@
 
 use serde_json::{Value, json};
 
+use super::attachment::Attachment;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// Início de cada turno: sessão, modelo e modo em vigor.
@@ -166,10 +168,29 @@ pub fn parse(line: &str) -> Option<Event> {
     }
 }
 
-pub fn user_message(text: &str) -> String {
+/// Mensagem do usuário. Sem imagens, `content` é a string (como sempre foi); com imagens, vira a
+/// lista de blocos da API, imagens antes do texto (`tests/fixtures/stream/imagem.ndjson`).
+pub fn user_message(text: &str, images: &[Attachment]) -> String {
+    let content = if images.is_empty() {
+        json!(text)
+    } else {
+        let mut blocks: Vec<Value> = images
+            .iter()
+            .map(|img| {
+                json!({
+                    "type": "image",
+                    "source": { "type": "base64", "media_type": img.mime, "data": img.base64() },
+                })
+            })
+            .collect();
+        if !text.is_empty() {
+            blocks.push(json!({ "type": "text", "text": text }));
+        }
+        Value::Array(blocks)
+    };
     json!({
         "type": "user",
-        "message": { "role": "user", "content": text },
+        "message": { "role": "user", "content": content },
         "parent_tool_use_id": null,
         "session_id": "",
     })
@@ -345,5 +366,37 @@ mod tests {
                 .unwrap()
                 .ends_with("use o PowerShell")
         );
+    }
+
+    #[test]
+    fn mensagem_com_imagem_igual_a_captura_real() {
+        let fixture = include_str!("../../tests/fixtures/stream/imagem.ndjson");
+        let mut lines = fixture.lines();
+        let sent: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        let block = &sent["message"]["content"][0];
+        let img = Attachment::from_base64(
+            block["source"]["media_type"].as_str().unwrap(),
+            block["source"]["data"].as_str().unwrap(),
+        )
+        .unwrap();
+        let text = sent["message"]["content"][1]["text"].as_str().unwrap();
+        let ours: Value = serde_json::from_str(&user_message(text, &[img])).unwrap();
+        assert_eq!(ours["message"], sent["message"]);
+
+        // O Claude respondeu sobre a imagem e o turno fechou sem erro.
+        let events: Vec<Event> = lines.filter_map(parse).collect();
+        assert!(events.iter().any(|e| matches!(e, Event::Assistant(v)
+            if v.pointer("/message/content/0/text").and_then(Value::as_str) == Some("Vermelho"))));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Result {
+                is_error: false,
+                ..
+            }
+        )));
+
+        // Sem imagem, `content` continua string.
+        let plain: Value = serde_json::from_str(&user_message("oi", &[])).unwrap();
+        assert_eq!(plain["message"]["content"], "oi");
     }
 }

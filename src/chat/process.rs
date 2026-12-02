@@ -6,7 +6,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
-use crossbeam_channel::{Receiver, unbounded};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use eframe::egui;
 use serde_json::Value;
 
@@ -31,9 +31,54 @@ pub enum Incoming {
     Exited(String),
 }
 
+/// Linha a escrever no stdin: pronta ou montada na própria thread de escrita (mensagens com
+/// imagem viram megabytes de base64, e montar e escrever isso na thread da UI engasga a tela).
+type Line = Box<dyn FnOnce() -> String + Send>;
+
+/// Escreve no stdin do processo filho numa thread própria, na ordem de chegada. Escrever direto
+/// da UI travava a tela quando o pipe enchia (processo ainda subindo, mensagem grande).
+pub struct StdinWriter {
+    tx: Sender<Line>,
+}
+
+impl StdinWriter {
+    pub fn spawn(mut stdin: ChildStdin, name: &str) -> std::io::Result<Self> {
+        let (tx, rx) = unbounded::<Line>();
+        std::thread::Builder::new()
+            .name(format!("{name}-stdin"))
+            .spawn(move || {
+                for build in rx {
+                    let line = build();
+                    let ok = stdin
+                        .write_all(line.as_bytes())
+                        .and_then(|_| stdin.write_all(b"\n"))
+                        .and_then(|_| stdin.flush());
+                    if ok.is_err() {
+                        // Processo morreu: o leitor do stdout avisa com `Exited`.
+                        return;
+                    }
+                }
+            })?;
+        Ok(Self { tx })
+    }
+
+    pub fn send(&self, line: String) -> std::io::Result<()> {
+        self.send_with(move || line)
+    }
+
+    pub fn send_with(
+        &self,
+        build: impl FnOnce() -> String + Send + 'static,
+    ) -> std::io::Result<()> {
+        self.tx
+            .send(Box::new(build))
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+    }
+}
+
 pub struct ClaudeProcess {
     child: Child,
-    stdin: ChildStdin,
+    stdin: StdinWriter,
     pub rx: Receiver<Incoming>,
     pub init_request_id: String,
     next_id: u64,
@@ -127,7 +172,7 @@ impl ClaudeProcess {
 
         let mut process = Self {
             child,
-            stdin,
+            stdin: StdinWriter::spawn(stdin, "claude")?,
             rx,
             init_request_id: String::new(),
             next_id: 0,
@@ -138,9 +183,15 @@ impl ClaudeProcess {
     }
 
     pub fn send(&mut self, line: &str) -> std::io::Result<()> {
-        self.stdin.write_all(line.as_bytes())?;
-        self.stdin.write_all(b"\n")?;
-        self.stdin.flush()
+        self.stdin.send(line.to_string())
+    }
+
+    /// Envia uma linha montada na thread de escrita (mensagens com imagem).
+    pub fn send_with(
+        &mut self,
+        build: impl FnOnce() -> String + Send + 'static,
+    ) -> std::io::Result<()> {
+        self.stdin.send_with(build)
     }
 
     /// Envia um pedido de controle e devolve o ID usado.

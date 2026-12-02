@@ -49,6 +49,7 @@ pub enum SolarIcon {
     Sidebar,
     Add,
     Close,
+    Paperclip,
 }
 
 pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
@@ -69,6 +70,7 @@ pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
         SolarIcon::Sidebar => egui::include_image!("../../assets/icons/solar/sidebar.svg"),
         SolarIcon::Add => egui::include_image!("../../assets/icons/solar/add.svg"),
         SolarIcon::Close => egui::include_image!("../../assets/icons/solar/close.svg"),
+        SolarIcon::Paperclip => egui::include_image!("../../assets/icons/solar/paperclip.svg"),
     }
 }
 

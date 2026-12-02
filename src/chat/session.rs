@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use super::acp::AcpBackend;
+use super::attachment::{Attachment, PendingAttachment};
 pub use super::backend::{Answer, Approval, SelectOption, SlashCommand};
 use super::backend::{BackendEvent, ChatBackend, SessionConfig};
 use super::claude::ClaudeBackend;
@@ -48,6 +49,13 @@ impl Quote {
     }
 }
 
+/// Mensagem pronta para enviar (ou esperando na fila).
+#[derive(Debug, Clone, Default)]
+pub struct Outgoing {
+    pub text: String,
+    pub images: Vec<Attachment>,
+}
+
 /// O que a sessão avisa ao app depois de ler os eventos.
 pub enum Notice {
     TurnDone { failed: bool },
@@ -69,7 +77,7 @@ pub struct ChatSession {
     /// Texto da resposta chegando aos pedaços.
     pub streaming: Option<String>,
     pub approvals: Vec<Approval>,
-    pub queue: VecDeque<String>,
+    pub queue: VecDeque<Outgoing>,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mode: String,
@@ -86,6 +94,8 @@ pub struct ChatSession {
     pub draft: String,
     /// Trechos citados anexados à próxima mensagem.
     pub quotes: Vec<Quote>,
+    /// Imagens anexadas à próxima mensagem (em preparo ou prontas).
+    pub attachments: Vec<PendingAttachment>,
     /// Apareceram mensagens gravadas fora deste chat (ex.: no terminal).
     pub changed_outside: bool,
 }
@@ -125,6 +135,7 @@ impl ChatSession {
             unseen: false,
             draft: String::new(),
             quotes: Vec::new(),
+            attachments: Vec::new(),
             changed_outside: false,
         }
     }
@@ -193,6 +204,10 @@ impl ChatSession {
         self.backend.available_commands()
     }
 
+    pub fn supports_images(&self) -> bool {
+        self.backend.supports_images()
+    }
+
     /// Confere (com throttle do adaptador) se a conversa ganhou mensagens fora do Prumo.
     pub fn check_outside(&mut self) {
         let busy =
@@ -203,19 +218,22 @@ impl ChatSession {
     }
 
     /// Envia a mensagem, ou põe na fila se um turno está rodando.
-    pub fn send(&mut self, text: String, ctx: &egui::Context) {
-        let text = text.trim().to_string();
-        if text.is_empty() {
+    pub fn send(&mut self, msg: Outgoing, ctx: &egui::Context) {
+        let msg = Outgoing {
+            text: msg.text.trim().to_string(),
+            images: msg.images,
+        };
+        if msg.text.is_empty() && msg.images.is_empty() {
             return;
         }
         if self.running {
-            self.queue.push_back(text);
+            self.queue.push_back(msg);
             return;
         }
-        self.start_turn(text, ctx);
+        self.start_turn(msg, ctx);
     }
 
-    fn start_turn(&mut self, text: String, ctx: &egui::Context) {
+    fn start_turn(&mut self, msg: Outgoing, ctx: &egui::Context) {
         self.error = None;
         let cfg = SessionConfig {
             cwd: self.cwd.clone(),
@@ -225,13 +243,13 @@ impl ChatSession {
             effort: self.effort.clone(),
             mode: self.mode.clone(),
         };
-        if let Err(e) = self.backend.send_turn(&text, &cfg, ctx) {
+        if let Err(e) = self.backend.send_turn(&msg.text, &msg.images, &cfg, ctx) {
             self.fail(format!("{e:#}"));
             return;
         }
         // Daqui em diante a sessão já existe: reabrir retoma a conversa.
         self.is_new = false;
-        self.backend.push_user_message(text);
+        self.backend.push_user_message(msg.text, msg.images);
         self.running = true;
         self.last_activity = Instant::now();
     }
@@ -396,32 +414,28 @@ mod tests {
             Vec::new(),
             Some(dir.clone()),
         );
-        backend.reset_check_timer();
         assert!(
-            !backend.check_outside(false),
+            !backend.check_outside_now(false),
             "primeira leitura só registra"
         );
 
         // O título gerado depois do turno não é mensagem.
         append(&file, r#"{"type":"custom-title","customTitle":"x"}"#);
-        backend.reset_check_timer();
-        assert!(!backend.check_outside(false));
+        assert!(!backend.check_outside_now(false));
 
         // Escrita do próprio chat (`busy = true`) também não conta.
         append(
             &file,
             r#"{"uuid":"b","type":"assistant","message":{"content":[]}}"#,
         );
-        backend.reset_check_timer();
-        assert!(!backend.check_outside(true));
+        assert!(!backend.check_outside_now(true));
 
         // Mensagem nova com o chat parado: veio de fora.
         append(
             &file,
             r#"{"uuid":"c","type":"user","message":{"content":"do terminal"}}"#,
         );
-        backend.reset_check_timer();
-        assert!(backend.check_outside(false));
+        assert!(backend.check_outside_now(false));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -454,12 +468,13 @@ mod tests {
         fn items(&self) -> &[Item] {
             &self.items
         }
-        fn push_user_message(&mut self, text: String) {
-            self.items.push(Item::User { text, images: 0 });
+        fn push_user_message(&mut self, text: String, images: Vec<Attachment>) {
+            self.items.push(Item::User { text, images });
         }
         fn send_turn(
             &mut self,
             text: &str,
+            _images: &[Attachment],
             _cfg: &SessionConfig,
             _ctx: &egui::Context,
         ) -> anyhow::Result<()> {
@@ -514,8 +529,12 @@ mod tests {
             None,
             "default".into(),
         );
-        session.send("primeira".into(), &ctx);
-        session.send("segunda".into(), &ctx);
+        let msg = |text: &str| Outgoing {
+            text: text.into(),
+            images: Vec::new(),
+        };
+        session.send(msg("primeira"), &ctx);
+        session.send(msg("segunda"), &ctx);
         assert!(session.running);
         assert_eq!(session.queue.len(), 1);
         assert_eq!(session.items().len(), 1);

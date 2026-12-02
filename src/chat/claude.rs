@@ -1,13 +1,15 @@
 //! Adaptador de chat do Claude Code (`claude -p` em modo `stream-json`).
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use crossbeam_channel::Receiver;
 use eframe::egui;
 use serde_json::json;
 
+use super::attachment::Attachment;
 use super::backend::{
     Answer, Approval, BackendEvent, ChatBackend, SelectOption, SessionConfig, SlashCommand,
 };
@@ -17,6 +19,9 @@ use super::{EFFORTS, MODELS};
 use crate::model::Provider;
 use crate::sources::claude_transcript::{self, Item, Live};
 use crate::sources::commands;
+
+/// Data de modificação e tamanho do JSONL.
+type Stamp = (SystemTime, u64);
 
 pub struct ClaudeBackend {
     id: String,
@@ -32,7 +37,11 @@ pub struct ClaudeBackend {
     projects_dir: Option<PathBuf>,
     file: Option<PathBuf>,
     /// Última versão conhecida do JSONL: (mtime, tamanho, mensagens).
-    known: Option<(SystemTime, u64, usize)>,
+    known: Option<Stamp>,
+    /// Contagem incremental: bytes já lidos (até a última linha completa) e mensagens neles.
+    counted: Option<(u64, usize)>,
+    /// Contagem rodando numa thread: (mtime e tamanho que a disparou, resultado).
+    counting: Option<(Stamp, Receiver<(u64, usize)>)>,
     last_check: Instant,
 }
 
@@ -62,6 +71,8 @@ impl ClaudeBackend {
             projects_dir,
             file: None,
             known: None,
+            counted: None,
+            counting: None,
             last_check: Instant::now(),
         }
     }
@@ -69,6 +80,36 @@ impl ClaudeBackend {
     #[cfg(test)]
     pub(crate) fn reset_check_timer(&mut self) {
         self.last_check = Instant::now() - Duration::from_secs(60);
+    }
+
+    /// `check_outside` esperando a contagem terminar (nos testes, sem depender do relógio).
+    #[cfg(test)]
+    pub(crate) fn check_outside_now(&mut self, busy: bool) -> bool {
+        self.reset_check_timer();
+        let changed = self.check_outside(busy);
+        self.take_count(busy, true).unwrap_or(changed)
+    }
+
+    /// Aplica a contagem da thread, se terminou. `Some(true)`: surgiram mensagens novas com o
+    /// chat parado, ou seja, escritas por fora do Prumo.
+    fn take_count(&mut self, busy: bool, block: bool) -> Option<bool> {
+        let (stamp, rx) = self.counting.as_ref()?;
+        let result = if block {
+            rx.recv().ok()
+        } else {
+            match rx.try_recv() {
+                Ok(r) => Some(r),
+                Err(crossbeam_channel::TryRecvError::Empty) => return None,
+                Err(_) => None,
+            }
+        };
+        let stamp = *stamp;
+        self.counting = None;
+        let (offset, count) = result?;
+        let before = self.counted.map(|(_, c)| c);
+        self.counted = Some((offset, count));
+        self.known = Some(stamp);
+        Some(before.is_some_and(|b| !busy && count > b))
     }
 
     fn handle_event(&mut self, event: Event, out: &mut Vec<BackendEvent>) {
@@ -173,13 +214,14 @@ impl ChatBackend for ClaudeBackend {
         &self.live.items
     }
 
-    fn push_user_message(&mut self, text: String) {
-        self.live.items.push(Item::User { text, images: 0 });
+    fn push_user_message(&mut self, text: String, images: Vec<Attachment>) {
+        self.live.items.push(Item::User { text, images });
     }
 
     fn send_turn(
         &mut self,
         text: &str,
+        images: &[Attachment],
         cfg: &SessionConfig,
         ctx: &egui::Context,
     ) -> anyhow::Result<()> {
@@ -198,10 +240,16 @@ impl ChatBackend for ClaudeBackend {
             };
             self.process = Some(ClaudeProcess::spawn(&opts, ctx)?);
         }
-        let line = protocol::user_message(text);
         if let Some(p) = &mut self.process {
-            p.send(&line)
-                .map_err(|e| anyhow::anyhow!("Não foi possível enviar a mensagem: {e}"))?;
+            let sent = if images.is_empty() {
+                p.send(&protocol::user_message(text, &[]))
+            } else {
+                // Base64 e JSON de megabytes: montados na thread de escrita, não na da UI.
+                let text = text.to_string();
+                let images = images.to_vec();
+                p.send_with(move || protocol::user_message(&text, &images))
+            };
+            sent.map_err(|e| anyhow::anyhow!("Não foi possível enviar a mensagem: {e}"))?;
         }
         Ok(())
     }
@@ -266,7 +314,10 @@ impl ChatBackend for ClaudeBackend {
     }
 
     fn check_outside(&mut self, busy: bool) -> bool {
-        if self.last_check.elapsed() < Duration::from_secs(1) {
+        if let Some(changed) = self.take_count(busy, false) {
+            return changed;
+        }
+        if self.counting.is_some() || self.last_check.elapsed() < Duration::from_secs(1) {
             return false;
         }
         self.last_check = Instant::now();
@@ -286,15 +337,26 @@ impl ChatBackend for ClaudeBackend {
             meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
             meta.len(),
         );
-        if self.known.is_some_and(|(m, l, _)| (m, l) == stamp) {
+        if self.known == Some(stamp) {
             return false;
         }
-        let count = count_messages(path);
-        let changed = self
-            .known
-            .is_some_and(|(_, _, before)| !busy && count > before);
-        self.known = Some((stamp.0, stamp.1, count));
-        changed
+        // Conta só o que foi acrescentado, fora da thread da UI: com imagens, uma mensagem
+        // sozinha põe megabytes de base64 no JSONL.
+        let (offset, count) = match self.counted {
+            Some((offset, count)) if offset <= stamp.1 => (offset, count),
+            _ => (0, 0),
+        };
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let path = path.clone();
+        let spawned = std::thread::Builder::new()
+            .name("claude-contagem".into())
+            .spawn(move || {
+                let _ = tx.send(count_messages_from(&path, offset, count));
+            });
+        if spawned.is_ok() {
+            self.counting = Some((stamp, rx));
+        }
+        false
     }
 
     fn available_models(&self) -> Vec<SelectOption> {
@@ -322,17 +384,32 @@ impl ChatBackend for ClaudeBackend {
     }
 }
 
-/// Mensagens (linhas `user`/`assistant`) gravadas no arquivo da sessão.
-fn count_messages(path: &Path) -> usize {
-    let Ok(file) = std::fs::File::open(path) else {
-        return 0;
+/// Continua a contagem de mensagens (linhas `user`/`assistant`) a partir de `offset`. Para na
+/// última linha completa: a seguinte pode estar no meio da escrita.
+fn count_messages_from(path: &Path, mut offset: u64, mut count: usize) -> (u64, usize) {
+    use memchr::memmem::find;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return (offset, count);
     };
-    BufReader::new(file)
-        .lines()
-        .map_while(Result::ok)
-        .filter(|l| {
-            l.contains("\"uuid\":")
-                && (l.contains("\"type\":\"user\"") || l.contains("\"type\":\"assistant\""))
-        })
-        .count()
+    if file.seek(SeekFrom::Start(offset)).is_err() {
+        return (offset, count);
+    }
+    let mut reader = BufReader::with_capacity(1 << 16, file);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(n) if n > 0 && line.ends_with(b"\n") => {
+                offset += n as u64;
+                if find(&line, b"\"uuid\":").is_some()
+                    && (find(&line, b"\"type\":\"user\"").is_some()
+                        || find(&line, b"\"type\":\"assistant\"").is_some())
+                {
+                    count += 1;
+                }
+            }
+            _ => break,
+        }
+    }
+    (offset, count)
 }
