@@ -3,36 +3,79 @@
 //! provider/modelo/esforço, seletor de modo alinhado e Enviar/Parar.
 //! Enter envia, Shift+Enter quebra a linha, Esc interrompe.
 
+use std::path::PathBuf;
+
 use eframe::egui::{
-    self, Color32, CornerRadius, FontFamily, FontId, Key, KeyboardShortcut, Margin, Modifiers,
-    RichText, Stroke, TextFormat,
+    self, Align, Align2, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Key,
+    KeyboardShortcut, Margin, Modifiers, Order, Rect, RichText, Sense, Stroke, TextFormat, pos2,
     text::{CCursor, CCursorRange, LayoutJob, TextWrapping},
 };
 
 use crate::app::{Action, PrumoApp};
-use crate::chat::session::SelectOption;
+use crate::chat::session::{SelectOption, SlashCommand};
 use crate::chat::{self, EFFORTS, MODELS, MODES};
 use crate::model::Provider;
+use crate::sources::commands::CommandKind;
 use crate::ui::{style, widgets};
+
+/// Estado transitório do menu flutuante de autocomplete `/`.
+#[derive(Default)]
+pub struct SlashMenuState {
+    pub selected: usize,
+    /// Token dispensado pelo usuário com `Esc` `(start_byte, query)`.
+    pub dismissed: Option<(usize, String)>,
+    /// Retângulo do popup no quadro anterior (mantém o menu aberto durante o clique).
+    pub last_popup_rect: Option<Rect>,
+}
+
+/// Gatilho ativo de um comando `/` no início do rascunho.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SlashTrigger {
+    start_byte: usize,
+    end_byte: usize,
+    query: String,
+}
 
 impl PrumoApp {
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui, id: &str) {
         self.handle_favorite_shortcuts(ui, id);
-        let (provider, model, effort, mode, running, outside, models, efforts, can_switch_provider) =
-            match self.chats.get(id) {
-                Some(c) => (
-                    c.provider,
-                    c.model.clone(),
-                    c.effort.clone(),
-                    c.mode.clone(),
-                    c.running,
-                    c.changed_outside,
-                    c.available_models(),
-                    c.available_efforts(),
-                    c.is_new && c.items().is_empty() && !c.running,
-                ),
-                None => (
-                    Provider::Claude,
+        let (
+            provider,
+            cwd,
+            model,
+            effort,
+            mode,
+            running,
+            outside,
+            models,
+            efforts,
+            can_switch_provider,
+        ) = match self.chats.get(id) {
+            Some(c) => (
+                c.provider,
+                Some(c.cwd.clone()),
+                c.model.clone(),
+                c.effort.clone(),
+                c.mode.clone(),
+                c.running,
+                c.changed_outside,
+                c.available_models(),
+                c.available_efforts(),
+                c.is_new && c.items().is_empty() && !c.running,
+            ),
+            None => {
+                let thread_info = self
+                    .threads
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| (t.provider, t.cwd.clone()));
+                let (prov, dir) = match thread_info {
+                    Some((p, d)) => (p, Some(d)),
+                    None => (Provider::Claude, None::<PathBuf>),
+                };
+                (
+                    prov,
+                    dir,
                     self.config.model.clone(),
                     self.config.effort.clone(),
                     self.config.permission_mode.clone(),
@@ -53,8 +96,9 @@ impl PrumoApp {
                         })
                         .collect(),
                     false,
-                ),
-            };
+                )
+            }
+        };
         if outside {
             egui::Frame::new()
                 .fill(Color32::from_rgba_unmultiplied(251, 191, 36, 16))
@@ -105,7 +149,115 @@ impl PrumoApp {
         let has_quotes = !quotes_snapshot.is_empty();
         let mut has_text = false;
 
-        egui::Frame::new()
+        // Comandos e skills disponíveis para o provider e projeto atuais.
+        let all_commands = self.commands_for(id, provider, cwd.as_deref());
+        let pointer_in_popup = self.slash_menu.last_popup_rect.is_some_and(|r| {
+            ui.input(|i| {
+                i.pointer
+                    .hover_pos()
+                    .or_else(|| i.pointer.interact_pos())
+                    .is_some_and(|p| r.contains(p))
+            })
+        });
+
+        // Avalia o gatilho `/` ANTES do TextEdit para interceptar ↑/↓/Tab/Enter/Esc sem vazar
+        // para o editor nem disparar o envio do chat.
+        let mut keyboard_nav = false;
+        let mut slash_handled_esc = false;
+        let mut slash_handled_enter = false;
+        let prev_cursor: usize = egui::TextEdit::load_state(ui.ctx(), edit_id)
+            .and_then(|s| s.cursor.char_range())
+            .map(|r| r.primary.index.into())
+            .unwrap_or_else(|| match self.chats.get(id) {
+                Some(c) => c.draft.chars().count(),
+                None => self.draft.chars().count(),
+            });
+        let pre_trigger = {
+            let draft_ref = match self.chats.get(id) {
+                Some(c) => c.draft.as_str(),
+                None => self.draft.as_str(),
+            };
+            detect_slash_trigger(draft_ref, prev_cursor)
+        };
+        if let Some(trig) = &pre_trigger {
+            if self
+                .slash_menu
+                .dismissed
+                .as_ref()
+                .is_some_and(|(pos, q)| *pos != trig.start_byte || q != &trig.query)
+            {
+                self.slash_menu.dismissed = None;
+            }
+        } else {
+            self.slash_menu.dismissed = None;
+            self.slash_menu.selected = 0;
+        }
+
+        let pre_dismissed = pre_trigger.as_ref().is_some_and(|t| {
+            self.slash_menu
+                .dismissed
+                .as_ref()
+                .is_some_and(|(pos, q)| *pos == t.start_byte && q == &t.query)
+        });
+        if focused
+            && !pre_dismissed
+            && let Some(trig) = &pre_trigger
+        {
+            let matches = filter_commands(&all_commands, &trig.query);
+            if !matches.is_empty() {
+                if self.slash_menu.selected >= matches.len() {
+                    self.slash_menu.selected = 0;
+                }
+                let down = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
+                let up = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp));
+                let tab = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab));
+                let accept_enter = ui.input_mut(|i| {
+                    if !i.modifiers.shift {
+                        i.consume_key(Modifiers::NONE, Key::Enter)
+                    } else {
+                        false
+                    }
+                });
+                let dismiss_esc = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+
+                if down {
+                    self.slash_menu.selected = (self.slash_menu.selected + 1) % matches.len();
+                    keyboard_nav = true;
+                }
+                if up {
+                    self.slash_menu.selected = if self.slash_menu.selected == 0 {
+                        matches.len() - 1
+                    } else {
+                        self.slash_menu.selected - 1
+                    };
+                    keyboard_nav = true;
+                }
+                if dismiss_esc {
+                    self.slash_menu.dismissed = Some((trig.start_byte, trig.query.clone()));
+                    slash_handled_esc = true;
+                } else if tab || accept_enter {
+                    slash_handled_enter = true;
+                    let chosen_name = matches[self.slash_menu.selected].name.clone();
+                    let draft = match self.chats.get_mut(id) {
+                        Some(c) => &mut c.draft,
+                        None => &mut self.draft,
+                    };
+                    let new_cursor =
+                        apply_slash_completion(draft, trig.start_byte, trig.end_byte, &chosen_name);
+                    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), edit_id) {
+                        state
+                            .cursor
+                            .set_char_range(Some(CCursorRange::one(CCursor::new(new_cursor))));
+                        state.store(ui.ctx(), edit_id);
+                    }
+                    self.slash_menu.selected = 0;
+                    self.slash_menu.dismissed = None;
+                }
+            }
+        }
+
+        let mut post_cursor = prev_cursor;
+        let frame_resp = egui::Frame::new()
             .fill(style::BG_SURFACE)
             .stroke(Stroke::new(1.0, border))
             .corner_radius(CornerRadius::same(12))
@@ -217,32 +369,35 @@ impl PrumoApp {
                     .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
                     .show(ui);
 
+                let cursor_now: usize = output
+                    .cursor_range
+                    .map(|r| r.primary.index.into())
+                    .unwrap_or_else(|| draft.chars().count());
+                post_cursor = cursor_now;
+
                 // Regras de entrada ao vivo (estilo T3 Code): `- ` / `* ` vira `• ` na hora,
                 // e Shift+Enter continua a lista automaticamente.
-                if output.response.changed() {
-                    let cursor: usize = output
-                        .cursor_range
-                        .map(|r| r.primary.index.into())
-                        .unwrap_or_else(|| draft.chars().count());
-                    if let Some(new_cursor) = apply_markdown_input_rules(draft, cursor, shift_enter)
-                    {
-                        output
-                            .state
-                            .cursor
-                            .set_char_range(Some(CCursorRange::one(CCursor::new(new_cursor))));
-                        output.state.store(ui.ctx(), output.response.id);
-                    }
+                if output.response.changed()
+                    && let Some(new_cursor) =
+                        apply_markdown_input_rules(draft, cursor_now, shift_enter)
+                {
+                    post_cursor = new_cursor;
+                    output
+                        .state
+                        .cursor
+                        .set_char_range(Some(CCursorRange::one(CCursor::new(new_cursor))));
+                    output.state.store(ui.ctx(), output.response.id);
                 }
 
                 let resp = output.response;
                 // Com a conversa alterada por fora, enviar espera Recarregar ou Ignorar.
                 has_text = (!draft.trim().is_empty() || has_quotes) && !outside;
-                if resp.has_focus() && enter && has_text {
+                if resp.has_focus() && enter && !slash_handled_enter && has_text {
                     self.actions.push(Action::SendChat(id.into()));
                 }
                 // Esc interrompe quando o foco está no compositor ou em lugar nenhum.
                 let focus_elsewhere = ui.memory(|m| m.focused().is_some()) && !resp.has_focus();
-                if esc && running && !focus_elsewhere {
+                if esc && !slash_handled_esc && running && !focus_elsewhere {
                     self.actions.push(Action::Interrupt(id.into()));
                 }
 
@@ -284,6 +439,351 @@ impl PrumoApp {
                     });
                 });
             });
+
+        // Popup flutuante de comandos `/` e skills logo acima do cartão do compositor.
+        let post_trigger = {
+            let draft_ref = match self.chats.get(id) {
+                Some(c) => c.draft.as_str(),
+                None => self.draft.as_str(),
+            };
+            detect_slash_trigger(draft_ref, post_cursor)
+        };
+        let is_dismissed = post_trigger.as_ref().is_some_and(|t| {
+            self.slash_menu
+                .dismissed
+                .as_ref()
+                .is_some_and(|(pos, q)| *pos == t.start_byte && q == &t.query)
+        });
+        let show_popup = (focused || pointer_in_popup) && !is_dismissed;
+        let mut clicked_command: Option<(SlashTrigger, String)> = None;
+        self.slash_menu.last_popup_rect = None;
+
+        if show_popup && let Some(trig) = post_trigger {
+            let matches = filter_commands(&all_commands, &trig.query);
+            if !matches.is_empty() {
+                if self.slash_menu.selected >= matches.len() {
+                    self.slash_menu.selected = 0;
+                }
+                let card_rect = frame_resp.response.rect;
+                let popup_width = card_rect.width().clamp(280.0, 540.0);
+                let area_resp = egui::Area::new(ui.make_persistent_id(("slash_popup", id)))
+                    .order(Order::Foreground)
+                    .pivot(Align2::LEFT_BOTTOM)
+                    .fixed_pos(pos2(card_rect.left(), card_rect.top() - 6.0))
+                    .interactable(true)
+                    .show(ui.ctx(), |ui| {
+                        egui::Frame::new()
+                            .fill(style::BG_SIDEBAR)
+                            .stroke(Stroke::new(1.0, style::BORDER_STRONG))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(Margin::same(6))
+                            .show(ui, |ui| {
+                                ui.set_width(popup_width - 12.0);
+                                ui.horizontal(|ui| {
+                                    ui.add_space(4.0);
+                                    ui.add(
+                                        egui::Image::new(widgets::logo(provider))
+                                            .fit_to_exact_size(egui::Vec2::splat(13.0)),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Comandos e skills do {}",
+                                            provider.label()
+                                        ))
+                                        .size(11.5)
+                                        .color(style::TEXT_SECONDARY),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(Align::Center),
+                                        |ui| {
+                                            ui.add_space(4.0);
+                                            ui.label(
+                                                RichText::new(format!("{}", matches.len()))
+                                                    .size(11.0)
+                                                    .color(style::TEXT_MUTED),
+                                            );
+                                        },
+                                    );
+                                });
+                                ui.add_space(4.0);
+                                ui.painter().hline(
+                                    ui.available_rect_before_wrap().x_range(),
+                                    ui.cursor().top(),
+                                    Stroke::new(1.0, style::BORDER),
+                                );
+                                ui.add_space(4.0);
+
+                                let list_height = (matches.len() as f32 * 44.0).clamp(88.0, 280.0);
+                                egui::ScrollArea::vertical()
+                                    .id_salt(("slash_scroll", id))
+                                    .min_scrolled_height(list_height)
+                                    .max_height(280.0)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        for (idx, cmd) in matches.iter().enumerate() {
+                                            let selected = idx == self.slash_menu.selected;
+                                            let row_resp = slash_command_row(ui, id, cmd, selected);
+                                            if selected && keyboard_nav {
+                                                row_resp.scroll_to_me(Some(Align::Center));
+                                            }
+                                            if row_resp.hovered() && !keyboard_nav {
+                                                self.slash_menu.selected = idx;
+                                            }
+                                            if row_resp.clicked() {
+                                                clicked_command =
+                                                    Some((trig.clone(), cmd.name.clone()));
+                                            }
+                                        }
+                                    });
+                            });
+                    });
+                self.slash_menu.last_popup_rect = Some(area_resp.response.rect);
+            }
+        }
+
+        if let Some((trig, chosen_name)) = clicked_command {
+            let draft = match self.chats.get_mut(id) {
+                Some(c) => &mut c.draft,
+                None => &mut self.draft,
+            };
+            let new_cursor =
+                apply_slash_completion(draft, trig.start_byte, trig.end_byte, &chosen_name);
+            if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), edit_id) {
+                state
+                    .cursor
+                    .set_char_range(Some(CCursorRange::one(CCursor::new(new_cursor))));
+                state.store(ui.ctx(), edit_id);
+            }
+            ui.memory_mut(|m| m.request_focus(edit_id));
+            self.slash_menu.selected = 0;
+            self.slash_menu.dismissed = None;
+        }
+    }
+}
+
+/// Detecta um gatilho `/query` no início do rascunho (ignorando espaços iniciais e caminhos
+/// como `/usr/bin`, `/C:/Users` ou `src/ui/composer.rs`).
+fn detect_slash_trigger(text: &str, cursor_chars: usize) -> Option<SlashTrigger> {
+    let cursor_byte = char_to_byte_index(text, cursor_chars);
+    let before = &text[..cursor_byte];
+    let lead_len = before.len() - before.trim_start_matches([' ', '\t', '\n', '\r']).len();
+    let rest = &before[lead_len..];
+    let query = rest.strip_prefix('/')?;
+    if query.chars().any(char::is_whitespace) || query.contains(['/', '\\', ':']) {
+        return None;
+    }
+    if text[cursor_byte..]
+        .chars()
+        .next()
+        .is_some_and(|c| matches!(c, '/' | '\\' | ':'))
+    {
+        return None;
+    }
+    Some(SlashTrigger {
+        start_byte: lead_len,
+        end_byte: cursor_byte,
+        query: query.to_string(),
+    })
+}
+
+/// Filtra e ordena comandos `/` conforme a consulta digitada:
+/// prefixo em nome > prefixo em alias > substring em nome/alias > substring em descrição.
+fn filter_commands<'a>(commands: &'a [SlashCommand], query: &str) -> Vec<&'a SlashCommand> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return commands.iter().collect();
+    }
+    let mut ranked: Vec<(u8, usize, &'a SlashCommand)> = commands
+        .iter()
+        .enumerate()
+        .filter_map(|(orig_idx, cmd)| {
+            let name_lc = cmd.name.to_ascii_lowercase();
+            let rank = if name_lc.starts_with(&q) {
+                Some(0)
+            } else if cmd
+                .aliases
+                .iter()
+                .any(|a| a.to_ascii_lowercase().starts_with(&q))
+            {
+                Some(1)
+            } else if name_lc.contains(&q)
+                || cmd
+                    .aliases
+                    .iter()
+                    .any(|a| a.to_ascii_lowercase().contains(&q))
+            {
+                Some(2)
+            } else if q.len() >= 2 && cmd.description.to_ascii_lowercase().contains(&q) {
+                Some(3)
+            } else {
+                None
+            }?;
+            Some((rank, orig_idx, cmd))
+        })
+        .collect();
+    ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    ranked.into_iter().map(|(_, _, c)| c).collect()
+}
+
+/// Substitui `/query` por `/nome ` (com espaço) e devolve o novo índice do cursor em caracteres.
+fn apply_slash_completion(
+    text: &mut String,
+    start_byte: usize,
+    end_byte: usize,
+    command_name: &str,
+) -> usize {
+    let has_trailing_space = text[end_byte..].starts_with(' ');
+    let replacement = if has_trailing_space {
+        format!("/{command_name}")
+    } else {
+        format!("/{command_name} ")
+    };
+    text.replace_range(start_byte..end_byte, &replacement);
+    let after_byte = start_byte + replacement.len() + usize::from(has_trailing_space);
+    text[..after_byte.min(text.len())].chars().count()
+}
+
+fn slash_command_row(
+    ui: &mut egui::Ui,
+    chat_id: &str,
+    cmd: &SlashCommand,
+    selected: bool,
+) -> egui::Response {
+    let first_line = cmd
+        .description
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let height = if first_line.is_empty() { 28.0 } else { 42.0 };
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    let hover_t = ui.ctx().animate_bool_with_time(
+        ui.make_persistent_id(("slash_row", chat_id, &cmd.name)),
+        resp.hovered(),
+        0.10,
+    );
+
+    if ui.is_rect_visible(rect) {
+        if selected {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(6), style::BG_SURFACE_ACTIVE);
+        } else if hover_t > 0.01 {
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(6),
+                style::lerp_color(Color32::TRANSPARENT, style::BG_SURFACE_HOVER, hover_t),
+            );
+        }
+
+        let top_y = if first_line.is_empty() {
+            rect.center().y
+        } else {
+            rect.top() + 12.0
+        };
+        let mut x = rect.left() + 10.0;
+
+        // `/nome` em destaque.
+        let slash_name = format!("/{}", cmd.name);
+        let name_galley = ui.painter().layout_no_wrap(
+            slash_name,
+            FontId::new(13.0, style::bold_family()),
+            if selected {
+                style::ACCENT
+            } else {
+                Color32::WHITE
+            },
+        );
+        ui.painter().galley(
+            pos2(x, top_y - name_galley.size().y / 2.0),
+            name_galley.clone(),
+            Color32::WHITE,
+        );
+        x += name_galley.size().x + 6.0;
+
+        // Badge "Skill" à direita quando for skill/comando customizado.
+        let mut right_limit = rect.right() - 10.0;
+        if cmd.kind == CommandKind::Skill {
+            let badge_galley = ui.painter().layout_no_wrap(
+                "Skill".into(),
+                FontId::proportional(10.5),
+                style::TEXT_SECONDARY,
+            );
+            let badge_w = badge_galley.size().x + 10.0;
+            let badge_h = 16.0;
+            let badge_rect = Rect::from_min_size(
+                pos2(right_limit - badge_w, top_y - badge_h / 2.0),
+                egui::vec2(badge_w, badge_h),
+            );
+            ui.painter().rect_filled(
+                badge_rect,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(148, 163, 184, 24),
+            );
+            ui.painter().galley(
+                pos2(
+                    badge_rect.left() + 5.0,
+                    badge_rect.center().y - badge_galley.size().y / 2.0,
+                ),
+                badge_galley,
+                style::TEXT_SECONDARY,
+            );
+            right_limit = badge_rect.left() - 6.0;
+        }
+
+        // Dica opcional de argumentos (`[name]`, etc.).
+        if let Some(hint) = &cmd.argument_hint {
+            let avail = (right_limit - x).max(0.0);
+            if avail > 24.0 {
+                let mut job = LayoutJob::single_section(
+                    hint.clone(),
+                    TextFormat::simple(FontId::new(11.5, FontFamily::Monospace), style::TEXT_MUTED),
+                );
+                job.wrap = TextWrapping {
+                    max_width: avail,
+                    max_rows: 1,
+                    overflow_character: Some('…'),
+                    ..Default::default()
+                };
+                let hint_galley = ui.painter().layout_job(job);
+                ui.painter().galley(
+                    pos2(x, top_y - hint_galley.size().y / 2.0),
+                    hint_galley,
+                    style::TEXT_MUTED,
+                );
+            }
+        }
+
+        // Descrição truncada em 1 linha.
+        if !first_line.is_empty() {
+            let desc_w = (rect.width() - 20.0).max(40.0);
+            let mut job = LayoutJob::single_section(
+                first_line.to_string(),
+                TextFormat::simple(FontId::proportional(11.5), style::TEXT_SECONDARY),
+            );
+            job.wrap = TextWrapping {
+                max_width: desc_w,
+                max_rows: 1,
+                overflow_character: Some('…'),
+                ..Default::default()
+            };
+            let desc_galley = ui.painter().layout_job(job);
+            ui.painter().galley(
+                pos2(
+                    rect.left() + 10.0,
+                    rect.bottom() - desc_galley.size().y - 6.0,
+                ),
+                desc_galley,
+                style::TEXT_SECONDARY,
+            );
+        }
+    }
+
+    if cmd.description.chars().count() > 80 {
+        resp.on_hover_text(&cmd.description)
+    } else {
+        resp
     }
 }
 
@@ -408,9 +908,39 @@ fn markdown_layout_job(text: &str, wrap_width: f32) -> LayoutJob {
     };
 
     let mut in_fence = false;
+    let mut first_line = true;
     for chunk in text.split_inclusive('\n') {
         let indent_len = chunk.len() - chunk.trim_start_matches([' ', '\t']).len();
         let trimmed = &chunk[indent_len..];
+
+        // Destaca `/comando` no início do texto (ignorando caminhos como `/usr/bin`).
+        if first_line {
+            first_line = false;
+            if trimmed.starts_with('/') {
+                let token_end = trimmed
+                    .find(|c: char| c.is_whitespace())
+                    .unwrap_or(trimmed.len());
+                let token = &trimmed[..token_end];
+                if token.len() > 1 && !token[1..].contains(['/', '\\', ':']) {
+                    if indent_len > 0 {
+                        job.append(&chunk[..indent_len], 0.0, body.clone());
+                    }
+                    let slash_fmt =
+                        TextFormat::simple(FontId::new(13.5, style::bold_family()), style::ACCENT);
+                    job.append(token, 0.0, slash_fmt);
+                    append_inline_markdown(
+                        &trimmed[token_end..],
+                        &mut job,
+                        &body,
+                        &muted,
+                        &bold_fmt,
+                        &italic_fmt,
+                        &inline_code,
+                    );
+                    continue;
+                }
+            }
+        }
 
         if trimmed.starts_with("```") {
             in_fence = !in_fence;
@@ -693,5 +1223,76 @@ mod tests {
         assert_eq!(s, "• teste\n• ");
 
         assert_eq!(normalize_bullets_to_markdown(&s), "- teste\n- ");
+    }
+
+    #[test]
+    fn detecta_gatilho_barra_no_inicio_e_ignora_caminhos() {
+        assert_eq!(
+            detect_slash_trigger("/", 1),
+            Some(SlashTrigger {
+                start_byte: 0,
+                end_byte: 1,
+                query: String::new(),
+            })
+        );
+        assert_eq!(
+            detect_slash_trigger("  /pl", 5),
+            Some(SlashTrigger {
+                start_byte: 2,
+                end_byte: 5,
+                query: "pl".into(),
+            })
+        );
+        // Caminhos e URLs não disparam o popup.
+        assert_eq!(detect_slash_trigger("/usr/bin", 8), None);
+        assert_eq!(detect_slash_trigger("/C:/Users", 9), None);
+        assert_eq!(detect_slash_trigger("src/ui/composer.rs", 18), None);
+        // Depois de espaço já virou argumento do comando.
+        assert_eq!(detect_slash_trigger("/plan detalhes", 14), None);
+        // No meio do texto não dispara.
+        assert_eq!(detect_slash_trigger("usar /plan", 10), None);
+    }
+
+    #[test]
+    fn filtra_comandos_por_prioridade_e_aplica_completar() {
+        let cmds = vec![
+            SlashCommand {
+                name: "compact".into(),
+                description: "Compacta o plano atual".into(),
+                argument_hint: None,
+                aliases: vec![],
+                kind: CommandKind::Builtin,
+            },
+            SlashCommand {
+                name: "clear".into(),
+                description: "Limpa o contexto".into(),
+                argument_hint: None,
+                aliases: vec!["reset".into()],
+                kind: CommandKind::Builtin,
+            },
+            SlashCommand {
+                name: "plan".into(),
+                description: "Planejar antes de executar".into(),
+                argument_hint: None,
+                aliases: vec![],
+                kind: CommandKind::Builtin,
+            },
+        ];
+
+        // Prefixo em nome (`plan`) vem antes de descrição (`compact` contendo "plano").
+        let filtered = filter_commands(&cmds, "pl");
+        assert_eq!(filtered[0].name, "plan");
+        assert_eq!(filtered[1].name, "compact");
+
+        // Alias `reset` encontra `/clear`.
+        let by_alias = filter_commands(&cmds, "res");
+        assert_eq!(by_alias.len(), 1);
+        assert_eq!(by_alias[0].name, "clear");
+
+        // Aplica substituição preservando cursor em caracteres.
+        let mut draft = "  /pl".to_string();
+        let cur = apply_slash_completion(&mut draft, 2, 5, "plan");
+        assert_eq!(draft, "  /plan ");
+        assert_eq!(cur, 8);
     }
 }

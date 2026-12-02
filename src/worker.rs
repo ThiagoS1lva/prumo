@@ -10,6 +10,7 @@ use eframe::egui;
 use notify::Watcher;
 
 use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
+use crate::sources::commands::{self, SlashCommand};
 use crate::sources::{SourceError, agy_sessions, agy_usage, claude_sessions, claude_usage};
 
 pub enum Update {
@@ -29,6 +30,12 @@ pub enum Update {
         provider: Provider,
         result: Result<ProviderUsage, SourceError>,
         at: DateTime<Utc>,
+    },
+    /// Lista de comandos `/` e skills descoberta via probe em segundo plano.
+    Commands {
+        provider: Provider,
+        cwd: Option<PathBuf>,
+        commands: Vec<SlashCommand>,
     },
 }
 
@@ -53,6 +60,7 @@ impl Workers {
         let (usage_cmds, refresh_rx) = unbounded();
         spawn_sessions(ctx.clone(), tx.clone());
         crate::updater::spawn(ctx.clone(), tx.clone());
+        spawn_command_probe(ctx.clone(), tx.clone(), probe_dir.clone());
         spawn_usage(ctx, tx, refresh_rx, refresh_minutes, probe_dir);
         Self {
             updates,
@@ -192,4 +200,24 @@ fn spawn_usage(
             }
         })
         .expect("thread de cotas");
+}
+
+/// Probe único na inicialização: pergunta ao `claude -p` (0 tokens, sem persistir sessão)
+/// a lista exata de comandos `/` e skills instalados.
+fn spawn_command_probe(ctx: egui::Context, tx: Sender<Update>, probe_dir: PathBuf) {
+    let _ = std::thread::Builder::new()
+        .name("comandos".into())
+        .spawn(move || {
+            let _ = std::fs::create_dir_all(&probe_dir);
+            if let Ok(cmds) = commands::probe_claude_commands(&probe_dir)
+                && !cmds.is_empty()
+            {
+                let _ = tx.send(Update::Commands {
+                    provider: Provider::Claude,
+                    cwd: None,
+                    commands: cmds,
+                });
+                ctx.request_repaint();
+            }
+        });
 }

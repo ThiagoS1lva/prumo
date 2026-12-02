@@ -8,12 +8,15 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::egui;
 use serde_json::json;
 
-use super::backend::{Answer, Approval, BackendEvent, ChatBackend, SelectOption, SessionConfig};
+use super::backend::{
+    Answer, Approval, BackendEvent, ChatBackend, SelectOption, SessionConfig, SlashCommand,
+};
 use super::process::{ClaudeProcess, Incoming, Options};
 use super::protocol::{self, Event, PermissionRequest};
 use super::{EFFORTS, MODELS};
 use crate::model::Provider;
 use crate::sources::claude_transcript::{self, Item, Live};
+use crate::sources::commands;
 
 pub struct ClaudeBackend {
     id: String,
@@ -22,6 +25,8 @@ pub struct ClaudeBackend {
     live: Live,
     pending_approvals: HashMap<String, PermissionRequest>,
     context_request: Option<String>,
+    /// Comandos `/` e skills devolvidos no `control_response` do `initialize`.
+    commands: Vec<SlashCommand>,
     /// Modelo ou esforço mudaram durante um turno: reabre o processo antes da próxima mensagem.
     restart_pending: bool,
     projects_dir: Option<PathBuf>,
@@ -52,6 +57,7 @@ impl ClaudeBackend {
             live,
             pending_approvals: HashMap::new(),
             context_request: None,
+            commands: Vec::new(),
             restart_pending: false,
             projects_dir,
             file: None,
@@ -103,6 +109,17 @@ impl ClaudeBackend {
                 request_id,
                 response,
             } => {
+                let is_init = self
+                    .process
+                    .as_ref()
+                    .is_some_and(|p| p.init_request_id == request_id);
+                if is_init {
+                    let cmds = commands::parse_claude_commands(&response);
+                    if !cmds.is_empty() {
+                        self.commands = cmds.clone();
+                        out.push(BackendEvent::Commands(cmds));
+                    }
+                }
                 if self.context_request.as_deref() == Some(request_id.as_str()) {
                     self.context_request = None;
                     if let (Some(total), Some(max)) = (
@@ -298,6 +315,10 @@ impl ChatBackend for ClaudeBackend {
                 label: (*label).to_string(),
             })
             .collect()
+    }
+
+    fn available_commands(&self) -> &[SlashCommand] {
+        &self.commands
     }
 }
 

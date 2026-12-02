@@ -16,7 +16,9 @@ use super::acp_protocol::{
     self, ConfigOption, Message, PermissionRequest, ToolCall, Update, from_acp_mode,
     normalize_path, parse_config_options, to_acp_mode,
 };
-use super::backend::{Answer, Approval, BackendEvent, ChatBackend, SelectOption, SessionConfig};
+use super::backend::{
+    Answer, Approval, BackendEvent, ChatBackend, SelectOption, SessionConfig, SlashCommand,
+};
 use crate::model::Provider;
 use crate::sources::agy_sessions;
 use crate::sources::claude_transcript::{self, DiffLine, Item, Tool, ToolResult};
@@ -217,6 +219,8 @@ pub struct AcpBackend {
     /// Lista dinâmica de modelos-base e níveis de raciocínio vinda de `configOptions`.
     models: Vec<(String, String)>,
     efforts: Vec<(String, String)>,
+    /// Comandos `/` e skills enviados ao vivo em `available_commands_update`.
+    commands: Vec<SlashCommand>,
     /// Bancos `conversation_summaries.db` consultados para detectar alteração fora do Prumo.
     db_paths: Vec<PathBuf>,
     known_modified: Option<String>,
@@ -278,6 +282,7 @@ impl AcpBackend {
                 .iter()
                 .map(|(v, l)| ((*v).into(), (*l).into()))
                 .collect(),
+            commands: Vec::new(),
             db_paths,
             known_modified: None,
             last_check: Instant::now(),
@@ -521,6 +526,10 @@ impl AcpBackend {
             }
             Update::Mode(_) => {}
             Update::ConfigOptions(opts) => self.apply_config_options(opts, out),
+            Update::AvailableCommands(cmds) => {
+                self.commands = cmds.clone();
+                out.push(BackendEvent::Commands(cmds));
+            }
         }
     }
 
@@ -873,6 +882,10 @@ impl ChatBackend for AcpBackend {
             label: l.clone(),
         }));
         out
+    }
+
+    fn available_commands(&self) -> &[SlashCommand] {
+        &self.commands
     }
 }
 

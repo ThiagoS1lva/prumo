@@ -8,6 +8,7 @@ use eframe::egui;
 use super::protocol::RateLimit;
 use crate::model::Provider;
 use crate::sources::claude_transcript::{DiffLine, Item};
+pub use crate::sources::commands::SlashCommand;
 
 /// Aprovação esperando resposta do usuário, já com o resumo e o diff para o cartão.
 pub struct Approval {
@@ -72,6 +73,8 @@ pub enum BackendEvent {
     Title(String),
     /// Janelas de cota informadas ao vivo pelo chat (Claude `rate_limit_event`).
     RateLimit(RateLimit),
+    /// Lista viva de comandos `/` e skills informada pelo harness.
+    Commands(Vec<SlashCommand>),
     /// Terminou o carregamento assíncrono do histórico (ex.: `session/load` do ACP).
     #[allow(dead_code)]
     HistoryLoaded {
@@ -138,4 +141,9 @@ pub trait ChatBackend {
 
     /// Opções de esforço para o seletor do compositor.
     fn available_efforts(&self) -> Vec<SelectOption>;
+
+    /// Comandos `/` e skills conhecidos ao vivo por esta sessão.
+    fn available_commands(&self) -> &[SlashCommand] {
+        &[]
+    }
 }

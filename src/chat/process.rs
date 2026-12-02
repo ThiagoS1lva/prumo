@@ -35,6 +35,7 @@ pub struct ClaudeProcess {
     child: Child,
     stdin: ChildStdin,
     pub rx: Receiver<Incoming>,
+    pub init_request_id: String,
     next_id: u64,
 }
 
@@ -128,9 +129,11 @@ impl ClaudeProcess {
             child,
             stdin,
             rx,
+            init_request_id: String::new(),
             next_id: 0,
         };
-        process.control(serde_json::json!({ "subtype": "initialize" }))?;
+        process.init_request_id =
+            process.control(serde_json::json!({ "subtype": "initialize" }))?;
         Ok(process)
     }
 

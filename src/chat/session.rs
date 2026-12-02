@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use super::acp::AcpBackend;
-pub use super::backend::{Answer, Approval, SelectOption};
+pub use super::backend::{Answer, Approval, SelectOption, SlashCommand};
 use super::backend::{BackendEvent, ChatBackend, SessionConfig};
 use super::claude::ClaudeBackend;
 use super::protocol::RateLimit;
@@ -53,6 +53,7 @@ pub enum Notice {
     TurnDone { failed: bool },
     NeedsApproval,
     RateLimit(RateLimit),
+    Commands(Vec<SlashCommand>),
 }
 
 pub struct ChatSession {
@@ -188,6 +189,10 @@ impl ChatSession {
         self.backend.available_efforts()
     }
 
+    pub fn available_commands(&self) -> &[SlashCommand] {
+        self.backend.available_commands()
+    }
+
     /// Confere (com throttle do adaptador) se a conversa ganhou mensagens fora do Prumo.
     pub fn check_outside(&mut self) {
         let busy =
@@ -320,6 +325,7 @@ impl ChatSession {
             BackendEvent::Context(used, max) => self.context = Some((used, max)),
             BackendEvent::Title(title) => self.title = Some(title),
             BackendEvent::RateLimit(rl) => notices.push(Notice::RateLimit(rl)),
+            BackendEvent::Commands(cmds) => notices.push(Notice::Commands(cmds)),
             BackendEvent::HistoryLoaded { error } => {
                 self.loading = false;
                 if let Some(err) = error {

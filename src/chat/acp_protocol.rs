@@ -4,6 +4,8 @@
 
 use serde_json::{Value, json};
 
+use crate::sources::commands::{CommandKind, SlashCommand, dedupe_commands};
+
 /// Mensagem JSON-RPC recebida do stdout do `agy acp`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
@@ -81,6 +83,7 @@ pub enum Update {
     Title(String),
     Mode(String),
     ConfigOptions(Vec<ConfigOption>),
+    AvailableCommands(Vec<SlashCommand>),
 }
 
 /// Faz o parse de uma linha JSON-RPC vinda do `agy acp`.
@@ -171,6 +174,9 @@ fn parse_update(u: &Value) -> Option<Update> {
             .map(|m| Update::Mode(m.to_string())),
         "config_option_update" => Some(Update::ConfigOptions(parse_config_options(
             u.get("configOptions")?,
+        ))),
+        "available_commands_update" => Some(Update::AvailableCommands(parse_available_commands(
+            u.get("availableCommands")?,
         ))),
         _ => None,
     }
@@ -286,6 +292,51 @@ pub fn parse_config_options(v: &Value) -> Vec<ConfigOption> {
             })
         })
         .collect()
+}
+
+/// Extrai `availableCommands` de `available_commands_update`.
+pub fn parse_available_commands(v: &Value) -> Vec<SlashCommand> {
+    const BUILTINS: [&str; 10] = [
+        "goal", "compact", "schedule", "browser", "plan", "grill-me", "teamwork", "learn", "boost",
+        "swarm",
+    ];
+    let Some(arr) = v.as_array() else {
+        return Vec::new();
+    };
+    let parsed = arr
+        .iter()
+        .filter_map(|c| {
+            let name = c.get("name")?.as_str()?.trim();
+            if name.is_empty() {
+                return None;
+            }
+            let description = c
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let argument_hint = c
+                .pointer("/input/hint")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let kind = if BUILTINS.iter().any(|b| b.eq_ignore_ascii_case(name)) {
+                CommandKind::Builtin
+            } else {
+                CommandKind::Skill
+            };
+            Some(SlashCommand {
+                name: name.to_string(),
+                description,
+                argument_hint,
+                aliases: Vec::new(),
+                kind,
+            })
+        })
+        .collect();
+    dedupe_commands(parsed)
 }
 
 /// Normaliza caminhos estilo URI que o `agy` emite (`/C:/Users/...` → `C:\Users\...`).
@@ -498,6 +549,23 @@ mod tests {
         assert!(
             msgs.iter()
                 .any(|m| matches!(m, Message::Update(Update::UserChunk(t)) if !t.is_empty()))
+        );
+
+        // Lista de comandos e skills enviada em available_commands_update (sem duplicatas).
+        let cmds = msgs
+            .iter()
+            .find_map(|m| match m {
+                Message::Update(Update::AvailableCommands(c)) => Some(c),
+                _ => None,
+            })
+            .expect("available_commands_update");
+        assert!(cmds.iter().any(|c| c.name == "plan"));
+        assert!(cmds.iter().any(|c| c.name == "compact"));
+        assert!(cmds.iter().any(|c| c.name == "agy-customizations"));
+        assert_eq!(
+            cmds.iter().filter(|c| c.name == "grill-me").count(),
+            1,
+            "duplicatas devem ser removidas"
         );
     }
 

@@ -235,7 +235,6 @@ Itens conscientemente deixados de fora da v0.1. Mantenha esta lista atualizada.
 - **v0.3.1, UI/UX minimalista, mas bonito:** planejado em [`docs/v0.4.md`](v0.4.md).
 - **Anexar imagens no chat:** planejado em [`docs/imagens.md`](imagens.md).
 - Anexar PDF e outros arquivos, colar arquivo copiado no Explorer (`CF_HDROP`) e editar ou recortar a imagem antes de enviar.
-- Slash commands personalizados no compositor.
 - Botão de compactar a conversa (`/compact`) ao lado da barra de contexto.
 - **Plano B da cota do Claude:** o pedido de controle "usage" via `stream-json`, o mesmo que o Agent SDK usa. Dá dados estruturados, mas a API é marcada como experimental.
 - Estimativa local de tokens do Antigravity.

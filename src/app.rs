@@ -7,11 +7,11 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use eframe::egui;
 
-use crate::chat::session::{ChatSession, Notice, Quote};
+use crate::chat::session::{ChatSession, Notice, Quote, SlashCommand};
 use crate::config::Config;
 use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
 use crate::projects::{self, ProjectView, Suggestion};
-use crate::sources::SourceError;
+use crate::sources::{SourceError, commands};
 use crate::worker::{Update, Workers};
 
 /// Popover flutuante de "Citar" aberto logo abaixo de um trecho selecionado na conversa.
@@ -138,6 +138,12 @@ pub struct PrumoApp {
     /// Estado da busca e aba ativa no seletor unificado de modelo/esforço.
     pub picker_search: String,
     pub picker_tab: crate::ui::model_picker::PickerTab,
+    /// Estado do popup de autocomplete `/` no compositor.
+    pub slash_menu: crate::ui::composer::SlashMenuState,
+    /// Cache de comandos `/` recebidos ao vivo dos harnesses ou do probe, por `(provider, cwd)`.
+    command_cache: HashMap<(Provider, Option<PathBuf>), Vec<SlashCommand>>,
+    /// Cache preguiçoso da varredura local de skills em disco (evita I/O a cada frame).
+    local_command_cache: HashMap<(Provider, Option<PathBuf>), Vec<SlashCommand>>,
     /// Conversas com chat aberto, pelo ID da sessão.
     pub chats: HashMap<String, ChatSession>,
     /// Pedido de fechar com chats rodando, esperando confirmação.
@@ -198,6 +204,9 @@ impl PrumoApp {
             settled_selection,
             picker_search: String::new(),
             picker_tab: crate::ui::model_picker::PickerTab::Favorites,
+            slash_menu: Default::default(),
+            command_cache: HashMap::new(),
+            local_command_cache: HashMap::new(),
             chats: HashMap::new(),
             confirm_close: false,
             allow_close: false,
@@ -259,6 +268,13 @@ impl PrumoApp {
                     state.loading = false;
                     state.result = Some(result);
                     state.at = Some(at);
+                }
+                Update::Commands {
+                    provider,
+                    cwd,
+                    commands,
+                } => {
+                    self.cache_commands(provider, cwd, commands);
                 }
             }
         }
@@ -347,6 +363,7 @@ impl PrumoApp {
         let selected = self.selected.as_ref().map(|(_, id)| id.clone());
         let mut toasts: Vec<(String, String)> = Vec::new();
         let mut rate_limits = Vec::new();
+        let mut live_commands: Vec<(Provider, PathBuf, Vec<SlashCommand>)> = Vec::new();
         let mut agy_turn_done = false;
         let mut rekey: Vec<(String, String, Provider)> = Vec::new();
         for (id, chat) in &mut self.chats {
@@ -374,6 +391,9 @@ impl PrumoApp {
                         }
                     }
                     Notice::RateLimit(rl) => rate_limits.push(rl),
+                    Notice::Commands(cmds) => {
+                        live_commands.push((chat.provider, chat.cwd.clone(), cmds));
+                    }
                 }
             }
             if visible {
@@ -411,6 +431,9 @@ impl PrumoApp {
         for rl in rate_limits {
             self.apply_rate_limit(rl);
         }
+        for (provider, cwd, cmds) in live_commands {
+            self.cache_commands(provider, Some(cwd), cmds);
+        }
         // Com chat aberto, um quadro por segundo mantém a checagem de "alterada fora" e a
         // inatividade em dia sem depender do watcher de arquivos.
         if !self.chats.is_empty() {
@@ -439,6 +462,56 @@ impl PrumoApp {
 
     pub fn running_chats(&self) -> usize {
         self.chats.values().filter(|c| c.running).count()
+    }
+
+    fn cache_commands(
+        &mut self,
+        provider: Provider,
+        cwd: Option<PathBuf>,
+        cmds: Vec<SlashCommand>,
+    ) {
+        if cmds.is_empty() {
+            return;
+        }
+        if let Some(dir) = cwd {
+            self.command_cache
+                .insert((provider, Some(dir)), cmds.clone());
+            self.command_cache.entry((provider, None)).or_insert(cmds);
+        } else {
+            self.command_cache.insert((provider, None), cmds);
+        }
+    }
+
+    /// Comandos `/` e skills disponíveis para a conversa atual: prioriza a lista viva da sessão,
+    /// depois o cache do harness/probe (mesclado com skills do projeto) e, por fim, o scan local.
+    pub(crate) fn commands_for(
+        &mut self,
+        id: &str,
+        provider: Provider,
+        cwd: Option<&std::path::Path>,
+    ) -> Vec<SlashCommand> {
+        if let Some(chat) = self.chats.get(id) {
+            let live = chat.available_commands();
+            if !live.is_empty() {
+                return live.to_vec();
+            }
+        }
+        let cwd_key = cwd.map(std::path::Path::to_path_buf);
+        if let Some(cached) = self.command_cache.get(&(provider, cwd_key.clone())) {
+            return cached.clone();
+        }
+        if let Some(global) = self.command_cache.get(&(provider, None)).cloned() {
+            let merged = commands::merge_project_skills(provider, &global, cwd);
+            if let Some(dir) = cwd_key {
+                self.command_cache
+                    .insert((provider, Some(dir)), merged.clone());
+            }
+            return merged;
+        }
+        self.local_command_cache
+            .entry((provider, cwd_key))
+            .or_insert_with(|| commands::local_commands(provider, cwd))
+            .clone()
     }
 
     fn apply_actions(&mut self, ctx: &egui::Context) {
