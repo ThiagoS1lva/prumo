@@ -24,7 +24,7 @@ Hoje o compositor só envia texto. Este plano leva imagens (print colado, arquiv
 | Compositor | Faixa de miniaturas (64 px) acima do `TextEdit`, cada uma com "x" para remover e indicador enquanto prepara. Enviar fica desligado enquanto houver imagem em preparo. As miniaturas pertencem à conversa, como o rascunho. |
 | Fila | A fila de mensagens (`ChatSession::queue`) passa a guardar texto + imagens; a linha da fila mostra "+N imagens". |
 | Antigravity sem suporte | Se uma versão do `agy` deixar de anunciar `promptCapabilities.image`, o clipe some e colar/soltar mostra "Este modelo não aceita imagens". |
-| Histórico | Fase 3: miniaturas também nas mensagens antigas, lidas do base64 do JSONL (Claude) e dos `user_message_chunk` do `session/load` (Antigravity). Até lá, a contagem "N imagens" continua. |
+| Histórico | Miniaturas também nas mensagens antigas, lidas do base64 do JSONL (Claude). No Antigravity, o `session/load` não devolve a imagem (captura real), então a mensagem antiga volta só com o texto. |
 | Fora do escopo | PDF e outros arquivos, colar arquivo copiado no Explorer (`CF_HDROP`), editar ou recortar a imagem. Ficam em "Depois". |
 
 ## Arquitetura (como ficou)
@@ -35,7 +35,7 @@ Hoje o compositor só envia texto. Este plano leva imagens (print colado, arquiv
 - **Escrita no stdin numa thread (`process::StdinWriter`)**, para o Claude e o ACP. A linha com imagens (base64 + JSON de até ~47 MB) é montada nessa thread. Escrever da UI travava a tela quando o pipe enchia (processo ainda subindo, mensagem grande).
 - **Claude (`protocol::user_message`):** com imagens, `content` vira `[image..., text]`; sem imagens continua string.
 - **ACP (`acp_protocol::prompt_params`):** `prompt` vira `[image..., text]` (sem texto, só as imagens). `promptCapabilities.image` do `initialize` decide `supports_images`; antes do handshake vale `true`.
-- **Histórico:** `Item::User { text, images: Vec<Attachment> }`. O base64 é decodificado na thread que lê o JSONL (`claude_transcript::image_block`) ou na thread de leitura do `agy acp` (`Update::UserImage`), nunca na UI.
+- **Histórico:** `Item::User { text, images: Vec<Attachment> }`. O base64 é decodificado na thread que lê o JSONL (`claude_transcript::image_block`) ou na thread de leitura do `agy acp` (`Update::UserImage`, formato do schema ACP; o `agy` atual não manda), nunca na UI.
 - **`src/ui/images.rs`:** `ImageCache` com uma thread que decodifica miniaturas (192 px) e a imagem do visualizador (até 2048 px); a UI só sobe a textura. Na bolha, a miniatura tem altura fixa (96 px) e largura pela proporção do cabeçalho, então a altura do item não muda quando a textura chega e a rolagem não pula (teste `bolha_com_imagens_nao_muda_de_altura_quando_a_miniatura_chega`).
 - **Alterada fora do Prumo (Claude):** a contagem de mensagens do JSONL passou a ser incremental (só os bytes novos) e numa thread. Antes relia o arquivo inteiro na UI a cada mudança, e uma mensagem com imagens põe megabytes nele.
 - **Seletor de arquivos:** o `rfd` roda numa thread, para a janela continuar desenhando (chats rodando) com o diálogo aberto.
@@ -43,10 +43,10 @@ Hoje o compositor só envia texto. Este plano leva imagens (print colado, arquiv
 ## Fases
 
 - [x] **Fase 0: captura de validação, Claude.** `tests/fixtures/stream/imagem.ndjson`: PNG 32x32 vermelho com o haiku, resposta "Vermelho". O teste `mensagem_com_imagem_igual_a_captura_real` compara o que o Prumo manda com a linha capturada.
-- [ ] **Fase 0: captura de validação, Antigravity.** Precisa de terminal comum (o `agy acp` falha sob harness de agente): `python scripts/acp_captura.py imagem`. Conferir em `imagem-load.ndjson` se o `session/load` devolve a imagem como `user_message_chunk` com `content.type = "image"` (o formato que `acp_protocol` espera, o do schema ACP) e salvar a fixture anonimizada em `tests/fixtures/acp/`.
+- [x] **Fase 0: captura de validação, Antigravity.** `tests/fixtures/acp/imagem.ndjson` (via `python scripts/acp_captura.py imagem`, em terminal comum): o `session/prompt` com `[image, text]` é aceito e a resposta é "Vermelho"; o `agy` não ecoa a mensagem do usuário durante o turno. O `session/load` devolve só o `user_message_chunk` de texto, **sem a imagem** (teste `imagem_na_captura_real_do_acp`).
 - [x] **Fase 1: envio.** `attachment.rs` com testes, `user_message` e `prompt_params` com imagens, fila e `push_user_message`.
 - [x] **Fase 2: compositor.** Ctrl+V (`PasteImage`), arrastar e soltar sobre a conversa (com realce), botão de clipe, miniaturas de 64 px com "x" e indicador de preparo, aviso de formato e de limite, Enviar desligado durante o preparo. **Falta o teste manual:** print da Ferramenta de Captura, arquivo arrastado do Explorer, "Copiar imagem" do navegador e soltar com a barra de título própria.
-- [x] **Fase 3: imagens no histórico.** Miniaturas nas bolhas (JSONL e `session/load`), decodificadas sob demanda numa thread e em cache por conteúdo; clique abre o visualizador (Esc ou clique fecha).
+- [x] **Fase 3: imagens no histórico.** Miniaturas nas bolhas (JSONL do Claude; no Antigravity só enquanto a conversa está aberta no Prumo, porque o `session/load` não devolve a imagem), decodificadas sob demanda numa thread e em cache por conteúdo; clique abre o visualizador (Esc ou clique fecha).
 
 ## Riscos
 
