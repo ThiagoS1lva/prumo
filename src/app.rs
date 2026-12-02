@@ -38,6 +38,8 @@ pub enum Action {
     Select(Provider, String),
     /// Chat novo na pasta do projeto, com o provider escolhido.
     NewChat(Provider, PathBuf),
+    /// Troca o provider de uma conversa nova ainda sem mensagens.
+    SwitchNewChatProvider(String, Provider),
     /// Envia o rascunho do chat (ou cria a sessão a partir da transcrição).
     SendChat(String),
     Interrupt(String),
@@ -94,6 +96,8 @@ pub struct PrumoApp {
     pub settings_open: bool,
     /// Rascunho do compositor de uma conversa sem chat aberto.
     pub draft: String,
+    /// Prévia de Markdown ligada no compositor.
+    pub preview_draft: bool,
     /// Conversas com chat aberto, pelo ID da sessão.
     pub chats: HashMap<String, ChatSession>,
     /// Pedido de fechar com chats rodando, esperando confirmação.
@@ -135,6 +139,7 @@ impl PrumoApp {
             markdown: Default::default(),
             settings_open: false,
             draft: String::new(),
+            preview_draft: false,
             chats: HashMap::new(),
             confirm_close: false,
             allow_close: false,
@@ -461,7 +466,41 @@ impl PrumoApp {
                         self.save_config();
                     }
                 }
-                Action::SendChat(id) => self.send_chat(&id, ctx),
+                Action::SwitchNewChatProvider(id, provider) => {
+                    let Some(old) = self.chats.remove(&id) else {
+                        continue;
+                    };
+                    let mut session = match provider {
+                        Provider::Claude => ChatSession::new_claude(
+                            id.clone(),
+                            old.cwd,
+                            true,
+                            Vec::new(),
+                            self.config.model.clone(),
+                            self.config.effort.clone(),
+                            self.config.permission_mode.clone(),
+                        ),
+                        Provider::Antigravity => ChatSession::new_antigravity(
+                            id.clone(),
+                            old.cwd,
+                            true,
+                            self.config.agy_model.clone(),
+                            self.config.agy_effort.clone(),
+                            self.config.agy_permission_mode.clone(),
+                        ),
+                    };
+                    session.draft = old.draft;
+                    self.chats.insert(id.clone(), session);
+                    self.selected = Some((provider, id));
+                    if self.config.last_provider != provider {
+                        self.config.last_provider = provider;
+                        self.save_config();
+                    }
+                }
+                Action::SendChat(id) => {
+                    self.preview_draft = false;
+                    self.send_chat(&id, ctx);
+                }
                 Action::Interrupt(id) => {
                     if let Some(c) = self.chats.get_mut(&id) {
                         c.interrupt();
@@ -494,9 +533,24 @@ impl PrumoApp {
                 }
                 Action::SetChatModelEffort(id, model, effort) => {
                     self.ensure_chat(&id);
-                    if let Some(c) = self.chats.get_mut(&id) {
-                        c.set_model_effort(model, effort);
+                    let provider = if let Some(c) = self.chats.get_mut(&id) {
+                        c.set_model_effort(model.clone(), effort.clone());
+                        c.provider
+                    } else {
+                        Provider::Claude
+                    };
+                    // Conversa nova herda o último modelo e esforço usados naquele provider.
+                    match provider {
+                        Provider::Claude => {
+                            self.config.model = model;
+                            self.config.effort = effort;
+                        }
+                        Provider::Antigravity => {
+                            self.config.agy_model = model;
+                            self.config.agy_effort = effort;
+                        }
                     }
+                    self.save_config();
                 }
                 Action::SetIdleMinutes(m) => {
                     self.config.idle_minutes = m;

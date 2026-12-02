@@ -70,13 +70,25 @@ pub fn collapse_arrow(ui: &mut Ui, collapsed: bool) {
 
 /// Botão com uma engrenagem desenhada (a fonte padrão não tem o ⚙).
 pub fn gear_button(ui: &mut Ui) -> Response {
-    let resp = ui.add_sized([22.0, 18.0], egui::Button::new(""));
+    let resp = ui
+        .add_sized(
+            [26.0, 24.0],
+            egui::Button::new("")
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(6)),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     let c = resp.rect.center();
-    let color = ui.style().interact(&resp).fg_stroke.color;
+    let color = if resp.hovered() {
+        style::TEXT_PRIMARY
+    } else {
+        style::TEXT_SECONDARY
+    };
     let painter = ui.painter();
     for k in 0..8 {
         let dir = Vec2::angled(k as f32 * std::f32::consts::FRAC_PI_4);
-        painter.line_segment([c + dir * 3.5, c + dir * 6.0], Stroke::new(2.0, color));
+        painter.line_segment([c + dir * 3.5, c + dir * 6.0], Stroke::new(1.8, color));
     }
     painter.circle_stroke(c, 3.8, Stroke::new(1.6, color));
     resp
@@ -123,8 +135,6 @@ pub enum RowStatus {
     Unseen,
 }
 
-pub const BLUE: Color32 = Color32::from_rgb(96, 165, 250);
-
 /// Linha da sidebar: logo do provider, título truncado e tempo compacto à direita.
 pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<Utc>) -> Response {
     let RowStyle {
@@ -132,25 +142,26 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
         dimmed,
         status,
     } = style;
-    let height = 26.0;
+    let height = 28.0;
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let visuals = ui.visuals();
     if selected {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(5),
-            visuals.selection.bg_fill.gamma_multiply(0.6),
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), style::BG_SURFACE_ACTIVE);
+        // Barra lateral sutil de acento indicando a conversa selecionada.
+        let bar = Rect::from_min_max(
+            pos2(rect.left() + 1.0, rect.top() + 5.0),
+            pos2(rect.left() + 3.5, rect.bottom() - 5.0),
         );
+        ui.painter()
+            .rect_filled(bar, CornerRadius::same(2), style::ACCENT);
     } else if response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(5),
-            visuals.widgets.hovered.weak_bg_fill,
-        );
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), style::BG_SURFACE_HOVER);
     }
 
     let pad = 8.0;
@@ -162,10 +173,10 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
     paint_logo(ui, thread.provider, icon_rect);
 
     let font = FontId::proportional(13.0);
-    let weak = visuals.weak_text_color();
+    let weak = style::TEXT_MUTED;
     let time = ui.painter().layout_no_wrap(
         time_fmt::compact_since(thread.last_activity, now),
-        font.clone(),
+        FontId::proportional(11.5),
         weak,
     );
     let time_pos = pos2(
@@ -183,16 +194,22 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
                     .paint_at(ui, Rect::from_center_size(c, Vec2::splat(11.0)));
             }
             RowStatus::Approval => {
-                ui.painter().circle_filled(c, 4.0, crate::ui::style::AMBER);
+                ui.painter().circle_filled(c, 4.0, style::AMBER);
             }
             RowStatus::Unseen => {
-                ui.painter().circle_filled(c, 4.0, BLUE);
+                ui.painter().circle_filled(c, 4.0, style::ACCENT);
             }
             RowStatus::None => {}
         }
         title_right -= 16.0;
     }
-    let title_color = if dimmed { weak } else { visuals.text_color() };
+    let title_color = if dimmed {
+        style::TEXT_MUTED
+    } else if selected {
+        style::TEXT_PRIMARY
+    } else {
+        Color32::from_rgb(212, 216, 224)
+    };
     let title = truncated(
         ui,
         &thread.title,

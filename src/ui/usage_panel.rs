@@ -13,12 +13,16 @@ impl PrumoApp {
         let now = Utc::now();
         ui.separator();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Cotas").strong());
+            ui.label(RichText::new("Cotas").strong().color(style::TEXT_PRIMARY));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("Atualizar")
-                    .on_hover_text("Consultar as cotas agora")
-                    .clicked()
+                if style::ghost_button(
+                    ui,
+                    RichText::new("Atualizar")
+                        .size(11.5)
+                        .color(style::TEXT_SECONDARY),
+                )
+                .on_hover_text("Consultar as cotas agora")
+                .clicked()
                 {
                     self.actions.push(Action::RefreshUsage);
                 }
@@ -26,11 +30,11 @@ impl PrumoApp {
                 if let Some(at) = latest {
                     let ago = time_fmt::compact_since(at, now);
                     let text = if ago == "agora" {
-                        "atualizado agora".to_string()
+                        "agora".to_string()
                     } else {
-                        format!("atualizado há {ago}")
+                        format!("há {ago}")
                     };
-                    ui.label(RichText::new(text).weak().small());
+                    ui.label(RichText::new(text).size(11.0).color(style::TEXT_MUTED));
                 }
             });
         });

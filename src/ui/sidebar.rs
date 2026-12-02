@@ -6,8 +6,11 @@ use chrono::{DateTime, Utc};
 use eframe::egui::{self, RichText, Sense};
 
 use crate::app::{Action, PrumoApp};
+use crate::chat;
+use crate::chat::acp::DEFAULT_AGY_MODELS;
 use crate::model::{Provider, Thread};
 use crate::projects::{self, project_name};
+use crate::ui::style;
 use crate::ui::widgets::{self, RowStatus, RowStyle};
 
 const THREADS_PER_PROJECT: usize = 10;
@@ -35,8 +38,13 @@ impl PrumoApp {
         }
 
         ui.horizontal(|ui| {
-            ui.heading("Prumo")
-                .on_hover_text(concat!("Prumo v", env!("CARGO_PKG_VERSION")));
+            ui.label(
+                RichText::new("Prumo")
+                    .size(17.0)
+                    .strong()
+                    .color(style::TEXT_PRIMARY),
+            )
+            .on_hover_text(concat!("Prumo v", env!("CARGO_PKG_VERSION")));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::gear_button(ui)
                     .on_hover_text("Configurações")
@@ -44,7 +52,13 @@ impl PrumoApp {
                 {
                     self.actions.push(Action::OpenSettings);
                 }
-                if ui.button("+").on_hover_text("Adicionar projeto").clicked() {
+                if style::ghost_button(
+                    ui,
+                    RichText::new("+").size(15.0).color(style::TEXT_SECONDARY),
+                )
+                .on_hover_text("Adicionar projeto")
+                .clicked()
+                {
                     self.actions.push(Action::PickProjectFolder);
                 }
             });
@@ -187,25 +201,48 @@ impl PrumoApp {
             let header = ui
                 .horizontal(|ui| {
                     widgets::monogram(ui, &view.name, 20.0);
-                    ui.add(egui::Label::new(RichText::new(&view.name).strong()).truncate());
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&view.name)
+                                .strong()
+                                .color(style::TEXT_PRIMARY),
+                        )
+                        .truncate(),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         widgets::collapse_arrow(ui, collapsed);
                         if view.path.is_dir() {
-                            let btn = ui
-                                .small_button("+")
-                                .on_hover_text("Nova conversa neste projeto (Ctrl+N)");
+                            let btn = style::ghost_button(
+                                ui,
+                                RichText::new("+").size(14.0).color(style::TEXT_SECONDARY),
+                            )
+                            .on_hover_text("Nova conversa neste projeto (Ctrl+N)");
                             egui::Popup::menu(&btn).show(|ui| {
-                                for provider in [Provider::Claude, Provider::Antigravity] {
-                                    let clicked = ui
-                                        .horizontal(|ui| {
-                                            ui.add(
-                                                egui::Image::new(widgets::logo(provider))
-                                                    .fit_to_exact_size(egui::Vec2::splat(14.0)),
-                                            );
-                                            ui.button(provider.label()).clicked()
-                                        })
-                                        .inner;
-                                    if clicked {
+                                ui.set_min_width(210.0);
+                                ui.label(
+                                    RichText::new("Nova conversa com")
+                                        .size(11.5)
+                                        .color(style::TEXT_MUTED),
+                                );
+                                ui.add_space(4.0);
+                                let claude_sub = chat::model_label(self.config.model.as_deref());
+                                let agy_sub = self
+                                    .config
+                                    .agy_model
+                                    .as_deref()
+                                    .and_then(|id| {
+                                        DEFAULT_AGY_MODELS
+                                            .iter()
+                                            .find(|(v, _)| *v == id)
+                                            .map(|(_, l)| *l)
+                                    })
+                                    .or(self.config.agy_model.as_deref())
+                                    .unwrap_or("Padrão do Antigravity");
+                                for (provider, sub) in [
+                                    (Provider::Claude, claude_sub),
+                                    (Provider::Antigravity, agy_sub),
+                                ] {
+                                    if provider_menu_item(ui, provider, sub).clicked() {
                                         self.actions
                                             .push(Action::NewChat(provider, view.path.clone()));
                                         ui.close();
@@ -214,12 +251,17 @@ impl PrumoApp {
                             });
                         }
                         if collapsed && !listing.normal.is_empty() {
-                            ui.label(RichText::new(listing.normal.len().to_string()).weak());
+                            ui.label(
+                                RichText::new(listing.normal.len().to_string())
+                                    .size(11.5)
+                                    .color(style::TEXT_MUTED),
+                            );
                         }
                     });
                 })
                 .response
                 .interact(Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(view.path.display().to_string());
             if header.clicked() && !searching {
                 self.actions.push(Action::ToggleCollapse(view.config_index));
@@ -443,6 +485,42 @@ fn thread_entry(
             ui.close();
         }
     });
+}
+
+/// Linha clicável do menu "+" de escolha de provider: logo, nome e modelo padrão discreto.
+fn provider_menu_item(ui: &mut egui::Ui, provider: Provider, subtitle: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().max(200.0), 42.0),
+        Sense::click(),
+    );
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        if resp.hovered() {
+            ui.painter()
+                .rect_filled(rect, egui::CornerRadius::same(7), style::BG_SURFACE_HOVER);
+        }
+        let icon_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 18.0, rect.center().y),
+            egui::Vec2::splat(18.0),
+        );
+        widgets::paint_logo(ui, provider, icon_rect);
+        let text_x = icon_rect.right() + 10.0;
+        ui.painter().text(
+            egui::pos2(text_x, rect.top() + 8.0),
+            egui::Align2::LEFT_TOP,
+            provider.label(),
+            egui::FontId::proportional(13.5),
+            style::TEXT_PRIMARY,
+        );
+        ui.painter().text(
+            egui::pos2(text_x, rect.top() + 24.0),
+            egui::Align2::LEFT_TOP,
+            subtitle,
+            egui::FontId::proportional(11.5),
+            style::TEXT_MUTED,
+        );
+    }
+    resp
 }
 
 fn small_link(ui: &mut egui::Ui, text: String, on_click: impl FnOnce()) {

@@ -102,7 +102,19 @@ impl PrumoApp {
                 column(ui, |ui| {
                     ui.add_space(8.0);
                     if visible.is_empty() && chat.as_ref().is_none_or(|c| !c.running) {
-                        ui.label(RichText::new("Escreva abaixo para começar a conversa.").weak());
+                        if let Some(chat) = chat.as_deref()
+                            && chat.is_new
+                        {
+                            empty_new_chat(ui, id, chat, actions);
+                        } else {
+                            ui.add_space(32.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new("Escreva abaixo para começar a conversa.")
+                                        .color(style::TEXT_MUTED),
+                                );
+                            });
+                        }
                     }
                     if hidden > 0 && ui.button(format!("Mostrar {hidden} anteriores")).clicked() {
                         want_all = true;
@@ -152,26 +164,38 @@ impl PrumoApp {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(thread) = thread {
-                    if ui
-                        .button(if archived { "Desarquivar" } else { "Arquivar" })
-                        .clicked()
+                    if style::ghost_button(
+                        ui,
+                        RichText::new(if archived { "Desarquivar" } else { "Arquivar" })
+                            .size(12.5)
+                            .color(style::TEXT_SECONDARY),
+                    )
+                    .clicked()
                     {
                         self.actions.push(Action::ToggleArchive(key.clone()));
                     }
-                    if ui
-                        .button(if pinned { "Desafixar" } else { "Fixar" })
-                        .clicked()
+                    if style::ghost_button(
+                        ui,
+                        RichText::new(if pinned { "Desafixar" } else { "Fixar" })
+                            .size(12.5)
+                            .color(style::TEXT_SECONDARY),
+                    )
+                    .clicked()
                     {
                         self.actions.push(Action::TogglePin(key.clone()));
                     }
-                    if ui
-                        .button("Continuar no terminal")
-                        .on_hover_text(format!(
-                            "{} --resume {}",
-                            thread.provider.binary(),
-                            thread.id
-                        ))
-                        .clicked()
+                    if style::ghost_button(
+                        ui,
+                        RichText::new("Continuar no terminal")
+                            .size(12.5)
+                            .color(style::TEXT_SECONDARY),
+                    )
+                    .on_hover_text(format!(
+                        "{} --resume {}",
+                        thread.provider.binary(),
+                        thread.id
+                    ))
+                    .clicked()
                     {
                         self.actions.push(Action::Resume(thread.clone()));
                     }
@@ -243,30 +267,37 @@ fn live_ui(
         ui.add_space(10.0);
         ui.push_id(("aprovacao", index), |ui| {
             egui::Frame::new()
-                .stroke(egui::Stroke::new(1.0, style::AMBER))
-                .corner_radius(8)
-                .inner_margin(12)
+                .fill(style::BG_SURFACE)
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    Color32::from_rgba_unmultiplied(251, 191, 36, 120),
+                ))
+                .corner_radius(10)
+                .inner_margin(14)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(
                         RichText::new(format!("O {} pede aprovação", chat.provider.label()))
                             .color(style::AMBER)
-                            .small(),
+                            .size(12.0)
+                            .strong(),
                     );
+                    ui.add_space(2.0);
                     ui.label(RichText::new(approval.summary.replace('`', "")).strong());
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                     match &approval.diff {
                         Some(diff) => diff_ui(ui, diff),
                         None => code_block(ui, "pedido", &approval.detail),
                     }
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button(RichText::new("Permitir").strong()).clicked() {
+                        if style::primary_button(ui, "Permitir", true).clicked() {
                             actions.push(Action::AnswerApproval(id.into(), index, Answer::Allow));
                         }
                         if approval.can_allow_always
                             && ui
                                 .button("Permitir sempre nesta conversa")
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .on_hover_text(
                                     "Aplica a regra sugerida pelo Claude Code só nesta conversa",
                                 )
@@ -278,7 +309,7 @@ fn live_ui(
                                 Answer::AllowAlways,
                             ));
                         }
-                        if ui.button("Negar").clicked() {
+                        if style::danger_button(ui, "Negar").clicked() {
                             actions.push(Action::AnswerApproval(id.into(), index, Answer::Deny));
                         }
                         if approval.supports_reason {
@@ -330,6 +361,85 @@ fn live_ui(
     }
 }
 
+/// Estado vazio de uma conversa nova: monograma do projeto e seletor segmentado para alternar
+/// entre Claude e Antigravity antes da primeira mensagem.
+fn empty_new_chat(ui: &mut egui::Ui, id: &str, chat: &ChatSession, actions: &mut Vec<Action>) {
+    let project = project_name(&chat.cwd);
+    ui.add_space(48.0);
+    ui.vertical_centered(|ui| {
+        widgets::monogram(ui, &project, 36.0);
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new(&project)
+                .size(18.0)
+                .strong()
+                .color(style::TEXT_PRIMARY),
+        );
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new("Escolha o agente e escreva abaixo para começar.")
+                .size(13.0)
+                .color(style::TEXT_SECONDARY),
+        );
+        ui.add_space(16.0);
+
+        // Seletor segmentado (pill) Claude | Antigravity.
+        egui::Frame::new()
+            .fill(style::BG_SIDEBAR)
+            .stroke(egui::Stroke::new(1.0, style::BORDER))
+            .corner_radius(10)
+            .inner_margin(4)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for provider in [Provider::Claude, Provider::Antigravity] {
+                        let active = chat.provider == provider;
+                        let (rect, resp) =
+                            ui.allocate_exact_size(egui::vec2(132.0, 34.0), egui::Sense::click());
+                        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if ui.is_rect_visible(rect) {
+                            let fill = if active {
+                                style::BG_SURFACE_ACTIVE
+                            } else if resp.hovered() {
+                                style::BG_SURFACE_HOVER
+                            } else {
+                                Color32::TRANSPARENT
+                            };
+                            ui.painter().rect_filled(rect, 7.0, fill);
+                            if active {
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    7.0,
+                                    egui::Stroke::new(1.0, style::BORDER_STRONG),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            let icon = egui::Rect::from_center_size(
+                                egui::pos2(rect.left() + 24.0, rect.center().y),
+                                egui::Vec2::splat(16.0),
+                            );
+                            widgets::paint_logo(ui, provider, icon);
+                            ui.painter().text(
+                                egui::pos2(icon.right() + 8.0, rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                provider.label(),
+                                egui::FontId::proportional(13.5),
+                                if active {
+                                    style::TEXT_PRIMARY
+                                } else {
+                                    style::TEXT_SECONDARY
+                                },
+                            );
+                        }
+                        if resp.clicked() && !active {
+                            actions.push(Action::SwitchNewChatProvider(id.into(), provider));
+                        }
+                    }
+                });
+            });
+    });
+}
+
 /// Coluna central de leitura, com no máximo `COLUMN_WIDTH`.
 fn column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let width = ui.available_width();
@@ -347,13 +457,14 @@ fn item_ui(ui: &mut egui::Ui, item: &Item, cache: &mut egui_commonmark::CommonMa
     match item {
         Item::User { text, images } => {
             egui::Frame::new()
-                .fill(ui.visuals().widgets.inactive.weak_bg_fill)
-                .corner_radius(8)
-                .inner_margin(egui::Margin::symmetric(12, 8))
+                .fill(style::BG_SURFACE)
+                .stroke(egui::Stroke::new(1.0, style::BORDER))
+                .corner_radius(10)
+                .inner_margin(egui::Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     if !text.is_empty() {
-                        ui.add(egui::Label::new(text).wrap().selectable(true));
+                        CommonMarkViewer::new().show(ui, cache, text);
                     }
                     if *images > 0 {
                         let label = if *images == 1 {
@@ -396,37 +507,53 @@ fn item_ui(ui: &mut egui::Ui, item: &Item, cache: &mut egui_commonmark::CommonMa
 
 fn tool_ui(ui: &mut egui::Ui, tool: &Tool) {
     let failed = tool.result.as_ref().is_some_and(|r| r.is_error);
+    let ok = tool.result.as_ref().is_some_and(|r| !r.is_error);
     let mut title = RichText::new(tool.summary.replace('`', ""));
     title = if failed {
         title.color(style::RED)
+    } else if ok {
+        title.color(style::TEXT_SECONDARY)
     } else {
-        title.weak()
+        title.color(style::TEXT_MUTED)
     };
-    egui::CollapsingHeader::new(title)
-        .id_salt("ferramenta")
-        .show(ui, |ui| {
-            match &tool.diff {
-                Some(diff) => diff_ui(ui, diff),
-                None if !tool.input.trim().is_empty() => code_block(ui, "entrada", &tool.input),
-                None => {}
-            }
-            match &tool.result {
-                Some(result) if !result.text.trim().is_empty() && tool.diff.is_none() => {
-                    ui.add_space(4.0);
-                    code_block(ui, "resultado", &result.text);
+    ui.horizontal(|ui| {
+        let dot_color = if failed {
+            style::RED
+        } else if ok {
+            style::GREEN
+        } else {
+            style::TEXT_MUTED
+        };
+        let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 16.0), egui::Sense::hover());
+        ui.painter()
+            .circle_filled(dot_rect.center(), 3.0, dot_color);
+        egui::CollapsingHeader::new(title)
+            .id_salt("ferramenta")
+            .show(ui, |ui| {
+                match &tool.diff {
+                    Some(diff) => diff_ui(ui, diff),
+                    None if !tool.input.trim().is_empty() => code_block(ui, "entrada", &tool.input),
+                    None => {}
                 }
-                Some(result) if result.is_error => {
-                    ui.add_space(4.0);
-                    code_block(ui, "resultado", &result.text);
+                match &tool.result {
+                    Some(result) if !result.text.trim().is_empty() && tool.diff.is_none() => {
+                        ui.add_space(4.0);
+                        code_block(ui, "resultado", &result.text);
+                    }
+                    Some(result) if result.is_error => {
+                        ui.add_space(4.0);
+                        code_block(ui, "resultado", &result.text);
+                    }
+                    None => {
+                        ui.label(RichText::new("Sem resultado.").weak().small());
+                    }
+                    _ => {}
                 }
-                None => {
-                    ui.label(RichText::new("Sem resultado.").weak().small());
-                }
-                _ => {}
-            }
-        })
-        .header_response
-        .on_hover_text(&tool.name);
+            })
+            .header_response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(&tool.name);
+    });
 }
 
 /// Texto monoespaçado num quadro com rolagem própria.
