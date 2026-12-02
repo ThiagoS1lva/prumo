@@ -99,6 +99,10 @@ pub enum Action {
     SetRefreshMinutes(u64),
     OpenSettings,
     CloseSettings,
+    OpenMcpModal,
+    ToggleProjectClaudeMcp(PathBuf, String),
+    ToggleProjectAgyMcp(PathBuf, String),
+    ToggleGlobalAgyMcp(String, bool),
     TestNotification,
     ApplyUpdate,
 }
@@ -164,6 +168,8 @@ pub struct PrumoApp {
     pub slash_menu: crate::ui::composer::SlashMenuState,
     /// Painel lateral direito de leitura de arquivos Markdown (`.md`).
     pub md_viewer: crate::ui::md_viewer::MdViewerState,
+    /// Estado do gerenciador de MCPs (seção em Cotas + modal completo).
+    pub mcp: crate::ui::mcp_modal::McpUiState,
     /// Cache de comandos `/` recebidos ao vivo dos harnesses ou do probe, por `(provider, cwd)`.
     command_cache: HashMap<(Provider, Option<PathBuf>), Vec<SlashCommand>>,
     /// Cache preguiçoso da varredura local de skills em disco (evita I/O a cada frame).
@@ -240,6 +246,7 @@ impl PrumoApp {
             picker_tab: crate::ui::model_picker::PickerTab::Favorites,
             slash_menu: Default::default(),
             md_viewer: Default::default(),
+            mcp: Default::default(),
             command_cache: HashMap::new(),
             local_command_cache: HashMap::new(),
             chats: HashMap::new(),
@@ -1154,6 +1161,22 @@ impl PrumoApp {
                 }
                 Action::OpenSettings => self.settings_open = true,
                 Action::CloseSettings => self.settings_open = false,
+                Action::OpenMcpModal => {
+                    self.mcp.open = true;
+                    self.mcp.request_refresh(self.selected_cwd(), ctx);
+                }
+                Action::ToggleProjectClaudeMcp(cwd, name) => {
+                    self.config.toggle_project_claude_mcp(&cwd, &name);
+                    self.save_config();
+                }
+                Action::ToggleProjectAgyMcp(cwd, name) => {
+                    self.config.toggle_project_agy_mcp(&cwd, &name);
+                    self.save_config();
+                }
+                Action::ToggleGlobalAgyMcp(name, enabled) => {
+                    let cwd = self.active_mcp_cwd();
+                    self.mcp.spawn_agy_toggle(name, enabled, cwd, ctx);
+                }
                 Action::TestNotification => crate::alerts::show(
                     &self.toast_app_id,
                     crate::alerts::Alert {
@@ -1179,6 +1202,7 @@ impl eframe::App for PrumoApp {
         self.poll_chats(&ctx);
         self.images.poll(&ctx);
         self.poll_attachments(&ctx);
+        self.mcp.poll(&ctx);
 
         // Fechar com chat rodando pede confirmação.
         if ctx.input(|i| i.viewport().close_requested())
@@ -1242,6 +1266,9 @@ impl eframe::App for PrumoApp {
 
         if self.settings_open {
             self.settings(ui.ctx());
+        }
+        if self.mcp.open {
+            self.mcp_modal(ui.ctx());
         }
 
         self.transcript_rect = None;

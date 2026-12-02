@@ -195,6 +195,8 @@ mod tests {
         ProjectConfig {
             path: PathBuf::from(path),
             collapsed: false,
+            mcp_disabled: Vec::new(),
+            mcp_enabled: Vec::new(),
         }
     }
 

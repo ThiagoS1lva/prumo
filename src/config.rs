@@ -68,6 +68,12 @@ pub struct ProjectConfig {
     pub path: PathBuf,
     #[serde(default)]
     pub collapsed: bool,
+    /// Servidores MCP do Claude desabilitados só neste projeto (`--strict-mcp-config`).
+    #[serde(default)]
+    pub mcp_disabled: Vec<String>,
+    /// Servidores MCP do Antigravity (desabilitados globalmente) injetados só neste projeto (ACP `mcpServers`).
+    #[serde(default)]
+    pub mcp_enabled: Vec<String>,
 }
 
 fn default_refresh_minutes() -> u64 {
@@ -199,8 +205,69 @@ impl Config {
         self.projects.push(ProjectConfig {
             path: path.to_path_buf(),
             collapsed: false,
+            mcp_disabled: Vec::new(),
+            mcp_enabled: Vec::new(),
         });
         true
+    }
+
+    pub fn find_project(&self, cwd: &Path) -> Option<&ProjectConfig> {
+        let key = crate::projects::norm(cwd);
+        self.projects
+            .iter()
+            .find(|p| crate::projects::norm(&p.path) == key)
+    }
+
+    pub fn find_project_mut(&mut self, cwd: &Path) -> Option<&mut ProjectConfig> {
+        let key = crate::projects::norm(cwd);
+        self.projects
+            .iter_mut()
+            .find(|p| crate::projects::norm(&p.path) == key)
+    }
+
+    pub fn is_claude_mcp_disabled(&self, cwd: &Path, name: &str) -> bool {
+        self.find_project(cwd)
+            .is_some_and(|p| p.mcp_disabled.iter().any(|n| n == name))
+    }
+
+    pub fn is_agy_mcp_enabled_for_project(&self, cwd: &Path, name: &str) -> bool {
+        self.find_project(cwd)
+            .is_some_and(|p| p.mcp_enabled.iter().any(|n| n == name))
+    }
+
+    /// Alterna um servidor MCP do Claude neste projeto. Retorna `true` se ficou habilitado.
+    pub fn toggle_project_claude_mcp(&mut self, cwd: &Path, name: &str) -> bool {
+        if self.find_project(cwd).is_none() {
+            self.add_project(cwd);
+        }
+        let Some(proj) = self.find_project_mut(cwd) else {
+            return true;
+        };
+        if let Some(pos) = proj.mcp_disabled.iter().position(|n| n == name) {
+            proj.mcp_disabled.remove(pos);
+            true
+        } else {
+            proj.mcp_disabled.push(name.to_string());
+            false
+        }
+    }
+
+    /// Alterna um servidor MCP do Antigravity (desabilitado globalmente) para injeção só neste projeto.
+    /// Retorna `true` se ficou habilitado no projeto.
+    pub fn toggle_project_agy_mcp(&mut self, cwd: &Path, name: &str) -> bool {
+        if self.find_project(cwd).is_none() {
+            self.add_project(cwd);
+        }
+        let Some(proj) = self.find_project_mut(cwd) else {
+            return false;
+        };
+        if let Some(pos) = proj.mcp_enabled.iter().position(|n| n == name) {
+            proj.mcp_enabled.remove(pos);
+            false
+        } else {
+            proj.mcp_enabled.push(name.to_string());
+            true
+        }
     }
 }
 
@@ -256,5 +323,24 @@ mod tests {
     fn arquivo_vazio_usa_padroes() {
         let cfg: Config = toml::from_str("").unwrap();
         assert_eq!(cfg, Config::default());
+    }
+
+    #[test]
+    fn overrides_mcp_por_projeto_persistem_no_toml() {
+        let mut cfg = Config::default();
+        let proj = Path::new(r"C:\Projetos\Atleto");
+        assert!(!cfg.toggle_project_claude_mcp(proj, "supabase"));
+        assert!(cfg.is_claude_mcp_disabled(Path::new("c:/projetos/atleto/"), "supabase"));
+        assert!(cfg.toggle_project_agy_mcp(proj, "supabase-atleto"));
+        assert!(cfg.is_agy_mcp_enabled_for_project(proj, "supabase-atleto"));
+
+        let texto = toml::to_string_pretty(&cfg).unwrap();
+        let lido: Config = toml::from_str(&texto).unwrap();
+        assert_eq!(lido, cfg);
+
+        assert!(cfg.toggle_project_claude_mcp(proj, "supabase"));
+        assert!(!cfg.is_claude_mcp_disabled(proj, "supabase"));
+        assert!(!cfg.toggle_project_agy_mcp(proj, "supabase-atleto"));
+        assert!(!cfg.is_agy_mcp_enabled_for_project(proj, "supabase-atleto"));
     }
 }
