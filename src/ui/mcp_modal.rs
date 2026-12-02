@@ -763,21 +763,6 @@ impl PrumoApp {
             .cloned()
             .collect();
 
-        if filtered.is_empty() {
-            style::card_frame().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new(if self.mcp.servers.is_empty() {
-                        "Nenhum servidor MCP encontrado. Clique em \"+ Novo\" para adicionar."
-                    } else {
-                        "Nenhum servidor MCP corresponde ao filtro."
-                    })
-                    .color(style::TEXT_MUTED),
-                );
-            });
-            return;
-        }
-
         let busy = self.mcp.busy.is_some();
         let mut to_edit: Option<McpServer> = None;
         let mut to_copy: Option<(McpServer, Provider)> = None;
@@ -786,10 +771,30 @@ impl PrumoApp {
         let mut to_login: Option<String> = None;
         let mut to_logout: Option<String> = None;
 
+        // Altura fixa ligada à janela: evita o bug clássico de `ScrollArea` com `auto_shrink`
+        // dentro de `egui::Modal` encolher ao filtrar 1 item e ficar travado ao voltar para Todos.
+        let list_height = (ctx.content_rect().height() * 0.55).clamp(280.0, 440.0);
         egui::ScrollArea::vertical()
-            .max_height(420.0)
-            .auto_shrink([false, true])
+            .id_salt(("mcp_modal_lista", self.mcp.filter_provider))
+            .min_scrolled_height(list_height)
+            .max_height(list_height)
+            .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.set_min_height(list_height);
+                if filtered.is_empty() {
+                    style::card_frame().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            RichText::new(if self.mcp.servers.is_empty() {
+                                "Nenhum servidor MCP encontrado. Clique em \"+ Novo\" para adicionar."
+                            } else {
+                                "Nenhum servidor MCP corresponde ao filtro."
+                            })
+                            .color(style::TEXT_MUTED),
+                        );
+                    });
+                    return;
+                }
                 for s in &filtered {
                     let status = self.mcp.effective_status(s).clone();
                     let status_tip = match &status {
