@@ -1,16 +1,15 @@
 # Prumo: anexar imagens no chat
 
-Hoje o compositor só envia texto. Este plano leva imagens (print colado, arquivo arrastado ou escolhido) aos dois chats, o do Claude e o do Antigravity, sem mudar a regra de credenciais: tudo passa pelos binários oficiais (`claude` com `stream-json` e `agy acp`).
+Implementado na **v0.3.8** para os dois chats, o do Claude e o do Antigravity (print colado, arquivo arrastado ou escolhido), sem mudar a regra de credenciais: tudo passa pelos binários oficiais (`claude` com `stream-json` e `agy acp`).
 
-## O que já existe
+## Base técnica usada
 
-- **Ctrl+V de imagem já chega pronto.** O `egui-winit` 0.38 emite `egui::Event::PasteImage(Arc<ColorImage>)` quando a área de transferência tem imagem e nenhum texto (Ferramenta de Captura, Paint, Print Screen). Ver `egui-winit-0.38.0/src/lib.rs`, `is_paste_command`.
+- **Ctrl+V de imagem:** o `egui-winit` 0.38 emite `egui::Event::PasteImage(Arc<ColorImage>)` quando a área de transferência tem imagem e nenhum texto (Ferramenta de Captura, Paint, Print Screen). Ver `egui-winit-0.38.0/src/lib.rs`, `is_paste_command`.
 - **Arrastar e soltar:** `RawInput::dropped_files` e `hovered_files` (eframe com `drag_and_drop` ligado por padrão no Windows).
-- **Seletor de arquivo:** o `rfd` já é dependência.
-- **Decodificação:** o crate `image` 0.25 e o `arboard` 3.7 já estão na árvore de dependências (via `egui-winit`). Declará-los no `Cargo.toml` não aumenta o binário.
-- **Claude aceita imagem no `stream-json`:** a mensagem `user` aceita `content` como lista de blocos (`{"type":"image","source":{"type":"base64","media_type":"image/png","data":...}}`), o mesmo formato da API. Conversas do T3 Code mostram que o Claude Code grava esse bloco com o base64 inteiro no JSONL.
-- **Antigravity aceita imagem no ACP:** o `initialize` do `agy acp` responde `promptCapabilities.image = true` (`tests/fixtures/acp/captura.ndjson`). O bloco é `{"type":"image","mimeType":"image/png","data":...}` dentro de `prompt` no `session/prompt`.
-- **A transcrição já conta imagens:** `Item::User { text, images }` vem do JSONL (`claude_transcript.rs`) e a bolha mostra "1 imagem" / "N imagens" (`ui/transcript.rs`). Os dois backends ao vivo ainda gravam `images: 0`.
+- **Seletor de arquivo:** `rfd`, rodado em thread para não travar o desenho da janela.
+- **Decodificação:** crate `image` 0.25 (PNG, JPEG, GIF, WebP), já presente na árvore de dependências via `egui-winit`.
+- **Claude (`stream-json`):** a mensagem `user` aceita `content` como lista de blocos (`{"type":"image","source":{"type":"base64","media_type":"image/png","data":...}}`), o mesmo formato da API, gravado pelo Claude Code no JSONL.
+- **Antigravity (ACP):** o `initialize` do `agy acp` responde `promptCapabilities.image = true` (`tests/fixtures/acp/captura.ndjson`). O bloco é `{"type":"image","mimeType":"image/png","data":...}` dentro de `prompt` no `session/prompt`.
 
 ## Decisões
 

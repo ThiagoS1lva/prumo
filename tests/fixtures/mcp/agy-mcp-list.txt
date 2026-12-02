@@ -1,0 +1,3 @@
+NAME          TYPE   STATUS   COMMAND/URL
+supabase      stdio  enabled  npx.cmd -y @supabase/mcp-server-supabase@latest --project-ref projeto-exemplo-1
+supabase-app  stdio  enabled  npx.cmd -y @supabase/mcp-server-supabase@latest --project-ref projeto-exemplo-2

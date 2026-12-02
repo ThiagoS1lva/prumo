@@ -11,14 +11,14 @@
 | Público | Só o autor, em dois PCs Windows (pessoal e empresa). |
 | Instalação | Instalador `.exe` com auto-update (Velopack), publicado nas GitHub Releases. |
 | Repositório | Público, `ThiagoS1lva/prumo`. |
-| UI | GUI nativa com `eframe`/`egui`. Só tema escuro. Janela normal (sem bandeja) que lembra tamanho e posição. |
+| UI | GUI nativa com `eframe`/`egui`. Só tema escuro. Janela sem moldura nativa com barra de título customizada (sem bandeja) que lembra tamanho e posição. |
 | Idioma | Strings da UI em PT-BR direto no código, sem sistema de i18n. Identificadores em inglês; comentários e commits em português. |
 | Providers | Só Claude e Antigravity. |
 | Relação com o t7code | Só referência. Nada é compartilhado (banco, formato, código). |
 | Configuração | Por máquina, em `%APPDATA%\prumo\config.toml`, sem sincronização. |
 | Escopo v0.1 | Somente leitura: sidebar por projeto + painel de pace + detalhes da thread com "Continuar no terminal". |
-| Escopo v0.2 | Chat do Claude dentro do app, para substituir o terminal no dia a dia (como o T3 Code). Decidido no grill de 01/12/2026; detalhes na seção 10. |
-| Escopo v0.3 | Chat do Antigravity via `agy acp`, com novo grill antes de começar. |
+| Escopo v0.2 | Chat do Claude dentro do app, para substituir o terminal no dia a dia (como o T3 Code). Integrado na release v0.3.0; detalhes na seção 10. |
+| Escopo v0.3 | Chat do Antigravity via `agy acp` ([`docs/v0.3.md`](v0.3.md)), refinamento de UI/UX ([`docs/v0.4.md`](v0.4.md)), autocomplete `/`, leitor lateral `.md`, Solar Icons, rolagem virtualizada e imagens no chat ([`docs/imagens.md`](imagens.md)). |
 | Worktrees | Não existem no Prumo (decisão, não pendência). |
 | **Credenciais** | **O Prumo nunca lê nem usa tokens OAuth.** Toda informação de cota vem dos binários oficiais (`claude`, `agy`). Os dois fornecedores proíbem usar o token da assinatura em ferramentas de terceiros, sob risco de suspensão da conta. |
 
@@ -28,38 +28,62 @@ Um único crate binário (`prumo`), com módulos:
 
 ```
 src/
-  main.rs            inicializa o eframe
+  main.rs            inicializa o eframe e o ícone/janela sem bordas nativas
   app.rs             estado da UI (PrumoApp), ações e o loop de desenho
-  config.rs          config.toml (projetos, recolhidos, intervalo de sondagem) e pasta de sondagem
+  alerts.rs          notificações do Windows (pace, cota no fim, turno/aprovação)
+  config.rs          config.toml (projetos, recolhidos, preferências de chat, favoritos, fixadas/arquivadas/excluídas)
+  identity.rs        monograma e cor do projeto (regra do t7code)
   model.rs           Thread, Provider, UsageWindow, UsageGroup, ProviderUsage
   pace.rs            cálculo do ritmo (funções puras, bem testadas)
-  projects.rs        agrupa threads por projeto e monta as sugestões
-  identity.rs        monograma e cor do projeto (regra do t7code)
-  time_fmt.rs        "agora" / 26m / 21h / 2d, "reseta em 2d 17h", datas locais
+  projects.rs        agrupa threads por projeto
   terminal.rs        "Continuar no terminal" e "Abrir pasta"
+  time_fmt.rs        "agora" / 26m / 21h / 2d, "reseta em 2d 17h", datas locais
+  transcript.rs      carregamento em background e cache das transcrições
+  updater.rs         checagem e aplicação de atualizações via Velopack
   worker.rs          threads de sessões (notify + releitura) e de cotas (sondagem periódica)
+  chat/
+    mod.rs           constantes de modelos/esforços e exports
+    backend.rs       trait ChatBackend comum aos providers
+    session.rs       estado de conversa ao vivo (fila, aprovações, contexto, itens)
+    process.rs       spawn sem console e StdinWriter em thread dedicada
+    protocol.rs      protocolo stream-json do Claude Code
+    claude.rs        adaptador ClaudeBackend
+    acp_protocol.rs  protocolo JSON-RPC do agy acp
+    acp.rs           adaptador AcpBackend (Antigravity)
+    attachment.rs    validação, redimensionamento e preparo de imagens em thread
   sources/
     probe.rs             executa o binário oficial sem console e com tempo limite
     claude_sessions.rs   lê ~/.claude/projects/*/*.jsonl -> Thread (cache por mtime/tamanho)
-    agy_sessions.rs      lê ~/.gemini/*/conversation_summaries.db (somente leitura) -> Thread
+    claude_transcript.rs interpreta JSONL do Claude em árvore de itens (texto, tools, diffs, imagens)
+    claude_cost.rs       custo equivalente em API deduplicado por requestId
     claude_usage.rs      roda `claude -p /usage` e interpreta o texto
+    agy_sessions.rs      lê ~/.gemini/*/conversation_summaries.db (somente leitura) -> Thread
     agy_usage.rs         roda `agy -p /usage --output-format json` e interpreta o JSON
+    commands.rs          descoberta de comandos `/` e skills locais + ao vivo por provider
   ui/
-    sidebar.rs       projetos, threads, sugestões
-    usage_panel.rs   painel de cotas no rodapé da sidebar
-    detail.rs        painel principal: detalhes + "Continuar no terminal"
-    widgets.rs       logo, monograma, linha de thread, barra de cota, seta de recolher
-    style.rs         tema escuro e cores
-assets/icons/        logos SVG (Claude; Antigravity do lobe-icons, MIT), copiados do t7code
+    titlebar.rs      barra de título customizada (toggle sidebar, breadcrumb, ícone de cotas, controles)
+    sidebar.rs       busca, fixadas, projetos, threads, seleção múltipla e ações em massa
+    usage_panel.rs   card de cotas + contexto no canto superior direito
+    transcript.rs    transcrição virtualizada, citações, aprovações, diffs e bolhas com imagens
+    composer.rs      compositor multi-linha com Markdown ao vivo, anexos, fila e popup `/`
+    model_picker.rs  seletor unificado de 3 colunas (favoritos, provider/modelos, esforço)
+    md_viewer.rs     leitor lateral de arquivos .md e `/artifact` (estilizado / texto puro)
+    images.rs        ImageCache em thread e visualizador de imagem em tela cheia
+    detail.rs        tela vazia / nova conversa e detalhes
+    settings.rs      modal de configurações
+    widgets.rs       logos, Solar Icons, monograma, linha de thread, barra de cota
+    style.rs         tema escuro em 3 camadas, fontes do Windows e helpers de botões
+assets/icons/        logos SVG (Claude; Antigravity do lobe-icons, MIT) e Solar Icons (solar/)
+scripts/             acp_captura.py para capturas reais anonimizadas do agy acp
 ```
 
 A geometria da janela (tamanho e posição) fica com a persistência do próprio eframe (`%APPDATA%\Prumo\data\app.ron`), não no `config.toml`.
 
-**Concorrência:** sem `tokio` no MVP. Os workers rodam em `std::thread` e mandam os resultados por canal (`std::sync::mpsc` ou `crossbeam-channel`). A UI chama `ctx.request_repaint()` quando chega dado novo.
-- Worker de sessões: observa `~/.claude/projects` com `notify` e relê o banco do Antigravity a cada 30 s.
-- Worker de cota: roda as duas sondagens a cada 5 min ou quando o usuário clica em "Atualizar".
+**Concorrência:** sem `tokio`. Os workers, leitura de transcrições, decodificação/preparo de imagens, diálogos `rfd` e escrita no stdin dos processos rodam em `std::thread` e devolvem resultados por canal (`crossbeam-channel`). A UI chama `ctx.request_repaint()` quando chega dado novo.
+- Worker de sessões: observa `~/.claude/projects` com `notify` e relê os bancos do Antigravity a cada 30 s.
+- Worker de cota: roda as duas sondagens a cada 5 min (configurável), ao fim de turnos do Antigravity (com throttle de 1 min) ou quando o usuário clica em "Atualizar".
 
-**Crates:** `eframe`/`egui` 0.38 (backend `glow`), `egui_extras` (SVG), `serde`/`serde_json`, `toml`, `chrono`, `directories`, `rusqlite` (feature `bundled`), `notify`, `crossbeam-channel`, `regex`, `rfd` (seletor de pasta), `anyhow`. O texto do `/usage` do Claude vem no fuso local da máquina, então não precisa de `chrono-tz`. Para o instalador: `velopack`.
+**Crates:** `eframe`/`egui` 0.38 (backend `glow`), `egui_extras` (SVG), `egui_commonmark` (Markdown com `pulldown_cmark` e realce de sintaxe), `image` (PNG/JPEG/GIF/WebP), `base64`, `similar` (diffs), `serde`/`serde_json`, `toml`, `chrono`, `directories`, `rusqlite` (feature `bundled`), `notify`, `crossbeam-channel`, `memchr`, `regex`, `rfd`, `tauri-winrt-notification`, `uuid`, `anyhow`, `velopack` e `winresource` (build). O texto do `/usage` do Claude vem no fuso local da máquina, então não precisa de `chrono-tz`.
 
 ## 3. Fontes de dados
 
@@ -76,7 +100,7 @@ A geometria da janela (tamanho e posição) fica com a persistência do próprio
 - Ignorar sessões de subagentes (`isSidechain`) e sessões com `cwd` dentro de `%LOCALAPPDATA%\prumo\sonda`.
 
 ### 3.2 Conversas do Antigravity
-- Local: `~/.gemini/antigravity/conversation_summaries.db` (SQLite), aberto com `?mode=ro`. O `agy` escreve nesse banco enquanto roda.
+- Local: `~/.gemini/*/conversation_summaries.db` (SQLite, cobrindo `~/.gemini/antigravity-cli/` do CLI e `~/.gemini/antigravity/` do IDE), aberto com `?mode=ro`. O `agy` escreve nesse banco enquanto roda.
 - Tabela `conversation_summaries`. Colunas úteis:
   - `conversation_id`.
   - `title` (pode vir vazio; nesse caso usar `preview`).
@@ -138,35 +162,39 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 ## 5. UI
 
+### Barra de título customizada
+- Janela sem moldura nativa: alternar sidebar, marca do Prumo, breadcrumb `projeto / conversa`, botão de alternar o card de Cotas e controles da janela (minimizar, maximizar, fechar). Arrastar na área livre move a janela e duplo clique maximiza/restaura.
+
 ### Sidebar
-- Cabeçalho de projeto: monograma (duas letras, cor por hash do nome, regra do `projectIdentity.ts` do t7code), nome e seta para recolher.
-- Linha de thread: **logo do provider à esquerda**, título truncado com "…" e tempo compacto à direita (`agora`, `26m`, `21h`, `2d`), atualizado a cada minuto.
-- Ordem: projetos e threads por última atividade. Até 10 threads por projeto, depois "Mostrar mais".
-- Menu de contexto do projeto: "Remover projeto".
-- "Adicionar projeto" abre o seletor de pastas (`rfd`).
-- Seção "Sugestões": pastas que têm sessões mas não foram adicionadas, ignorando a pasta de sondagem e pastas temporárias. Um clique adiciona.
+- Cabeçalho de projeto: monograma (duas letras, cor por hash do nome, regra do `projectIdentity.ts` do t7code), nome, `+` (abre conversa nova no último provider) e seta para recolher.
+- Linha de thread: **logo do provider à esquerda**, título truncado com "…", indicador de estado (rodando, aguardando aprovação, concluído não lido) e tempo compacto à direita (`agora`, `26m`, `21h`, `2d`), atualizado a cada minuto.
+- Ordem: projetos e threads por última atividade (ou ordem manual). Até 10 threads por projeto, depois "Mostrar mais".
+- Menu de contexto do projeto: "Mover para cima/baixo", "Voltar a ordenar por atividade" e "Remover projeto".
+- `+` no topo da sidebar abre o seletor de pastas (`rfd`); engrenagem abre o modal de configurações.
+- Seleção múltipla com `Shift+Click` / `Ctrl+Click` e exclusão em massa (marca em `deleted` no `config.toml`, sem apagar arquivos do provider).
 
-### Busca, fixar, arquivar, ordem e sugestões
-- Busca no topo da sidebar (Ctrl+F foca, Esc limpa), sem diferenciar maiúsculas nem acentos.
-- Menu da conversa: "Fixar no topo", "Arquivar", "Continuar no terminal", "Abrir pasta". As fixadas saem da lista do projeto e vão para a seção "Fixadas", no topo da sidebar (o tooltip mostra o projeto). Fixadas e arquivadas ficam no `config.toml` pela chave `provider:id`.
-- Menu do projeto: "Mover para cima/baixo" (congela a ordem atual e liga `manual_project_order`) e "Voltar a ordenar por atividade".
-- Sugestões: `+` adiciona, `×` ignora (`ignored_suggestions`); "Mostrar ignoradas" desfaz.
-- Ícone do app (prumo de pedreiro) gerado por `assets/make_icon.py`, embutido no `.exe` pelo `build.rs` (`winresource`), na janela e no instalador (`vpk --icon`).
+### Busca, fixar, arquivar e ícone
+- Busca no topo da sidebar (`Ctrl+F` foca, `Esc` limpa), sem diferenciar maiúsculas nem acentos.
+- Menu da conversa: "Fixar no topo", "Arquivar", "Excluir", "Continuar no terminal", "Abrir pasta". As fixadas saem da lista do projeto e vão para a seção "Fixadas", no topo da sidebar (o tooltip mostra o projeto). Fixadas, arquivadas e excluídas ficam no `config.toml` pela chave `provider:id`.
+- Ícone do app (prumo de pedreiro) gerado por `assets/make_icon.py`, embutido no `.exe` pelo `build.rs` (`winresource`), na janela e no instalador (`vpk --icon`). Ícones da interface em SVG (Solar Icons em `assets/icons/solar/`).
 
-### Painel de pace (rodapé da sidebar)
-- Um bloco por provider. O Claude tem Sessão + Semanal; o Antigravity tem os grupos Gemini e Claude/GPT, cada um com 5h + Semanal.
+### Painel de pace e contexto
+- Card no canto superior direito, aberto/fechado pelo ícone de Cotas na barra de título.
+- Um bloco por provider: o Claude tem Sessão + Semanal; o Antigravity tem os grupos Gemini e Claude/GPT, cada um com 5h + Semanal. Na base do mesmo card aparece a barra de contexto da conversa ativa.
 - Cada janela: rótulo, barra de "restante" com o tracinho do ritmo, % restante e ícone do estado de pace.
 - Botão "Atualizar" e indicação "atualizado há X min".
 - Erros visíveis e específicos: "Claude não encontrado no PATH", "Faça login no Claude", "Formato do /usage mudou".
 
 ### Avisos do Windows
-- Notificação quando uma janela passa para "Acima do ritmo" e quando restam 10% ou menos, uma vez por janela (volta a valer depois do reset). A primeira leitura depois de abrir o app só serve de referência.
+- Notificação quando uma janela passa para "Acima do ritmo", quando restam 10% ou menos (uma vez por janela até o reset), e quando um turno termina ou pede aprovação com a janela fora de foco. A primeira leitura de cotas depois de abrir o app só serve de referência.
 - Liga e desliga no modal de configurações (`notifications` no `config.toml`), onde também há "Testar aviso".
 - AppUserModelID `velopack.Prumo` quando instalado; fora da instalação, o do PowerShell.
 
-### Painel principal (thread selecionada)
-- Título, projeto, provider, modelo, data de criação e última atividade, gasto estimado.
-- Botão **"Continuar no terminal"**: `wt -d <pasta> claude --resume <id>` ou `wt -d <pasta> agy --resume <id>`. Sem o `wt`, cai para `cmd /c start`.
+### Painel principal (conversa e leitor `.md`)
+- Cabeçalho compacto com título, provider, modelo, gasto estimado, "Continuar no terminal" (`wt -d <pasta> claude --resume <id>` ou `agy --resume <id>`, com fallback `cmd /c start`), fixar e arquivar.
+- Transcrição com rolagem virtualizada fluida (`TranscriptLayout` + cache de Markdown), suporte a **Citar** (arrastar para selecionar texto abre o popover de citação com comentário opcional), ferramentas/raciocínio recolhíveis e aprovações inline.
+- Compositor com destaque de Markdown ao vivo, seletor unificado de provider/modelo/esforço/favoritos (`Ctrl+1..9`), autocomplete dinâmico de comandos `/` e skills (incluindo `/artifact`), anexar imagens (`Ctrl+V`, arrastar e soltar, botão de clipe) e fila de mensagens.
+- **Leitor lateral de Markdown (`.md`):** abre à direita ao clicar em caminhos `.md` no chat ou via `/artifact`, com abas recentes, recarga automática se o arquivo mudar e alternância Estilizado/Puro. Fecha automaticamente ao trocar de conversa.
 
 ## 6. Distribuição
 
@@ -229,19 +257,18 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 ## 9. Depois
 
-Itens conscientemente deixados de fora da v0.1. Mantenha esta lista atualizada.
+Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atualizada.
 
-- **v0.3, chat do Antigravity:** planejado em [`docs/v0.3.md`](v0.3.md). A v0.2 não sai sozinha; a próxima release é a 0.3.0.
-- **v0.3.1, UI/UX minimalista, mas bonito:** planejado em [`docs/v0.4.md`](v0.4.md).
-- **Anexar imagens no chat:** implementado; pendências (captura real do `agy acp` com imagem, testes manuais) em [`docs/imagens.md`](imagens.md).
-- Imagens antigas no histórico do Antigravity: o `session/load` não as devolve. Investigar se ficam em `~/.gemini/*/conversations/<id>.db` (só leitura) ou se uma versão nova do `agy` passa a mandar `user_message_chunk` de imagem (o parse já aceita).
-- Anexar PDF e outros arquivos, colar arquivo copiado no Explorer (`CF_HDROP`) e editar ou recortar a imagem antes de enviar.
-- Botão de compactar a conversa (`/compact`) ao lado da barra de contexto.
+- **Imagens antigas no histórico do Antigravity:** o `session/load` não as devolve. Investigar se ficam em `~/.gemini/*/conversations/<id>.db` (só leitura) ou se uma versão nova do `agy` passa a mandar `user_message_chunk` de imagem (o parse já aceita).
+- **Anexar outros arquivos e edição de imagem:** PDF e outros arquivos, colar arquivo copiado no Explorer (`CF_HDROP`) e editar ou recortar a imagem antes de enviar.
+- **Testes manuais de imagens na UI:** conferir pendências em [`docs/imagens.md`](imagens.md) (Ferramenta de Captura, Explorer, "Copiar imagem" do navegador).
+- **Ler o `transcript.jsonl` do CLI do Antigravity** como atalho rápido ao abrir conversas antigas (sem esperar o `session/load`).
+- **Botão de compactar a conversa** (`/compact`) ao lado da barra de contexto (hoje acessível via autocomplete `/compact`).
 - **Plano B da cota do Claude:** o pedido de controle "usage" via `stream-json`, o mesmo que o Agent SDK usa. Dá dados estruturados, mas a API é marcada como experimental.
-- Estimativa local de tokens do Antigravity.
+- **Estimativa local de tokens do Antigravity.**
 - **Assinatura de código**, só se o teste de bloqueio da fase 0 falhar: SignPath Foundation (gratuito para open source, sujeito a aprovação), Azure Trusted Signing (pago, conferir se atende pessoa física no Brasil) ou pedir liberação à TI.
-- Tema claro.
-- Arrastar e soltar para reordenar projetos (hoje: "Mover para cima/baixo" no menu do projeto).
+- **Tema claro.**
+- **Arrastar e soltar para reordenar projetos** (hoje: "Mover para cima/baixo" no menu do projeto).
 
 ## 10. v0.2: chat do Claude
 
@@ -293,4 +320,4 @@ Decidido no grill de 01/12/2026. O chat substitui o terminal no dia a dia; "Cont
 - [x] v0.2.0: actions atualizadas (`checkout@v7`, `setup-dotnet@v6`, Node 24), versão 0.2.0 no `Cargo.toml`.
 - [x] v0.2.1: captura do protocolo (haiku, `tests/fixtures/stream/captura.ndjson`), processo `claude` por conversa, compositor, aprovações, fila, interrupção, estados na sidebar, barra de contexto (`get_context_usage`), rate limit ao vivo, toasts, confirmação ao fechar, opções do chat nas configurações.
 - [x] v0.2.1: aviso de conversa alterada fora do Prumo (conta mensagens novas no JSONL com o chat parado; título e estado não contam).
-- [ ] Tags `v0.2.0`/`v0.2.1` e teste do auto-update.
+- [x] Release integrada na `v0.3.0` (com chat do Antigravity) e teste do auto-update a partir da v0.1.0.

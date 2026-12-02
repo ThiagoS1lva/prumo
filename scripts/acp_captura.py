@@ -31,6 +31,10 @@ Imagens (docs/imagens.md, fase 0): `python scripts/acp_captura.py imagem` manda 
 PNG pequeno com a pergunta da cor (1 turno) e grava também o `session/load` seguinte,
 para ver como o histórico devolve a imagem.
 
+MCP (docs/mcp.md, fase 0): `python scripts/acp_captura.py mcp` passa um servidor MCP
+stdio local de teste no `session/new` (`mcpServers`) e roda 1 turno curto para verificar
+o schema aceito pelo `agy acp`, se soma aos globais e como chegam os `tool_call` de MCP.
+
 Nada passa por shell (o Git Bash transformaria "/..." em caminho).
 """
 
@@ -222,6 +226,79 @@ def red_png_base64(side=32):
     return base64.b64encode(png).decode()
 
 
+def run_dummy_mcp_server():
+    """Servidor MCP stdio mínimo (sem dependências externas) para testar `mcpServers` no ACP."""
+    for raw in sys.stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        method = req.get("method")
+        req_id = req.get("id")
+        if req_id is None:
+            continue
+        if method == "initialize":
+            result = {
+                "protocolVersion": req.get("params", {}).get("protocolVersion", "2024-11-05"),
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "prumo-teste", "version": "0.1.0"},
+            }
+        elif method == "tools/list":
+            result = {
+                "tools": [
+                    {
+                        "name": "ping",
+                        "description": "Responde pong para validar a conexão MCP.",
+                        "inputSchema": {"type": "object", "properties": {}},
+                    }
+                ]
+            }
+        elif method == "tools/call":
+            result = {"content": [{"type": "text", "text": "pong"}]}
+        else:
+            result = {}
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req_id, "result": result}) + "\n")
+        sys.stdout.flush()
+
+
+def stage_mcp(model):
+    """Captura `session/new` passando `mcpServers` não-vazio + 1 turno chamando a tool `ping`."""
+    print("\n== mcp")
+    server = {
+        "name": "prumo-teste",
+        "command": sys.executable,
+        "args": [str(Path(__file__).resolve()), "mcp-server"],
+        "env": [],
+    }
+    c = Client("mcp", ["--dangerously-skip-permissions"])
+    try:
+        initialize(c)
+        resp = c.call("session/new", {"cwd": str(WORK), "mcpServers": [server]}, timeout=120)
+        if "result" not in resp:
+            print(f"  session/new falhou: {resp.get('error')}")
+            return
+        sid = resp["result"]["sessionId"]
+        c.drain(1.5)
+        c.call(
+            "session/set_config_option",
+            {"sessionId": sid, "configId": "model", "value": model},
+            timeout=30,
+        )
+        r = prompt(
+            c,
+            sid,
+            "Liste os nomes dos servidores MCP disponíveis para você e chame a ferramenta ping "
+            "do servidor prumo-teste, se ela existir. Responda em uma linha.",
+        )
+        print(f"  fim: {json.dumps(r.get('result', r.get('error')), ensure_ascii=False)}")
+        c.drain(2.0)
+    finally:
+        c.close()
+
+
 def stage_image(sid, model):
     """Turno com imagem e, num processo novo, o `session/load` que devolve o histórico."""
     run_stage("imagem", sid, model)
@@ -325,12 +402,25 @@ def run_stage(stage, sid, model):
 
 
 def main():
+    args = sys.argv[1:]
+    if args == ["mcp-server"]:
+        run_dummy_mcp_server()
+        return
     if os.environ.get("SSH_CONNECTION") or os.environ.get("ANTIGRAVITY_AGENT"):
         raise SystemExit(
             "Rode num terminal comum: este ambiente (SSH ou harness de agente) faz o agy "
             "usar outro armazenamento de login e responder 'Authentication required'."
         )
-    args = sys.argv[1:]
+    if args == ["mcp"] or (len(args) == 2 and args[0] == "mcp"):
+        if len(args) == 2:
+            model = args[1]
+        elif STATE.exists():
+            model = json.loads(STATE.read_text(encoding="utf-8")).get("model", "gemini-4-hydrogen-low")
+        else:
+            model = "gemini-4-hydrogen-low"
+        stage_mcp(model)
+        print(f"\nPronto. Captura em {OUT / 'mcp.ndjson'}")
+        return
     if args == ["aprovacao"]:
         settings = Path(os.environ["USERPROFILE"]) / ".gemini" / "antigravity-cli" / "settings.json"
         policy = json.loads(settings.read_text(encoding="utf-8")).get("toolPermission")

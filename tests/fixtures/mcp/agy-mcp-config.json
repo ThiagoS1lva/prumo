@@ -1,0 +1,28 @@
+{
+  "mcpServers": {
+    "supabase": {
+      "command": "npx.cmd",
+      "args": [
+        "-y",
+        "@supabase/mcp-server-supabase@latest",
+        "--project-ref",
+        "projeto-exemplo-1"
+      ],
+      "env": {
+        "SUPABASE_ACCESS_TOKEN": "token-exemplo"
+      }
+    },
+    "supabase-app": {
+      "command": "npx.cmd",
+      "args": [
+        "-y",
+        "@supabase/mcp-server-supabase@latest",
+        "--project-ref",
+        "projeto-exemplo-2"
+      ],
+      "env": {
+        "SUPABASE_ACCESS_TOKEN": "token-exemplo"
+      }
+    }
+  }
+}
