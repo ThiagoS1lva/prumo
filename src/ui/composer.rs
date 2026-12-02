@@ -17,43 +17,56 @@ use crate::ui::style;
 
 impl PrumoApp {
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui, id: &str) {
-        let (provider, model, effort, mode, running, context, outside, models, efforts) =
-            match self.chats.get(id) {
-                Some(c) => (
-                    c.provider,
-                    c.model.clone(),
-                    c.effort.clone(),
-                    c.mode.clone(),
-                    c.running,
-                    c.context,
-                    c.changed_outside,
-                    c.available_models(),
-                    c.available_efforts(),
-                ),
-                None => (
-                    Provider::Claude,
-                    self.config.model.clone(),
-                    self.config.effort.clone(),
-                    self.config.permission_mode.clone(),
-                    false,
-                    None,
-                    false,
-                    MODELS
-                        .iter()
-                        .map(|(v, l)| SelectOption {
-                            value: v.map(str::to_string),
-                            label: (*l).to_string(),
-                        })
-                        .collect(),
-                    EFFORTS
-                        .iter()
-                        .map(|(v, l)| SelectOption {
-                            value: v.map(str::to_string),
-                            label: (*l).to_string(),
-                        })
-                        .collect(),
-                ),
-            };
+        self.handle_favorite_shortcuts(ui, id);
+        let (
+            provider,
+            model,
+            effort,
+            mode,
+            running,
+            context,
+            outside,
+            models,
+            efforts,
+            can_switch_provider,
+        ) = match self.chats.get(id) {
+            Some(c) => (
+                c.provider,
+                c.model.clone(),
+                c.effort.clone(),
+                c.mode.clone(),
+                c.running,
+                c.context,
+                c.changed_outside,
+                c.available_models(),
+                c.available_efforts(),
+                c.is_new && c.items().is_empty() && !c.running,
+            ),
+            None => (
+                Provider::Claude,
+                self.config.model.clone(),
+                self.config.effort.clone(),
+                self.config.permission_mode.clone(),
+                false,
+                None,
+                false,
+                MODELS
+                    .iter()
+                    .map(|(v, l)| SelectOption {
+                        value: v.map(str::to_string),
+                        label: (*l).to_string(),
+                    })
+                    .collect(),
+                EFFORTS
+                    .iter()
+                    .map(|(v, l)| SelectOption {
+                        value: v.map(str::to_string),
+                        label: (*l).to_string(),
+                    })
+                    .collect(),
+                false,
+            ),
+        };
         if outside {
             egui::Frame::new()
                 .fill(Color32::from_rgba_unmultiplied(251, 191, 36, 16))
@@ -180,78 +193,19 @@ impl PrumoApp {
                 ui.add_space(6.0);
 
                 ui.horizontal(|ui| {
-                    // Seletores discretos estilo pílula (sem borda pesada em repouso).
-                    ui.scope(|ui| {
-                        let w = &mut ui.visuals_mut().widgets;
-                        w.inactive.bg_fill = Color32::TRANSPARENT;
-                        w.inactive.weak_bg_fill = Color32::TRANSPARENT;
-                        w.inactive.bg_stroke = Stroke::NONE;
-
-                        let mut new_model = model.clone();
-                        let model_text = models
-                            .iter()
-                            .find(|o| o.value == model)
-                            .map(|o| o.label.as_str())
-                            .unwrap_or_else(|| chat::model_label(model.as_deref()));
-                        egui::ComboBox::from_id_salt(("modelo", id))
-                            .selected_text(
-                                RichText::new(model_text)
-                                    .size(12.5)
-                                    .color(style::TEXT_SECONDARY),
-                            )
-                            .show_ui(ui, |ui| {
-                                for opt in &models {
-                                    ui.selectable_value(
-                                        &mut new_model,
-                                        opt.value.clone(),
-                                        &opt.label,
-                                    );
-                                }
-                            });
-                        let mut new_effort = effort.clone();
-                        let effort_text = efforts
-                            .iter()
-                            .find(|o| o.value == effort)
-                            .map(|o| o.label.as_str())
-                            .unwrap_or_else(|| chat::effort_label(effort.as_deref()));
-                        egui::ComboBox::from_id_salt(("esforco", id))
-                            .selected_text(
-                                RichText::new(format!("Esforço: {effort_text}"))
-                                    .size(12.5)
-                                    .color(style::TEXT_SECONDARY),
-                            )
-                            .show_ui(ui, |ui| {
-                                for opt in &efforts {
-                                    ui.selectable_value(
-                                        &mut new_effort,
-                                        opt.value.clone(),
-                                        &opt.label,
-                                    );
-                                }
-                            });
-                        if new_model != model || new_effort != effort {
-                            self.actions.push(Action::SetChatModelEffort(
-                                id.into(),
-                                new_model,
-                                new_effort,
-                            ));
-                        }
-                        let mut new_mode = mode.clone();
-                        egui::ComboBox::from_id_salt(("modo", id))
-                            .selected_text(
-                                RichText::new(chat::mode_label(&mode))
-                                    .size(12.5)
-                                    .color(style::TEXT_SECONDARY),
-                            )
-                            .show_ui(ui, |ui| {
-                                for (value, label) in MODES {
-                                    ui.selectable_value(&mut new_mode, value.to_string(), label);
-                                }
-                            });
-                        if new_mode != mode {
-                            self.actions.push(Action::SetChatMode(id.into(), new_mode));
-                        }
-                    });
+                    self.model_effort_picker(
+                        ui,
+                        crate::ui::model_picker::PickerContext {
+                            id,
+                            provider,
+                            model,
+                            effort,
+                            live_models: &models,
+                            live_efforts: &efforts,
+                            can_switch_provider,
+                        },
+                    );
+                    mode_picker(ui, id, &mode, &mut self.actions);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = if running { "Pôr na fila" } else { "Enviar" };
@@ -397,6 +351,95 @@ fn markdown_layout_job(text: &str, wrap_width: f32) -> LayoutJob {
         }
     }
     job
+}
+
+/// Seletor de modo de permissão em pílula, com popup alinhado acima do botão.
+fn mode_picker(ui: &mut egui::Ui, id: &str, current: &str, actions: &mut Vec<Action>) {
+    let label = chat::mode_label(current);
+    let galley = ui.painter().layout_no_wrap(
+        label.to_string(),
+        FontId::proportional(12.5),
+        style::TEXT_SECONDARY,
+    );
+    let width = 10.0 + galley.size().x + 18.0;
+    let (rect, btn) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
+    let btn = btn.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        let fill = if btn.hovered() {
+            style::BG_SURFACE_HOVER
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+        ui.painter().galley(
+            egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            style::TEXT_SECONDARY,
+        );
+        let cx = rect.right() - 9.0;
+        let cy = rect.center().y;
+        ui.painter().add(egui::Shape::convex_polygon(
+            vec![
+                egui::pos2(cx - 3.0, cy + 1.5),
+                egui::pos2(cx + 3.0, cy + 1.5),
+                egui::pos2(cx, cy - 2.0),
+            ],
+            style::TEXT_MUTED,
+            Stroke::NONE,
+        ));
+    }
+
+    egui::Popup::from_toggle_button_response(&btn)
+        .align(egui::RectAlign::TOP_START)
+        .gap(6.0)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(
+            egui::Frame::new()
+                .fill(style::BG_SIDEBAR)
+                .stroke(Stroke::new(1.0, style::BORDER_STRONG))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::same(4)),
+        )
+        .show(|ui| {
+            ui.set_min_width(156.0);
+            for (value, text) in MODES {
+                let active = value == current;
+                let (r, resp) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 28.0),
+                    egui::Sense::click(),
+                );
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if ui.is_rect_visible(r) {
+                    if active {
+                        ui.painter().rect_filled(
+                            r,
+                            CornerRadius::same(6),
+                            style::BG_SURFACE_ACTIVE,
+                        );
+                    } else if resp.hovered() {
+                        ui.painter()
+                            .rect_filled(r, CornerRadius::same(6), style::BG_SURFACE_HOVER);
+                    }
+                    ui.painter().text(
+                        egui::pos2(r.left() + 10.0, r.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        text,
+                        FontId::proportional(13.0),
+                        if active {
+                            Color32::WHITE
+                        } else {
+                            style::TEXT_PRIMARY
+                        },
+                    );
+                }
+                if resp.clicked() {
+                    if !active {
+                        actions.push(Action::SetChatMode(id.into(), value.to_string()));
+                    }
+                    ui.close();
+                }
+            }
+        });
 }
 
 /// Barrinha de uso da janela de contexto; âmbar acima de 80%.

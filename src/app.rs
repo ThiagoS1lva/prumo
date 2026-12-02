@@ -40,6 +40,10 @@ pub enum Action {
     NewChat(Provider, PathBuf),
     /// Troca o provider de uma conversa nova ainda sem mensagens.
     SwitchNewChatProvider(String, Provider),
+    /// Seleciona provider + modelo (em conversa nova pode trocar de provider).
+    PickChatModel(String, Provider, Option<String>),
+    /// Favorita ou desfavorita um modelo (`"provider:model_id"`).
+    ToggleFavoriteModel(String),
     /// Envia o rascunho do chat (ou cria a sessão a partir da transcrição).
     SendChat(String),
     Interrupt(String),
@@ -98,6 +102,9 @@ pub struct PrumoApp {
     pub draft: String,
     /// Prévia de Markdown ligada no compositor.
     pub preview_draft: bool,
+    /// Estado da busca e aba ativa no seletor unificado de modelo/esforço.
+    pub picker_search: String,
+    pub picker_tab: crate::ui::model_picker::PickerTab,
     /// Conversas com chat aberto, pelo ID da sessão.
     pub chats: HashMap<String, ChatSession>,
     /// Pedido de fechar com chats rodando, esperando confirmação.
@@ -140,6 +147,8 @@ impl PrumoApp {
             settings_open: false,
             draft: String::new(),
             preview_draft: false,
+            picker_search: String::new(),
+            picker_tab: crate::ui::model_picker::PickerTab::Favorites,
             chats: HashMap::new(),
             confirm_close: false,
             allow_close: false,
@@ -496,6 +505,56 @@ impl PrumoApp {
                         self.config.last_provider = provider;
                         self.save_config();
                     }
+                }
+                Action::ToggleFavoriteModel(key) => {
+                    Config::toggle(&mut self.config.favorite_models, &key);
+                    self.save_config();
+                }
+                Action::PickChatModel(id, provider, model) => {
+                    self.ensure_chat(&id);
+                    let can_switch = self
+                        .chats
+                        .get(&id)
+                        .is_some_and(|c| c.is_new && c.items().is_empty() && !c.running);
+                    let current_provider = self.chats.get(&id).map(|c| c.provider);
+                    if current_provider != Some(provider) {
+                        if !can_switch {
+                            continue;
+                        }
+                        if let Some(old) = self.chats.remove(&id) {
+                            let mut session = match provider {
+                                Provider::Claude => ChatSession::new_claude(
+                                    id.clone(),
+                                    old.cwd,
+                                    true,
+                                    Vec::new(),
+                                    model.clone(),
+                                    self.config.effort.clone(),
+                                    self.config.permission_mode.clone(),
+                                ),
+                                Provider::Antigravity => ChatSession::new_antigravity(
+                                    id.clone(),
+                                    old.cwd,
+                                    true,
+                                    model.clone(),
+                                    self.config.agy_effort.clone(),
+                                    self.config.agy_permission_mode.clone(),
+                                ),
+                            };
+                            session.draft = old.draft;
+                            self.chats.insert(id.clone(), session);
+                            self.selected = Some((provider, id));
+                            self.config.last_provider = provider;
+                        }
+                    } else if let Some(c) = self.chats.get_mut(&id) {
+                        let effort = c.effort.clone();
+                        c.set_model_effort(model.clone(), effort);
+                    }
+                    match provider {
+                        Provider::Claude => self.config.model = model,
+                        Provider::Antigravity => self.config.agy_model = model,
+                    }
+                    self.save_config();
                 }
                 Action::SendChat(id) => {
                     self.preview_draft = false;

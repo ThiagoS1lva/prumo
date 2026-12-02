@@ -2,6 +2,7 @@
 
 mod composer;
 mod detail;
+pub mod model_picker;
 mod settings;
 mod sidebar;
 pub mod style;

@@ -53,6 +53,9 @@ pub struct Config {
     /// Conversas arquivadas: somem da lista, mas continuam na busca.
     #[serde(default)]
     pub archived: Vec<String>,
+    /// Modelos favoritados no seletor (`"claude:opus"`, `"antigravity:gemini-4-neon"`, ...).
+    #[serde(default)]
+    pub favorite_models: Vec<String>,
     #[serde(default, rename = "projeto")]
     pub projects: Vec<ProjectConfig>,
 }
@@ -102,6 +105,7 @@ impl Default for Config {
             ignored_suggestions: Vec::new(),
             pinned: Vec::new(),
             archived: Vec::new(),
+            favorite_models: Vec::new(),
             projects: Vec::new(),
         }
     }

@@ -383,60 +383,65 @@ fn empty_new_chat(ui: &mut egui::Ui, id: &str, chat: &ChatSession, actions: &mut
         );
         ui.add_space(16.0);
 
-        // Seletor segmentado (pill) Claude | Antigravity.
-        egui::Frame::new()
-            .fill(style::BG_SIDEBAR)
-            .stroke(egui::Stroke::new(1.0, style::BORDER))
-            .corner_radius(10)
-            .inner_margin(4)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for provider in [Provider::Claude, Provider::Antigravity] {
-                        let active = chat.provider == provider;
-                        let (rect, resp) =
-                            ui.allocate_exact_size(egui::vec2(132.0, 34.0), egui::Sense::click());
-                        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if ui.is_rect_visible(rect) {
-                            let fill = if active {
-                                style::BG_SURFACE_ACTIVE
-                            } else if resp.hovered() {
-                                style::BG_SURFACE_HOVER
-                            } else {
-                                Color32::TRANSPARENT
-                            };
-                            ui.painter().rect_filled(rect, 7.0, fill);
-                            if active {
-                                ui.painter().rect_stroke(
-                                    rect,
-                                    7.0,
-                                    egui::Stroke::new(1.0, style::BORDER_STRONG),
-                                    egui::StrokeKind::Inside,
+        // Seletor segmentado (pill) Claude | Antigravity, centralizado na coluna.
+        let pill_w = 276.0;
+        let pad_x = ((ui.available_width() - pill_w) / 2.0).max(0.0);
+        ui.horizontal(|ui| {
+            ui.add_space(pad_x);
+            egui::Frame::new()
+                .fill(style::BG_SIDEBAR)
+                .stroke(egui::Stroke::new(1.0, style::BORDER))
+                .corner_radius(10)
+                .inner_margin(4)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        for provider in [Provider::Claude, Provider::Antigravity] {
+                            let active = chat.provider == provider;
+                            let (rect, resp) = ui
+                                .allocate_exact_size(egui::vec2(132.0, 34.0), egui::Sense::click());
+                            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if ui.is_rect_visible(rect) {
+                                let fill = if active {
+                                    style::BG_SURFACE_ACTIVE
+                                } else if resp.hovered() {
+                                    style::BG_SURFACE_HOVER
+                                } else {
+                                    Color32::TRANSPARENT
+                                };
+                                ui.painter().rect_filled(rect, 7.0, fill);
+                                if active {
+                                    ui.painter().rect_stroke(
+                                        rect,
+                                        7.0,
+                                        egui::Stroke::new(1.0, style::BORDER_STRONG),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                let icon = egui::Rect::from_center_size(
+                                    egui::pos2(rect.left() + 24.0, rect.center().y),
+                                    egui::Vec2::splat(16.0),
+                                );
+                                widgets::paint_logo(ui, provider, icon);
+                                ui.painter().text(
+                                    egui::pos2(icon.right() + 8.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    provider.label(),
+                                    egui::FontId::proportional(13.5),
+                                    if active {
+                                        style::TEXT_PRIMARY
+                                    } else {
+                                        style::TEXT_SECONDARY
+                                    },
                                 );
                             }
-                            let icon = egui::Rect::from_center_size(
-                                egui::pos2(rect.left() + 24.0, rect.center().y),
-                                egui::Vec2::splat(16.0),
-                            );
-                            widgets::paint_logo(ui, provider, icon);
-                            ui.painter().text(
-                                egui::pos2(icon.right() + 8.0, rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                provider.label(),
-                                egui::FontId::proportional(13.5),
-                                if active {
-                                    style::TEXT_PRIMARY
-                                } else {
-                                    style::TEXT_SECONDARY
-                                },
-                            );
+                            if resp.clicked() && !active {
+                                actions.push(Action::SwitchNewChatProvider(id.into(), provider));
+                            }
                         }
-                        if resp.clicked() && !active {
-                            actions.push(Action::SwitchNewChatProvider(id.into(), provider));
-                        }
-                    }
+                    });
                 });
-            });
+        });
     });
 }
 

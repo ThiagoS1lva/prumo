@@ -6,9 +6,7 @@ use chrono::{DateTime, Utc};
 use eframe::egui::{self, RichText, Sense};
 
 use crate::app::{Action, PrumoApp};
-use crate::chat;
-use crate::chat::acp::DEFAULT_AGY_MODELS;
-use crate::model::{Provider, Thread};
+use crate::model::Thread;
 use crate::projects::{self, project_name};
 use crate::ui::style;
 use crate::ui::widgets::{self, RowStatus, RowStyle};
@@ -211,44 +209,18 @@ impl PrumoApp {
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         widgets::collapse_arrow(ui, collapsed);
-                        if view.path.is_dir() {
-                            let btn = style::ghost_button(
+                        if view.path.is_dir()
+                            && style::ghost_button(
                                 ui,
                                 RichText::new("+").size(14.0).color(style::TEXT_SECONDARY),
                             )
-                            .on_hover_text("Nova conversa neste projeto (Ctrl+N)");
-                            egui::Popup::menu(&btn).show(|ui| {
-                                ui.set_min_width(210.0);
-                                ui.label(
-                                    RichText::new("Nova conversa com")
-                                        .size(11.5)
-                                        .color(style::TEXT_MUTED),
-                                );
-                                ui.add_space(4.0);
-                                let claude_sub = chat::model_label(self.config.model.as_deref());
-                                let agy_sub = self
-                                    .config
-                                    .agy_model
-                                    .as_deref()
-                                    .and_then(|id| {
-                                        DEFAULT_AGY_MODELS
-                                            .iter()
-                                            .find(|(v, _)| *v == id)
-                                            .map(|(_, l)| *l)
-                                    })
-                                    .or(self.config.agy_model.as_deref())
-                                    .unwrap_or("Padrão do Antigravity");
-                                for (provider, sub) in [
-                                    (Provider::Claude, claude_sub),
-                                    (Provider::Antigravity, agy_sub),
-                                ] {
-                                    if provider_menu_item(ui, provider, sub).clicked() {
-                                        self.actions
-                                            .push(Action::NewChat(provider, view.path.clone()));
-                                        ui.close();
-                                    }
-                                }
-                            });
+                            .on_hover_text("Nova conversa neste projeto (Ctrl+N)")
+                            .clicked()
+                        {
+                            self.actions.push(Action::NewChat(
+                                self.config.last_provider,
+                                view.path.clone(),
+                            ));
                         }
                         if collapsed && !listing.normal.is_empty() {
                             ui.label(
@@ -485,42 +457,6 @@ fn thread_entry(
             ui.close();
         }
     });
-}
-
-/// Linha clicável do menu "+" de escolha de provider: logo, nome e modelo padrão discreto.
-fn provider_menu_item(ui: &mut egui::Ui, provider: Provider, subtitle: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width().max(200.0), 42.0),
-        Sense::click(),
-    );
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if ui.is_rect_visible(rect) {
-        if resp.hovered() {
-            ui.painter()
-                .rect_filled(rect, egui::CornerRadius::same(7), style::BG_SURFACE_HOVER);
-        }
-        let icon_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.left() + 18.0, rect.center().y),
-            egui::Vec2::splat(18.0),
-        );
-        widgets::paint_logo(ui, provider, icon_rect);
-        let text_x = icon_rect.right() + 10.0;
-        ui.painter().text(
-            egui::pos2(text_x, rect.top() + 8.0),
-            egui::Align2::LEFT_TOP,
-            provider.label(),
-            egui::FontId::proportional(13.5),
-            style::TEXT_PRIMARY,
-        );
-        ui.painter().text(
-            egui::pos2(text_x, rect.top() + 24.0),
-            egui::Align2::LEFT_TOP,
-            subtitle,
-            egui::FontId::proportional(11.5),
-            style::TEXT_MUTED,
-        );
-    }
-    resp
 }
 
 fn small_link(ui: &mut egui::Ui, text: String, on_click: impl FnOnce()) {
