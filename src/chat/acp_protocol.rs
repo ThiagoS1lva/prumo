@@ -76,7 +76,8 @@ pub struct ConfigOption {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
     UserChunk(String),
-    /// Imagem de uma mensagem do usuário (histórico do `session/load`), já decodificada.
+    /// Imagem de uma mensagem do usuário, já decodificada. Formato do schema ACP; o `agy` atual
+    /// não manda no `session/load` (só o texto, ver `tests/fixtures/acp/imagem.ndjson`).
     UserImage(Attachment),
     ThoughtChunk(String),
     AgentChunk(String),
@@ -650,5 +651,40 @@ mod tests {
             Some(Message::Update(Update::UserImage(got))) => assert_eq!(got, img),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Captura real (`scripts/acp_captura.py imagem`): o `agy` aceita o prompt com imagem e
+    /// responde sobre ela, mas o `session/load` devolve só o texto da mensagem, sem a imagem.
+    #[test]
+    fn imagem_na_captura_real_do_acp() {
+        let fixture = include_str!("../../tests/fixtures/acp/imagem.ndjson");
+        let mut lines = fixture.lines();
+        let sent: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        let params = &sent["params"];
+        let block = &params["prompt"][0];
+        let img = Attachment::from_base64(
+            block["mimeType"].as_str().unwrap(),
+            block["data"].as_str().unwrap(),
+        )
+        .unwrap();
+        let text = params["prompt"][1]["text"].as_str().unwrap();
+        let ours = prompt_params(params["sessionId"].as_str().unwrap(), text, &[img]);
+        assert_eq!(&ours, params);
+
+        let msgs: Vec<Message> = lines.filter_map(parse).collect();
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Message::Update(Update::AgentChunk(t)) if t == "Vermelho"))
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Message::Update(Update::UserChunk(t)) if t == text))
+        );
+        assert!(
+            !msgs
+                .iter()
+                .any(|m| matches!(m, Message::Update(Update::UserImage(_)))),
+            "o session/load do agy não repete a imagem"
+        );
     }
 }
