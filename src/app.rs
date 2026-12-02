@@ -45,6 +45,14 @@ pub enum Action {
     TogglePin(String),
     ToggleArchive(String),
     Select(Provider, String),
+    /// Seleção múltipla por intervalo (Shift+Click) dentro de um projeto.
+    RangeSelect(PathBuf, Vec<String>, String),
+    /// Alterna uma conversa na seleção múltipla (Ctrl+Click) dentro de um projeto.
+    ToggleMultiSelect(PathBuf, String),
+    ClearMultiSelect,
+    RequestDeleteThreads(Vec<String>),
+    ConfirmDeleteThreads,
+    CancelDeleteThreads,
     /// Chat novo na pasta do projeto, com o provider escolhido.
     NewChat(Provider, PathBuf),
     /// Troca o provider de uma conversa nova ainda sem mensagens.
@@ -97,6 +105,12 @@ pub struct PrumoApp {
     pub suggestions: Vec<Suggestion>,
     pub usage: HashMap<Provider, UsageState>,
     pub selected: Option<(Provider, String)>,
+    /// Chaves (`Thread::key`) selecionadas em massa dentro de um projeto (Shift+Click / Ctrl+Click).
+    pub multi_selected: HashSet<String>,
+    /// Última conversa clicada no projeto, usada como âncora do Shift+Click.
+    pub multi_anchor: Option<(PathBuf, String)>,
+    /// Chaves aguardando confirmação de exclusão.
+    pub confirm_delete: Option<Vec<String>>,
     pub show_more: HashSet<PathBuf>,
     pub show_archived: HashSet<PathBuf>,
     /// Texto da busca na sidebar.
@@ -151,6 +165,9 @@ impl PrumoApp {
             suggestions: Vec::new(),
             usage: HashMap::new(),
             selected: None,
+            multi_selected: HashSet::new(),
+            multi_anchor: None,
+            confirm_delete: None,
             show_more: HashSet::new(),
             show_archived: HashSet::new(),
             search: String::new(),
@@ -236,9 +253,16 @@ impl PrumoApp {
     }
 
     fn regroup(&mut self) {
+        let deleted: HashSet<&str> = self.config.deleted.iter().map(String::as_str).collect();
+        let active: Vec<Thread> = self
+            .threads
+            .iter()
+            .filter(|t| !deleted.contains(t.key().as_str()))
+            .cloned()
+            .collect();
         self.views = projects::group(
             &self.config.projects,
-            &self.threads,
+            &active,
             self.config.manual_project_order,
         );
         let ignored: Vec<PathBuf> = self
@@ -248,9 +272,7 @@ impl PrumoApp {
             .cloned()
             .collect();
         self.suggestions =
-            projects::suggestions(&self.config.projects, &self.threads, &ignored, |p| {
-                p.is_dir()
-            });
+            projects::suggestions(&self.config.projects, &active, &ignored, |p| p.is_dir());
     }
 
     fn save_config(&mut self) {
@@ -468,7 +490,80 @@ impl PrumoApp {
                     Config::toggle(&mut self.config.archived, &key);
                     self.save_config();
                 }
-                Action::Select(provider, id) => self.selected = Some((provider, id)),
+                Action::Select(provider, id) => {
+                    let key = format!("{}:{id}", provider.slug());
+                    if let Some(view) = self.views.iter().find(|v| {
+                        v.threads
+                            .iter()
+                            .any(|t| t.provider == provider && t.id == id)
+                    }) {
+                        self.multi_anchor = Some((view.path.clone(), key));
+                    }
+                    self.multi_selected.clear();
+                    self.selected = Some((provider, id));
+                }
+                Action::RangeSelect(project, ordered_keys, target_key) => {
+                    let anchor = self
+                        .multi_anchor
+                        .as_ref()
+                        .filter(|(p, _)| *p == project)
+                        .map(|(_, k)| k.as_str());
+                    let range = select_range(&ordered_keys, anchor, &target_key);
+                    self.multi_selected = range.into_iter().collect();
+                    if self
+                        .multi_anchor
+                        .as_ref()
+                        .is_none_or(|(p, _)| *p != project)
+                    {
+                        self.multi_anchor = Some((project, target_key));
+                    }
+                }
+                Action::ToggleMultiSelect(project, key) => {
+                    if self
+                        .multi_anchor
+                        .as_ref()
+                        .is_some_and(|(p, _)| *p != project)
+                    {
+                        self.multi_selected.clear();
+                    }
+                    if !self.multi_selected.remove(&key) {
+                        self.multi_selected.insert(key.clone());
+                    }
+                    self.multi_anchor = Some((project, key));
+                }
+                Action::ClearMultiSelect => self.multi_selected.clear(),
+                Action::RequestDeleteThreads(keys) => {
+                    if !keys.is_empty() {
+                        self.confirm_delete = Some(keys);
+                    }
+                }
+                Action::ConfirmDeleteThreads => {
+                    if let Some(keys) = self.confirm_delete.take() {
+                        let key_set: HashSet<&str> = keys.iter().map(String::as_str).collect();
+                        for k in &keys {
+                            if !self.config.deleted.contains(k) {
+                                self.config.deleted.push(k.clone());
+                            }
+                            if let Some((_, id)) = k.split_once(':') {
+                                self.chats.remove(id);
+                            }
+                        }
+                        self.config.pinned.retain(|k| !key_set.contains(k.as_str()));
+                        self.config
+                            .archived
+                            .retain(|k| !key_set.contains(k.as_str()));
+                        if let Some((p, id)) = &self.selected {
+                            let sel_key = format!("{}:{id}", p.slug());
+                            if key_set.contains(sel_key.as_str()) {
+                                self.selected = None;
+                                self.transcript = None;
+                            }
+                        }
+                        self.multi_selected.clear();
+                        self.save_config();
+                    }
+                }
+                Action::CancelDeleteThreads => self.confirm_delete = None,
                 Action::NewChat(provider, cwd) => {
                     let id = uuid::Uuid::new_v4().to_string();
                     let session = match provider {
@@ -748,6 +843,9 @@ impl eframe::App for PrumoApp {
         if self.confirm_close {
             self.close_dialog(&ctx);
         }
+        if self.confirm_delete.is_some() {
+            self.delete_dialog(&ctx);
+        }
 
         egui::Panel::left("sidebar")
             .resizable(true)
@@ -818,5 +916,34 @@ impl eframe::App for PrumoApp {
         self.apply_actions(&ctx);
         // Os tempos relativos ("26m", "reseta em 2d 17h") andam sozinhos.
         ui.ctx().request_repaint_after(Duration::from_secs(30));
+    }
+}
+
+/// Devolve o intervalo inclusivo de chaves entre `anchor` e `target` dentro de `ordered`.
+fn select_range(ordered: &[String], anchor: Option<&str>, target: &str) -> Vec<String> {
+    let Some(t_idx) = ordered.iter().position(|k| k == target) else {
+        return vec![target.to_string()];
+    };
+    let a_idx = anchor
+        .and_then(|a| ordered.iter().position(|k| k == a))
+        .unwrap_or(t_idx);
+    let (lo, hi) = if a_idx <= t_idx {
+        (a_idx, t_idx)
+    } else {
+        (t_idx, a_idx)
+    };
+    ordered[lo..=hi].to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::select_range;
+
+    #[test]
+    fn shift_click_seleciona_intervalo_nos_dois_sentidos() {
+        let keys: Vec<String> = ["a", "b", "c", "d"].iter().map(|s| (*s).into()).collect();
+        assert_eq!(select_range(&keys, Some("b"), "d"), ["b", "c", "d"]);
+        assert_eq!(select_range(&keys, Some("d"), "b"), ["b", "c", "d"]);
+        assert_eq!(select_range(&keys, None, "c"), ["c"]);
     }
 }

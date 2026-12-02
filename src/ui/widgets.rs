@@ -117,6 +117,8 @@ pub fn monogram(ui: &mut Ui, name: &str, size: f32) -> Response {
 #[derive(Clone, Copy, Default)]
 pub struct RowStyle {
     pub selected: bool,
+    /// Parte de uma seleção múltipla (Shift+Click / Ctrl+Click).
+    pub multi_selected: bool,
     /// Arquivada: título esmaecido.
     pub dimmed: bool,
     pub status: RowStatus,
@@ -139,6 +141,7 @@ pub enum RowStatus {
 pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<Utc>) -> Response {
     let RowStyle {
         selected,
+        multi_selected,
         dimmed,
         status,
     } = style;
@@ -154,7 +157,19 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
         response.hovered(),
         0.12,
     );
-    if selected {
+    if multi_selected {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(6),
+            Color32::from_rgba_unmultiplied(91, 156, 246, 38),
+        );
+        let bar = Rect::from_min_max(
+            pos2(rect.left() + 1.0, rect.top() + 5.0),
+            pos2(rect.left() + 3.5, rect.bottom() - 5.0),
+        );
+        ui.painter()
+            .rect_filled(bar, CornerRadius::same(2), style::ACCENT);
+    } else if selected {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(6), style::BG_SURFACE_ACTIVE);
         // Barra lateral sutil de acento indicando a conversa selecionada.

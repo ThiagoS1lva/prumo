@@ -259,6 +259,42 @@ impl PrumoApp {
             });
         });
     }
+
+    /// Confirmação ao excluir uma ou mais conversas da lista do Prumo.
+    pub(crate) fn delete_dialog(&mut self, ctx: &egui::Context) {
+        let count = self.confirm_delete.as_ref().map_or(0, Vec::len);
+        if count == 0 {
+            return;
+        }
+        let resp = egui::Modal::new(egui::Id::unique("excluir_conversas")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            let title = if count == 1 {
+                "Excluir 1 conversa?".to_string()
+            } else {
+                format!("Excluir {count} conversas?")
+            };
+            ui.heading(title);
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(
+                    "Elas serão removidas da lista do Prumo. Os arquivos originais do Claude/Antigravity não são alterados.",
+                )
+                .color(style::TEXT_SECONDARY),
+            );
+            ui.add_space(14.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if style::danger_button(ui, "Excluir").clicked() {
+                    self.actions.push(Action::ConfirmDeleteThreads);
+                }
+                if style::ghost_button(ui, "Cancelar").clicked() {
+                    self.actions.push(Action::CancelDeleteThreads);
+                }
+            });
+        });
+        if resp.should_close() {
+            self.actions.push(Action::CancelDeleteThreads);
+        }
+    }
 }
 
 fn section(ui: &mut egui::Ui, title: &str) {

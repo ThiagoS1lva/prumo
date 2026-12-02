@@ -71,6 +71,73 @@ impl PrumoApp {
         self.search_box(ui);
         ui.add_space(6.0);
 
+        // Atalhos da seleção múltipla (Delete exclui, Esc limpa).
+        if !self.multi_selected.is_empty() && !ui.ctx().egui_wants_keyboard_input() {
+            let (del, esc) = ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Delete),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            if del {
+                let keys: Vec<String> = self.multi_selected.iter().cloned().collect();
+                self.actions.push(Action::RequestDeleteThreads(keys));
+            } else if esc {
+                self.actions.push(Action::ClearMultiSelect);
+            }
+        }
+
+        // Barra de ação em massa no rodapé da sidebar quando há conversas selecionadas.
+        if !self.multi_selected.is_empty() {
+            let count = self.multi_selected.len();
+            egui::Panel::bottom("barra_selecao")
+                .resizable(false)
+                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 6)))
+                .show(ui, |ui| {
+                    egui::Frame::new()
+                        .fill(style::BG_SURFACE)
+                        .stroke(egui::Stroke::new(1.0, style::BORDER_STRONG))
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .inner_margin(egui::Margin::symmetric(10, 6))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                let label = if count == 1 {
+                                    "1 selecionada".to_string()
+                                } else {
+                                    format!("{count} selecionadas")
+                                };
+                                ui.label(
+                                    RichText::new(label)
+                                        .size(12.0)
+                                        .strong()
+                                        .color(style::TEXT_PRIMARY),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if style::danger_button(ui, "Excluir").clicked() {
+                                            let keys: Vec<String> =
+                                                self.multi_selected.iter().cloned().collect();
+                                            self.actions.push(Action::RequestDeleteThreads(keys));
+                                        }
+                                        if style::ghost_button(
+                                            ui,
+                                            RichText::new("Limpar")
+                                                .size(12.0)
+                                                .color(style::TEXT_SECONDARY),
+                                        )
+                                        .clicked()
+                                        {
+                                            self.actions.push(Action::ClearMultiSelect);
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                });
+        }
+
         egui::CentralPanel::no_frame().show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -164,12 +231,16 @@ impl PrumoApp {
         if !pinned_threads.is_empty() {
             any_match = true;
             ui.label(RichText::new("Fixadas").weak().small());
+            let empty_order: Vec<String> = Vec::new();
             for (thread, project) in &pinned_threads {
                 thread_entry(
                     ui,
                     thread,
                     Entry::Pinned { project },
                     &selected,
+                    &self.multi_selected,
+                    None,
+                    &empty_order,
                     &status,
                     now,
                     &mut self.actions,
@@ -276,12 +347,22 @@ impl PrumoApp {
             } else {
                 THREADS_PER_PROJECT
             };
+            let archived_open = !listing.archived.is_empty()
+                && (searching || self.show_archived.contains(&view.path));
+            let mut project_order: Vec<String> =
+                listing.normal.iter().take(limit).map(|t| t.key()).collect();
+            if archived_open {
+                project_order.extend(listing.archived.iter().map(|t| t.key()));
+            }
             for thread in listing.normal.iter().take(limit) {
                 thread_entry(
                     ui,
                     thread,
                     Entry::Normal,
                     &selected,
+                    &self.multi_selected,
+                    Some(&view.path),
+                    &project_order,
                     &status,
                     now,
                     &mut self.actions,
@@ -303,9 +384,8 @@ impl PrumoApp {
 
             // Arquivadas: na busca aparecem junto (esmaecidas); fora dela, atrás de um link.
             if !listing.archived.is_empty() {
-                let open = searching || self.show_archived.contains(&view.path);
                 if !searching {
-                    let text = if open {
+                    let text = if archived_open {
                         "Esconder arquivadas".to_string()
                     } else {
                         format!("Arquivadas ({})", listing.archived.len())
@@ -315,13 +395,16 @@ impl PrumoApp {
                             .push(Action::ToggleShowArchived(view.path.clone()))
                     });
                 }
-                if open {
+                if archived_open {
                     for thread in &listing.archived {
                         thread_entry(
                             ui,
                             thread,
                             Entry::Archived,
                             &selected,
+                            &self.multi_selected,
+                            Some(&view.path),
+                            &project_order,
                             &status,
                             now,
                             &mut self.actions,
@@ -399,21 +482,28 @@ enum Entry<'a> {
 }
 
 /// Uma conversa na lista, com o menu de contexto (fixar, arquivar, terminal, pasta).
+#[allow(clippy::too_many_arguments)]
 fn thread_entry(
     ui: &mut egui::Ui,
     thread: &Thread,
     entry: Entry<'_>,
     selected: &Option<(crate::model::Provider, String)>,
+    multi_selected: &HashSet<String>,
+    project_path: Option<&std::path::Path>,
+    project_order: &[String],
     status: &std::collections::HashMap<String, RowStatus>,
     now: DateTime<Utc>,
     actions: &mut Vec<Action>,
 ) {
     let pinned = matches!(entry, Entry::Pinned { .. });
     let archived = matches!(entry, Entry::Archived);
+    let key = thread.key();
+    let is_multi = multi_selected.contains(&key);
     let style = RowStyle {
         selected: selected
             .as_ref()
             .is_some_and(|(p, id)| *p == thread.provider && *id == thread.id),
+        multi_selected: is_multi,
         dimmed: archived,
         status: status.get(&thread.id).copied().unwrap_or_default(),
     };
@@ -422,10 +512,37 @@ fn thread_entry(
         resp = resp.on_hover_text(format!("Projeto: {project}"));
     }
     if resp.clicked() {
-        actions.push(Action::Select(thread.provider, thread.id.clone()));
+        let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
+        if shift && let Some(proj) = project_path {
+            actions.push(Action::RangeSelect(
+                proj.to_path_buf(),
+                project_order.to_vec(),
+                key.clone(),
+            ));
+        } else if ctrl && let Some(proj) = project_path {
+            actions.push(Action::ToggleMultiSelect(proj.to_path_buf(), key.clone()));
+        } else {
+            actions.push(Action::Select(thread.provider, thread.id.clone()));
+        }
     }
     resp.context_menu(|ui| {
-        let key = thread.key();
+        if is_multi && multi_selected.len() > 1 {
+            let n = multi_selected.len();
+            if ui
+                .button(RichText::new(format!("Excluir {n} conversas")).color(style::RED))
+                .clicked()
+            {
+                actions.push(Action::RequestDeleteThreads(
+                    multi_selected.iter().cloned().collect(),
+                ));
+                ui.close();
+            }
+            if ui.button("Limpar seleção").clicked() {
+                actions.push(Action::ClearMultiSelect);
+                ui.close();
+            }
+            ui.separator();
+        }
         if ui
             .button(if pinned { "Desafixar" } else { "Fixar no topo" })
             .clicked()
@@ -437,7 +554,14 @@ fn thread_entry(
             .button(if archived { "Desarquivar" } else { "Arquivar" })
             .clicked()
         {
-            actions.push(Action::ToggleArchive(key));
+            actions.push(Action::ToggleArchive(key.clone()));
+            ui.close();
+        }
+        if ui
+            .button(RichText::new("Excluir").color(style::RED))
+            .clicked()
+        {
+            actions.push(Action::RequestDeleteThreads(vec![key.clone()]));
             ui.close();
         }
         ui.separator();
