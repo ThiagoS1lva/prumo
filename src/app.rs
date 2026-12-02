@@ -123,6 +123,8 @@ pub struct PrumoApp {
     pub transcript: Option<crate::transcript::Transcript>,
     pub markdown: egui_commonmark::CommonMarkCache,
     pub settings_open: bool,
+    pub show_sidebar: bool,
+    pub show_usage_panel: bool,
     /// Rascunho do compositor de uma conversa sem chat aberto.
     pub draft: String,
     /// Citações anexadas quando a conversa ainda não tem `ChatSession`.
@@ -177,6 +179,8 @@ impl PrumoApp {
             transcript: None,
             markdown: Default::default(),
             settings_open: false,
+            show_sidebar: true,
+            show_usage_panel: true,
             draft: String::new(),
             quotes: Vec::new(),
             pending_quote: None,
@@ -847,27 +851,33 @@ impl eframe::App for PrumoApp {
             self.delete_dialog(&ctx);
         }
 
-        egui::Panel::left("sidebar")
-            .resizable(true)
-            .default_size(280.0)
-            .size_range(220.0..=480.0)
-            .frame(crate::ui::style::sidebar_frame(ui.ctx()))
-            .show(ui, |ui| self.sidebar(ui));
+        self.titlebar(ui);
 
-        egui::Panel::right("painel_cotas")
-            .resizable(false)
-            .default_size(264.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(crate::ui::style::BG_BASE)
-                    .inner_margin(egui::Margin {
-                        left: 8,
-                        right: 12,
-                        top: 12,
-                        bottom: 12,
-                    }),
-            )
-            .show(ui, |ui| self.usage_panel(ui));
+        if self.show_sidebar {
+            egui::Panel::left("sidebar")
+                .resizable(true)
+                .default_size(280.0)
+                .size_range(220.0..=480.0)
+                .frame(crate::ui::style::sidebar_frame(ui.ctx()))
+                .show(ui, |ui| self.sidebar(ui));
+        }
+
+        if self.show_usage_panel {
+            egui::Panel::right("painel_cotas")
+                .resizable(false)
+                .default_size(264.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(crate::ui::style::BG_BASE)
+                        .inner_margin(egui::Margin {
+                            left: 8,
+                            right: 12,
+                            top: 12,
+                            bottom: 12,
+                        }),
+                )
+                .show(ui, |ui| self.usage_panel(ui));
+        }
 
         if self.settings_open {
             self.settings(ui.ctx());

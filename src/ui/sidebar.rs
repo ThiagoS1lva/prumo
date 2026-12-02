@@ -37,12 +37,11 @@ impl PrumoApp {
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Prumo")
-                    .size(17.0)
+                RichText::new("Projetos")
+                    .size(12.5)
                     .strong()
-                    .color(style::TEXT_PRIMARY),
-            )
-            .on_hover_text(concat!("Prumo v", env!("CARGO_PKG_VERSION")));
+                    .color(style::TEXT_SECONDARY),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::gear_button(ui)
                     .on_hover_text("Configurações")

@@ -6,6 +6,7 @@ pub mod model_picker;
 mod settings;
 mod sidebar;
 pub mod style;
+mod titlebar;
 mod transcript;
 mod usage_panel;
 mod widgets;
