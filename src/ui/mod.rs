@@ -8,6 +8,6 @@ mod settings;
 mod sidebar;
 pub mod style;
 mod titlebar;
-mod transcript;
+pub mod transcript;
 mod usage_panel;
 mod widgets;

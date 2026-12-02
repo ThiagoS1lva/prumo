@@ -1,7 +1,10 @@
 //! Painel principal de uma conversa do Claude: cabeçalho compacto, transcrição e, embaixo, o
 //! compositor do chat. Sem chat aberto, a transcrição vem do JSONL; com chat, da sessão ao vivo.
 
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
+use std::sync::Arc;
 
 use eframe::egui::{self, Color32, RichText};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
@@ -19,6 +22,8 @@ const RECENT_ITEMS: usize = 150;
 /// Largura máxima da coluna de leitura.
 const COLUMN_WIDTH: f32 = 860.0;
 const MAX_DIFF_LINES: usize = 400;
+/// Folga acima e abaixo da área visível em que os itens ainda são desenhados de verdade.
+const OVERSCAN: f32 = 600.0;
 
 const ASSISTANT_FG: Color32 = Color32::from_gray(232);
 const ADDED_BG: Color32 = Color32::from_rgba_premultiplied(20, 60, 30, 90);
@@ -46,23 +51,25 @@ impl PrumoApp {
             chats,
             transcript,
             markdown,
+            transcript_layout,
             actions,
             ..
         } = self;
 
-        // Com chat aberto, a sessão é a fonte; sem chat, o JSONL lido pelo `Transcript`.
+        // Com chat aberto, a sessão é a fonte; sem chat, o JSONL lido pelo `Transcript`. Nada de
+        // copiar os itens: isso roda a cada quadro e uma conversa longa tem milhares deles.
         let chat = chats.get_mut(id);
         let cwd = chat
             .as_deref()
             .map(|c| c.cwd.clone())
             .or_else(|| thread.map(|t| t.cwd.clone()));
-        let items: Vec<Item> = match (&chat, thread) {
+        let loaded: Option<Arc<Vec<Item>>> = match (&chat, thread) {
             (Some(chat), _) => {
                 if chat.loading && chat.items().is_empty() {
                     centered_loading(ui);
                     return;
                 }
-                chat.items().to_vec()
+                None
             }
             (None, Some(thread)) => {
                 let Some(t) = transcript.as_mut() else {
@@ -78,22 +85,20 @@ impl PrumoApp {
                         ui.colored_label(style::RED, e);
                         return;
                     }
-                    Some(Ok(items)) => items.as_ref().clone(),
+                    Some(Ok(items)) => Some(Arc::clone(items)),
                 }
             }
-            (None, None) => Vec::new(),
+            (None, None) => None,
         };
         let show_all = transcript.as_ref().is_some_and(|t| t.show_all);
+        // Com texto selecionado, desenha tudo: o egui desfaz a seleção quando o rótulo de uma
+        // das pontas some do quadro, e a citação depende dela.
+        let virtualize = !ui
+            .ctx()
+            .plugin::<egui::text_selection::LabelSelectionState>()
+            .lock()
+            .has_selection();
 
-        let visible: Vec<&Item> = items
-            .iter()
-            .filter(|i| show_thinking || !matches!(i, Item::Thinking { .. }))
-            .collect();
-        let hidden = if show_all {
-            0
-        } else {
-            visible.len().saturating_sub(RECENT_ITEMS)
-        };
         let mut want_all = false;
         egui::ScrollArea::vertical()
             .id_salt(("transcricao", id))
@@ -101,6 +106,21 @@ impl PrumoApp {
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 column(ui, |ui| {
+                    let items: &[Item] = match (&loaded, chat.as_deref()) {
+                        (Some(items), _) => items,
+                        (None, Some(chat)) => chat.items(),
+                        (None, None) => &[],
+                    };
+                    let visible: Vec<&Item> = items
+                        .iter()
+                        .filter(|i| show_thinking || !matches!(i, Item::Thinking { .. }))
+                        .collect();
+                    let hidden = if show_all {
+                        0
+                    } else {
+                        visible.len().saturating_sub(RECENT_ITEMS)
+                    };
+
                     ui.add_space(8.0);
                     if visible.is_empty() && chat.as_ref().is_none_or(|c| !c.running) {
                         if let Some(chat) = chat.as_deref()
@@ -120,18 +140,17 @@ impl PrumoApp {
                     if hidden > 0 && ui.button(format!("Mostrar {hidden} anteriores")).clicked() {
                         want_all = true;
                     }
-                    for (i, item) in visible.iter().copied().enumerate().skip(hidden) {
-                        // Ferramentas e raciocínio seguidos ficam juntos; o resto respira.
-                        let compact = matches!(item, Item::Tool(_) | Item::Thinking { .. });
-                        let prev_compact = i > 0
-                            && matches!(visible[i - 1], Item::Tool(_) | Item::Thinking { .. });
-                        if !(compact && prev_compact) {
-                            ui.add_space(8.0);
-                        }
-                        ui.push_id(i, |ui| {
-                            item_ui(ui, item, markdown, cwd.as_deref(), id);
-                        });
-                    }
+                    transcript_layout.prepare(id, show_thinking, ui.available_width());
+                    items_ui(
+                        ui,
+                        &visible,
+                        hidden,
+                        transcript_layout,
+                        virtualize,
+                        markdown,
+                        cwd.as_deref(),
+                        id,
+                    );
                     if let Some(chat) = chat {
                         live_ui(ui, id, chat, markdown, actions, cwd.as_deref());
                     }
@@ -691,10 +710,146 @@ fn column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
+/// Altura medida de cada item da transcrição, para pular os que estão fora da tela.
+///
+/// Sem isso, cada quadro (cada evento da roda do mouse, cada token chegando) refazia o parse do
+/// Markdown, o realce de sintaxe dos blocos de código e as consultas ao disco das menções `.md`
+/// das 150 mensagens mostradas, e a rolagem engasgava em conversas longas.
+#[derive(Default)]
+pub struct TranscriptLayout {
+    key: Option<(String, bool, u32)>,
+    /// Por índice em `visible`: impressão digital do item, altura incluindo o espaço antes e se
+    /// a altura já se repetiu (o 1º quadro de tabelas e grades do egui só dimensiona).
+    heights: Vec<Option<(u64, f32, bool)>>,
+    /// Markdown já com links das menções `.md` e quebras de linha, por hash do texto original.
+    formatted: HashMap<u64, Arc<str>>,
+}
+
+impl TranscriptLayout {
+    /// Esquece as medidas ao trocar de conversa, de largura ou de filtro de raciocínio.
+    fn prepare(&mut self, id: &str, show_thinking: bool, width: f32) {
+        let width = width.round() as u32;
+        if self
+            .key
+            .as_ref()
+            .is_some_and(|(k, t, w)| k == id && *t == show_thinking && *w == width)
+        {
+            return;
+        }
+        if self.key.as_ref().is_none_or(|(k, _, _)| k != id) {
+            self.formatted.clear();
+        }
+        self.key = Some((id.to_string(), show_thinking, width));
+        self.heights.clear();
+    }
+
+    /// Altura confiável do item: mesma impressão digital e medida estável.
+    fn height(&self, index: usize, fingerprint: u64) -> Option<f32> {
+        match self.heights.get(index) {
+            Some(Some((fp, h, true))) if *fp == fingerprint => Some(*h),
+            _ => None,
+        }
+    }
+
+    fn set_height(&mut self, index: usize, fingerprint: u64, height: f32) {
+        if self.heights.len() <= index {
+            self.heights.resize(index + 1, None);
+        }
+        let entry = &mut self.heights[index];
+        let stable = entry.is_some_and(|(fp, h, _)| fp == fingerprint && (h - height).abs() < 0.5);
+        *entry = Some((fingerprint, height, stable));
+    }
+
+    /// Markdown pronto para o `CommonMarkViewer`, calculado uma vez por texto.
+    fn formatted(&mut self, text: &str, cwd: Option<&Path>, id: &str) -> Arc<str> {
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        self.formatted
+            .entry(hasher.finish())
+            .or_insert_with(|| {
+                let linked = md_viewer::linkify_md_mentions(text, cwd, Some(id));
+                preserve_chat_line_breaks(&linked).into()
+            })
+            .clone()
+    }
+}
+
+/// Muda quando o conteúdo do item muda de um jeito que altera a altura (texto cresce, resultado
+/// da ferramenta chega). Barata de propósito: roda para todos os itens a cada quadro.
+fn fingerprint(item: &Item) -> u64 {
+    let mut h = DefaultHasher::new();
+    std::mem::discriminant(item).hash(&mut h);
+    match item {
+        Item::User { text, images } => (text.len(), *images).hash(&mut h),
+        Item::Assistant { text } | Item::Thinking { text } => text.len().hash(&mut h),
+        Item::Tool(tool) => (
+            tool.summary.len(),
+            tool.input.len(),
+            tool.diff.as_ref().map(Vec::len),
+            tool.result.as_ref().map(|r| (r.text.len(), r.is_error)),
+        )
+            .hash(&mut h),
+        Item::Notice { text, detail } => {
+            (text.len(), detail.as_ref().map(String::len)).hash(&mut h)
+        }
+    }
+    h.finish()
+}
+
+/// Desenha os itens a partir de `skip`. Os já medidos e longe da área visível viram só um
+/// espaço da mesma altura, e a barra de rolagem continua certa.
+#[allow(clippy::too_many_arguments)]
+fn items_ui(
+    ui: &mut egui::Ui,
+    visible: &[&Item],
+    skip: usize,
+    layout: &mut TranscriptLayout,
+    virtualize: bool,
+    cache: &mut CommonMarkCache,
+    cwd: Option<&Path>,
+    id: &str,
+) {
+    let width = ui.available_width();
+    // Escopo próprio: pular ou desenhar itens não muda os ids automáticos do que vem depois.
+    ui.push_id("itens", |ui| {
+        let view = ui.clip_rect().expand2(egui::vec2(0.0, OVERSCAN));
+        for (i, item) in visible.iter().copied().enumerate().skip(skip) {
+            let fp = fingerprint(item);
+            let top = ui.cursor().top();
+            if virtualize
+                && let Some(height) = layout.height(i, fp)
+                && (top + height < view.top() || top > view.bottom())
+            {
+                ui.add_space(height);
+                continue;
+            }
+            // Ferramentas e raciocínio seguidos ficam juntos; o resto respira.
+            let compact = matches!(item, Item::Tool(_) | Item::Thinking { .. });
+            let prev_compact =
+                i > 0 && matches!(visible[i - 1], Item::Tool(_) | Item::Thinking { .. });
+            if !(compact && prev_compact) {
+                ui.add_space(8.0);
+            }
+            // Cada item numa sub-UI de largura fixa: uma tabela ou linha de código larga pode
+            // vazar, mas não alarga a coluna. Antes, alargava e todo o texto seguinte deixava
+            // de quebrar na largura da coluna.
+            let mut max_rect = ui.available_rect_before_wrap();
+            max_rect.set_width(width);
+            let mut child = ui.new_child(egui::UiBuilder::new().id_salt(i).max_rect(max_rect));
+            item_ui(&mut child, item, cache, layout, cwd, id);
+            let mut used = child.min_rect();
+            used.set_width(used.width().min(width));
+            ui.advance_cursor_after_rect(used);
+            layout.set_height(i, fp, ui.cursor().top() - top);
+        }
+    });
+}
+
 fn item_ui(
     ui: &mut egui::Ui,
     item: &Item,
     cache: &mut egui_commonmark::CommonMarkCache,
+    layout: &mut TranscriptLayout,
     cwd: Option<&Path>,
     id: &str,
 ) {
@@ -708,8 +863,7 @@ fn item_ui(
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     if !text.is_empty() {
-                        let linked = md_viewer::linkify_md_mentions(text, cwd, Some(id));
-                        let formatted = preserve_chat_line_breaks(&linked);
+                        let formatted = layout.formatted(text, cwd, id);
                         CommonMarkViewer::new().show(ui, cache, &formatted);
                     }
                     if *images > 0 {
@@ -725,8 +879,7 @@ fn item_ui(
         Item::Assistant { text } => {
             // Resposta do modelo um tom acima do texto normal da interface, para ler melhor.
             ui.visuals_mut().widgets.noninteractive.fg_stroke.color = ASSISTANT_FG;
-            let linked = md_viewer::linkify_md_mentions(text, cwd, Some(id));
-            let formatted = preserve_chat_line_breaks(&linked);
+            let formatted = layout.formatted(text, cwd, id);
             CommonMarkViewer::new().show(ui, cache, &formatted);
         }
         Item::Thinking { text } => {
@@ -969,5 +1122,101 @@ mod tests {
         assert!(out.contains("Linha 1  \nLinha 2\n\n"));
         assert!(out.contains("fn a() {}\nfn b() {}"));
         assert!(out.contains("| A | B |\n| - | - |\n| 1 | 2 |"));
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    use super::*;
+
+    /// Mede o custo por quadro de rolar uma conversa longa real (0 tokens; só lê o JSONL).
+    /// `PRUMO_BENCH_JSONL` escolhe o arquivo (padrão: o maior em `~/.claude/projects`) e
+    /// `PRUMO_BENCH_OLD=1` desliga a virtualização para comparar.
+    /// `cargo test --release bench_rolagem -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench_rolagem() {
+        let path = std::env::var_os("PRUMO_BENCH_JSONL")
+            .map(std::path::PathBuf::from)
+            .or_else(maior_jsonl)
+            .expect("nenhum JSONL do Claude");
+        let items = crate::sources::claude_transcript::load(&path, Path::new(".")).unwrap();
+        let visible: Vec<&Item> = items.iter().collect();
+        let hidden = visible.len().saturating_sub(RECENT_ITEMS);
+        let virtualize = std::env::var_os("PRUMO_BENCH_OLD").is_none();
+        let ctx = egui::Context::default();
+        let mut cache = CommonMarkCache::default();
+        let mut layout = TranscriptLayout::default();
+        let mut altura = 0.0;
+        let mut frame = |dy: f32| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 900.0),
+                )),
+                events: vec![
+                    egui::Event::PointerMoved(egui::pos2(600.0, 450.0)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, dy),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                let scroll = egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        column(ui, |ui| {
+                            layout.prepare("bench", true, ui.available_width());
+                            items_ui(
+                                ui,
+                                &visible,
+                                hidden,
+                                &mut layout,
+                                virtualize,
+                                &mut cache,
+                                None,
+                                "bench",
+                            );
+                        });
+                    });
+                altura = scroll.content_size.y;
+            });
+            std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
+        };
+        for _ in 0..5 {
+            frame(0.0);
+        }
+        let n = 60;
+        let start = std::time::Instant::now();
+        for _ in 0..n {
+            frame(40.0);
+        }
+        let per = start.elapsed() / n;
+        drop(frame);
+        println!(
+            "{}: {} itens ({} mostrados), altura {altura:.0}, {per:?} por quadro",
+            path.display(),
+            items.len(),
+            items.len() - hidden
+        );
+    }
+
+    fn maior_jsonl() -> Option<std::path::PathBuf> {
+        let projects = crate::sources::claude_sessions::claude_dir()?.join("projects");
+        std::fs::read_dir(projects)
+            .ok()?
+            .flatten()
+            .filter_map(|d| std::fs::read_dir(d.path()).ok())
+            .flatten()
+            .flatten()
+            .filter(|f| f.path().extension().is_some_and(|e| e == "jsonl"))
+            .max_by_key(|f| f.metadata().map(|m| m.len()).unwrap_or(0))
+            .map(|f| f.path())
     }
 }

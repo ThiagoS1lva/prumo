@@ -122,6 +122,8 @@ pub struct PrumoApp {
     /// Transcrição da conversa do Claude selecionada.
     pub transcript: Option<crate::transcript::Transcript>,
     pub markdown: egui_commonmark::CommonMarkCache,
+    /// Alturas medidas dos itens da transcrição (pula os fora da tela) e Markdown já formatado.
+    pub transcript_layout: crate::ui::transcript::TranscriptLayout,
     pub settings_open: bool,
     pub show_sidebar: bool,
     pub show_usage_panel: bool,
@@ -195,6 +197,7 @@ impl PrumoApp {
             update_ready: None,
             transcript: None,
             markdown: Default::default(),
+            transcript_layout: Default::default(),
             settings_open: false,
             show_sidebar: true,
             show_usage_panel: false,
