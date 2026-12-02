@@ -231,7 +231,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 Itens conscientemente deixados de fora da v0.1. Mantenha esta lista atualizada.
 
-- **v0.3, chat do Antigravity** via `agy acp` (JSON-RPC por stdio, permitido pelos termos). Novo grill antes; conferir se dá para ler o conteúdo das conversas do Antigravity (o banco só tem título e prévia).
+- **v0.3, chat do Antigravity:** planejado em [`docs/v0.3.md`](v0.3.md). A v0.2 não sai sozinha; a próxima release é a 0.3.0.
 - Anexar imagens no chat.
 - Slash commands personalizados no compositor.
 - Botão de compactar a conversa (`/compact`) ao lado da barra de contexto.
