@@ -26,6 +26,14 @@ pub enum EditorTarget {
     Both,
 }
 
+/// O que o formulário do editor manda salvar: servidores, destino, escopo e o original (ao editar).
+type EditorSubmit = (
+    Vec<(String, McpTransport)>,
+    EditorTarget,
+    McpScope,
+    Option<(Provider, McpScope, String)>,
+);
+
 impl EditorTarget {
     fn label(self) -> &'static str {
         match self {
@@ -1028,12 +1036,7 @@ impl PrumoApp {
     fn mcp_editor_ui(&mut self, ui: &mut egui::Ui, cwd: &Path, ctx: &egui::Context) {
         let busy = self.mcp.busy.is_some();
         let mut cancel = false;
-        let mut submit: Option<(
-            Vec<(String, McpTransport)>,
-            EditorTarget,
-            McpScope,
-            Option<(Provider, McpScope, String)>,
-        )> = None;
+        let mut submit: Option<EditorSubmit> = None;
 
         if let Some(ed) = &mut self.mcp.editor {
             let title = if ed.editing.is_some() {
