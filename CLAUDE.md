@@ -1,6 +1,6 @@
 # Prumo
 
-ADE minimalista em Rust (eframe/egui) para Windows: sidebar por projeto, chat integrado do Claude (`stream-json`) e do Antigravity (`agy acp`), e pace de uso das cotas. O plano completo, com decisões, arquitetura e backlog, está em [docs/PLANO.md](docs/PLANO.md) (além de [docs/v0.3.md](docs/v0.3.md), [docs/v0.4.md](docs/v0.4.md), [docs/imagens.md](docs/imagens.md), [docs/mcp.md](docs/mcp.md) e [docs/github.md](docs/github.md)). Leia antes de mudar escopo ou arquitetura. O visual (cores, fontes, layout e componentes) segue [docs/DESIGN.md](docs/DESIGN.md), com a maquete aprovada em `docs/design/maquete.html`; mudança visual nova entra lá primeiro.
+ADE minimalista em Rust (eframe/egui) para Windows: sidebar por projeto, chat integrado do Claude (`stream-json`) e do Antigravity (`agy acp`), e pace de uso das cotas. O plano completo, com decisões, arquitetura e backlog, está em [docs/PLANO.md](docs/PLANO.md) (além de [docs/v0.3.md](docs/v0.3.md), [docs/v0.4.md](docs/v0.4.md), [docs/v0.5.md](docs/v0.5.md), [docs/imagens.md](docs/imagens.md), [docs/mcp.md](docs/mcp.md) e [docs/github.md](docs/github.md)). Leia antes de mudar escopo ou arquitetura. O visual (cores, fontes, layout e componentes) segue [docs/DESIGN.md](docs/DESIGN.md), com a maquete aprovada em `docs/design/maquete.html`; mudança visual nova entra lá primeiro.
 
 ## Regras do repositório
 
