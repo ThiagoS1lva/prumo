@@ -9,6 +9,12 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
     #[serde(default = "default_refresh_minutes")]
     pub refresh_minutes: u64,
+    /// Conversas fixadas no topo do projeto (chaves de `Thread::key`).
+    #[serde(default)]
+    pub pinned: Vec<String>,
+    /// Conversas arquivadas: somem da lista, mas continuam na busca.
+    #[serde(default)]
+    pub archived: Vec<String>,
     #[serde(default, rename = "projeto")]
     pub projects: Vec<ProjectConfig>,
 }
@@ -28,6 +34,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             refresh_minutes: default_refresh_minutes(),
+            pinned: Vec::new(),
+            archived: Vec::new(),
             projects: Vec::new(),
         }
     }
@@ -65,6 +73,15 @@ impl Config {
         Ok(())
     }
 
+    /// Liga ou desliga a chave na lista (fixar/arquivar).
+    pub fn toggle(list: &mut Vec<String>, key: &str) {
+        if let Some(i) = list.iter().position(|k| k == key) {
+            list.remove(i);
+        } else {
+            list.push(key.to_string());
+        }
+    }
+
     /// Adiciona um projeto, se ainda não existir. Devolve `true` se adicionou.
     pub fn add_project(&mut self, path: &Path) -> bool {
         let key = crate::projects::norm(path);
@@ -93,6 +110,11 @@ mod tests {
         assert!(cfg.add_project(Path::new(r"D:\Documents\GitHub\prumo")));
         assert!(!cfg.add_project(Path::new(r"d:/documents/github/prumo/")));
         cfg.projects[0].collapsed = true;
+        Config::toggle(&mut cfg.pinned, "claude:a");
+        Config::toggle(&mut cfg.archived, "antigravity:b");
+        Config::toggle(&mut cfg.archived, "antigravity:c");
+        Config::toggle(&mut cfg.archived, "antigravity:b");
+        assert_eq!(cfg.archived, ["antigravity:c"]);
         let texto = toml::to_string_pretty(&cfg).unwrap();
         let lido: Config = toml::from_str(&texto).unwrap();
         assert_eq!(lido, cfg);

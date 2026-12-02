@@ -25,6 +25,14 @@ impl Provider {
             Provider::Antigravity => "agy",
         }
     }
+
+    /// Identificador estável usado nas chaves guardadas no `config.toml`.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Provider::Claude => "claude",
+            Provider::Antigravity => "antigravity",
+        }
+    }
 }
 
 /// Uma conversa (sessão do Claude ou conversa do Antigravity) lida do disco.
@@ -40,6 +48,13 @@ pub struct Thread {
     pub model: Option<String>,
     /// Gasto estimado em US$ (só Claude, vindo do registro `cost-state`).
     pub cost_usd: Option<f64>,
+}
+
+impl Thread {
+    /// Chave estável ("claude:<id>"), usada para fixar e arquivar.
+    pub fn key(&self) -> String {
+        format!("{}:{}", self.provider.slug(), self.id)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

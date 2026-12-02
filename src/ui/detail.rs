@@ -77,16 +77,33 @@ impl PrumoApp {
             });
 
         ui.add_space(16.0);
-        if ui
-            .button(RichText::new("Continuar no terminal").strong())
-            .on_hover_text(format!(
-                "{} --resume {}",
-                thread.provider.binary(),
-                thread.id
-            ))
-            .clicked()
-        {
-            self.actions.push(Action::Resume(thread));
-        }
+        let key = thread.key();
+        let pinned = self.config.pinned.contains(&key);
+        let archived = self.config.archived.contains(&key);
+        ui.horizontal(|ui| {
+            if ui
+                .button(RichText::new("Continuar no terminal").strong())
+                .on_hover_text(format!(
+                    "{} --resume {}",
+                    thread.provider.binary(),
+                    thread.id
+                ))
+                .clicked()
+            {
+                self.actions.push(Action::Resume(thread.clone()));
+            }
+            if ui
+                .button(if pinned { "Desafixar" } else { "Fixar no topo" })
+                .clicked()
+            {
+                self.actions.push(Action::TogglePin(key.clone()));
+            }
+            if ui
+                .button(if archived { "Desarquivar" } else { "Arquivar" })
+                .clicked()
+            {
+                self.actions.push(Action::ToggleArchive(key.clone()));
+            }
+        });
     }
 }

@@ -1,6 +1,6 @@
 //! Agrupa as threads nos projetos (pastas adicionadas pelo usuário) e sugere pastas novas.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -117,6 +117,67 @@ pub fn suggestions(
     list
 }
 
+/// Conversas de um projeto já separadas para desenhar: fixadas primeiro, depois as normais; as
+/// arquivadas à parte. Cada grupo mantém a ordem de entrada (mais recentes primeiro).
+#[derive(Debug, Default)]
+pub struct Listing<'a> {
+    pub pinned: Vec<&'a Thread>,
+    pub normal: Vec<&'a Thread>,
+    pub archived: Vec<&'a Thread>,
+}
+
+impl Listing<'_> {
+    pub fn visible_len(&self) -> usize {
+        self.pinned.len() + self.normal.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.visible_len() == 0 && self.archived.is_empty()
+    }
+}
+
+/// Separa as conversas e aplica a busca (sem diferenciar maiúsculas nem acentos).
+pub fn arrange<'a>(
+    threads: &'a [Thread],
+    pinned: &HashSet<String>,
+    archived: &HashSet<String>,
+    query: &str,
+) -> Listing<'a> {
+    let query = fold(query.trim());
+    let mut listing = Listing::default();
+    for t in threads {
+        if !query.is_empty() && !fold(&t.title).contains(&query) {
+            continue;
+        }
+        let key = t.key();
+        if archived.contains(&key) {
+            listing.archived.push(t);
+        } else if pinned.contains(&key) {
+            listing.pinned.push(t);
+        } else {
+            listing.normal.push(t);
+        }
+    }
+    listing
+}
+
+/// Minúsculas e sem acentos, para a busca: "Análise" casa com "analise".
+pub fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            other => other,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +251,44 @@ mod tests {
         assert_eq!(lista.len(), 1);
         assert_eq!(lista[0].path, PathBuf::from(r"D:\GitHub\rio"));
         assert_eq!(lista[0].thread_count, 2);
+    }
+
+    #[test]
+    fn busca_ignora_acentos_e_maiusculas() {
+        assert_eq!(fold("Análise de AÇÃO"), "analise de acao");
+    }
+
+    #[test]
+    fn arrange_separa_fixadas_normais_e_arquivadas_e_filtra() {
+        let mut a = t("a", "D:/x", 1);
+        a.title = "Revisar merge".into();
+        let mut b = t("b", "D:/x", 2);
+        b.title = "Análise do HAR".into();
+        let mut c = t("c", "D:/x", 3);
+        c.title = "Plano de análise".into();
+        let threads = [a, b, c];
+        let pinned: HashSet<String> = ["claude:c".to_string()].into();
+        let archived: HashSet<String> = ["claude:a".to_string()].into();
+
+        let tudo = arrange(&threads, &pinned, &archived, "");
+        assert_eq!(
+            tudo.pinned.iter().map(|t| &t.id[..]).collect::<Vec<_>>(),
+            ["c"]
+        );
+        assert_eq!(
+            tudo.normal.iter().map(|t| &t.id[..]).collect::<Vec<_>>(),
+            ["b"]
+        );
+        assert_eq!(
+            tudo.archived.iter().map(|t| &t.id[..]).collect::<Vec<_>>(),
+            ["a"]
+        );
+        assert_eq!(tudo.visible_len(), 2);
+
+        let busca = arrange(&threads, &pinned, &archived, "  ANALISE ");
+        assert_eq!(busca.visible_len(), 2);
+        assert!(busca.archived.is_empty());
+        let nada = arrange(&threads, &pinned, &archived, "inexistente");
+        assert!(nada.is_empty());
     }
 }

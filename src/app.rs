@@ -27,6 +27,9 @@ pub enum Action {
     AddProject(PathBuf),
     PickProjectFolder,
     ToggleShowMore(PathBuf),
+    ToggleShowArchived(PathBuf),
+    TogglePin(String),
+    ToggleArchive(String),
     Select(Provider, String),
     OpenFolder(PathBuf),
     Resume(Thread),
@@ -45,6 +48,9 @@ pub struct PrumoApp {
     pub usage: HashMap<Provider, UsageState>,
     pub selected: Option<(Provider, String)>,
     pub show_more: HashSet<PathBuf>,
+    pub show_archived: HashSet<PathBuf>,
+    /// Texto da busca na sidebar.
+    pub search: String,
     pub status: Option<String>,
     pub actions: Vec<Action>,
     /// Versão nova já baixada, esperando o usuário reiniciar.
@@ -73,6 +79,8 @@ impl PrumoApp {
             usage: HashMap::new(),
             selected: None,
             show_more: HashSet::new(),
+            show_archived: HashSet::new(),
+            search: String::new(),
             status: None,
             actions: Vec::new(),
             update_ready: None,
@@ -179,6 +187,19 @@ impl PrumoApp {
                     if !self.show_more.remove(&path) {
                         self.show_more.insert(path);
                     }
+                }
+                Action::ToggleShowArchived(path) => {
+                    if !self.show_archived.remove(&path) {
+                        self.show_archived.insert(path);
+                    }
+                }
+                Action::TogglePin(key) => {
+                    Config::toggle(&mut self.config.pinned, &key);
+                    self.save_config();
+                }
+                Action::ToggleArchive(key) => {
+                    Config::toggle(&mut self.config.archived, &key);
+                    self.save_config();
                 }
                 Action::Select(provider, id) => self.selected = Some((provider, id)),
                 Action::OpenFolder(path) => {
