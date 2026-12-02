@@ -176,11 +176,12 @@ impl PrumoApp {
                     return;
                 };
 
+                let log_loading = self.gh_log_loading;
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, true])
                     .show(ui, |ui| match result {
                         Ok(snap) => {
-                            show_snapshot(ui, snap, now);
+                            show_snapshot(ui, &project, snap, log_loading, now, &mut self.actions);
                             ui.add_space(10.0);
                             project_footer(ui, &project, &mut self.actions);
                         }
@@ -206,7 +207,14 @@ fn show_error(ui: &mut egui::Ui, err: &GithubError) {
     }
 }
 
-fn show_snapshot(ui: &mut egui::Ui, snap: &GithubSnapshot, now: chrono::DateTime<Utc>) {
+fn show_snapshot(
+    ui: &mut egui::Ui,
+    project: &std::path::Path,
+    snap: &GithubSnapshot,
+    log_loading: Option<u64>,
+    now: chrono::DateTime<Utc>,
+    actions: &mut Vec<Action>,
+) {
     // Link do repositório.
     ui.add_space(4.0);
     let repo_link = ui
@@ -293,6 +301,28 @@ fn show_snapshot(ui: &mut egui::Ui, snap: &GithubSnapshot, now: chrono::DateTime
             None => "Sem PR para o HEAD atual".into(),
         };
         ui.label(RichText::new(msg).size(12.0).color(style::TEXT_MUTED));
+        if let Some(branch) = &snap.branch {
+            ui.add_space(4.0);
+            if style::ghost_button(
+                ui,
+                RichText::new("Pedir ao agente para abrir o PR")
+                    .size(11.5)
+                    .color(style::ACCENT),
+            )
+            .on_hover_text(
+                "Preenche o compositor com o pedido de abertura de PR (não envia sozinho)",
+            )
+            .clicked()
+            {
+                actions.push(Action::PrefillChat(
+                    project.to_path_buf(),
+                    format!(
+                        "Abra um Pull Request para a branch `{branch}` no GitHub. Revise os commits da branch e escreva um título e descrição claros."
+                    ),
+                    None,
+                ));
+            }
+        }
     }
 
     // Seção CI (Actions).
@@ -321,12 +351,20 @@ fn show_snapshot(ui: &mut egui::Ui, snap: &GithubSnapshot, now: chrono::DateTime
         );
     } else {
         for run in runs.into_iter().take(MAX_RUNS_SHOWN) {
-            run_row(ui, run, showing_all, now);
+            run_row(ui, project, run, showing_all, log_loading, now, actions);
         }
     }
 }
 
-fn run_row(ui: &mut egui::Ui, run: &WorkflowRun, show_branch: bool, now: chrono::DateTime<Utc>) {
+fn run_row(
+    ui: &mut egui::Ui,
+    project: &std::path::Path,
+    run: &WorkflowRun,
+    show_branch: bool,
+    log_loading: Option<u64>,
+    now: chrono::DateTime<Utc>,
+    actions: &mut Vec<Action>,
+) {
     let color = run.ci_state().map_or(style::TEXT_MUTED, ci_color);
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::click());
@@ -371,6 +409,46 @@ fn run_row(ui: &mut egui::Ui, run: &WorkflowRun, show_branch: bool, now: chrono:
     }
     if resp.clicked() {
         ui.ctx().open_url(egui::OpenUrl::new_tab(run.url.clone()));
+    }
+    if run.is_failed() {
+        ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            if style::ghost_button(
+                ui,
+                RichText::new("Ver no GitHub")
+                    .size(11.0)
+                    .color(style::TEXT_SECONDARY),
+            )
+            .clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(run.url.clone()));
+            }
+            if log_loading == Some(run.id) {
+                ui.add(egui::Spinner::new().size(10.0));
+                ui.label(
+                    RichText::new("Baixando log…")
+                        .size(11.0)
+                        .color(style::TEXT_MUTED),
+                );
+            } else if style::ghost_button(
+                ui,
+                RichText::new("Corrigir no chat")
+                    .size(11.0)
+                    .color(style::ACCENT),
+            )
+            .on_hover_text("Baixa o log de falha e insere no compositor para você revisar e enviar")
+            .clicked()
+            {
+                actions.push(Action::FixCiInChat {
+                    project: project.to_path_buf(),
+                    run_id: run.id,
+                    workflow: run.workflow_name.clone(),
+                    branch: run.head_branch.clone(),
+                    url: run.url.clone(),
+                });
+            }
+        });
+        ui.add_space(2.0);
     }
 }
 

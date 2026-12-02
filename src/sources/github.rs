@@ -15,6 +15,9 @@ use super::probe::{self, ProbeOutput, SpawnError};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 const GH_TIMEOUT: Duration = Duration::from_secs(15);
+const GH_LOG_TIMEOUT: Duration = Duration::from_secs(20);
+/// Limite de linhas do log de falha inseridas no compositor (evita estourar o contexto).
+pub const MAX_LOG_LINES: usize = 200;
 
 /// Repositório GitHub extraído do remote `origin`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -447,6 +450,93 @@ fn fetch_runs(project_dir: &Path) -> Result<Vec<WorkflowRun>, GithubError> {
         .map_err(|e| GithubError::Other(SourceError::with_raw("JSON de runs inválido", e)))
 }
 
+/// Busca o log dos passos que falharam numa execução (`gh run view <id> --log-failed`),
+/// remove códigos ANSI/BOM e limita às últimas `MAX_LOG_LINES` linhas.
+pub fn fetch_run_log_failed(project_dir: &Path, run_id: u64) -> Result<String, GithubError> {
+    let id = run_id.to_string();
+    let out = probe::run_raw(
+        "gh",
+        &["run", "view", &id, "--log-failed"],
+        project_dir,
+        GH_LOG_TIMEOUT,
+    )
+    .map_err(map_spawn_error)?;
+
+    if !out.success {
+        return Err(classify_gh_error(&out));
+    }
+    Ok(clean_failed_log(&out.stdout, MAX_LOG_LINES))
+}
+
+/// Remove códigos ANSI (`\x1b[...m`), BOM UTF-8 e o prefixo `<job>\t<step>\t<timestamp> `
+/// do log do Actions, mantendo um cabeçalho `[job · step]` quando muda e cortando nas
+/// últimas `max_lines` linhas.
+pub fn clean_failed_log(raw: &str, max_lines: usize) -> String {
+    let mut cleaned: Vec<String> = Vec::new();
+    let mut current_step: Option<(String, String)> = None;
+
+    for raw_line in raw.lines() {
+        let mut parts = raw_line.splitn(3, '\t');
+        let line = match (parts.next(), parts.next(), parts.next()) {
+            (Some(job), Some(step), Some(body)) => {
+                let key = (job.trim().to_string(), step.trim().to_string());
+                if current_step.as_ref() != Some(&key) {
+                    cleaned.push(format!("[{} · {}]", key.0, key.1));
+                    current_step = Some(key);
+                }
+                strip_timestamp(body.trim_start_matches('\u{feff}'))
+            }
+            _ => raw_line.trim_start_matches('\u{feff}'),
+        };
+        let line = strip_ansi(line).trim_end().to_string();
+        cleaned.push(line);
+    }
+
+    if max_lines > 0 && cleaned.len() > max_lines {
+        let omitted = cleaned.len() - max_lines;
+        let mut out = Vec::with_capacity(max_lines + 1);
+        out.push(format!("... ({omitted} linhas anteriores omitidas)"));
+        out.extend(cleaned.into_iter().skip(omitted));
+        out.join("\n")
+    } else {
+        cleaned.join("\n")
+    }
+}
+
+/// Remove um timestamp ISO-8601 no início da linha (`2026-12-02T17:51:04.1896646Z `).
+fn strip_timestamp(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    if bytes.len() >= 20
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[10] == b'T'
+        && let Some(pos) = s.find('Z')
+        && pos <= 32
+    {
+        return s[pos + 1..].strip_prefix(' ').unwrap_or(&s[pos + 1..]);
+    }
+    s
+}
+
+/// Remove sequências CSI ANSI (`ESC [ ... <letra>`).
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if ('@'..='~').contains(&next) {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 // --- Deserialização dos JSONs do `gh` ---
 
 #[derive(Deserialize)]
@@ -723,5 +813,20 @@ mod tests {
             classify_gh_error(&nao_github),
             GithubError::NotGithub(_)
         ));
+    }
+
+    #[test]
+    fn limpa_ansi_bom_e_corta_log_de_falha() {
+        let raw = include_str!("../../tests/fixtures/git/gh-log-failed.txt");
+        let cleaned = clean_failed_log(raw, 200);
+        assert!(!cleaned.contains('\x1b'));
+        assert!(!cleaned.contains('\u{feff}'));
+        assert!(cleaned.starts_with("[check · Run cargo clippy --all-targets -- -D warnings]\n"));
+        assert!(cleaned.contains("error: could not compile `prumo`"));
+        assert!(cleaned.contains("##[error]Process completed with exit code 1."));
+
+        let truncated = clean_failed_log(raw, 2);
+        assert!(truncated.starts_with("... (4 linhas anteriores omitidas)\n"));
+        assert_eq!(truncated.lines().count(), 3);
     }
 }
