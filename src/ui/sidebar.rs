@@ -102,10 +102,39 @@ impl PrumoApp {
         let searching = !query.is_empty();
         let selected = self.selected.clone();
         let mut any_match = false;
+        let listings: Vec<_> = self
+            .views
+            .iter()
+            .map(|v| projects::arrange(&v.threads, &pinned, &archived, &query))
+            .collect();
 
-        for view in &self.views {
-            let listing = projects::arrange(&view.threads, &pinned, &archived, &query);
-            if searching && listing.is_empty() {
+        // Fixadas: no topo da sidebar, acima dos projetos, mais recentes primeiro.
+        let mut pinned_threads: Vec<(&Thread, &str)> = self
+            .views
+            .iter()
+            .zip(&listings)
+            .flat_map(|(v, l)| l.pinned.iter().map(move |t| (*t, v.name.as_str())))
+            .collect();
+        pinned_threads.sort_by_key(|(t, _)| std::cmp::Reverse(t.last_activity));
+        if !pinned_threads.is_empty() {
+            any_match = true;
+            ui.label(RichText::new("Fixadas").weak().small());
+            for (thread, project) in &pinned_threads {
+                thread_entry(
+                    ui,
+                    thread,
+                    Entry::Pinned { project },
+                    &selected,
+                    now,
+                    &mut self.actions,
+                );
+            }
+            ui.add_space(8.0);
+        }
+
+        for (view, listing) in self.views.iter().zip(&listings) {
+            let has_rows = !listing.normal.is_empty() || !listing.archived.is_empty();
+            if searching && !has_rows {
                 continue;
             }
             any_match = true;
@@ -119,8 +148,8 @@ impl PrumoApp {
                     ui.add(egui::Label::new(RichText::new(&view.name).strong()).truncate());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         widgets::collapse_arrow(ui, collapsed);
-                        if collapsed && listing.visible_len() > 0 {
-                            ui.label(RichText::new(listing.visible_len().to_string()).weak());
+                        if collapsed && !listing.normal.is_empty() {
+                            ui.label(RichText::new(listing.normal.len().to_string()).weak());
                         }
                     });
                 })
@@ -162,8 +191,13 @@ impl PrumoApp {
                 continue;
             }
 
-            if listing.is_empty() {
-                ui.label(RichText::new("    Nenhuma conversa ainda").weak().small());
+            if !has_rows {
+                let text = if listing.pinned.is_empty() {
+                    "    Nenhuma conversa ainda"
+                } else {
+                    "    Só conversas fixadas (no topo)"
+                };
+                ui.label(RichText::new(text).weak().small());
             }
             let expanded = searching || self.show_more.contains(&view.path);
             let limit = if expanded {
@@ -171,26 +205,16 @@ impl PrumoApp {
             } else {
                 THREADS_PER_PROJECT
             };
-            let visible = listing.pinned.iter().map(|t| (*t, true));
-            let visible = visible.chain(listing.normal.iter().map(|t| (*t, false)));
-            for (thread, is_pinned) in visible.take(limit) {
-                thread_entry(
-                    ui,
-                    thread,
-                    is_pinned,
-                    false,
-                    &selected,
-                    now,
-                    &mut self.actions,
-                );
+            for thread in listing.normal.iter().take(limit) {
+                thread_entry(ui, thread, Entry::Normal, &selected, now, &mut self.actions);
             }
-            if !searching && listing.visible_len() > THREADS_PER_PROJECT {
+            if !searching && listing.normal.len() > THREADS_PER_PROJECT {
                 let text = if expanded {
                     "Mostrar menos".to_string()
                 } else {
                     format!(
                         "Mostrar mais ({})",
-                        listing.visible_len() - THREADS_PER_PROJECT
+                        listing.normal.len() - THREADS_PER_PROJECT
                     )
                 };
                 small_link(ui, text, || {
@@ -214,7 +238,14 @@ impl PrumoApp {
                 }
                 if open {
                     for thread in &listing.archived {
-                        thread_entry(ui, thread, false, true, &selected, now, &mut self.actions);
+                        thread_entry(
+                            ui,
+                            thread,
+                            Entry::Archived,
+                            &selected,
+                            now,
+                            &mut self.actions,
+                        );
                     }
                 }
             }
@@ -274,24 +305,39 @@ impl PrumoApp {
     }
 }
 
+/// Onde a conversa aparece na sidebar.
+#[derive(Clone, Copy)]
+enum Entry<'a> {
+    Normal,
+    /// Na seção "Fixadas", com o nome do projeto (mostrado no tooltip).
+    Pinned {
+        project: &'a str,
+    },
+    /// Arquivada: título esmaecido.
+    Archived,
+}
+
 /// Uma conversa na lista, com o menu de contexto (fixar, arquivar, terminal, pasta).
 fn thread_entry(
     ui: &mut egui::Ui,
     thread: &Thread,
-    pinned: bool,
-    archived: bool,
+    entry: Entry<'_>,
     selected: &Option<(crate::model::Provider, String)>,
     now: DateTime<Utc>,
     actions: &mut Vec<Action>,
 ) {
+    let pinned = matches!(entry, Entry::Pinned { .. });
+    let archived = matches!(entry, Entry::Archived);
     let style = RowStyle {
         selected: selected
             .as_ref()
             .is_some_and(|(p, id)| *p == thread.provider && *id == thread.id),
-        pinned,
         dimmed: archived,
     };
-    let resp = widgets::thread_row(ui, thread, style, now);
+    let mut resp = widgets::thread_row(ui, thread, style, now);
+    if let Entry::Pinned { project } = entry {
+        resp = resp.on_hover_text(format!("Projeto: {project}"));
+    }
     if resp.clicked() {
         actions.push(Action::Select(thread.provider, thread.id.clone()));
     }

@@ -129,16 +129,6 @@ pub struct Listing<'a> {
     pub archived: Vec<&'a Thread>,
 }
 
-impl Listing<'_> {
-    pub fn visible_len(&self) -> usize {
-        self.pinned.len() + self.normal.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.visible_len() == 0 && self.archived.is_empty()
-    }
-}
-
 /// Separa as conversas e aplica a busca (sem diferenciar maiúsculas nem acentos).
 pub fn arrange<'a>(
     threads: &'a [Thread],
@@ -288,12 +278,12 @@ mod tests {
             tudo.archived.iter().map(|t| &t.id[..]).collect::<Vec<_>>(),
             ["a"]
         );
-        assert_eq!(tudo.visible_len(), 2);
+        assert_eq!(tudo.pinned.len() + tudo.normal.len(), 2);
 
         let busca = arrange(&threads, &pinned, &archived, "  ANALISE ");
-        assert_eq!(busca.visible_len(), 2);
+        assert_eq!(busca.pinned.len() + busca.normal.len(), 2);
         assert!(busca.archived.is_empty());
         let nada = arrange(&threads, &pinned, &archived, "inexistente");
-        assert!(nada.is_empty());
+        assert!(nada.pinned.is_empty() && nada.normal.is_empty() && nada.archived.is_empty());
     }
 }

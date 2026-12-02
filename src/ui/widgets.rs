@@ -91,19 +91,13 @@ pub fn monogram(ui: &mut Ui, name: &str, size: f32) -> Response {
 #[derive(Clone, Copy, Default)]
 pub struct RowStyle {
     pub selected: bool,
-    pub pinned: bool,
     /// Arquivada: título esmaecido.
     pub dimmed: bool,
 }
 
-/// Linha da sidebar: logo do provider, título truncado e tempo compacto à direita. Fixadas ganham
-/// um ponto de destaque antes do tempo.
+/// Linha da sidebar: logo do provider, título truncado e tempo compacto à direita.
 pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<Utc>) -> Response {
-    let RowStyle {
-        selected,
-        pinned,
-        dimmed,
-    } = style;
+    let RowStyle { selected, dimmed } = style;
     let height = 26.0;
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
@@ -145,13 +139,7 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
         rect.center().y - time.size().y / 2.0,
     );
     let title_left = icon_rect.right() + 8.0;
-    let mut title_right = time_pos.x - 10.0;
-    if pinned {
-        let dot = pos2(time_pos.x - 9.0, rect.center().y);
-        ui.painter()
-            .circle_filled(dot, 2.5, visuals.selection.stroke.color);
-        title_right -= 8.0;
-    }
+    let title_right = time_pos.x - 10.0;
     let title_color = if dimmed { weak } else { visuals.text_color() };
     let title = truncated(
         ui,
