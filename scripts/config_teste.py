@@ -9,6 +9,7 @@ o config real vai para `config.toml.bak` e entra um com só a pasta descartável
 import os
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 DIR = Path(os.environ["APPDATA"]) / "prumo"
@@ -35,7 +36,16 @@ collapsed = false
 
 
 def em_teste() -> bool:
-    return CONFIG.exists() and CONFIG.read_text(encoding="utf-8").startswith(MARCA)
+    """O config ativo é o de teste se a única pasta dele for a descartável. Não dá para usar só a
+    marca no topo: o Prumo regrava o config (sem comentários) quando algo muda."""
+    if not CONFIG.exists():
+        return False
+    try:
+        dados = tomllib.loads(CONFIG.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError:
+        return False
+    pastas = [Path(p.get("path", "")) for p in dados.get("projeto", [])]
+    return pastas == [PASTA]
 
 
 def usar() -> None:
