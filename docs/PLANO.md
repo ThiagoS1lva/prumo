@@ -1,0 +1,218 @@
+# Prumo: plano
+
+> ADE minimalista em Rust, para Windows, que mostra **o ritmo (pace) de uso** das cotas do Claude e do Antigravity e organiza as conversas **por projeto**.
+>
+> Este plano saiu de uma sessão de perguntas e respostas (grill) em 01/12/2026. O t7code (`D:\Documents\GitHub\t7code`, fork do T3 Code) serviu só de referência.
+
+## 1. Decisões
+
+| Tema | Decisão |
+| --- | --- |
+| Público | Só o autor, em dois PCs Windows (pessoal e empresa). |
+| Instalação | Instalador `.exe` com auto-update (Velopack), publicado nas GitHub Releases. |
+| Repositório | Público, `ThiagoS1lva/prumo`. |
+| UI | GUI nativa com `eframe`/`egui`. Só tema escuro. Janela normal (sem bandeja) que lembra tamanho e posição. |
+| Idioma | Strings da UI em PT-BR direto no código, sem sistema de i18n. Identificadores em inglês; comentários e commits em português. |
+| Providers | Só Claude e Antigravity. |
+| Relação com o t7code | Só referência. Nada é compartilhado (banco, formato, código). |
+| Configuração | Por máquina, em `%APPDATA%\prumo\config.toml`, sem sincronização. |
+| Escopo v0.1 | Somente leitura: sidebar por projeto + painel de pace + detalhes da thread com "Continuar no terminal". |
+| Escopo v0.2 | Chat dentro do app. Detalhes decididos num novo grill quando a v0.1 estiver pronta. |
+| **Credenciais** | **O Prumo nunca lê nem usa tokens OAuth.** Toda informação de cota vem dos binários oficiais (`claude`, `agy`). Os dois fornecedores proíbem usar o token da assinatura em ferramentas de terceiros, sob risco de suspensão da conta. |
+
+## 2. Arquitetura
+
+Um único crate binário (`prumo`), com módulos:
+
+```
+src/
+  main.rs            inicializa eframe, carrega config, dispara os workers
+  app.rs             estado da UI (App) e o loop de desenho
+  config.rs          config.toml: projetos, geometria da janela, intervalo de sondagem
+  model.rs           Project, Thread, Provider, UsageWindow, UsageGroup, Pace
+  sources/
+    claude_sessions.rs   lê ~/.claude/projects/**/*.jsonl -> Thread
+    agy_sessions.rs      lê conversation_summaries.db (somente leitura) -> Thread
+    claude_usage.rs      roda `claude -p /usage` e interpreta o texto
+    agy_usage.rs         roda `agy -p /usage --output-format json` e interpreta o JSON
+    cost.rs              gasto estimado em US$ a partir dos JSONL do Claude
+  pace.rs            cálculo do ritmo (funções puras, bem testadas)
+  ui/
+    sidebar.rs       projetos, threads, sugestões
+    thread_row.rs    linha: logo do provider, título truncado, tempo compacto
+    monogram.rs      monograma colorido do projeto
+    usage_panel.rs   painel de pace no rodapé da sidebar
+    thread_detail.rs painel principal: detalhes + "Continuar no terminal"
+  terminal.rs        abre o Windows Terminal com o comando de resume
+  time_fmt.rs        "agora" / 26m / 21h / 2d, e "reseta em 2d 17h"
+```
+
+**Concorrência:** sem `tokio` no MVP. Os workers rodam em `std::thread` e mandam os resultados por canal (`std::sync::mpsc` ou `crossbeam-channel`). A UI chama `ctx.request_repaint()` quando chega dado novo.
+- Worker de sessões: observa `~/.claude/projects` com `notify` e relê o banco do Antigravity a cada 30 s.
+- Worker de cota: roda as duas sondagens a cada 5 min ou quando o usuário clica em "Atualizar".
+
+**Crates previstos:** `eframe`/`egui`, `egui_extras` (SVG), `serde`/`serde_json`, `toml`, `chrono` (+ `chrono-tz`, se necessário para o texto do Claude), `directories`, `rusqlite` (feature `bundled`), `notify`, `regex`, `url` (decodificar `file:///d%3A/...`), `anyhow`/`thiserror`. Para o instalador: `velopack`.
+
+## 3. Fontes de dados
+
+### 3.1 Sessões do Claude
+- Local: `~/.claude/projects/<cwd-codificado>/<sessionId>.jsonl` (ou `CLAUDE_CONFIG_DIR`).
+- Cada linha é um JSON com `type`. Campos úteis observados (Claude Code de dez/2026):
+  - `cwd`, `sessionId` e `timestamp` aparecem nos registros `user`/`assistant`.
+  - `type: "custom-title"` traz `customTitle`, o título que o Claude gera.
+  - `type: "cost-state"` traz `totalCostUSD`, a verificar se serve como gasto estimado.
+  - `message.model` e `message.usage` aparecem nos registros `assistant`.
+- Título: o último `customTitle`; sem ele, a primeira mensagem do usuário, truncada.
+- Última atividade: o maior `timestamp`, ou o mtime do arquivo como atalho barato.
+- Projeto: a thread pertence ao projeto cuja pasta contém o `cwd`, comparando caminhos normalizados e sem diferenciar maiúsculas e minúsculas (Windows).
+- Ignorar sessões de subagentes (`isSidechain`) e sessões com `cwd` dentro de `%LOCALAPPDATA%\prumo\sonda`.
+
+### 3.2 Conversas do Antigravity
+- Local: `~/.gemini/antigravity/conversation_summaries.db` (SQLite), aberto com `?mode=ro`. O `agy` escreve nesse banco enquanto roda.
+- Tabela `conversation_summaries`. Colunas úteis:
+  - `conversation_id`.
+  - `title` (pode vir vazio; nesse caso usar `preview`).
+  - `last_modified_time`.
+  - `workspace_uris`: lista JSON de URIs `file:///d%3A/...` que precisam ser decodificadas.
+  - `nesting_depth`: filtrar `> 0`, que são subagentes.
+  - `source`: vazio no IDE, `CORTEX_TRAJECTORY_SOURCE_CLI` no CLI.
+- O formato não é documentado. Se o schema mudar, a UI mostra "Não foi possível ler as conversas do Antigravity" e o resto continua funcionando.
+- `agy conversations list` não mostra a pasta da conversa, então não serve para a sidebar.
+
+### 3.3 Cota do Claude: `claude -p /usage`
+- Comando: `claude -p "/usage" --output-format json`, rodado com cwd em `%LOCALAPPDATA%\prumo\sonda`. O `claude -p` cria uma sessão no diretório atual, e essa pasta é ignorada pela sidebar.
+- Custo: 0 turnos e 0 tokens (`num_turns: 0`, `local_command: "usage"`), cerca de 0,4 s.
+- O campo `result` é **texto para humanos**. Exemplo em `tests/fixtures/usage/claude-usage.json`:
+  ```
+  Current session: 10% used · resets Dec 2, 1:10am (America/Sao_Paulo)
+  Current week (all models): 32% used · resets Dec 4, 2pm (America/Sao_Paulo)
+  ```
+- Interpretação: uma regex por linha `^(Current [^:]+): (\d+)% used · resets (.+) \((.+)\)$`.
+  - "Current session" vira a janela de Sessão (300 min); "Current week (...)" vira uma janela semanal (10080 min), com o rótulo entre parênteses.
+  - A data vem sem ano: usar o ano corrente e, se a data resultante ficar no passado, somar um ano. Aceitar `2pm` e `1:10am`.
+- O bloco "What's contributing to your usage?" vai inteiro para o tooltip do painel do Claude.
+- Se a interpretação falhar, o painel mostra "Formato do /usage mudou" com o texto bruto no tooltip. Plano B na seção 9.
+
+### 3.4 Cota do Antigravity: `agy -p /usage --output-format json`
+- Custo: 0 turnos, 0 tokens, `conversation_id` vazio (não cria conversa).
+- JSON estruturado em `command.data.groups[]`. Cada grupo tem `name` e `buckets[]` com:
+  - `id`.
+  - `window`: `"5h"` ou `"weekly"`.
+  - `remaining_fraction` (0..1).
+  - `reset_time` em ISO.
+
+  Exemplo em `tests/fixtures/usage/agy-usage.json`.
+- Grupos atuais: "Gemini Models" e "Claude and GPT models", cada um com uma janela de 5h e uma semanal.
+- `reset_time` em `1970-01-01T00:00:00Z` significa janela ainda não iniciada: mostrar "Não iniciada", sem pace.
+- `usedPercent = (1 - remaining_fraction) * 100`.
+
+### 3.5 Gasto estimado (só Claude)
+- A partir dos JSONL: somar `message.usage` multiplicado por uma tabela de preços por modelo, no estilo ccusage, ou usar `totalCostUSD` se ele se mostrar confiável.
+- Mostrar no detalhe da thread e por janela no tooltip do painel.
+
+## 4. Cálculo do pace
+
+O mesmo do t7code (`packages/shared/src/usageLimits.ts`):
+
+```
+duração   = 300 min (sessão) ou 10080 min (semanal)
+decorrido = clamp01((duração - (reset - agora)) / duração)
+gap       = usado% - decorrido * 100
+estado    = "Acima do ritmo" se gap > 5
+            "Abaixo do ritmo" se gap < -5
+            "No ritmo" caso contrário
+tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
+```
+
+- Tooltip, no formato: `Semanal: 68% restante` / `Abaixo do ritmo · 39% da janela restante` / `Reseta em 2d 17h · 04/12 14:00`.
+- Sem `resetsAt`, ou com a janela não iniciada, o estado de pace não é mostrado.
+
+## 5. UI
+
+### Sidebar
+- Cabeçalho de projeto: monograma (duas letras, cor por hash do nome, regra do `projectIdentity.ts` do t7code), nome e seta para recolher.
+- Linha de thread: **logo do provider à esquerda**, título truncado com "…" e tempo compacto à direita (`agora`, `26m`, `21h`, `2d`), atualizado a cada minuto.
+- Ordem: projetos e threads por última atividade. Até 10 threads por projeto, depois "Mostrar mais".
+- Menu de contexto do projeto: "Remover projeto".
+- "Adicionar projeto" abre o seletor de pastas (`rfd`).
+- Seção "Sugestões": pastas que têm sessões mas não foram adicionadas, ignorando a pasta de sondagem e pastas temporárias. Um clique adiciona.
+
+### Painel de pace (rodapé da sidebar)
+- Um bloco por provider. O Claude tem Sessão + Semanal; o Antigravity tem os grupos Gemini e Claude/GPT, cada um com 5h + Semanal.
+- Cada janela: rótulo, barra de "restante" com o tracinho do ritmo, % restante e ícone do estado de pace.
+- Botão "Atualizar" e indicação "atualizado há X min".
+- Erros visíveis e específicos: "Claude não encontrado no PATH", "Faça login no Claude", "Formato do /usage mudou".
+
+### Painel principal (thread selecionada)
+- Título, projeto, provider, modelo, data de criação e última atividade, gasto estimado.
+- Botão **"Continuar no terminal"**: `wt -d <pasta> claude --resume <id>` ou `wt -d <pasta> agy --resume <id>`. Sem o `wt`, cai para `cmd /c start`.
+
+## 6. Distribuição
+
+- **Velopack:** instalador `.exe` por usuário (sem admin), atalho no menu Iniciar, auto-update. O app checa as Releases ao abrir e oferece "Atualizar e reiniciar".
+- **GitHub Actions:**
+  - `ci.yml`: `cargo fmt --check`, `cargo clippy -D warnings` e `cargo test` em `windows-latest`, a cada push.
+  - `release.yml`: a cada tag `v*`, `cargo build --release`, `vpk pack` e upload para a Release.
+- Assinatura de código: fora do escopo. O SmartScreen vai avisar na primeira instalação.
+
+## 7. Fases e tarefas (v0.1)
+
+### Fase 0: ambiente
+- [ ] Instalar o Rust (`winget install Rustlang.Rustup`, toolchain `stable-x86_64-pc-windows-msvc`) e o Visual Studio Build Tools (workload C++).
+- [ ] `cargo init`, `.gitignore`, `rustfmt.toml`, CI básico.
+
+### Fase 1: esqueleto
+- [ ] Janela eframe com tema escuro, layout sidebar + painel principal, geometria persistida.
+- [ ] `config.rs` com leitura e gravação do `config.toml`.
+
+### Fase 2: fontes de sessões
+- [ ] `claude_sessions.rs` com testes sobre JSONL de exemplo.
+- [ ] `agy_sessions.rs` com testes sobre um banco SQLite montado no teste.
+- [ ] Associação thread → projeto (normalização de caminhos no Windows) e sugestões.
+- [ ] Worker com `notify` + releitura periódica.
+
+### Fase 3: sidebar
+- [ ] Monograma, linha de thread com logos SVG, tempo compacto.
+- [ ] Recolher, "Mostrar mais", adicionar e remover projeto, sugestões.
+
+### Fase 4: pace
+- [ ] `pace.rs` com testes da fórmula, incluindo limites e janela não iniciada.
+- [ ] `agy_usage.rs` com teste sobre `agy-usage.json`.
+- [ ] `claude_usage.rs` com testes sobre `claude-usage.json` e variações (`2pm`, `1:10am`, virada de ano).
+- [ ] Worker de sondagem a cada 5 min + "Atualizar".
+- [ ] `usage_panel.rs` com barras, tracinho, tooltip e erros.
+
+### Fase 5: detalhe da thread
+- [ ] Painel de detalhes + gasto estimado (`cost.rs`).
+- [ ] "Continuar no terminal".
+
+### Fase 6: distribuição
+- [ ] Integração com o Velopack (checagem de update ao abrir).
+- [ ] `release.yml` + primeira tag `v0.1.0`, instalada nos dois PCs.
+
+## 8. Riscos
+
+| Risco | Mitigação |
+| --- | --- |
+| O texto do `claude -p /usage` muda | Testes com fixtures reais, erro visível com o texto bruto, plano B via `stream-json`. |
+| O schema do `conversation_summaries.db` muda | Erro isolado na fonte do Antigravity; o resto do app segue funcionando. |
+| O formato dos JSONL do Claude muda | Ler só campos estáveis (`cwd`, `sessionId`, `timestamp`) e tratar o resto como opcional. |
+| Rodar `/usage` por um shell que converte o argumento | Sempre usar `std::process::Command` com o argumento literal, nunca via shell (veja `CLAUDE.md`). |
+| SmartScreen bloqueia o instalador | Aceito no uso pessoal ("Executar assim mesmo"). |
+
+## 9. Depois
+
+Itens conscientemente deixados de fora da v0.1. Mantenha esta lista atualizada.
+
+- **v0.2, chat no app** (novo grill antes de começar):
+  - Claude via `claude --input-format stream-json --output-format stream-json`; Antigravity via `agy acp` (JSON-RPC por stdio, permitido pelos termos).
+  - Modos de permissão e aprovações.
+  - Worktrees.
+  - Transcrição renderizada em markdown.
+  - Barra de Contexto da conversa.
+  - Eventos de rate limit ao vivo durante os turnos.
+- **Plano B da cota do Claude:** o pedido de controle "usage" via `stream-json`, o mesmo que o Agent SDK usa. Dá dados estruturados, mas a API é marcada como experimental.
+- **Sidebar:** busca, fixar, arquivar e ordenação manual de projetos.
+- Estimativa local de tokens do Antigravity.
+- Notificações (por exemplo, "acima do ritmo na semanal").
+- Tema claro.

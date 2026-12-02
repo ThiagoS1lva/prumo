@@ -1,0 +1,18 @@
+# Prumo
+
+ADE minimalista em Rust (eframe/egui) para Windows: sidebar por projeto e pace de uso das cotas do Claude e do Antigravity. O plano completo, com decisões, arquitetura e fases, está em [docs/PLANO.md](docs/PLANO.md). Leia antes de mudar escopo ou arquitetura.
+
+## Regras do repositório
+
+- **Nunca ler, copiar ou usar tokens OAuth** (`~/.claude/.credentials.json`, Credential Manager, `acp_token.json`, etc.). Dados de cota vêm só dos binários oficiais: `claude -p /usage` e `agy -p /usage --output-format json`. Usar o token da assinatura fora do app oficial viola os termos da Anthropic e do Google e pode suspender a conta.
+- Abra os dados locais dos providers **só para leitura** (`conversation_summaries.db` com `?mode=ro`; JSONL do Claude apenas lidos).
+- Strings da UI em **PT-BR direto no código**, sem sistema de i18n. Identificadores em inglês; comentários, docs e mensagens de commit em português.
+- O que for adiado vai para a seção "Depois" de `docs/PLANO.md`, nunca fica só na conversa.
+- Validação antes de commitar: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`.
+- Mudanças no parsing de `/usage` vêm acompanhadas de uma fixture real em `tests/fixtures/usage/`. Antes de commitar uma fixture, troque dados pessoais (caminhos, IDs de sessão) por valores genéricos.
+
+## Armadilhas conhecidas
+
+- **Git Bash converte `/usage` em caminho.** `agy -p "/usage"` rodado no Git Bash vira `C:/Program Files/Git/usage`, e o `agy` executa **um turno de verdade**, gastando cota. Nos testes manuais pelo Git Bash use `MSYS_NO_PATHCONV=1`. No código use `std::process::Command` com o argumento literal, nunca passando por um shell.
+- **`claude -p` cria uma sessão no diretório atual.** Rode as sondagens com cwd em `%LOCALAPPDATA%\prumo\sonda` e ignore essa pasta na sidebar, senão as sondagens viram "threads".
+- **`reset_time` em `1970-01-01T00:00:00Z` no `agy /usage`** indica janela ainda não iniciada. Mostre "Não iniciada" e não calcule pace.
