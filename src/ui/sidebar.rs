@@ -353,6 +353,25 @@ impl PrumoApp {
                     self.actions.push(Action::OpenChanges(view.path.clone()));
                     ui.close();
                 }
+                if git.is_some() {
+                    let gh_snap = self
+                        .github
+                        .get(&view.path)
+                        .and_then(|g| g.result.as_ref())
+                        .and_then(|r| r.as_ref().ok());
+                    if ui.button("Abrir no GitHub").clicked() {
+                        self.actions.push(Action::OpenGithubRepo(view.path.clone()));
+                        ui.close();
+                    }
+                    if let Some(pr) = gh_snap.and_then(|s| s.pr.as_ref())
+                        && ui
+                            .button(format!("Abrir PR #{} no GitHub", pr.number))
+                            .clicked()
+                    {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(pr.url.clone()));
+                        ui.close();
+                    }
+                }
                 ui.separator();
                 if ui.button("Mover para cima").clicked() {
                     self.actions

@@ -16,6 +16,16 @@ use crate::projects::{self, ProjectView, Suggestion};
 use crate::sources::{SourceError, commands};
 use crate::worker::{Update, Workers};
 
+/// Resultado assíncrono da busca de `gh run view <id> --log-failed` para "Corrigir no chat".
+struct GhLogResult {
+    project: PathBuf,
+    run_id: u64,
+    workflow: String,
+    branch: String,
+    url: String,
+    result: Result<String, crate::sources::github::GithubError>,
+}
+
 /// Popover flutuante de "Citar" aberto logo abaixo de um trecho selecionado na conversa.
 pub struct PendingQuote {
     pub chat_id: String,
@@ -112,6 +122,16 @@ pub enum Action {
     ToggleGithubEnabled,
     SetGithubRefreshMinutes(u64),
     ToggleProjectGithub(PathBuf),
+    /// Busca `gh run view <id> --log-failed` em thread e insere no compositor (nunca envia sozinho).
+    FixCiInChat {
+        project: PathBuf,
+        run_id: u64,
+        workflow: String,
+        branch: String,
+        url: String,
+    },
+    /// Abre o repositório do projeto no GitHub pelo navegador.
+    OpenGithubRepo(PathBuf),
     /// Leva texto e/ou citação ao compositor da conversa selecionada, se for do projeto, ou de
     /// uma conversa nova nele. Nunca envia sozinho.
     PrefillChat(PathBuf, String, Option<Quote>),
@@ -196,6 +216,12 @@ pub struct PrumoApp {
     attach_rx: crossbeam_channel::Receiver<(u64, Result<Prepared, String>)>,
     picked_tx: crossbeam_channel::Sender<(String, Vec<PathBuf>)>,
     picked_rx: crossbeam_channel::Receiver<(String, Vec<PathBuf>)>,
+    gh_log_tx: crossbeam_channel::Sender<GhLogResult>,
+    gh_log_rx: crossbeam_channel::Receiver<GhLogResult>,
+    /// Run do Actions cujo log de falha está sendo baixado para "Corrigir no chat".
+    pub gh_log_loading: Option<u64>,
+    gh_open_tx: crossbeam_channel::Sender<Result<String, String>>,
+    gh_open_rx: crossbeam_channel::Receiver<Result<String, String>>,
     /// Popover flutuante de "Citar" para texto selecionado na transcrição.
     pub pending_quote: Option<PendingQuote>,
     /// Área da transcrição no quadro atual (filtra seleções fora da conversa).
@@ -255,6 +281,8 @@ impl PrumoApp {
         );
         let (attach_tx, attach_rx) = crossbeam_channel::unbounded();
         let (picked_tx, picked_rx) = crossbeam_channel::unbounded();
+        let (gh_log_tx, gh_log_rx) = crossbeam_channel::unbounded();
+        let (gh_open_tx, gh_open_rx) = crossbeam_channel::unbounded();
         Self {
             config,
             workers,
@@ -294,6 +322,11 @@ impl PrumoApp {
             attach_rx,
             picked_tx,
             picked_rx,
+            gh_log_tx,
+            gh_log_rx,
+            gh_log_loading: None,
+            gh_open_tx,
+            gh_open_rx,
             pending_quote: None,
             transcript_rect: None,
             settled_selection,
@@ -634,6 +667,43 @@ impl PrumoApp {
             .is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(6))
         {
             self.attach_notice = None;
+        }
+    }
+
+    /// Recebe logs de falha do CI e URLs resolvidas do GitHub em segundo plano.
+    fn poll_gh_bridge(&mut self, ctx: &egui::Context) {
+        let logs: Vec<_> = self.gh_log_rx.try_iter().collect();
+        for item in logs {
+            if self.gh_log_loading == Some(item.run_id) {
+                self.gh_log_loading = None;
+            }
+            let prompt = format!(
+                "O CI falhou em `{}` na branch `{}` (run #{}). Investigue e corrija:",
+                item.workflow, item.branch, item.run_id
+            );
+            match item.result {
+                Ok(log) if !log.trim().is_empty() => {
+                    let quote = Quote {
+                        text: log,
+                        comment: format!("Log do CI: {}", item.url),
+                    };
+                    self.prefill_chat(item.project, prompt, Some(quote));
+                }
+                Ok(_) => {
+                    self.prefill_chat(item.project, format!("{prompt}\n{}", item.url), None);
+                }
+                Err(e) => {
+                    self.status = Some(format!("Erro ao baixar log do CI: {}", e.message()));
+                    self.prefill_chat(item.project, format!("{prompt}\n{}", item.url), None);
+                }
+            }
+        }
+        let urls: Vec<_> = self.gh_open_rx.try_iter().collect();
+        for res in urls {
+            match res {
+                Ok(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+                Err(msg) => self.status = Some(msg),
+            }
         }
     }
 
@@ -1205,6 +1275,55 @@ impl PrumoApp {
                         self.workers.refresh_github(project, branch);
                     }
                 }
+                Action::FixCiInChat {
+                    project,
+                    run_id,
+                    workflow,
+                    branch,
+                    url,
+                } => {
+                    if self.gh_log_loading == Some(run_id) {
+                        continue;
+                    }
+                    self.gh_log_loading = Some(run_id);
+                    let tx = self.gh_log_tx.clone();
+                    let ctx = ctx.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("gh-log".into())
+                        .spawn(move || {
+                            let result =
+                                crate::sources::github::fetch_run_log_failed(&project, run_id);
+                            let _ = tx.send(GhLogResult {
+                                project,
+                                run_id,
+                                workflow,
+                                branch,
+                                url,
+                                result,
+                            });
+                            ctx.request_repaint();
+                        });
+                }
+                Action::OpenGithubRepo(project) => {
+                    if let Some(Ok(snap)) =
+                        self.github.get(&project).and_then(|s| s.result.as_ref())
+                    {
+                        ctx.open_url(egui::OpenUrl::new_tab(snap.repo.url()));
+                    } else {
+                        let tx = self.gh_open_tx.clone();
+                        let ctx = ctx.clone();
+                        let _ =
+                            std::thread::Builder::new()
+                                .name("gh-open".into())
+                                .spawn(move || {
+                                    let res = crate::sources::github::detect_repo(&project)
+                                        .map(|r| r.url())
+                                        .map_err(|e| e.message().to_string());
+                                    let _ = tx.send(res);
+                                    ctx.request_repaint();
+                                });
+                    }
+                }
                 Action::PrefillChat(project, text, quote) => {
                     self.prefill_chat(project, text, quote);
                 }
@@ -1520,6 +1639,7 @@ impl eframe::App for PrumoApp {
         self.poll_chats(&ctx);
         self.images.poll(&ctx);
         self.poll_attachments(&ctx);
+        self.poll_gh_bridge(&ctx);
         self.mcp.poll(&ctx);
 
         // Fechar com chat rodando pede confirmação.
