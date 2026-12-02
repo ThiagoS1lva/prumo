@@ -16,25 +16,6 @@ const MAX_SUGGESTIONS: usize = 6;
 
 impl PrumoApp {
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui) {
-        // Ctrl+N: conversa nova no projeto da conversa selecionada (ou no primeiro).
-        if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::N)) {
-            let cwd = self
-                .selected
-                .as_ref()
-                .and_then(|(_, id)| {
-                    self.views
-                        .iter()
-                        .find(|v| v.threads.iter().any(|t| &t.id == id))
-                        .map(|v| v.path.clone())
-                        .or_else(|| self.chats.get(id).map(|c| c.cwd.clone()))
-                })
-                .or_else(|| self.views.first().map(|v| v.path.clone()));
-            if let Some(cwd) = cwd {
-                self.actions
-                    .push(Action::NewChat(self.config.last_provider, cwd));
-            }
-        }
-
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new("Projetos")

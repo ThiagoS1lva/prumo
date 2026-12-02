@@ -1,6 +1,6 @@
-//! Barra de título customizada (janela sem bordas nativas, estilo T3 Code):
-//! - esquerda: alternar sidebar + logo/nome do Prumo + breadcrumb `projeto / conversa`;
-//! - direita: alternar painel de cotas + controles nativos (minimizar, maximizar, fechar);
+//! Barra de título customizada (janela sem bordas nativas):
+//! - esquerda: marca do Prumo + breadcrumb `projeto / conversa`;
+//! - direita: controles nativos (minimizar, maximizar, fechar). Os painéis abrem pela faixa;
 //! - arrastar na área livre move a janela; duplo clique maximiza/restaura; bordas redimensionam.
 
 use eframe::egui::{
@@ -46,10 +46,9 @@ impl PrumoApp {
             .exact_size(TITLEBAR_HEIGHT)
             .frame(
                 egui::Frame::new()
-                    .fill(style::BG_SIDEBAR)
-                    .stroke(Stroke::new(1.0, style::BORDER))
+                    .fill(style::BG_BASE)
                     .inner_margin(Margin {
-                        left: 10,
+                        left: 16,
                         right: 4,
                         top: 0,
                         bottom: 0,
@@ -68,14 +67,6 @@ impl PrumoApp {
 
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-
-                    // Botão de alternar a sidebar esquerda.
-                    let left_toggle = panel_toggle_button(ui, true, self.show_sidebar)
-                        .on_hover_text("Mostrar/ocultar barra lateral");
-                    interactive_rects.push(left_toggle.rect);
-                    if left_toggle.clicked() {
-                        self.show_sidebar = !self.show_sidebar;
-                    }
 
                     // Ícone do Prumo (prumo dourado vetorial) + nome.
                     paint_prumo_mark(ui);
@@ -116,7 +107,7 @@ impl PrumoApp {
                         );
                     }
 
-                    // Direita: controles da janela + alternar painel de cotas.
+                    // Direita: controles da janela.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
 
@@ -143,54 +134,6 @@ impl PrumoApp {
                         interactive_rects.push(min_btn.rect);
                         if min_btn.clicked() {
                             ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
-                        }
-
-                        ui.add_space(6.0);
-                        let usage_toggle = icon_toggle_button(
-                            ui,
-                            widgets::SolarIcon::Gauge,
-                            self.show_usage_panel,
-                            None,
-                        )
-                        .on_hover_text("Cotas e contexto");
-                        interactive_rects.push(usage_toggle.rect);
-                        if usage_toggle.clicked() {
-                            self.show_usage_panel = !self.show_usage_panel;
-                        }
-
-                        let ci_dot = self
-                            .active_ci_state()
-                            .map(crate::ui::github_panel::ci_color);
-                        let gh_hover = match self.active_ci_state() {
-                            Some(crate::sources::github::CiState::Success) => "GitHub · CI passou",
-                            Some(crate::sources::github::CiState::Pending) => {
-                                "GitHub · CI em andamento"
-                            }
-                            Some(crate::sources::github::CiState::Failure) => "GitHub · CI falhou",
-                            None => "GitHub (PR e CI)",
-                        };
-                        let github_toggle = icon_toggle_button(
-                            ui,
-                            widgets::SolarIcon::Github,
-                            self.show_github_panel,
-                            ci_dot,
-                        )
-                        .on_hover_text(gh_hover);
-                        interactive_rects.push(github_toggle.rect);
-                        if github_toggle.clicked() {
-                            self.show_github_panel = !self.show_github_panel;
-                        }
-
-                        let changes_toggle = icon_toggle_button(
-                            ui,
-                            widgets::SolarIcon::Changes,
-                            self.changes.open,
-                            None,
-                        )
-                        .on_hover_text("Alterações do projeto (Ctrl+Shift+G)");
-                        interactive_rects.push(changes_toggle.rect);
-                        if changes_toggle.clicked() {
-                            self.actions.push(crate::app::Action::ToggleChanges(None));
                         }
                     });
                 });
@@ -232,70 +175,6 @@ fn paint_prumo_mark(ui: &mut Ui) {
         pos2(c.x - 4.5, c.y + 1.0),
     ];
     p.add(egui::Shape::convex_polygon(pts, style::AMBER, Stroke::NONE));
-}
-
-/// Botão de ícone de painel lateral (esquerda ou direita) com Solar Icons.
-fn panel_toggle_button(ui: &mut Ui, left_side: bool, active: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 24.0), Sense::click());
-    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    if ui.is_rect_visible(rect) {
-        let fill = if resp.hovered() {
-            style::BG_SURFACE_HOVER
-        } else if active {
-            style::BG_SURFACE
-        } else {
-            Color32::TRANSPARENT
-        };
-        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-        let color = if active || resp.hovered() {
-            style::TEXT_PRIMARY
-        } else {
-            style::TEXT_MUTED
-        };
-        let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(15.0));
-        widgets::paint_solar_icon_ex(
-            ui,
-            widgets::SolarIcon::Sidebar,
-            icon_rect,
-            color,
-            !left_side,
-        );
-    }
-    resp
-}
-
-/// Botão de ícone que liga e desliga um painel (Cotas, GitHub, Alterações) na barra superior.
-fn icon_toggle_button(
-    ui: &mut Ui,
-    icon: widgets::SolarIcon,
-    active: bool,
-    status_dot: Option<Color32>,
-) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 24.0), Sense::click());
-    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    if ui.is_rect_visible(rect) {
-        let fill = if resp.hovered() {
-            style::BG_SURFACE_HOVER
-        } else if active {
-            style::BG_SURFACE_ACTIVE
-        } else {
-            Color32::TRANSPARENT
-        };
-        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-        let color = if active || resp.hovered() {
-            style::TEXT_PRIMARY
-        } else {
-            style::TEXT_MUTED
-        };
-        let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(16.0));
-        widgets::paint_solar_icon(ui, icon, icon_rect, color);
-        if let Some(dot) = status_dot {
-            let c = pos2(rect.right() - 5.5, rect.top() + 5.5);
-            ui.painter().circle_filled(c, 3.8, style::BG_SIDEBAR);
-            ui.painter().circle_filled(c, 2.7, dot);
-        }
-    }
-    resp
 }
 
 #[derive(Clone, Copy)]

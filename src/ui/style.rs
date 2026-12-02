@@ -340,11 +340,16 @@ fn first_font(dir: &std::path::Path, candidates: &[&str]) -> Option<Vec<u8>> {
         .find_map(|name| std::fs::read(dir.join(name)).ok())
 }
 
-pub fn sidebar_frame(_ctx: &egui::Context) -> egui::Frame {
+/// Espaço entre os cartões da moldura (sidebar, conversa e painel lateral).
+pub const GAP: f32 = 6.0;
+
+/// Cartão flutuante da moldura: `BG_PANEL`, borda `BORDER` e raio 10. A margem interna fica com
+/// quem usa.
+pub fn panel_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(BG_PANEL)
         .stroke(Stroke::new(1.0, BORDER))
-        .inner_margin(Margin::symmetric(10, 10))
+        .corner_radius(CornerRadius::same(10))
 }
 
 pub fn card_frame() -> egui::Frame {
