@@ -19,6 +19,7 @@
 | Escopo v0.1 | Somente leitura: sidebar por projeto + painel de pace + detalhes da thread com "Continuar no terminal". |
 | Escopo v0.2 | Chat do Claude dentro do app, para substituir o terminal no dia a dia (como o T3 Code). Integrado na release v0.3.0; detalhes na seção 10. |
 | Escopo v0.3 | Chat do Antigravity via `agy acp` ([`docs/v0.3.md`](v0.3.md)), refinamento de UI/UX ([`docs/v0.4.md`](v0.4.md)), autocomplete `/`, leitor lateral `.md`, Solar Icons, rolagem virtualizada e imagens no chat ([`docs/imagens.md`](imagens.md)). |
+| Escopo v0.4 | Integração com Git e GitHub via `git` e `gh`, em [`docs/github.md`](github.md): estado da branch na sidebar (feito), **aba "Alterações"** no painel lateral direito com os arquivos alterados (+/-, letra de estado) e o diff de cada um sem abrir o arquivo (só leitura), card de PR/CI, issues e ponte para o chat. |
 | Worktrees | Não existem no Prumo (decisão, não pendência). |
 | **Credenciais** | **O Prumo nunca lê nem usa tokens OAuth.** Toda informação de cota vem dos binários oficiais (`claude`, `agy`). Os dois fornecedores proíbem usar o token da assinatura em ferramentas de terceiros, sob risco de suspensão da conta. |
 
@@ -40,7 +41,7 @@ src/
   time_fmt.rs        "agora" / 26m / 21h / 2d, "reseta em 2d 17h", datas locais
   transcript.rs      carregamento em background e cache das transcrições
   updater.rs         checagem e aplicação de atualizações via Velopack
-  worker.rs          threads de sessões (notify + releitura) e de cotas (sondagem periódica)
+  worker.rs          threads de sessões (notify + releitura), de cotas (sondagem periódica) e do Git (notify em .git + releitura)
   chat/
     mod.rs           constantes de modelos/esforços e exports
     backend.rs       trait ChatBackend comum aos providers
@@ -60,6 +61,7 @@ src/
     agy_sessions.rs      lê ~/.gemini/*/conversation_summaries.db (somente leitura) -> Thread
     agy_usage.rs         roda `agy -p /usage --output-format json` e interpreta o JSON
     commands.rs          descoberta de comandos `/` e skills locais + ao vivo por provider
+    git.rs               `git status --porcelain=v2 --branch` -> GitStatus (branch, ↑/↓, alterações)
     mcp.rs               descoberta RO, CRUD via CLI (`claude mcp`/`agy mcp`), importador JSON e overrides por projeto
   ui/
     titlebar.rs      barra de título customizada (toggle sidebar, breadcrumb, ícone de cotas, controles)

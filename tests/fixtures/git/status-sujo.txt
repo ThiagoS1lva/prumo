@@ -1,0 +1,7 @@
+# branch.oid 22f806d82bb10f5b2ad128a5528cd9016dbe06bd
+# branch.head main
+# branch.upstream origin/main
+# branch.ab +1 -0
+2 RM N... 100644 100644 100644 78981922613b2afb6025042ff6bd878ac1994e85 78981922613b2afb6025042ff6bd878ac1994e85 R100 b.txt	a.txt
+1 .M N... 100644 100644 100644 b77b4eb1d946f923f61785536da9ca5af6909f06 b77b4eb1d946f923f61785536da9ca5af6909f06 src/s.rs
+? novo.txt

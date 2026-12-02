@@ -50,6 +50,8 @@ pub enum SolarIcon {
     Add,
     Close,
     Paperclip,
+    /// Medidor das Cotas (arco com ponteiro), desenhado no estilo dos Solar Icons.
+    Gauge,
 }
 
 pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
@@ -71,6 +73,7 @@ pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
         SolarIcon::Add => egui::include_image!("../../assets/icons/solar/add.svg"),
         SolarIcon::Close => egui::include_image!("../../assets/icons/solar/close.svg"),
         SolarIcon::Paperclip => egui::include_image!("../../assets/icons/solar/paperclip.svg"),
+        SolarIcon::Gauge => egui::include_image!("../../assets/icons/solar/gauge.svg"),
     }
 }
 
@@ -107,6 +110,117 @@ pub fn solar_icon_button(
         paint_solar_icon(ui, icon, icon_rect, tint);
     }
     resp
+}
+
+/// Branch, commits a enviar/puxar e ponto de alterações locais, ao lado do nome do projeto.
+/// Medido antes (`new`) para o nome do projeto saber quanto espaço sobra.
+pub struct GitBadge {
+    branch: std::sync::Arc<egui::Galley>,
+    ahead: Option<std::sync::Arc<egui::Galley>>,
+    behind: Option<std::sync::Arc<egui::Galley>>,
+    dot: Option<Color32>,
+    pub width: f32,
+}
+
+const GIT_BRANCH_MAX: f32 = 110.0;
+/// Menor largura da branch: abaixo disso ela some no "…" e o nome do projeto tem prioridade.
+const GIT_BRANCH_MIN: f32 = 44.0;
+const GIT_ARROW_W: f32 = 7.0;
+const GIT_GAP: f32 = 6.0;
+
+impl GitBadge {
+    /// `branch_max` limita a largura da branch (até `GIT_BRANCH_MAX`), para o nome do projeto
+    /// caber primeiro numa sidebar estreita.
+    pub fn new(ui: &Ui, status: &crate::sources::git::GitStatus, branch_max: f32) -> Self {
+        let font = FontId::proportional(12.0);
+        let branch_color = if status.branch.is_some() {
+            style::TEXT_SECONDARY
+        } else {
+            style::TEXT_MUTED
+        };
+        let branch = truncated(
+            ui,
+            &status.label(),
+            font.clone(),
+            branch_color,
+            branch_max.clamp(GIT_BRANCH_MIN, GIT_BRANCH_MAX),
+        );
+        let count = |n: u32, color: Color32| {
+            (n > 0).then(|| truncated(ui, &n.to_string(), font.clone(), color, 40.0))
+        };
+        let ahead = count(status.ahead, style::ACCENT);
+        let behind = count(status.behind, style::AMBER);
+        let dot = if status.conflicts > 0 {
+            Some(style::RED)
+        } else if status.is_dirty() {
+            Some(style::AMBER)
+        } else {
+            None
+        };
+        let mut width = branch.size().x;
+        for g in [&ahead, &behind].into_iter().flatten() {
+            width += GIT_GAP + GIT_ARROW_W + 2.0 + g.size().x;
+        }
+        if dot.is_some() {
+            width += GIT_GAP + 6.0;
+        }
+        Self {
+            branch,
+            ahead,
+            behind,
+            dot,
+            width,
+        }
+    }
+
+    /// Largura do crachá sem a branch (setas, contagens e ponto).
+    pub fn extras_width(&self) -> f32 {
+        self.width - self.branch.size().x
+    }
+
+    pub fn show(self, ui: &mut Ui) -> Response {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(self.width, 18.0), Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            return response;
+        }
+        let painter = ui.painter();
+        let cy = rect.center().y;
+        let mut x = rect.left();
+        let text_y = |g: &egui::Galley| cy - g.size().y / 2.0;
+        painter.galley(
+            pos2(x, text_y(&self.branch)),
+            self.branch.clone(),
+            style::TEXT_SECONDARY,
+        );
+        x += self.branch.size().x;
+        for (galley, up, color) in [
+            (&self.ahead, true, style::ACCENT),
+            (&self.behind, false, style::AMBER),
+        ] {
+            let Some(g) = galley else { continue };
+            x += GIT_GAP;
+            paint_small_arrow(painter, pos2(x + GIT_ARROW_W / 2.0, cy), up, color);
+            x += GIT_ARROW_W + 2.0;
+            painter.galley(pos2(x, text_y(g)), g.clone(), color);
+            x += g.size().x;
+        }
+        if let Some(color) = self.dot {
+            x += GIT_GAP;
+            painter.circle_filled(pos2(x + 3.0, cy), 3.0, color);
+        }
+        response
+    }
+}
+
+/// Seta vertical pequena desenhada com o `painter` (a fonte padrão do egui não garante ↑ ↓).
+fn paint_small_arrow(painter: &egui::Painter, center: egui::Pos2, up: bool, color: Color32) {
+    let stroke = Stroke::new(1.4, color);
+    let dir = if up { -1.0 } else { 1.0 };
+    let tip = pos2(center.x, center.y + 4.0 * dir);
+    let tail = pos2(center.x, center.y - 4.0 * dir);
+    painter.line_segment([tail, tip], stroke);
+    painter.line_segment([pos2(center.x - 3.0, tip.y - 3.0 * dir), tip], stroke);
+    painter.line_segment([pos2(center.x + 3.0, tip.y - 3.0 * dir), tip], stroke);
 }
 
 /// Texto numa linha só, cortado com "…" se passar de `max_width`.

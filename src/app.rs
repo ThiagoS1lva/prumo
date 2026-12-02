@@ -107,6 +107,19 @@ pub enum Action {
     ApplyUpdate,
 }
 
+/// Última leitura do Git de um projeto.
+pub struct GitEntry {
+    /// `Ok(None)`: a pasta não é um repositório Git.
+    pub result: Result<Option<crate::sources::git::GitStatus>, SourceError>,
+    pub at: chrono::DateTime<chrono::Utc>,
+}
+
+impl GitEntry {
+    pub fn status(&self) -> Option<&crate::sources::git::GitStatus> {
+        self.result.as_ref().ok().and_then(Option::as_ref)
+    }
+}
+
 pub struct PrumoApp {
     pub config: Config,
     workers: Workers,
@@ -117,6 +130,8 @@ pub struct PrumoApp {
     pub views: Vec<ProjectView>,
     pub suggestions: Vec<Suggestion>,
     pub usage: HashMap<Provider, UsageState>,
+    /// Estado do Git local por pasta de projeto (`config.projects[].path`).
+    pub git: HashMap<PathBuf, GitEntry>,
     pub selected: Option<(Provider, String)>,
     /// Chaves (`Thread::key`) selecionadas em massa dentro de um projeto (Shift+Click / Ctrl+Click).
     pub multi_selected: HashSet<String>,
@@ -213,6 +228,7 @@ impl PrumoApp {
             views: Vec::new(),
             suggestions: Vec::new(),
             usage: HashMap::new(),
+            git: HashMap::new(),
             selected: None,
             multi_selected: HashSet::new(),
             multi_anchor: None,
@@ -311,6 +327,9 @@ impl PrumoApp {
                     state.result = Some(result);
                     state.at = Some(at);
                 }
+                Update::Git { path, result, at } => {
+                    self.git.insert(path, GitEntry { result, at });
+                }
                 Update::Commands {
                     provider,
                     cwd,
@@ -326,6 +345,13 @@ impl PrumoApp {
     }
 
     fn regroup(&mut self) {
+        self.workers.set_git_projects(
+            self.config
+                .projects
+                .iter()
+                .map(|p| p.path.clone())
+                .collect(),
+        );
         let deleted: HashSet<&str> = self.config.deleted.iter().map(String::as_str).collect();
         let active: Vec<Thread> = self
             .threads
@@ -609,6 +635,8 @@ impl PrumoApp {
         let mut live_commands: Vec<(Provider, PathBuf, Vec<SlashCommand>)> = Vec::new();
         let mut live_mcp_status = Vec::new();
         let mut agy_turn_done = false;
+        // O agente provavelmente mexeu nos arquivos: relê o Git das pastas destes chats.
+        let mut git_turns: Vec<PathBuf> = Vec::new();
         let mut rekey: Vec<(String, String, Provider)> = Vec::new();
         for (id, chat) in &mut self.chats {
             let visible = focused && selected.as_deref() == Some(id.as_str());
@@ -616,6 +644,7 @@ impl PrumoApp {
             for notice in chat.poll(ctx) {
                 match notice {
                     Notice::TurnDone { failed } => {
+                        git_turns.push(chat.cwd.clone());
                         if chat.provider == Provider::Antigravity {
                             agy_turn_done = true;
                         }
@@ -660,6 +689,9 @@ impl PrumoApp {
         }
         if agy_turn_done {
             self.workers.notify_agy_turn_done();
+        }
+        for cwd in git_turns {
+            self.workers.refresh_git(cwd);
         }
         if self.config.notifications && !focused {
             for (title, id) in toasts {
