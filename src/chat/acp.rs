@@ -1026,6 +1026,13 @@ fn format_tool_args(args: &Value) -> String {
     if let Some(cmd) = args.get("CommandLine").and_then(Value::as_str) {
         return cmd.to_string();
     }
+    // Em `call_mcp_tool`, o resumo já exibe `servidor · ferramenta`; foca nos argumentos reais.
+    if args.get("ServerName").is_some()
+        && args.get("ToolName").is_some()
+        && let Some(inner) = args.get("Arguments")
+    {
+        return serde_json::to_string_pretty(inner).unwrap_or_default();
+    }
     serde_json::to_string_pretty(args).unwrap_or_default()
 }
 
