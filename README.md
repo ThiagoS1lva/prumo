@@ -13,7 +13,7 @@ Versão atual: **v0.3.8**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura 
 - **Leitor lateral de Markdown (`.md`):** clique em caminhos `.md` citados no chat ou use `/artifact` para abrir no painel lateral com recarga automática e alternância entre visualização estilizada e texto puro.
 - **Citar trechos:** arraste o mouse sobre qualquer texto da conversa para citar no compositor com comentário opcional.
 - **Seletor unificado de modelo e esforço:** troca rápida de provider (em conversas novas), modelo, nível de esforço e favoritos com atalhos `Ctrl+1..9`.
-- **Painel de cotas e ritmo (*pace*):** acessível pela barra de título, mostra janelas de 5h e semanais com o tracinho do ritmo, gasto estimado do Claude e notificações do Windows.
+- **Painel de cotas, ritmo (*pace*) e MCPs:** acessível pela barra de título, mostra janelas de 5h e semanais com o tracinho do ritmo, gasto estimado do Claude, barra de contexto, toggles de servidores MCP por projeto e gerenciador completo (adicionar, editar, colar JSON, copiar entre Claude e Antigravity, testar conexões e autenticar OAuth).
 
 ## Instalar
 
@@ -35,4 +35,4 @@ Os projetos e preferências ficam em `%APPDATA%\prumo\config.toml`. O Prumo nunc
 - [docs/v0.3.md](docs/v0.3.md) — chat do Antigravity via `agy acp`.
 - [docs/v0.4.md](docs/v0.4.md) — refinamento visual e evoluções de UI/UX (v0.3.1–v0.3.8).
 - [docs/imagens.md](docs/imagens.md) — suporte a imagens no chat (Claude e Antigravity).
-- [docs/mcp.md](docs/mcp.md) — planejamento de gerenciamento completo de MCPs.
+- [docs/mcp.md](docs/mcp.md) — gerenciamento completo de servidores MCP (Claude e Antigravity).

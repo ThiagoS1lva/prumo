@@ -60,10 +60,12 @@ src/
     agy_sessions.rs      lê ~/.gemini/*/conversation_summaries.db (somente leitura) -> Thread
     agy_usage.rs         roda `agy -p /usage --output-format json` e interpreta o JSON
     commands.rs          descoberta de comandos `/` e skills locais + ao vivo por provider
+    mcp.rs               descoberta RO, CRUD via CLI (`claude mcp`/`agy mcp`), importador JSON e overrides por projeto
   ui/
     titlebar.rs      barra de título customizada (toggle sidebar, breadcrumb, ícone de cotas, controles)
     sidebar.rs       busca, fixadas, projetos, threads, seleção múltipla e ações em massa
-    usage_panel.rs   card de cotas + contexto no canto superior direito
+    usage_panel.rs   card de cotas + contexto + seção rápida de MCPs no canto superior direito
+    mcp_modal.rs     gerenciador completo de servidores MCP (CRUD, colar JSON, cópia entre providers, OAuth)
     transcript.rs    transcrição virtualizada, citações, aprovações, diffs e bolhas com imagens
     composer.rs      compositor multi-linha com Markdown ao vivo, anexos, fila e popup `/`
     model_picker.rs  seletor unificado de 3 colunas (favoritos, provider/modelos, esforço)
@@ -178,9 +180,9 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 - Menu da conversa: "Fixar no topo", "Arquivar", "Excluir", "Continuar no terminal", "Abrir pasta". As fixadas saem da lista do projeto e vão para a seção "Fixadas", no topo da sidebar (o tooltip mostra o projeto). Fixadas, arquivadas e excluídas ficam no `config.toml` pela chave `provider:id`.
 - Ícone do app (prumo de pedreiro) gerado por `assets/make_icon.py`, embutido no `.exe` pelo `build.rs` (`winresource`), na janela e no instalador (`vpk --icon`). Ícones da interface em SVG (Solar Icons em `assets/icons/solar/`).
 
-### Painel de pace e contexto
+### Painel de pace, contexto e MCPs
 - Card no canto superior direito, aberto/fechado pelo ícone de Cotas na barra de título.
-- Um bloco por provider: o Claude tem Sessão + Semanal; o Antigravity tem os grupos Gemini e Claude/GPT, cada um com 5h + Semanal. Na base do mesmo card aparece a barra de contexto da conversa ativa.
+- Um bloco por provider: o Claude tem Sessão + Semanal; o Antigravity tem os grupos Gemini e Claude/GPT, cada um com 5h + Semanal. Na base do mesmo card aparecem a barra de contexto da conversa ativa e a seção **MCP** (toggles por projeto/ao vivo e botão **Gerenciar…** para o modal completo; ver [`docs/mcp.md`](mcp.md)).
 - Cada janela: rótulo, barra de "restante" com o tracinho do ritmo, % restante e ícone do estado de pace.
 - Botão "Atualizar" e indicação "atualizado há X min".
 - Erros visíveis e específicos: "Claude não encontrado no PATH", "Faça login no Claude", "Formato do /usage mudou".

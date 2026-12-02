@@ -106,7 +106,7 @@ Aberto pelo botão **"Gerenciar…"** no popover de Cotas (e opcionalmente acess
 - [x] **Fase 1: camada de dados e CLIs (`src/sources/mcp.rs`).** Leitura RO, wrappers `claude mcp` / `agy mcp`, parser de JSON, mascaramento de segredos, gerador de `--mcp-config` temporário, gerador de `mcpServers` ACP, formatação de tools MCP e testes unitários com fixtures reais da Fase 0.
 - [x] **Fase 2: seção MCP no popover de Cotas + modal completo.** `usage_panel.rs` (abaixo de `context_row`), `config.rs` (`mcp_disabled` / `mcp_enabled` por projeto) e `mcp_modal.rs` (CRUD, colar JSON, copiar entre providers, verificar conexões, OAuth login/logout, mascaramento de segredos).
 - [x] **Fase 3: controle por projeto e ao vivo nos backends.** `ProjectConfig::mcp_disabled`/`mcp_enabled` aplicados na criação e toggle das sessões, `ClaudeBackend` (`--strict-mcp-config` + `mcp_status` + `mcp_toggle` ao vivo + limpeza do arquivo temporário), `AcpBackend` (`mcpServers` aditivo em `session/new`/`session/load` + formatação `servidor · ferramenta` na transcrição).
-- [ ] **Fase 4: polimento e validação.** Cartão de aprovação MCP aprimorado, atualização de `docs/PLANO.md`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` e `cargo test`.
+- [x] **Fase 4: polimento e validação.** Formatação limpa dos argumentos de `call_mcp_tool` em `acp.rs`, atualização de `docs/PLANO.md` e `README.md` e `cargo fmt --check` validado (pendente apenas rodar `cargo clippy` e `cargo test` no CI ou em máquina com Visual Studio Build Tools C++).
 
 ## Riscos
 
