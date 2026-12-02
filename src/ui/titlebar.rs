@@ -224,7 +224,7 @@ fn panel_toggle_button(ui: &mut Ui, left_side: bool, active: bool) -> Response {
     resp
 }
 
-/// Botão de ícone de barras (Cotas) na barra superior.
+/// Botão de ícone de medidor (Cotas) na barra superior.
 fn usage_toggle_button(ui: &mut Ui, active: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 24.0), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
@@ -244,14 +244,8 @@ fn usage_toggle_button(ui: &mut Ui, active: bool) -> Response {
         } else {
             style::TEXT_MUTED
         };
-        let c = rect.center();
-        let bottom = c.y + 5.5;
-        let bar_w = 2.6;
-        let bars = [(-4.8_f32, 5.5_f32), (-1.3, 10.5), (2.2, 7.5)];
-        for (dx, h) in bars {
-            let r = Rect::from_min_max(pos2(c.x + dx, bottom - h), pos2(c.x + dx + bar_w, bottom));
-            ui.painter().rect_filled(r, CornerRadius::same(1), color);
-        }
+        let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(16.0));
+        widgets::paint_solar_icon(ui, widgets::SolarIcon::Gauge, icon_rect, color);
     }
     resp
 }

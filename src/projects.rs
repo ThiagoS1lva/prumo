@@ -15,7 +15,7 @@ pub fn norm(path: &Path) -> String {
 }
 
 /// `cwd` está dentro de `dir` (ou é a própria pasta)?
-fn is_within(cwd: &str, dir: &str) -> bool {
+pub fn is_within(cwd: &str, dir: &str) -> bool {
     cwd == dir || (cwd.starts_with(dir) && cwd[dir.len()..].starts_with('\\'))
 }
 

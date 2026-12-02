@@ -257,18 +257,55 @@ impl PrumoApp {
             // Na busca, todo projeto com resultado aparece aberto.
             let collapsed = view.collapsed && !searching;
 
-            // Cabeçalho do projeto: monograma + nome. Clique recolhe; botão direito abre o menu.
+            let git_entry = self.git.get(&view.path);
+            let git = git_entry.and_then(|e| e.status());
+            let mut hover = view.path.display().to_string();
+            if let (Some(entry), Some(status)) = (git_entry, git) {
+                hover.push_str("\n\n");
+                hover.push_str(&status.describe());
+                let since = crate::time_fmt::compact_since(entry.at, now);
+                if since == "agora" {
+                    hover.push_str("\natualizado agora");
+                } else {
+                    hover.push_str(&format!("\natualizado há {since}"));
+                }
+            }
+
+            // Cabeçalho do projeto: monograma, nome e estado do Git. Clique recolhe; botão
+            // direito abre o menu.
             let header = ui
                 .horizontal(|ui| {
                     widgets::monogram(ui, &view.name, 20.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(&view.name)
-                                .strong()
-                                .color(style::TEXT_PRIMARY),
-                        )
-                        .truncate(),
-                    );
+                    // O nome do projeto tem prioridade: a branch fica com o espaço que sobra
+                    // depois dele e dos botões da direita (+, contagem, seta).
+                    let spacing = ui.spacing().item_spacing.x;
+                    let free = ui.available_width() - 64.0;
+                    let name_font = egui::TextStyle::Body.resolve(ui.style());
+                    let name_natural = ui
+                        .painter()
+                        .layout_no_wrap(view.name.clone(), name_font, style::TEXT_PRIMARY)
+                        .size()
+                        .x;
+                    let badge = git.map(|s| {
+                        let extras = widgets::GitBadge::new(ui, s, 0.0).extras_width();
+                        widgets::GitBadge::new(ui, s, free - name_natural - spacing - extras)
+                    });
+                    let reserved = badge.as_ref().map_or(0.0, |b| b.width + spacing) + 64.0;
+                    let name_width = (ui.available_width() - reserved).max(40.0);
+                    ui.scope(|ui| {
+                        ui.set_max_width(name_width);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&view.name)
+                                    .strong()
+                                    .color(style::TEXT_PRIMARY),
+                            )
+                            .truncate(),
+                        );
+                    });
+                    if let Some(badge) = badge {
+                        badge.show(ui);
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         widgets::collapse_arrow(ui, collapsed);
                         if view.path.is_dir()
@@ -296,7 +333,7 @@ impl PrumoApp {
                 .response
                 .interact(Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(view.path.display().to_string());
+                .on_hover_text(hover);
             if header.clicked() && !searching {
                 self.actions.push(Action::ToggleCollapse(view.config_index));
             }
