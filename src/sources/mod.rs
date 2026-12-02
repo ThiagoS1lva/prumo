@@ -1,0 +1,75 @@
+//! Fontes de dados: sessões e cotas lidas do disco ou dos binários oficiais.
+//!
+//! Regra do repo: nada aqui lê ou usa tokens OAuth. Veja `CLAUDE.md`.
+
+pub mod agy_sessions;
+pub mod agy_usage;
+pub mod claude_sessions;
+pub mod claude_usage;
+pub mod probe;
+
+use std::fmt;
+
+/// Erro de uma fonte, já com a mensagem para o usuário em PT-BR.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceError {
+    pub message: String,
+    /// Saída bruta, mostrada no tooltip para ajudar a diagnosticar.
+    pub raw: Option<String>,
+}
+
+impl SourceError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            raw: None,
+        }
+    }
+
+    pub fn with_raw(message: impl Into<String>, raw: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            raw: Some(raw.into()),
+        }
+    }
+}
+
+impl fmt::Display for SourceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for SourceError {}
+
+/// Diagnóstico com os dados reais da máquina: `cargo test dados_reais -- --ignored --nocapture`.
+/// Roda os binários oficiais (`claude`/`agy -p /usage`, 0 tokens) e lê as sessões locais.
+#[cfg(test)]
+mod dados_reais {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn dados_reais() {
+        let dir = claude_sessions::claude_dir().unwrap().join("projects");
+        let inicio = std::time::Instant::now();
+        let claude = claude_sessions::ClaudeSessionCache::default().scan(&dir);
+        println!("claude: {} sessões em {:?}", claude.len(), inicio.elapsed());
+        let agy = agy_sessions::read_all(&agy_sessions::db_paths()).unwrap();
+        println!("antigravity: {} conversas", agy.len());
+        let mut todas: Vec<_> = claude.iter().chain(agy.iter()).collect();
+        todas.sort_by_key(|t| std::cmp::Reverse(t.last_activity));
+        for t in todas.iter().take(8) {
+            println!(
+                "  {:?} {} | {} | {}",
+                t.provider,
+                t.last_activity,
+                t.cwd.display(),
+                t.title
+            );
+        }
+        let sonda = crate::config::probe_dir();
+        println!("claude /usage: {:#?}", claude_usage::fetch(&sonda));
+        println!("agy /usage: {:#?}", agy_usage::fetch(&sonda));
+    }
+}

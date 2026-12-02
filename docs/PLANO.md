@@ -26,32 +26,38 @@ Um único crate binário (`prumo`), com módulos:
 
 ```
 src/
-  main.rs            inicializa eframe, carrega config, dispara os workers
-  app.rs             estado da UI (App) e o loop de desenho
-  config.rs          config.toml: projetos, geometria da janela, intervalo de sondagem
-  model.rs           Project, Thread, Provider, UsageWindow, UsageGroup, Pace
+  main.rs            inicializa o eframe
+  app.rs             estado da UI (PrumoApp), ações e o loop de desenho
+  config.rs          config.toml (projetos, recolhidos, intervalo de sondagem) e pasta de sondagem
+  model.rs           Thread, Provider, UsageWindow, UsageGroup, ProviderUsage
+  pace.rs            cálculo do ritmo (funções puras, bem testadas)
+  projects.rs        agrupa threads por projeto e monta as sugestões
+  identity.rs        monograma e cor do projeto (regra do t7code)
+  time_fmt.rs        "agora" / 26m / 21h / 2d, "reseta em 2d 17h", datas locais
+  terminal.rs        "Continuar no terminal" e "Abrir pasta"
+  worker.rs          threads de sessões (notify + releitura) e de cotas (sondagem periódica)
   sources/
-    claude_sessions.rs   lê ~/.claude/projects/**/*.jsonl -> Thread
-    agy_sessions.rs      lê conversation_summaries.db (somente leitura) -> Thread
+    probe.rs             executa o binário oficial sem console e com tempo limite
+    claude_sessions.rs   lê ~/.claude/projects/*/*.jsonl -> Thread (cache por mtime/tamanho)
+    agy_sessions.rs      lê ~/.gemini/*/conversation_summaries.db (somente leitura) -> Thread
     claude_usage.rs      roda `claude -p /usage` e interpreta o texto
     agy_usage.rs         roda `agy -p /usage --output-format json` e interpreta o JSON
-    cost.rs              gasto estimado em US$ a partir dos JSONL do Claude
-  pace.rs            cálculo do ritmo (funções puras, bem testadas)
   ui/
     sidebar.rs       projetos, threads, sugestões
-    thread_row.rs    linha: logo do provider, título truncado, tempo compacto
-    monogram.rs      monograma colorido do projeto
-    usage_panel.rs   painel de pace no rodapé da sidebar
-    thread_detail.rs painel principal: detalhes + "Continuar no terminal"
-  terminal.rs        abre o Windows Terminal com o comando de resume
-  time_fmt.rs        "agora" / 26m / 21h / 2d, e "reseta em 2d 17h"
+    usage_panel.rs   painel de cotas no rodapé da sidebar
+    detail.rs        painel principal: detalhes + "Continuar no terminal"
+    widgets.rs       logo, monograma, linha de thread, barra de cota, seta de recolher
+    style.rs         tema escuro e cores
+assets/icons/        logos SVG (Claude; Antigravity do lobe-icons, MIT), copiados do t7code
 ```
+
+A geometria da janela (tamanho e posição) fica com a persistência do próprio eframe (`%APPDATA%\Prumo\data\app.ron`), não no `config.toml`.
 
 **Concorrência:** sem `tokio` no MVP. Os workers rodam em `std::thread` e mandam os resultados por canal (`std::sync::mpsc` ou `crossbeam-channel`). A UI chama `ctx.request_repaint()` quando chega dado novo.
 - Worker de sessões: observa `~/.claude/projects` com `notify` e relê o banco do Antigravity a cada 30 s.
 - Worker de cota: roda as duas sondagens a cada 5 min ou quando o usuário clica em "Atualizar".
 
-**Crates previstos:** `eframe`/`egui`, `egui_extras` (SVG), `serde`/`serde_json`, `toml`, `chrono` (+ `chrono-tz`, se necessário para o texto do Claude), `directories`, `rusqlite` (feature `bundled`), `notify`, `regex`, `url` (decodificar `file:///d%3A/...`), `anyhow`/`thiserror`. Para o instalador: `velopack`.
+**Crates:** `eframe`/`egui` 0.38 (backend `glow`), `egui_extras` (SVG), `serde`/`serde_json`, `toml`, `chrono`, `directories`, `rusqlite` (feature `bundled`), `notify`, `crossbeam-channel`, `regex`, `rfd` (seletor de pasta), `anyhow`. O texto do `/usage` do Claude vem no fuso local da máquina, então não precisa de `chrono-tz`. Para o instalador: `velopack`.
 
 ## 3. Fontes de dados
 
@@ -60,7 +66,7 @@ src/
 - Cada linha é um JSON com `type`. Campos úteis observados (Claude Code de dez/2026):
   - `cwd`, `sessionId` e `timestamp` aparecem nos registros `user`/`assistant`.
   - `type: "custom-title"` traz `customTitle`, o título que o Claude gera.
-  - `type: "cost-state"` traz `totalCostUSD`, a verificar se serve como gasto estimado.
+  - `type: "cost-state"` traz `totalCostUSD` acumulado da sessão e `modelUsage` por modelo, calculados pelo próprio Claude Code. Vale o último registro.
   - `message.model` e `message.usage` aparecem nos registros `assistant`.
 - Título: o último `customTitle`; sem ele, a primeira mensagem do usuário, truncada.
 - Última atividade: o maior `timestamp`, ou o mtime do arquivo como atalho barato.
@@ -107,8 +113,8 @@ src/
 - `usedPercent = (1 - remaining_fraction) * 100`.
 
 ### 3.5 Gasto estimado (só Claude)
-- A partir dos JSONL: somar `message.usage` multiplicado por uma tabela de preços por modelo, no estilo ccusage, ou usar `totalCostUSD` se ele se mostrar confiável.
-- Mostrar no detalhe da thread e por janela no tooltip do painel.
+- O `totalCostUSD` do último registro `cost-state` de cada sessão, sem tabela de preços própria.
+- Mostrado no detalhe da thread. O gasto por janela (5h/semana) ficou para "Depois", porque o `cost-state` é acumulado e não tem data.
 
 ## 4. Cálculo do pace
 
@@ -159,35 +165,35 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 ## 7. Fases e tarefas (v0.1)
 
 ### Fase 0: ambiente
-- [ ] Instalar o Rust (`winget install Rustlang.Rustup`, toolchain `stable-x86_64-pc-windows-msvc`) e o Visual Studio Build Tools (workload C++).
-- [ ] `cargo init`, `.gitignore`, `rustfmt.toml`, CI básico.
-- [ ] `.cargo/config.toml` com `rustflags = ["-C", "target-feature=+crt-static"]` para `x86_64-pc-windows-msvc`: o runtime do C vai dentro do `.exe`, que deixa de depender do `vcruntime140.dll` (Visual C++ Redistributable) na máquina.
-- [ ] **Teste de bloqueio no PC do trabalho:** levar uma janela eframe vazia, compilada em release, para o PC do trabalho e rodar a partir de `%LOCALAPPDATA%`. Descobre logo se SmartScreen, AppLocker ou o antivírus corporativo bloqueiam executáveis não assinados, antes de investir no resto.
+- [x] Instalar o Rust (`winget install Rustlang.Rustup`, toolchain `stable-x86_64-pc-windows-msvc`) e o Visual Studio Build Tools (workload C++).
+- [x] `cargo init`, `.gitignore`, `rustfmt.toml`, CI básico.
+- [x] `.cargo/config.toml` com `rustflags = ["-C", "target-feature=+crt-static"]` para `x86_64-pc-windows-msvc`: o runtime do C vai dentro do `.exe`, que deixa de depender do `vcruntime140.dll` (Visual C++ Redistributable) na máquina.
+- [ ] **Teste de bloqueio no PC do trabalho** (adiado a pedido; fazer antes da primeira release): levar uma janela eframe vazia, compilada em release, para o PC do trabalho e rodar a partir de `%LOCALAPPDATA%`. Descobre logo se SmartScreen, AppLocker ou o antivírus corporativo bloqueiam executáveis não assinados, antes de investir no resto.
 
 ### Fase 1: esqueleto
-- [ ] Janela eframe com tema escuro, layout sidebar + painel principal, geometria persistida.
-- [ ] `config.rs` com leitura e gravação do `config.toml`.
+- [x] Janela eframe com tema escuro, layout sidebar + painel principal, geometria persistida.
+- [x] `config.rs` com leitura e gravação do `config.toml`.
 
 ### Fase 2: fontes de sessões
-- [ ] `claude_sessions.rs` com testes sobre JSONL de exemplo.
-- [ ] `agy_sessions.rs` com testes sobre um banco SQLite montado no teste.
-- [ ] Associação thread → projeto (normalização de caminhos no Windows) e sugestões.
-- [ ] Worker com `notify` + releitura periódica.
+- [x] `claude_sessions.rs` com testes sobre JSONL de exemplo.
+- [x] `agy_sessions.rs` com testes sobre um banco SQLite montado no teste.
+- [x] Associação thread → projeto (normalização de caminhos no Windows) e sugestões.
+- [x] Worker com `notify` + releitura periódica.
 
 ### Fase 3: sidebar
-- [ ] Monograma, linha de thread com logos SVG, tempo compacto.
-- [ ] Recolher, "Mostrar mais", adicionar e remover projeto, sugestões.
+- [x] Monograma, linha de thread com logos SVG, tempo compacto.
+- [x] Recolher, "Mostrar mais", adicionar e remover projeto, sugestões.
 
 ### Fase 4: pace
-- [ ] `pace.rs` com testes da fórmula, incluindo limites e janela não iniciada.
-- [ ] `agy_usage.rs` com teste sobre `agy-usage.json`.
-- [ ] `claude_usage.rs` com testes sobre `claude-usage.json` e variações (`2pm`, `1:10am`, virada de ano).
-- [ ] Worker de sondagem a cada 5 min + "Atualizar".
-- [ ] `usage_panel.rs` com barras, tracinho, tooltip e erros.
+- [x] `pace.rs` com testes da fórmula, incluindo limites e janela não iniciada.
+- [x] `agy_usage.rs` com teste sobre `agy-usage.json`.
+- [x] `claude_usage.rs` com testes sobre `claude-usage.json` e variações (`2pm`, `1:10am`, virada de ano).
+- [x] Worker de sondagem a cada 5 min + "Atualizar".
+- [x] `usage_panel.rs` com barras, tracinho, tooltip e erros.
 
 ### Fase 5: detalhe da thread
-- [ ] Painel de detalhes + gasto estimado (`cost.rs`).
-- [ ] "Continuar no terminal".
+- [x] Painel de detalhes + gasto estimado (do `cost-state`).
+- [x] "Continuar no terminal" (falta testar à mão com o `agy --resume` em conversas do IDE).
 
 ### Fase 6: distribuição
 - [ ] Integração com o Velopack (checagem de update ao abrir).
@@ -219,6 +225,8 @@ Itens conscientemente deixados de fora da v0.1. Mantenha esta lista atualizada.
 - **Plano B da cota do Claude:** o pedido de controle "usage" via `stream-json`, o mesmo que o Agent SDK usa. Dá dados estruturados, mas a API é marcada como experimental.
 - **Sidebar:** busca, fixar, arquivar e ordenação manual de projetos.
 - Estimativa local de tokens do Antigravity.
+- Gasto do Claude por janela (5h/semana), que exige somar o uso por mensagem com data em vez do `cost-state` acumulado.
+- Ação "Ignorar" nas sugestões (hoje só some quando a pasta deixa de existir ou vira projeto).
 - Notificações (por exemplo, "acima do ritmo na semanal").
 - **Assinatura de código**, só se o teste de bloqueio da fase 0 falhar: SignPath Foundation (gratuito para open source, sujeito a aprovação), Azure Trusted Signing (pago, conferir se atende pessoa física no Brasil) ou pedir liberação à TI.
 - Tema claro.

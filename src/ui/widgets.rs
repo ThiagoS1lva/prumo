@@ -1,0 +1,224 @@
+//! Widgets desenhados à mão: logo do provider, monograma do projeto, linha de thread e barra de
+//! cota com o tracinho do ritmo.
+
+use chrono::{DateTime, Utc};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Rect, Response, Sense, Stroke, Ui, Vec2, pos2,
+    text::{LayoutJob, TextWrapping},
+};
+
+use crate::identity;
+use crate::model::{Provider, Thread, UsageWindow};
+use crate::pace::{self, PaceStatus};
+use crate::time_fmt;
+use crate::ui::style;
+
+pub fn logo(provider: Provider) -> egui::ImageSource<'static> {
+    match provider {
+        Provider::Claude => egui::include_image!("../../assets/icons/claude.svg"),
+        Provider::Antigravity => egui::include_image!("../../assets/icons/antigravity.svg"),
+    }
+}
+
+pub fn paint_logo(ui: &Ui, provider: Provider, rect: Rect) {
+    egui::Image::new(logo(provider)).paint_at(ui, rect);
+}
+
+/// Texto numa linha só, cortado com "…" se passar de `max_width`.
+fn truncated(
+    ui: &Ui,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    max_width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = TextWrapping::truncate_at_width(max_width.max(0.0));
+    ui.painter().layout_job(job)
+}
+
+/// Seta de recolher desenhada à mão (a fonte padrão do egui não tem ▸/▾).
+pub fn collapse_arrow(ui: &mut Ui, collapsed: bool) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+    let c = rect.center();
+    let s = 3.5;
+    let points = if collapsed {
+        vec![
+            pos2(c.x - s * 0.6, c.y - s),
+            pos2(c.x + s * 0.8, c.y),
+            pos2(c.x - s * 0.6, c.y + s),
+        ]
+    } else {
+        vec![
+            pos2(c.x - s, c.y - s * 0.6),
+            pos2(c.x + s, c.y - s * 0.6),
+            pos2(c.x, c.y + s * 0.8),
+        ]
+    };
+    ui.painter().add(egui::Shape::convex_polygon(
+        points,
+        ui.visuals().weak_text_color(),
+        Stroke::NONE,
+    ));
+}
+
+pub fn monogram(ui: &mut Ui, name: &str, size: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    let [r, g, b] = identity::PROJECT_COLORS[identity::color_index(name)];
+    let color = Color32::from_rgb(r, g, b);
+    let painter = ui.painter();
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(4),
+        Color32::from_rgba_unmultiplied(r, g, b, 36),
+    );
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        identity::monogram(name),
+        FontId::monospace(size * 0.5),
+        color,
+    );
+    response
+}
+
+/// Linha da sidebar: logo do provider, título truncado e tempo compacto à direita.
+pub fn thread_row(ui: &mut Ui, thread: &Thread, selected: bool, now: DateTime<Utc>) -> Response {
+    let height = 26.0;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let visuals = ui.visuals();
+    if selected {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(5),
+            visuals.selection.bg_fill.gamma_multiply(0.6),
+        );
+    } else if response.hovered() {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(5),
+            visuals.widgets.hovered.weak_bg_fill,
+        );
+    }
+
+    let pad = 8.0;
+    let icon = 14.0;
+    let icon_rect = Rect::from_center_size(
+        pos2(rect.left() + pad + icon / 2.0, rect.center().y),
+        Vec2::splat(icon),
+    );
+    paint_logo(ui, thread.provider, icon_rect);
+
+    let font = FontId::proportional(13.0);
+    let weak = visuals.weak_text_color();
+    let time = ui.painter().layout_no_wrap(
+        time_fmt::compact_since(thread.last_activity, now),
+        font.clone(),
+        weak,
+    );
+    let time_pos = pos2(
+        rect.right() - pad - time.size().x,
+        rect.center().y - time.size().y / 2.0,
+    );
+    let title_left = icon_rect.right() + 8.0;
+    let title_width = time_pos.x - 10.0 - title_left;
+    let title = truncated(ui, &thread.title, font, visuals.text_color(), title_width);
+    ui.painter().galley(
+        pos2(title_left, rect.center().y - title.size().y / 2.0),
+        title,
+        Color32::WHITE,
+    );
+    ui.painter().galley(time_pos, time, weak);
+
+    response.on_hover_text(&thread.title)
+}
+
+/// Uma janela de cota: rótulo, barra de "restante" com o tracinho do ritmo e a % restante.
+pub fn usage_bar(ui: &mut Ui, window: &UsageWindow, now: DateTime<Utc>) -> Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), Sense::hover());
+    let pace = pace::compute(window, now);
+    let remaining = (100.0 - window.used_percent).clamp(0.0, 100.0);
+
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.visuals();
+        let painter = ui.painter();
+        let font = FontId::proportional(12.5);
+        let text = visuals.text_color();
+        let label_w = 62.0;
+        let pct_w = 40.0;
+
+        painter.text(
+            pos2(rect.left() + 4.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            &window.label,
+            font.clone(),
+            visuals.weak_text_color(),
+        );
+        let pct_color = match pace.map(|p| p.status) {
+            Some(PaceStatus::Ahead) => style::AMBER,
+            _ => text,
+        };
+        painter.text(
+            pos2(rect.right() - 2.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            format!("{remaining:.0}%"),
+            font,
+            pct_color,
+        );
+
+        let bar = Rect::from_min_max(
+            pos2(rect.left() + label_w, rect.center().y - 2.5),
+            pos2(rect.right() - pct_w, rect.center().y + 2.5),
+        );
+        painter.rect_filled(bar, CornerRadius::same(3), visuals.widgets.inactive.bg_fill);
+        let fill_color = match pace.map(|p| p.status) {
+            Some(PaceStatus::Ahead) => style::AMBER,
+            _ => Color32::from_gray(225),
+        };
+        if remaining > 0.0 {
+            let mut fill = bar;
+            fill.set_right(bar.left() + bar.width() * (remaining as f32 / 100.0));
+            painter.rect_filled(fill, CornerRadius::same(3), fill_color);
+        }
+        // Tracinho: onde a barra deveria estar se o uso fosse uniforme ao longo da janela.
+        if let Some(p) = pace {
+            let x = bar.left() + bar.width() * (p.window_remaining_percent() as f32 / 100.0);
+            painter.line_segment(
+                [pos2(x, bar.top() - 3.0), pos2(x, bar.bottom() + 3.0)],
+                Stroke::new(2.0, ui.visuals().extreme_bg_color),
+            );
+        }
+    }
+
+    response.on_hover_ui(|ui| {
+        ui.strong(format!("{}: {remaining:.0}% restante", window.label));
+        if window.not_started {
+            ui.label("Janela ainda não iniciada");
+        } else if let Some(p) = pace {
+            let color = match p.status {
+                PaceStatus::Ahead => style::AMBER,
+                _ => ui.visuals().text_color(),
+            };
+            ui.colored_label(
+                color,
+                format!(
+                    "{} · {:.0}% da janela restante",
+                    p.status.label(),
+                    p.window_remaining_percent()
+                ),
+            );
+        }
+        if let Some(reset) = window.resets_at {
+            ui.label(format!(
+                "Reseta em {} · {}",
+                time_fmt::until(reset, now),
+                time_fmt::short_local(reset)
+            ));
+        }
+    })
+}

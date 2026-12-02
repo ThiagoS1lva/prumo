@@ -1,0 +1,206 @@
+//! Estado do app e o loop de desenho. Os painéis ficam em `ui/`.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use eframe::egui;
+
+use crate::config::Config;
+use crate::model::{Provider, ProviderUsage, Thread};
+use crate::projects::{self, ProjectView, Suggestion};
+use crate::sources::SourceError;
+use crate::worker::{Update, Workers};
+
+#[derive(Default)]
+pub struct UsageState {
+    pub loading: bool,
+    pub result: Option<Result<ProviderUsage, SourceError>>,
+    pub at: Option<DateTime<Utc>>,
+}
+
+/// Ações disparadas pela UI e aplicadas depois do desenho, para não brigar com o borrow do estado.
+pub enum Action {
+    ToggleCollapse(usize),
+    RemoveProject(usize),
+    AddProject(PathBuf),
+    PickProjectFolder,
+    ToggleShowMore(PathBuf),
+    Select(Provider, String),
+    OpenFolder(PathBuf),
+    Resume(Thread),
+    RefreshUsage,
+}
+
+pub struct PrumoApp {
+    pub config: Config,
+    workers: Workers,
+    pub threads: Vec<Thread>,
+    pub antigravity_error: Option<SourceError>,
+    pub threads_loaded: bool,
+    pub views: Vec<ProjectView>,
+    pub suggestions: Vec<Suggestion>,
+    pub usage: HashMap<Provider, UsageState>,
+    pub selected: Option<(Provider, String)>,
+    pub show_more: HashSet<PathBuf>,
+    pub status: Option<String>,
+    pub actions: Vec<Action>,
+    ignored_dirs: Vec<PathBuf>,
+}
+
+impl PrumoApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        cc.egui_ctx.set_theme(egui::Theme::Dark);
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+        crate::ui::style::apply(&cc.egui_ctx);
+
+        let config = Config::load();
+        let probe_dir = crate::config::probe_dir();
+        let ignored_dirs = vec![probe_dir.clone(), std::env::temp_dir()];
+        let workers = Workers::start(cc.egui_ctx.clone(), config.refresh_minutes, probe_dir);
+        Self {
+            config,
+            workers,
+            threads: Vec::new(),
+            antigravity_error: None,
+            threads_loaded: false,
+            views: Vec::new(),
+            suggestions: Vec::new(),
+            usage: HashMap::new(),
+            selected: None,
+            show_more: HashSet::new(),
+            status: None,
+            actions: Vec::new(),
+            ignored_dirs,
+        }
+    }
+
+    pub fn selected_thread(&self) -> Option<&Thread> {
+        let (provider, id) = self.selected.as_ref()?;
+        self.threads
+            .iter()
+            .find(|t| t.provider == *provider && &t.id == id)
+    }
+
+    fn drain_updates(&mut self) {
+        let mut regroup = false;
+        while let Ok(update) = self.workers.updates.try_recv() {
+            match update {
+                Update::Threads {
+                    claude,
+                    antigravity,
+                } => {
+                    self.threads = claude;
+                    match antigravity {
+                        Ok(list) => {
+                            self.threads.extend(list);
+                            self.antigravity_error = None;
+                        }
+                        Err(e) => self.antigravity_error = Some(e),
+                    }
+                    self.threads_loaded = true;
+                    regroup = true;
+                }
+                Update::UsageStarted(provider) => {
+                    self.usage.entry(provider).or_default().loading = true;
+                }
+                Update::Usage {
+                    provider,
+                    result,
+                    at,
+                } => {
+                    let state = self.usage.entry(provider).or_default();
+                    state.loading = false;
+                    state.result = Some(result);
+                    state.at = Some(at);
+                }
+            }
+        }
+        if regroup {
+            self.regroup();
+        }
+    }
+
+    fn regroup(&mut self) {
+        self.views = projects::group(&self.config.projects, &self.threads);
+        self.suggestions = projects::suggestions(
+            &self.config.projects,
+            &self.threads,
+            &self.ignored_dirs,
+            |p| p.is_dir(),
+        );
+    }
+
+    fn save_config(&mut self) {
+        if let Err(e) = self.config.save() {
+            self.status = Some(format!("Não foi possível salvar a configuração: {e}"));
+        }
+        self.regroup();
+    }
+
+    fn apply_actions(&mut self) {
+        for action in std::mem::take(&mut self.actions) {
+            match action {
+                Action::ToggleCollapse(i) => {
+                    if let Some(p) = self.config.projects.get_mut(i) {
+                        p.collapsed = !p.collapsed;
+                        self.save_config();
+                    }
+                }
+                Action::RemoveProject(i) => {
+                    if i < self.config.projects.len() {
+                        self.config.projects.remove(i);
+                        self.save_config();
+                    }
+                }
+                Action::AddProject(path) => {
+                    if self.config.add_project(&path) {
+                        self.save_config();
+                    }
+                }
+                Action::PickProjectFolder => {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title("Adicionar projeto")
+                        .pick_folder()
+                        && self.config.add_project(&path)
+                    {
+                        self.save_config();
+                    }
+                }
+                Action::ToggleShowMore(path) => {
+                    if !self.show_more.remove(&path) {
+                        self.show_more.insert(path);
+                    }
+                }
+                Action::Select(provider, id) => self.selected = Some((provider, id)),
+                Action::OpenFolder(path) => {
+                    self.status = crate::terminal::open_folder(&path).err();
+                }
+                Action::Resume(thread) => {
+                    self.status = crate::terminal::resume(&thread).err();
+                }
+                Action::RefreshUsage => self.workers.refresh_usage(),
+            }
+        }
+    }
+}
+
+impl eframe::App for PrumoApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.drain_updates();
+
+        egui::Panel::left("sidebar")
+            .resizable(true)
+            .default_size(300.0)
+            .size_range(220.0..=520.0)
+            .frame(crate::ui::style::sidebar_frame(ui.ctx()))
+            .show(ui, |ui| self.sidebar(ui));
+
+        egui::CentralPanel::default().show(ui, |ui| self.detail(ui));
+
+        self.apply_actions();
+        // Os tempos relativos ("26m", "reseta em 2d 17h") andam sozinhos.
+        ui.ctx().request_repaint_after(Duration::from_secs(30));
+    }
+}

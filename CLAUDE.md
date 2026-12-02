@@ -8,11 +8,14 @@ ADE minimalista em Rust (eframe/egui) para Windows: sidebar por projeto e pace d
 - Abra os dados locais dos providers **só para leitura** (`conversation_summaries.db` com `?mode=ro`; JSONL do Claude apenas lidos).
 - Strings da UI em **PT-BR direto no código**, sem sistema de i18n. Identificadores em inglês; comentários, docs e mensagens de commit em português.
 - O que for adiado vai para a seção "Depois" de `docs/PLANO.md`, nunca fica só na conversa.
-- Validação antes de commitar: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`.
+- Validação antes de commitar: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+- Diagnóstico com os dados reais da máquina (sessões e as duas sondagens de `/usage`, 0 tokens): `cargo test dados_reais -- --ignored --nocapture`.
 - Mudanças no parsing de `/usage` vêm acompanhadas de uma fixture real em `tests/fixtures/usage/`. Antes de commitar uma fixture, troque dados pessoais (caminhos, IDs de sessão) por valores genéricos.
 
 ## Armadilhas conhecidas
 
 - **Git Bash converte `/usage` em caminho.** `agy -p "/usage"` rodado no Git Bash vira `C:/Program Files/Git/usage`, e o `agy` executa **um turno de verdade**, gastando cota. Nos testes manuais pelo Git Bash use `MSYS_NO_PATHCONV=1`. No código use `std::process::Command` com o argumento literal, nunca passando por um shell.
 - **`claude -p` cria uma sessão no diretório atual.** Rode as sondagens com cwd em `%LOCALAPPDATA%\prumo\sonda` e ignore essa pasta na sidebar, senão as sondagens viram "threads".
+- **A fonte padrão do egui não tem `▸ ▾ ↻ ＋`**: esses símbolos viram quadrados. Use texto ASCII ("+", "Atualizar") ou desenhe com o `painter` (veja `widgets::collapse_arrow`).
+- **API do eframe/egui 0.38 difere da maioria dos exemplos online**: `App::ui(&mut self, ui, frame)` (não `update`), `egui::Panel::left/bottom(...).show(ui, ...)` e `ctx.global_style_mut`. Na dúvida, leia a fonte em `~/.cargo/registry/src/*/egui-0.38.0`.
 - **`reset_time` em `1970-01-01T00:00:00Z` no `agy /usage`** indica janela ainda não iniciada. Mostre "Não iniciada" e não calcule pace.

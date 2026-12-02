@@ -1,6 +1,18 @@
 // Sem janela de console no build de release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app;
+mod config;
+mod identity;
+mod model;
+mod pace;
+mod projects;
+mod sources;
+mod terminal;
+mod time_fmt;
+mod ui;
+mod worker;
+
 use eframe::egui;
 
 fn main() -> eframe::Result {
@@ -14,19 +26,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Prumo",
         options,
-        Box::new(|cc| {
-            cc.egui_ctx.set_theme(egui::Theme::Dark);
-            Ok(Box::new(PrumoApp))
-        }),
+        Box::new(|cc| Ok(Box::new(app::PrumoApp::new(cc)))),
     )
-}
-
-struct PrumoApp;
-
-impl eframe::App for PrumoApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("Prumo");
-        });
-    }
 }
