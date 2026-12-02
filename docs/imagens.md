@@ -18,7 +18,7 @@ Hoje o compositor só envia texto. Este plano leva imagens (print colado, arquiv
 | --- | --- |
 | Entradas | Ctrl+V (`PasteImage`), arrastar e soltar sobre a janela da conversa e botão de clipe no compositor (abre o `rfd` filtrando imagens). |
 | Formatos aceitos | PNG, JPEG, GIF e WebP (os quatro que a API do Claude aceita). GIF animado vira o primeiro quadro. Outros arquivos soltos são recusados com aviso, sem travar o resto. |
-| Preparação | Fora da thread da UI: decodifica com `image`, reduz o lado maior para no máximo 1568 px (o tamanho que o Claude usa sem reamostrar), recodifica em PNG; se o PNG passar de 3,5 MB (≈ 4,7 MB em base64, abaixo do limite de 5 MB), recodifica em JPEG com qualidade 85. |
+| Preparação | Fora da thread da UI: decodifica com `image`. PNG/JPEG que já cabem (até 1568 px e 3,5 MB, sem rotação EXIF) seguem como estão; o resto é reduzido para no máximo 1568 px no lado maior (o tamanho que o Claude usa sem reamostrar) e recodificado em PNG; se o PNG passar de 3,5 MB (≈ 4,7 MB em base64, abaixo do limite de 5 MB), vira JPEG com qualidade 85, caindo de qualidade e de tamanho até caber. |
 | Limite por mensagem | Até 10 imagens. A 11ª é recusada com aviso no compositor. |
 | Ordem dos blocos | Imagens antes do texto, como a Anthropic recomenda. Mensagem só com imagem (sem texto) é válida. |
 | Compositor | Faixa de miniaturas (64 px) acima do `TextEdit`, cada uma com "x" para remover e indicador enquanto prepara. Enviar fica desligado enquanto houver imagem em preparo. As miniaturas pertencem à conversa, como o rascunho. |
@@ -27,27 +27,32 @@ Hoje o compositor só envia texto. Este plano leva imagens (print colado, arquiv
 | Histórico | Fase 3: miniaturas também nas mensagens antigas, lidas do base64 do JSONL (Claude) e dos `user_message_chunk` do `session/load` (Antigravity). Até lá, a contagem "N imagens" continua. |
 | Fora do escopo | PDF e outros arquivos, colar arquivo copiado no Explorer (`CF_HDROP`), editar ou recortar a imagem. Ficam em "Depois". |
 
-## Arquitetura
+## Arquitetura (como ficou)
 
-- **`src/chat/attachment.rs` (novo):** `Attachment { mime: &'static str, data: Arc<[u8]>, width, height }` com o base64 gerado na hora do envio, mais `prepare_color_image(ColorImage)` e `prepare_file(&Path)` (funções puras, testadas com imagens pequenas geradas no teste). A miniatura (`TextureHandle`) fica no estado do compositor, não no `Attachment`.
-- **Preparo assíncrono:** cada anexo pendente roda numa `std::thread` e devolve o resultado por canal, no mesmo padrão de `transcript.rs`; a UI chama `request_repaint` ao receber.
-- **`ChatBackend`:** `send_turn(text, images: &[Attachment], cfg, ctx)` e `push_user_message(text, images: usize)`. O `ChatSession::send` recebe um `Outgoing { text, images }`, e o `start_turn` repassa.
-- **Claude (`protocol::user_message`):** com imagens, `content` vira lista `[image..., text]`; sem imagens continua string (mantém igual o que já funciona).
-- **ACP (`acp.rs`, `session/prompt`):** `prompt` vira `[image..., text]`. Guardar `promptCapabilities` do `initialize` para a regra de "sem suporte".
-- **Estado do compositor (`app.rs`):** junto do `draft`, `attachments: Vec<PendingAttachment>` por conversa, com estado `Preparando | Pronta(Attachment, TextureHandle) | Erro(String)`.
+- **`src/chat/attachment.rs`:** `Attachment { mime, data: Arc<[u8]>, width, height, key }`, com `key` = hash do conteúdo (chave do cache de miniaturas). `prepare_color_image`, `prepare_file` e `prepare_bytes` devolvem o anexo e a miniatura já decodificada. PNG e JPEG que já cabem nos limites seguem com os bytes originais (sem perder qualidade nem crescer); GIF, WebP, imagens grandes e JPEG com rotação EXIF são reduzidos e recodificados. Se nem o JPEG 85 couber em 3,5 MB, a qualidade cai (70, 55) e depois a imagem encolhe até caber.
+- **Preparo:** uma `std::thread` por anexo, resultado por canal (`PrumoApp::poll_attachments`). A miniatura vai direto para o `ImageCache`, então a bolha da mensagem enviada já aparece com a imagem.
+- **`ChatBackend`:** `send_turn(text, images, cfg, ctx)`, `push_user_message(text, images)` e `supports_images()`. A fila guarda `Outgoing { text, images }`.
+- **Escrita no stdin numa thread (`process::StdinWriter`)**, para o Claude e o ACP. A linha com imagens (base64 + JSON de até ~47 MB) é montada nessa thread. Escrever da UI travava a tela quando o pipe enchia (processo ainda subindo, mensagem grande).
+- **Claude (`protocol::user_message`):** com imagens, `content` vira `[image..., text]`; sem imagens continua string.
+- **ACP (`acp_protocol::prompt_params`):** `prompt` vira `[image..., text]` (sem texto, só as imagens). `promptCapabilities.image` do `initialize` decide `supports_images`; antes do handshake vale `true`.
+- **Histórico:** `Item::User { text, images: Vec<Attachment> }`. O base64 é decodificado na thread que lê o JSONL (`claude_transcript::image_block`) ou na thread de leitura do `agy acp` (`Update::UserImage`), nunca na UI.
+- **`src/ui/images.rs`:** `ImageCache` com uma thread que decodifica miniaturas (192 px) e a imagem do visualizador (até 2048 px); a UI só sobe a textura. Na bolha, a miniatura tem altura fixa (96 px) e largura pela proporção do cabeçalho, então a altura do item não muda quando a textura chega e a rolagem não pula (teste `bolha_com_imagens_nao_muda_de_altura_quando_a_miniatura_chega`).
+- **Alterada fora do Prumo (Claude):** a contagem de mensagens do JSONL passou a ser incremental (só os bytes novos) e numa thread. Antes relia o arquivo inteiro na UI a cada mudança, e uma mensagem com imagens põe megabytes nele.
+- **Seletor de arquivos:** o `rfd` roda numa thread, para a janela continuar desenhando (chats rodando) com o diálogo aberto.
 
 ## Fases
 
-- [ ] **Fase 0: captura de validação.** Num projeto descartável (veja a armadilha do teste pela interface no `CLAUDE.md`), mandar uma mensagem com imagem pequena pelo `claude --input-format stream-json` com o haiku e pelo `agy acp` (no terminal comum do usuário, via `scripts/acp_captura.py`). Confirmar que os dois respondem sobre a imagem e ver como o `session/load` devolve a mensagem com imagem. Salvar as capturas em `tests/fixtures/stream/` e `tests/fixtures/acp/` trocando o base64 por um PNG de 1x1 e os dados pessoais por valores genéricos.
-- [ ] **Fase 1: envio.** `attachment.rs` com testes (redução de tamanho, troca para JPEG, GIF vira PNG, formato recusado). `protocol::user_message` e o `session/prompt` do ACP com imagens, testados contra as fixtures. Fila e `push_user_message` com a contagem certa de imagens.
-- [ ] **Fase 2: compositor.** Ctrl+V, arrastar e soltar (com realce da área enquanto `hovered_files` não estiver vazio), botão de clipe, faixa de miniaturas com remover, avisos de erro e limite, Enviar desligado durante o preparo. Teste manual com print da Ferramenta de Captura, arquivo arrastado do Explorer e "Copiar imagem" do navegador.
-- [ ] **Fase 3: imagens no histórico.** Miniaturas nas bolhas do usuário a partir do JSONL e do `session/load`, decodificadas sob demanda e em cache por mensagem; clique abre a imagem maior num modal.
+- [x] **Fase 0: captura de validação, Claude.** `tests/fixtures/stream/imagem.ndjson`: PNG 32x32 vermelho com o haiku, resposta "Vermelho". O teste `mensagem_com_imagem_igual_a_captura_real` compara o que o Prumo manda com a linha capturada.
+- [ ] **Fase 0: captura de validação, Antigravity.** Precisa de terminal comum (o `agy acp` falha sob harness de agente): `python scripts/acp_captura.py imagem`. Conferir em `imagem-load.ndjson` se o `session/load` devolve a imagem como `user_message_chunk` com `content.type = "image"` (o formato que `acp_protocol` espera, o do schema ACP) e salvar a fixture anonimizada em `tests/fixtures/acp/`.
+- [x] **Fase 1: envio.** `attachment.rs` com testes, `user_message` e `prompt_params` com imagens, fila e `push_user_message`.
+- [x] **Fase 2: compositor.** Ctrl+V (`PasteImage`), arrastar e soltar sobre a conversa (com realce), botão de clipe, miniaturas de 64 px com "x" e indicador de preparo, aviso de formato e de limite, Enviar desligado durante o preparo. **Falta o teste manual:** print da Ferramenta de Captura, arquivo arrastado do Explorer, "Copiar imagem" do navegador e soltar com a barra de título própria.
+- [x] **Fase 3: imagens no histórico.** Miniaturas nas bolhas (JSONL e `session/load`), decodificadas sob demanda numa thread e em cache por conteúdo; clique abre o visualizador (Esc ou clique fecha).
 
 ## Riscos
 
 | Risco | Mitigação |
 | --- | --- |
-| "Copiar imagem" do navegador também põe HTML ou texto na área de transferência, e o `egui-winit` só emite `PasteImage` quando não há texto | Testar na fase 2. Se acontecer, no Ctrl+V com o compositor focado, ler a imagem direto pelo `arboard` (`get_image`) antes de aceitar o texto colado. |
-| JSONL e memória crescem com o base64 | Inerente ao Claude Code (é ele que grava). O Prumo limita a 1568 px e não guarda o base64 além do turno; no histórico decodifica só as bolhas visíveis. |
+| "Copiar imagem" do navegador também põe HTML ou texto na área de transferência, e o `egui-winit` só emite `PasteImage` quando não há texto | Testar à mão. Se acontecer, no Ctrl+V com o compositor focado, ler a imagem direto pelo `arboard` (`get_image`) antes de aceitar o texto colado. |
+| JSONL e memória crescem com o base64 | Inerente ao Claude Code (é ele que grava). O Prumo limita a 1568 px, monta o base64 só na thread de escrita e, no histórico, decodifica só as bolhas visíveis. A checagem de "alterada fora" lê só os bytes novos do JSONL. |
 | O `stream-json` do Claude ou o ACP mudarem o formato do bloco de imagem | Fixtures reais da fase 0 e testes do formato enviado. |
-| Barra de título própria atrapalhar o soltar arquivo | O soltar é tratado na área da conversa via `dropped_files`, que não depende do hit-test da barra; conferir na fase 2. |
+| Barra de título própria atrapalhar o soltar arquivo | O soltar é tratado na área da conversa via `dropped_files`, que não depende do hit-test da barra; conferir no teste manual. |

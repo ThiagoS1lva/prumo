@@ -16,15 +16,17 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde_json::Value;
 
+use crate::chat::attachment::Attachment;
+
 /// Resultados de ferramenta maiores que isso são cortados na tela.
 const MAX_RESULT_CHARS: usize = 20_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
-    /// Mensagem do usuário (comandos viram "/nome args").
+    /// Mensagem do usuário (comandos viram "/nome args"), com as imagens anexadas.
     User {
         text: String,
-        images: usize,
+        images: Vec<Attachment>,
     },
     /// Resposta em markdown.
     Assistant {
@@ -302,14 +304,15 @@ fn user_line(v: &Value, items: &mut Vec<Item>) {
         return;
     };
     let mut texts = Vec::new();
-    let mut images = 0;
+    let mut images = Vec::new();
     match content {
         Value::String(s) => texts.push(s.as_str()),
         Value::Array(blocks) => {
             for b in blocks {
                 match b.get("type").and_then(Value::as_str) {
                     Some("text") => texts.push(str_field(b, "text")),
-                    Some("image") => images += 1,
+                    // Decodificar o base64 aqui (thread de leitura) poupa a UI.
+                    Some("image") => images.extend(image_block(b)),
                     _ => {}
                 }
             }
@@ -325,12 +328,24 @@ fn user_line(v: &Value, items: &mut Vec<Item>) {
             UserText::Hide => {}
         }
     }
-    if !shown.is_empty() || images > 0 {
+    if !shown.is_empty() || !images.is_empty() {
         items.push(Item::User {
             text: shown.join("\n\n"),
             images,
         });
     }
+}
+
+/// Bloco `{"type":"image","source":{"type":"base64","media_type":...,"data":...}}`.
+fn image_block(b: &Value) -> Option<Attachment> {
+    let source = b.get("source")?;
+    if source.get("type").and_then(Value::as_str) != Some("base64") {
+        return None;
+    }
+    Attachment::from_base64(
+        source.get("media_type")?.as_str()?,
+        source.get("data")?.as_str()?,
+    )
 }
 
 enum UserText {
@@ -567,7 +582,7 @@ mod tests {
             items[0],
             Item::User {
                 text: "conserta o login".into(),
-                images: 0
+                images: Vec::new()
             }
         );
         assert!(matches!(&items[1], Item::Thinking { text } if text == "vou ler"));
@@ -687,19 +702,19 @@ mod tests {
         let jsonl = concat!(
             r#"{"uuid":"u1","parentUuid":null,"type":"user","isMeta":true,"message":{"content":"<local-command-caveat>x</local-command-caveat>"}}"#,
             "\n",
-            r#"{"uuid":"u2","parentUuid":"u1","type":"user","message":{"content":[{"type":"text","text":"<ide_opened_file>a.rs</ide_opened_file>"},{"type":"text","text":"olha isso"},{"type":"image","source":{}}]}}"#,
+            r#"{"uuid":"u2","parentUuid":"u1","type":"user","message":{"content":[{"type":"text","text":"<ide_opened_file>a.rs</ide_opened_file>"},{"type":"text","text":"olha isso"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}}]}}"#,
             "\n",
             r#"{"uuid":"x","parentUuid":"u2","isSidechain":true,"type":"assistant","message":{"content":[{"type":"text","text":"do subagente"}]}}"#,
             "\n",
         );
         let items = parse_str(jsonl);
-        assert_eq!(
-            items,
-            [Item::User {
-                text: "olha isso".into(),
-                images: 1
-            }]
-        );
+        assert_eq!(items.len(), 1, "{items:?}");
+        let Item::User { text, images } = &items[0] else {
+            panic!("{items:?}");
+        };
+        assert_eq!(text, "olha isso");
+        assert_eq!(images.len(), 1);
+        assert_eq!((images[0].width, images[0].height), (1, 1));
     }
 
     #[test]
@@ -708,7 +723,7 @@ mod tests {
         let mut live = Live::new(
             vec![Item::User {
                 text: "oi".into(),
-                images: 0,
+                images: Vec::new(),
             }],
             Path::new(CWD),
         );

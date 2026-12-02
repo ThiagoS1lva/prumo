@@ -2,6 +2,7 @@
 
 pub mod acp;
 pub mod acp_protocol;
+pub mod attachment;
 pub mod backend;
 pub mod claude;
 pub mod process;

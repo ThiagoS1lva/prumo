@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 
+use super::attachment::Attachment;
 use crate::sources::commands::{CommandKind, SlashCommand, dedupe_commands};
 
 /// Mensagem JSON-RPC recebida do stdout do `agy acp`.
@@ -75,11 +76,16 @@ pub struct ConfigOption {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
     UserChunk(String),
+    /// Imagem de uma mensagem do usuário (histórico do `session/load`), já decodificada.
+    UserImage(Attachment),
     ThoughtChunk(String),
     AgentChunk(String),
     ToolCall(ToolCall),
     ToolUpdated(ToolCall),
-    Usage { used: u64, size: u64 },
+    Usage {
+        used: u64,
+        size: u64,
+    },
     Title(String),
     Mode(String),
     ConfigOptions(Vec<ConfigOption>),
@@ -154,6 +160,14 @@ pub fn parse(line: &str) -> Option<Message> {
 
 fn parse_update(u: &Value) -> Option<Update> {
     match u.get("sessionUpdate")?.as_str()? {
+        // O parse roda na thread de leitura: decodificar o base64 aqui poupa a UI.
+        "user_message_chunk"
+            if u.pointer("/content/type").and_then(Value::as_str) == Some("image") =>
+        {
+            let c = u.get("content")?;
+            Attachment::from_base64(c.get("mimeType")?.as_str()?, c.get("data")?.as_str()?)
+                .map(Update::UserImage)
+        }
         "user_message_chunk" => Some(Update::UserChunk(chunk_text(u)?)),
         "agent_thought_chunk" => Some(Update::ThoughtChunk(chunk_text(u)?)),
         "agent_message_chunk" => Some(Update::AgentChunk(chunk_text(u)?)),
@@ -398,6 +412,19 @@ pub fn notify(method: &str, params: Value) -> String {
     .to_string()
 }
 
+/// Parâmetros do `session/prompt`: imagens antes do texto, como no Claude. Mensagem só com
+/// imagem vai sem o bloco de texto.
+pub fn prompt_params(session_id: &str, text: &str, images: &[Attachment]) -> Value {
+    let mut prompt: Vec<Value> = images
+        .iter()
+        .map(|img| json!({ "type": "image", "mimeType": img.mime, "data": img.base64() }))
+        .collect();
+    if !text.is_empty() || images.is_empty() {
+        prompt.push(json!({ "type": "text", "text": text }));
+    }
+    json!({ "sessionId": session_id, "prompt": prompt })
+}
+
 pub fn initialize_params() -> Value {
     json!({
         "protocolVersion": 1,
@@ -591,5 +618,37 @@ mod tests {
         assert_eq!(to_acp_mode("acceptEdits"), "accept-edits");
         assert_eq!(from_acp_mode("accept-edits"), "acceptEdits");
         assert_eq!(to_acp_mode("bypassPermissions"), "default");
+    }
+
+    #[test]
+    fn prompt_com_imagem_e_imagem_no_historico() {
+        // PNG 1x1 vermelho.
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+        let img = Attachment::from_base64("image/png", png).unwrap();
+        let p = prompt_params("s1", "o que é?", std::slice::from_ref(&img));
+        assert_eq!(p["prompt"][0]["type"], "image");
+        assert_eq!(p["prompt"][0]["mimeType"], "image/png");
+        assert_eq!(p["prompt"][0]["data"], png);
+        assert_eq!(p["prompt"][1]["text"], "o que é?");
+        // Só imagem: sem bloco de texto vazio. Só texto: igual ao de sempre.
+        assert_eq!(
+            prompt_params("s1", "", std::slice::from_ref(&img))["prompt"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            prompt_params("s1", "oi", &[])["prompt"],
+            json!([{"type": "text", "text": "oi"}])
+        );
+
+        let line = format!(
+            r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"user_message_chunk","content":{{"type":"image","mimeType":"image/png","data":"{png}"}}}}}}}}"#
+        );
+        match parse(&line) {
+            Some(Message::Update(Update::UserImage(got))) => assert_eq!(got, img),
+            other => panic!("{other:?}"),
+        }
     }
 }

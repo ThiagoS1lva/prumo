@@ -15,6 +15,7 @@ use crate::model::{Provider, Thread};
 use crate::projects::project_name;
 use crate::sources::claude_transcript::{DiffKind, DiffLine, Item, Tool};
 use crate::time_fmt;
+use crate::ui::images::{self, ImageCache};
 use crate::ui::{md_viewer, style, widgets};
 
 /// Mensagens mostradas antes de "Mostrar anteriores", para conversas longas não pesarem.
@@ -33,6 +34,8 @@ const REMOVED_FG: Color32 = Color32::from_rgb(255, 161, 152);
 
 impl PrumoApp {
     pub(crate) fn conversation(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
+        let area = ui.max_rect();
+        self.drop_target(ui.ctx(), id, area);
         self.conversation_header(ui, id, thread);
         ui.separator();
 
@@ -44,6 +47,50 @@ impl PrumoApp {
         egui::CentralPanel::no_frame().show(ui, |ui| self.conversation_body(ui, id, thread));
     }
 
+    /// Arquivos arrastados sobre a janela: realce da conversa e, ao soltar, anexa ao compositor.
+    fn drop_target(&mut self, ctx: &egui::Context, id: &str, area: egui::Rect) {
+        let (hovering, dropped) = ctx.input(|i| {
+            (
+                !i.raw.hovered_files.is_empty(),
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .map(|f| f.path().to_path_buf())
+                    .collect::<Vec<_>>(),
+            )
+        });
+        if !dropped.is_empty() {
+            self.actions.push(Action::AttachFiles(id.into(), dropped));
+        }
+        if !hovering {
+            return;
+        }
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("soltar_imagens"),
+        ));
+        let rect = area.shrink(8.0);
+        painter.rect_filled(rect, 12, Color32::from_rgba_unmultiplied(15, 17, 21, 210));
+        painter.rect_stroke(
+            rect,
+            12,
+            egui::Stroke::new(1.5, style::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+        let text = if self.chats.get(id).is_none_or(|c| c.supports_images()) {
+            "Solte as imagens para anexar"
+        } else {
+            "Este modelo não aceita imagens"
+        };
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(16.0),
+            style::TEXT_PRIMARY,
+        );
+    }
+
     fn conversation_body(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
         self.transcript_rect = Some(ui.max_rect());
         let show_thinking = self.config.show_thinking;
@@ -53,6 +100,7 @@ impl PrumoApp {
             markdown,
             transcript_layout,
             actions,
+            images,
             ..
         } = self;
 
@@ -148,6 +196,7 @@ impl PrumoApp {
                         transcript_layout,
                         virtualize,
                         markdown,
+                        images,
                         cwd.as_deref(),
                         id,
                     );
@@ -526,7 +575,7 @@ fn live_ui(
         });
     }
 
-    for (index, text) in chat.queue.iter().enumerate() {
+    for (index, msg) in chat.queue.iter().enumerate() {
         ui.add_space(6.0);
         egui::Frame::new()
             .stroke(egui::Stroke::new(
@@ -545,7 +594,18 @@ fn live_ui(
                         }
                     });
                 });
-                ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
+                if !msg.text.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(&msg.text).weak()).wrap());
+                }
+                match msg.images.len() {
+                    0 => {}
+                    1 => {
+                        ui.label(RichText::new("+1 imagem").weak().small());
+                    }
+                    n => {
+                        ui.label(RichText::new(format!("+{n} imagens")).weak().small());
+                    }
+                }
             });
     }
 
@@ -780,7 +840,7 @@ fn fingerprint(item: &Item) -> u64 {
     let mut h = DefaultHasher::new();
     std::mem::discriminant(item).hash(&mut h);
     match item {
-        Item::User { text, images } => (text.len(), *images).hash(&mut h),
+        Item::User { text, images } => (text.len(), images.len()).hash(&mut h),
         Item::Assistant { text } | Item::Thinking { text } => text.len().hash(&mut h),
         Item::Tool(tool) => (
             tool.summary.len(),
@@ -806,6 +866,7 @@ fn items_ui(
     layout: &mut TranscriptLayout,
     virtualize: bool,
     cache: &mut CommonMarkCache,
+    images: &mut ImageCache,
     cwd: Option<&Path>,
     id: &str,
 ) {
@@ -836,7 +897,7 @@ fn items_ui(
             let mut max_rect = ui.available_rect_before_wrap();
             max_rect.set_width(width);
             let mut child = ui.new_child(egui::UiBuilder::new().id_salt(i).max_rect(max_rect));
-            item_ui(&mut child, item, cache, layout, cwd, id);
+            item_ui(&mut child, item, cache, images, layout, cwd, id);
             let mut used = child.min_rect();
             used.set_width(used.width().min(width));
             ui.advance_cursor_after_rect(used);
@@ -849,6 +910,7 @@ fn item_ui(
     ui: &mut egui::Ui,
     item: &Item,
     cache: &mut egui_commonmark::CommonMarkCache,
+    image_cache: &mut ImageCache,
     layout: &mut TranscriptLayout,
     cwd: Option<&Path>,
     id: &str,
@@ -862,17 +924,16 @@ fn item_ui(
                 .inner_margin(egui::Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
+                    // Imagens antes do texto, na ordem em que foram enviadas.
+                    if !images.is_empty() {
+                        images::bubble_images(ui, images, image_cache);
+                        if !text.is_empty() {
+                            ui.add_space(6.0);
+                        }
+                    }
                     if !text.is_empty() {
                         let formatted = layout.formatted(text, cwd, id);
                         CommonMarkViewer::new().show(ui, cache, &formatted);
-                    }
-                    if *images > 0 {
-                        let label = if *images == 1 {
-                            "1 imagem".to_string()
-                        } else {
-                            format!("{images} imagens")
-                        };
-                        ui.label(RichText::new(label).weak().small());
                     }
                 });
         }
@@ -1123,6 +1184,52 @@ mod tests {
         assert!(out.contains("fn a() {}\nfn b() {}"));
         assert!(out.contains("| A | B |\n| - | - |\n| 1 | 2 |"));
     }
+
+    /// A miniatura chega depois (decodificada numa thread), mas a bolha já nasce com a altura
+    /// final: se crescesse ao chegar, a rolagem pularia.
+    #[test]
+    fn bolha_com_imagens_nao_muda_de_altura_quando_a_miniatura_chega() {
+        use crate::chat::attachment::prepare_color_image;
+        let prepared: Vec<_> = [[300, 100], [80, 240], [50, 50]]
+            .into_iter()
+            .map(|size| {
+                let img = egui::ColorImage::new(size, vec![Color32::RED; size[0] * size[1]]);
+                prepare_color_image(&img).unwrap()
+            })
+            .collect();
+        let item = Item::User {
+            text: "olha".into(),
+            images: prepared.iter().map(|p| p.attachment.clone()).collect(),
+        };
+        let ctx = egui::Context::default();
+        let mut cache = CommonMarkCache::default();
+        let mut images = ImageCache::default();
+        let mut layout = TranscriptLayout::default();
+        let mut height = |images: &mut ImageCache| {
+            let mut h = 0.0;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 700.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let top = ui.cursor().top();
+                item_ui(ui, &item, &mut cache, images, &mut layout, None, "t");
+                h = ui.cursor().top() - top;
+            });
+            out.textures_delta.clear();
+            h
+        };
+        let pending = height(&mut images);
+        for p in prepared {
+            images.insert_thumb(&ctx, p.attachment.key, p.thumb);
+        }
+        let ready = height(&mut images);
+        assert!(pending > images::BUBBLE_THUMB, "{pending}");
+        assert_eq!(pending, ready);
+    }
 }
 
 #[cfg(test)]
@@ -1146,6 +1253,7 @@ mod bench {
         let virtualize = std::env::var_os("PRUMO_BENCH_OLD").is_none();
         let ctx = egui::Context::default();
         let mut cache = CommonMarkCache::default();
+        let mut images = ImageCache::default();
         let mut layout = TranscriptLayout::default();
         let mut altura = 0.0;
         let mut frame = |dy: f32| {
@@ -1180,6 +1288,7 @@ mod bench {
                                 &mut layout,
                                 virtualize,
                                 &mut cache,
+                                &mut images,
                                 None,
                                 "bench",
                             );

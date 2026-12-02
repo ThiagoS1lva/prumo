@@ -27,6 +27,10 @@ troque temporariamente para "request-review" e rode
 `python scripts/acp_captura.py aprovacao` (comando permitido, comando negado,
 edição de arquivo), na mesma conversa da rodada anterior.
 
+Imagens (docs/imagens.md, fase 0): `python scripts/acp_captura.py imagem` manda um
+PNG pequeno com a pergunta da cor (1 turno) e grava também o `session/load` seguinte,
+para ver como o histórico devolve a imagem.
+
 Nada passa por shell (o Git Bash transformaria "/..." em caminho).
 """
 
@@ -193,8 +197,42 @@ def pick(kind):
     return policy
 
 
-def prompt(c, sid, text, **kw):
-    return c.call("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": text}]}, **kw)
+def prompt(c, sid, text, images=(), **kw):
+    blocks = [{"type": "image", "mimeType": "image/png", "data": data} for data in images]
+    blocks.append({"type": "text", "text": text})
+    return c.call("session/prompt", {"sessionId": sid, "prompt": blocks}, **kw)
+
+
+def red_png_base64(side=32):
+    """PNG vermelho sólido, gerado aqui para não depender de arquivo."""
+    import base64
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    raw = b"".join(b"\x00" + b"\xff\x00\x00" * side for _ in range(side))
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
+    return base64.b64encode(png).decode()
+
+
+def stage_image(sid, model):
+    """Turno com imagem e, num processo novo, o `session/load` que devolve o histórico."""
+    run_stage("imagem", sid, model)
+    print("\n== imagem-load")
+    c = Client("imagem-load")
+    try:
+        initialize(c)
+        c.call("session/load", {"sessionId": sid, "cwd": str(WORK), "mcpServers": []}, timeout=120)
+        c.drain(2.0)
+    finally:
+        c.close()
 
 
 def stage_new():
@@ -272,6 +310,8 @@ def run_stage(stage, sid, model):
             c.call("session/set_mode", {"sessionId": sid, "modeId": "default"}, timeout=30)
             c.policy = pick("reject_once")
             r = prompt(c, sid, "Rode no terminal o comando: echo tchau. Se for negado, apenas pare, sem tentar de novo.")
+        elif stage == "imagem":
+            r = prompt(c, sid, "Qual a cor desta imagem? Responda com uma palavra.", images=[red_png_base64()])
         elif stage == "ask-edit":
             c.call("session/set_mode", {"sessionId": sid, "modeId": "default"}, timeout=30)
             c.policy = pick("allow_once")
@@ -306,6 +346,15 @@ def main():
             except Exception as e:
                 print(f"  falhou: {e}")
         print(f'\nPronto. Volte o toolPermission para "always-proceed". Capturas em {OUT}')
+        return
+    if args == ["imagem"]:
+        if STATE.exists():
+            st = json.loads(STATE.read_text(encoding="utf-8"))
+            sid, model = st["sessionId"], st["model"]
+        else:
+            sid, model = stage_new()
+        stage_image(sid, model)
+        print(f"\nPronto. Capturas em {OUT} (imagem.ndjson e imagem-load.ndjson)")
         return
     if args:
         st = json.loads(STATE.read_text(encoding="utf-8"))

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
+use super::attachment::Attachment;
 use super::protocol::RateLimit;
 use crate::model::Provider;
 use crate::sources::claude_transcript::{DiffLine, Item};
@@ -101,17 +102,18 @@ pub trait ChatBackend {
     fn items(&self) -> &[Item];
 
     /// Acrescenta a mensagem enviada pelo usuário na transcrição local.
-    fn push_user_message(&mut self, text: String);
+    fn push_user_message(&mut self, text: String, images: Vec<Attachment>);
 
     /// Inicia o carregamento assíncrono do histórico (ex.: `session/load` do ACP).
     fn start_load(&mut self, _cfg: &SessionConfig, _ctx: &egui::Context) -> anyhow::Result<()> {
         Ok(())
     }
 
-    /// Abre/retoma o processo se necessário e envia `text` como próximo turno.
+    /// Abre/retoma o processo se necessário e envia `text` (e as imagens) como próximo turno.
     fn send_turn(
         &mut self,
         text: &str,
+        images: &[Attachment],
         cfg: &SessionConfig,
         ctx: &egui::Context,
     ) -> anyhow::Result<()>;
@@ -141,6 +143,11 @@ pub trait ChatBackend {
 
     /// Opções de esforço para o seletor do compositor.
     fn available_efforts(&self) -> Vec<SelectOption>;
+
+    /// O provider aceita imagens na mensagem.
+    fn supports_images(&self) -> bool {
+        true
+    }
 
     /// Comandos `/` e skills conhecidos ao vivo por esta sessão.
     fn available_commands(&self) -> &[SlashCommand] {

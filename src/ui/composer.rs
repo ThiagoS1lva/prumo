@@ -16,7 +16,7 @@ use crate::chat::session::{SelectOption, SlashCommand};
 use crate::chat::{self, EFFORTS, MODELS, MODES};
 use crate::model::Provider;
 use crate::sources::commands::CommandKind;
-use crate::ui::{style, widgets};
+use crate::ui::{images, style, widgets};
 
 /// Estado transitório do menu flutuante de autocomplete `/`.
 #[derive(Default)]
@@ -142,6 +142,32 @@ impl PrumoApp {
         );
         let border = style::lerp_color(style::BORDER_STRONG, style::ACCENT, focus_t);
 
+        // Ctrl+V com imagem na área de transferência (print, Ferramenta de Captura): o
+        // `egui-winit` manda `PasteImage` quando não há texto junto.
+        if focused || ui.memory(|m| m.focused().is_none()) {
+            let pasted: Vec<_> = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::PasteImage(img) => Some(img.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            for img in pasted {
+                self.actions.push(Action::AttachPasted(id.into(), img));
+            }
+        }
+        let supports_images = self.chats.get(id).is_none_or(|c| c.supports_images());
+        // Cópia leve (o `Attachment` é um `Arc`): no máximo 10 por mensagem.
+        let attachments: Vec<(u64, Option<crate::chat::attachment::Attachment>)> = self
+            .attachments_of(id)
+            .iter()
+            .map(|a| (a.id, a.ready.clone()))
+            .collect();
+        let preparing = attachments.iter().any(|(_, r)| r.is_none());
+        let has_images = attachments.iter().any(|(_, r)| r.is_some());
+
         let quotes_snapshot: Vec<crate::chat::session::Quote> = match self.chats.get(id) {
             Some(c) => c.quotes.clone(),
             None => self.quotes.clone(),
@@ -259,6 +285,16 @@ impl PrumoApp {
             }
         }
 
+        if let Some((notice, at)) = &self.attach_notice {
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                ui.label(RichText::new(notice).size(12.5).color(style::AMBER));
+            });
+            ui.add_space(4.0);
+            let left = std::time::Duration::from_secs(6).saturating_sub(at.elapsed());
+            ui.ctx().request_repaint_after(left);
+        }
+
         let mut post_cursor = prev_cursor;
         let frame_resp = egui::Frame::new()
             .fill(style::BG_SURFACE)
@@ -339,6 +375,11 @@ impl PrumoApp {
                     ui.add_space(2.0);
                 }
 
+                if !attachments.is_empty() {
+                    self.attachment_strip(ui, id, &attachments);
+                    ui.add_space(6.0);
+                }
+
                 let (enter, shift_enter, esc) = ui.input(|i| {
                     (
                         i.key_pressed(Key::Enter) && !i.modifiers.shift,
@@ -399,7 +440,9 @@ impl PrumoApp {
 
                 let resp = output.response;
                 // Com a conversa alterada por fora, enviar espera Recarregar ou Ignorar.
-                has_text = (!draft.trim().is_empty() || has_quotes) && !outside;
+                has_text = (!draft.trim().is_empty() || has_quotes || has_images)
+                    && !outside
+                    && !preparing;
                 if resp.has_focus() && enter && !slash_handled_enter && has_text {
                     self.actions.push(Action::SendChat(id.into()));
                 }
@@ -418,6 +461,22 @@ impl PrumoApp {
                 ui.add_space(6.0);
 
                 ui.horizontal(|ui| {
+                    if supports_images
+                        && widgets::solar_icon_button(
+                            ui,
+                            widgets::SolarIcon::Paperclip,
+                            16.0,
+                            egui::vec2(26.0, 26.0),
+                            style::TEXT_SECONDARY,
+                            style::TEXT_PRIMARY,
+                        )
+                        .on_hover_text(
+                            "Anexar imagens (ou cole com Ctrl+V, ou arraste para a conversa)",
+                        )
+                        .clicked()
+                    {
+                        self.actions.push(Action::PickImages(id.into()));
+                    }
                     self.model_effort_picker(
                         ui,
                         crate::ui::model_picker::PickerContext {
@@ -434,7 +493,13 @@ impl PrumoApp {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = if running { "Pôr na fila" } else { "Enviar" };
-                        if style::primary_button(ui, label, has_text).clicked() {
+                        let send = style::primary_button(ui, label, has_text);
+                        let send = if preparing {
+                            send.on_disabled_hover_text("Aguardando as imagens ficarem prontas")
+                        } else {
+                            send
+                        };
+                        if send.clicked() {
                             self.actions.push(Action::SendChat(id.into()));
                         }
                         if running
@@ -581,6 +646,72 @@ impl PrumoApp {
             self.slash_menu.selected = 0;
             self.slash_menu.dismissed = None;
         }
+    }
+}
+
+impl PrumoApp {
+    /// Miniaturas das imagens anexadas, com "x" para remover e indicador enquanto preparam.
+    fn attachment_strip(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: &str,
+        attachments: &[(u64, Option<crate::chat::attachment::Attachment>)],
+    ) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            for (seq, ready) in attachments {
+                let (rect, resp) =
+                    ui.allocate_exact_size(egui::Vec2::splat(images::CHIP_THUMB), Sense::click());
+                match ready {
+                    Some(att) => {
+                        let tex = self.images.thumb(ui.ctx(), att);
+                        images::paint_cover(ui, rect, tex.as_ref(), 7);
+                    }
+                    None => {
+                        ui.painter().rect_filled(rect, 7, style::BG_SIDEBAR);
+                        egui::Spinner::new().size(16.0).paint_at(
+                            ui,
+                            Rect::from_center_size(rect.center(), egui::Vec2::splat(16.0)),
+                        );
+                    }
+                }
+                let x_rect = Rect::from_min_size(
+                    pos2(rect.right() - 20.0, rect.top() + 2.0),
+                    egui::Vec2::splat(18.0),
+                );
+                let x_resp = ui
+                    .interact(
+                        x_rect,
+                        ui.make_persistent_id(("remover_anexo", id, *seq)),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Remover imagem");
+                let x_bg = if x_resp.hovered() {
+                    Color32::from_black_alpha(230)
+                } else {
+                    Color32::from_black_alpha(170)
+                };
+                ui.painter().circle_filled(x_rect.center(), 8.0, x_bg);
+                ui.painter().text(
+                    x_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "x",
+                    FontId::proportional(11.0),
+                    style::TEXT_PRIMARY,
+                );
+                if x_resp.clicked() {
+                    self.actions.push(Action::RemoveAttachment(id.into(), *seq));
+                } else if let Some(att) = ready
+                    && resp
+                        .on_hover_cursor(CursorIcon::ZoomIn)
+                        .on_hover_text("Ver imagem")
+                        .clicked()
+                {
+                    self.images.open_viewer(ui.ctx(), att);
+                }
+            }
+        });
     }
 }
 
