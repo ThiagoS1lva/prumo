@@ -43,6 +43,135 @@ fn truncated(
     ui.painter().layout_job(job)
 }
 
+/// Tipo de ícone vetorial para blocos de raciocínio e ferramentas na transcrição.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ToolIcon {
+    Thinking,
+    Read,
+    Write,
+    Run,
+    Search,
+    Other,
+}
+
+impl ToolIcon {
+    pub fn for_tool(name: &str, summary: &str) -> Self {
+        let lower = name.to_lowercase();
+        if matches!(
+            lower.as_str(),
+            "bash" | "run_command" | "command" | "execute" | "shell"
+        ) || summary.starts_with("Rodar")
+        {
+            Self::Run
+        } else if matches!(
+            lower.as_str(),
+            "write" | "edit" | "multiedit" | "write_file" | "edit_file" | "notebookedit"
+        ) || summary.starts_with("Escrever")
+            || summary.starts_with("Editar")
+        {
+            Self::Write
+        } else if matches!(
+            lower.as_str(),
+            "read" | "read_file" | "view_file" | "read_resource"
+        ) || summary.starts_with("Ler")
+        {
+            Self::Read
+        } else if matches!(
+            lower.as_str(),
+            "grep" | "glob" | "search_web" | "websearch" | "webfetch" | "find_by_name"
+        ) || summary.starts_with("Buscar")
+        {
+            Self::Search
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// Desenha um ícone vetorial minimalista (14×14) para pensamento, leitura, escrita, execução ou busca.
+pub fn paint_tool_icon(ui: &mut Ui, kind: ToolIcon, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let p = ui.painter();
+    let c = rect.center();
+    let stroke = Stroke::new(1.35, color);
+    match kind {
+        ToolIcon::Thinking => {
+            // Estrela/faísca de 4 pontas minimalista (pensamento/raciocínio).
+            let r = 5.5;
+            let k = 1.6;
+            let pts = vec![
+                pos2(c.x, c.y - r),
+                pos2(c.x + k, c.y - k),
+                pos2(c.x + r, c.y),
+                pos2(c.x + k, c.y + k),
+                pos2(c.x, c.y + r),
+                pos2(c.x - k, c.y + k),
+                pos2(c.x - r, c.y),
+                pos2(c.x - k, c.y - k),
+            ];
+            p.add(egui::Shape::closed_line(pts, stroke));
+        }
+        ToolIcon::Read => {
+            // Folha de documento com duas linhas de texto.
+            let doc = Rect::from_center_size(c, egui::vec2(9.5, 11.5));
+            p.rect_stroke(doc, CornerRadius::same(2), stroke, egui::StrokeKind::Middle);
+            p.line_segment(
+                [
+                    pos2(doc.left() + 2.5, c.y - 1.5),
+                    pos2(doc.right() - 2.5, c.y - 1.5),
+                ],
+                Stroke::new(1.1, color),
+            );
+            p.line_segment(
+                [
+                    pos2(doc.left() + 2.5, c.y + 1.8),
+                    pos2(doc.right() - 3.5, c.y + 1.8),
+                ],
+                Stroke::new(1.1, color),
+            );
+        }
+        ToolIcon::Write => {
+            // Lápis diagonal minimalista.
+            p.line_segment(
+                [pos2(c.x - 4.0, c.y + 4.0), pos2(c.x + 3.5, c.y - 3.5)],
+                stroke,
+            );
+            p.line_segment(
+                [pos2(c.x + 1.5, c.y - 5.0), pos2(c.x + 5.0, c.y - 1.5)],
+                Stroke::new(1.2, color),
+            );
+            p.line_segment(
+                [pos2(c.x - 5.0, c.y + 5.0), pos2(c.x - 1.8, c.y + 4.2)],
+                Stroke::new(1.2, color),
+            );
+        }
+        ToolIcon::Run => {
+            // Prompt de terminal `>_`.
+            p.line_segment([pos2(c.x - 4.8, c.y - 3.2), pos2(c.x - 1.2, c.y)], stroke);
+            p.line_segment([pos2(c.x - 1.2, c.y), pos2(c.x - 4.8, c.y + 3.2)], stroke);
+            p.line_segment(
+                [pos2(c.x + 0.5, c.y + 3.2), pos2(c.x + 5.0, c.y + 3.2)],
+                stroke,
+            );
+        }
+        ToolIcon::Search => {
+            // Lupa.
+            let lc = c - egui::vec2(1.2, 1.2);
+            p.circle_stroke(lc, 3.6, stroke);
+            p.line_segment(
+                [lc + egui::vec2(2.6, 2.6), lc + egui::vec2(5.4, 5.4)],
+                stroke,
+            );
+        }
+        ToolIcon::Other => {
+            p.circle_filled(c, 3.0, color);
+        }
+    }
+}
+
 /// Seta de recolher desenhada à mão (a fonte padrão do egui não tem ▸/▾).
 pub fn collapse_arrow(ui: &mut Ui, collapsed: bool) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());

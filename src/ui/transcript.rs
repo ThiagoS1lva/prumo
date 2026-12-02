@@ -706,11 +706,16 @@ fn item_ui(ui: &mut egui::Ui, item: &Item, cache: &mut egui_commonmark::CommonMa
             CommonMarkViewer::new().show(ui, cache, text);
         }
         Item::Thinking { text } => {
-            egui::CollapsingHeader::new(RichText::new("Raciocínio").weak().italics())
-                .id_salt("raciocinio")
-                .show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
-                });
+            ui.horizontal(|ui| {
+                widgets::paint_tool_icon(ui, widgets::ToolIcon::Thinking, style::TEXT_MUTED);
+                egui::CollapsingHeader::new(RichText::new("Raciocínio").weak().italics())
+                    .id_salt("raciocinio")
+                    .show(ui, |ui| {
+                        ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
+                    })
+                    .header_response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+            });
         }
         Item::Tool(tool) => tool_ui(ui, tool),
         Item::Notice { text, detail } => {
@@ -741,16 +746,15 @@ fn tool_ui(ui: &mut egui::Ui, tool: &Tool) {
         title.color(style::TEXT_MUTED)
     };
     ui.horizontal(|ui| {
-        let dot_color = if failed {
+        let icon_color = if failed {
             style::RED
         } else if ok {
             style::GREEN
         } else {
             style::TEXT_MUTED
         };
-        let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 16.0), egui::Sense::hover());
-        ui.painter()
-            .circle_filled(dot_rect.center(), 3.0, dot_color);
+        let icon = widgets::ToolIcon::for_tool(&tool.name, &tool.summary);
+        widgets::paint_tool_icon(ui, icon, icon_color);
         egui::CollapsingHeader::new(title)
             .id_salt("ferramenta")
             .show(ui, |ui| {
