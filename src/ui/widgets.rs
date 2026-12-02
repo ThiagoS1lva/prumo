@@ -46,7 +46,6 @@ pub enum SolarIcon {
     Star,
     StarFilled,
     Check,
-    Sidebar,
     Add,
     Close,
     Paperclip,
@@ -56,6 +55,8 @@ pub enum SolarIcon {
     Changes,
     /// Integração com o GitHub (PR e CI).
     Github,
+    /// Conversas (balão), na faixa de ícones.
+    Chat,
 }
 
 pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
@@ -73,7 +74,7 @@ pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
         SolarIcon::Star => egui::include_image!("../../assets/icons/solar/star.svg"),
         SolarIcon::StarFilled => egui::include_image!("../../assets/icons/solar/star-filled.svg"),
         SolarIcon::Check => egui::include_image!("../../assets/icons/solar/check.svg"),
-        SolarIcon::Sidebar => egui::include_image!("../../assets/icons/solar/sidebar.svg"),
+        SolarIcon::Chat => egui::include_image!("../../assets/icons/solar/chat.svg"),
         SolarIcon::Add => egui::include_image!("../../assets/icons/solar/add.svg"),
         SolarIcon::Close => egui::include_image!("../../assets/icons/solar/close.svg"),
         SolarIcon::Paperclip => egui::include_image!("../../assets/icons/solar/paperclip.svg"),
@@ -84,15 +85,9 @@ pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
 }
 
 pub fn paint_solar_icon(ui: &Ui, icon: SolarIcon, rect: Rect, color: Color32) {
-    paint_solar_icon_ex(ui, icon, rect, color, false);
-}
-
-pub fn paint_solar_icon_ex(ui: &Ui, icon: SolarIcon, rect: Rect, color: Color32, flip_x: bool) {
-    let mut img = egui::Image::new(solar_source(icon)).tint(color);
-    if flip_x {
-        img = img.uv(Rect::from_min_max(pos2(1.0, 0.0), pos2(0.0, 1.0)));
-    }
-    img.paint_at(ui, rect);
+    egui::Image::new(solar_source(icon))
+        .tint(color)
+        .paint_at(ui, rect);
 }
 
 /// Botão compacto com ícone Solar centralizado e hover sutil.

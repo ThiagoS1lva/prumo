@@ -2,9 +2,7 @@
 //! tracinho visível do ritmo (pace) e, na base do mesmo card, a barra de contexto da conversa.
 
 use chrono::Utc;
-use eframe::egui::{
-    self, Align2, CornerRadius, FontId, Margin, Rect, RichText, Sense, Stroke, pos2,
-};
+use eframe::egui::{self, Align2, CornerRadius, FontId, Rect, RichText, Sense, Stroke, pos2};
 
 use crate::app::{Action, PrumoApp};
 use crate::model::{Provider, cost_since};
@@ -21,12 +19,8 @@ impl PrumoApp {
             .and_then(|(_, id)| self.chats.get(id))
             .and_then(|c| c.context);
 
-        egui::Frame::new()
-            .fill(style::BG_SIDEBAR)
-            .stroke(Stroke::new(1.0, style::BORDER))
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::symmetric(12, 10))
-            .show(ui, |ui| {
+        // O cartão é o do painel lateral (`panel_frame` em `App::ui`).
+        egui::Frame::new().show(ui, |ui| {
                 ui.set_width(ui.available_width());
 
                 ui.horizontal(|ui| {
@@ -48,7 +42,7 @@ impl PrumoApp {
                         .on_hover_text("Fechar cotas")
                         .clicked()
                         {
-                            self.show_usage_panel = false;
+                            self.side_pane = None;
                         }
                         if style::ghost_button(
                             ui,

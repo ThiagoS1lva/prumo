@@ -205,8 +205,10 @@ pub struct PrumoApp {
     pub transcript_layout: crate::ui::transcript::TranscriptLayout,
     pub settings_open: bool,
     pub show_sidebar: bool,
-    pub show_usage_panel: bool,
-    pub show_github_panel: bool,
+    /// Conteúdo do painel lateral da direita (um por vez).
+    pub side_pane: Option<crate::ui::side_pane::SidePane>,
+    /// `(changes.open, md_viewer.open)` no quadro anterior, para o painel seguir os dois.
+    files_open_before: (bool, bool),
     /// Rascunho do compositor de uma conversa sem chat aberto.
     pub draft: String,
     /// Citações anexadas quando a conversa ainda não tem `ChatSession`.
@@ -316,8 +318,8 @@ impl PrumoApp {
             transcript_layout: Default::default(),
             settings_open: false,
             show_sidebar: true,
-            show_usage_panel: false,
-            show_github_panel: false,
+            side_pane: None,
+            files_open_before: (false, false),
             draft: String::new(),
             quotes: Vec::new(),
             attachments: Vec::new(),
@@ -862,6 +864,21 @@ impl PrumoApp {
         id
     }
 
+    /// Pasta de uma conversa nova (Ctrl+N e faixa): o projeto da conversa selecionada, ou o
+    /// primeiro da sidebar.
+    pub(crate) fn new_chat_cwd(&self) -> Option<PathBuf> {
+        self.selected
+            .as_ref()
+            .and_then(|(_, id)| {
+                self.views
+                    .iter()
+                    .find(|v| v.threads.iter().any(|t| &t.id == id))
+                    .map(|v| v.path.clone())
+                    .or_else(|| self.chats.get(id).map(|c| c.cwd.clone()))
+            })
+            .or_else(|| self.views.first().map(|v| v.path.clone()))
+    }
+
     /// Projeto da conversa selecionada (o primeiro da sidebar, sem seleção).
     pub(crate) fn current_project(&self) -> Option<PathBuf> {
         let from_selected = self.selected.as_ref().and_then(|(_, id)| {
@@ -1230,7 +1247,18 @@ impl PrumoApp {
                 }
                 Action::ToggleChanges(project) => {
                     let project = project.or_else(|| self.current_project());
-                    if self.changes.open && (project.is_none() || project == self.changes.project) {
+                    let shown = self.side_pane == Some(crate::ui::side_pane::SidePane::Files)
+                        && !(self.md_viewer.open && self.changes.show_markdown);
+                    if self.changes.open
+                        && !shown
+                        && (project.is_none() || project == self.changes.project)
+                    {
+                        // Aberto, mas escondido atrás de outro painel ou da aba do `.md`.
+                        self.side_pane = Some(crate::ui::side_pane::SidePane::Files);
+                        self.changes.show_markdown = false;
+                    } else if self.changes.open
+                        && (project.is_none() || project == self.changes.project)
+                    {
                         self.changes.close();
                         self.workers.watch_git_changes(None);
                     } else if let Some(project) = project {
@@ -1683,76 +1711,76 @@ impl eframe::App for PrumoApp {
             self.delete_dialog(&ctx);
         }
 
+        self.global_shortcuts(&ctx);
+        self.side_pane = crate::ui::side_pane::follow_files(
+            self.side_pane,
+            self.files_open_before,
+            (self.changes.open, self.md_viewer.open),
+        );
+        self.files_open_before = (self.changes.open, self.md_viewer.open);
+
         self.titlebar(ui);
+
+        // Moldura: faixa de ícones sobre o fundo, e sidebar, conversa e painel lateral como
+        // cartões com `GAP` entre eles (veja docs/DESIGN.md, seção 5).
+        use crate::ui::style::{BG_BASE, GAP, panel_frame};
+        let gap = GAP as i8;
+        egui::Panel::left("faixa")
+            .exact_size(crate::ui::rail::RAIL_WIDTH)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(BG_BASE))
+            .show(ui, |ui| self.rail(ui));
 
         if self.show_sidebar {
             egui::Panel::left("sidebar")
                 .resizable(true)
-                .default_size(280.0)
-                .size_range(220.0..=480.0)
-                .frame(crate::ui::style::sidebar_frame(ui.ctx()))
-                .show(ui, |ui| self.sidebar(ui));
-        }
-
-        if ctx.input_mut(|i| {
-            i.consume_key(
-                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                egui::Key::G,
-            )
-        }) {
-            self.actions.push(Action::ToggleChanges(None));
-        }
-
-        // Leitor de `.md` e "Alterações" dividem o painel da direita, declarado primeiro para
-        // ficar sempre na extrema direita.
-        if self.md_viewer.open || self.changes.open {
-            egui::Panel::right("leitor_md")
-                .resizable(true)
-                .default_size(440.0)
-                .size_range(300.0..=780.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(crate::ui::style::BG_SIDEBAR)
-                        .stroke(egui::Stroke::new(1.0, crate::ui::style::BORDER))
-                        .inner_margin(egui::Margin::symmetric(14, 12)),
-                )
-                .show(ui, |ui| self.side_panel(ui));
-        }
-
-        // Cotas abre seu próprio espaço dedicado quando ativado pelo ícone da barra superior,
-        // ficando fixo até fechar sem tampar o conteúdo por baixo.
-        if self.show_usage_panel {
-            egui::Panel::right("painel_cotas")
-                .resizable(false)
                 .default_size(264.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(crate::ui::style::BG_BASE)
-                        .inner_margin(egui::Margin {
-                            left: 8,
-                            right: 12,
-                            top: 12,
-                            bottom: 12,
-                        }),
-                )
-                .show(ui, |ui| self.usage_panel(ui));
+                .size_range(220.0..=480.0)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
+                    left: 0,
+                    right: gap,
+                    top: 0,
+                    bottom: gap,
+                }))
+                .show(ui, |ui| {
+                    panel_frame()
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_min_size(ui.available_size());
+                            self.sidebar(ui);
+                        });
+                });
         }
 
-        if self.show_github_panel {
-            egui::Panel::right("painel_github")
-                .resizable(false)
-                .default_size(284.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(crate::ui::style::BG_BASE)
-                        .inner_margin(egui::Margin {
-                            left: 8,
-                            right: 12,
-                            top: 12,
-                            bottom: 12,
-                        }),
-                )
-                .show(ui, |ui| self.github_panel(ui));
+        // Um só painel lateral, declarado antes da conversa para ficar na extrema direita.
+        let pane = self.side_pane;
+        if let Some(pane) = pane {
+            use crate::ui::side_pane::SidePane;
+            egui::Panel::right("painel_lateral")
+                .resizable(true)
+                .default_size(400.0)
+                .size_range(320.0..=780.0)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
+                    left: gap,
+                    right: gap,
+                    top: 0,
+                    bottom: gap,
+                }))
+                .show(ui, |ui| {
+                    panel_frame()
+                        .inner_margin(egui::Margin::symmetric(14, 12))
+                        .show(ui, |ui| {
+                            ui.set_min_size(ui.available_size());
+                            match pane {
+                                SidePane::Files => self.side_panel(ui),
+                                SidePane::Github => self.github_panel(ui),
+                                SidePane::Usage => self.usage_panel(ui),
+                            }
+                        });
+                });
         }
 
         if self.settings_open {
@@ -1763,41 +1791,19 @@ impl eframe::App for PrumoApp {
         }
 
         self.transcript_rect = None;
-        egui::CentralPanel::default().show(ui, |ui| {
-            let thread = self.selected_thread().cloned();
-            match self.selected.clone() {
-                Some((Provider::Claude, id))
-                    if thread.is_some() || self.chats.contains_key(&id) =>
-                {
-                    if let Some(thread) = &thread
-                        && self.transcript.as_ref().is_none_or(|t| t.id != thread.id)
-                    {
-                        self.transcript = Some(crate::transcript::Transcript::new(thread));
-                    }
-                    self.conversation(ui, &id, thread.as_ref());
-                }
-                Some((Provider::Antigravity, id))
-                    if thread.is_some() || self.chats.contains_key(&id) =>
-                {
-                    if !self.chats.contains_key(&id)
-                        && let Some(thread) = &thread
-                    {
-                        let mut session = ChatSession::new_antigravity(
-                            id.clone(),
-                            thread.cwd.clone(),
-                            false,
-                            self.config.agy_model.clone(),
-                            self.config.agy_effort.clone(),
-                            self.config.agy_permission_mode.clone(),
-                        );
-                        self.apply_project_mcp(&mut session);
-                        session.start_load(&ctx);
-                        self.chats.insert(id.clone(), session);
-                    }
-                    self.conversation(ui, &id, thread.as_ref());
-                }
-                _ => self.detail(ui),
-            }
+        let central = egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
+            left: if self.show_sidebar { 0 } else { 2 },
+            right: if pane.is_some() { 0 } else { gap },
+            top: 0,
+            bottom: gap,
+        });
+        egui::CentralPanel::default().frame(central).show(ui, |ui| {
+            panel_frame()
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    self.central(ui, &ctx);
+                });
         });
 
         self.images.viewer_ui(&ctx);
@@ -1808,6 +1814,77 @@ impl eframe::App for PrumoApp {
         self.apply_actions(&ctx);
         // Os tempos relativos ("26m", "reseta em 2d 17h") andam sozinhos.
         ui.ctx().request_repaint_after(Duration::from_secs(30));
+    }
+}
+
+impl PrumoApp {
+    /// Conteúdo do cartão central: a conversa selecionada ou a tela inicial.
+    fn central(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let thread = self.selected_thread().cloned();
+        match self.selected.clone() {
+            Some((Provider::Claude, id)) if thread.is_some() || self.chats.contains_key(&id) => {
+                if let Some(thread) = &thread
+                    && self.transcript.as_ref().is_none_or(|t| t.id != thread.id)
+                {
+                    self.transcript = Some(crate::transcript::Transcript::new(thread));
+                }
+                self.conversation(ui, &id, thread.as_ref());
+            }
+            Some((Provider::Antigravity, id))
+                if thread.is_some() || self.chats.contains_key(&id) =>
+            {
+                if !self.chats.contains_key(&id)
+                    && let Some(thread) = &thread
+                {
+                    let mut session = ChatSession::new_antigravity(
+                        id.clone(),
+                        thread.cwd.clone(),
+                        false,
+                        self.config.agy_model.clone(),
+                        self.config.agy_effort.clone(),
+                        self.config.agy_permission_mode.clone(),
+                    );
+                    self.apply_project_mcp(&mut session);
+                    session.start_load(ctx);
+                    self.chats.insert(id.clone(), session);
+                }
+                self.conversation(ui, &id, thread.as_ref());
+            }
+            _ => self.detail(ui),
+        }
+    }
+
+    /// Atalhos que valem com qualquer painel aberto ou fechado.
+    fn global_shortcuts(&mut self, ctx: &egui::Context) {
+        let (ctrl_b, ctrl_n, ctrl_comma, ctrl_f, ctrl_shift_g) = ctx.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::B),
+                i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::N),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma),
+                i.modifiers.command && i.key_pressed(egui::Key::F),
+                i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::G,
+                ),
+            )
+        });
+        if ctrl_b {
+            self.show_sidebar = !self.show_sidebar;
+        }
+        // A busca fica na sidebar: Ctrl+F com ela escondida mostra e foca (no `search_box`).
+        if ctrl_f {
+            self.show_sidebar = true;
+        }
+        if ctrl_n && let Some(cwd) = self.new_chat_cwd() {
+            self.actions
+                .push(Action::NewChat(self.config.last_provider, cwd));
+        }
+        if ctrl_comma {
+            self.actions.push(Action::OpenSettings);
+        }
+        if ctrl_shift_g {
+            self.actions.push(Action::ToggleChanges(None));
+        }
     }
 }
 
