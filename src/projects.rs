@@ -46,7 +46,7 @@ pub fn project_name(path: &Path) -> String {
 
 /// Monta os projetos com suas threads. Cada thread vai para o projeto mais específico que a
 /// contém (o de caminho mais longo). Projetos ordenados por última atividade.
-pub fn group(projects: &[ProjectConfig], threads: &[Thread]) -> Vec<ProjectView> {
+pub fn group(projects: &[ProjectConfig], threads: &[Thread], manual: bool) -> Vec<ProjectView> {
     let keys: Vec<String> = projects.iter().map(|p| norm(&p.path)).collect();
     let mut views: Vec<ProjectView> = projects
         .iter()
@@ -70,6 +70,9 @@ pub fn group(projects: &[ProjectConfig], threads: &[Thread]) -> Vec<ProjectView>
         v.threads
             .sort_by_key(|t| std::cmp::Reverse(t.last_activity));
         v.last_activity = v.threads.first().map(|t| t.last_activity);
+    }
+    if manual {
+        return views;
     }
     // Projetos sem threads vão para o fim, em ordem alfabética.
     views.sort_by(|a, b| {
@@ -220,7 +223,9 @@ mod tests {
             t("c", r"D:\GitHub\prumo-velho", 3),
             t("d", r"C:\fora", 0),
         ];
-        let views = group(&projetos, &threads);
+        let views = group(&projetos, &threads, false);
+        let manual = group(&projetos, &threads, true);
+        assert_eq!(manual[0].name, "GitHub");
         let prumo = views.iter().find(|v| v.name == "prumo").unwrap();
         let github = views.iter().find(|v| v.name == "GitHub").unwrap();
         assert_eq!(

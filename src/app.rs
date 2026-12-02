@@ -24,6 +24,10 @@ pub struct UsageState {
 pub enum Action {
     ToggleCollapse(usize),
     RemoveProject(usize),
+    MoveProject(usize, isize),
+    ResetProjectOrder,
+    IgnoreSuggestion(PathBuf),
+    RestoreSuggestions,
     AddProject(PathBuf),
     PickProjectFolder,
     ToggleShowMore(PathBuf),
@@ -157,13 +161,21 @@ impl PrumoApp {
     }
 
     fn regroup(&mut self) {
-        self.views = projects::group(&self.config.projects, &self.threads);
-        self.suggestions = projects::suggestions(
+        self.views = projects::group(
             &self.config.projects,
             &self.threads,
-            &self.ignored_dirs,
-            |p| p.is_dir(),
+            self.config.manual_project_order,
         );
+        let ignored: Vec<PathBuf> = self
+            .ignored_dirs
+            .iter()
+            .chain(&self.config.ignored_suggestions)
+            .cloned()
+            .collect();
+        self.suggestions =
+            projects::suggestions(&self.config.projects, &self.threads, &ignored, |p| {
+                p.is_dir()
+            });
     }
 
     fn save_config(&mut self) {
@@ -187,6 +199,23 @@ impl PrumoApp {
                         self.config.projects.remove(i);
                         self.save_config();
                     }
+                }
+                Action::MoveProject(index, delta) => {
+                    let order: Vec<usize> = self.views.iter().map(|v| v.config_index).collect();
+                    self.config.move_project(&order, index, delta);
+                    self.save_config();
+                }
+                Action::ResetProjectOrder => {
+                    self.config.manual_project_order = false;
+                    self.save_config();
+                }
+                Action::IgnoreSuggestion(path) => {
+                    self.config.ignored_suggestions.push(path);
+                    self.save_config();
+                }
+                Action::RestoreSuggestions => {
+                    self.config.ignored_suggestions.clear();
+                    self.save_config();
                 }
                 Action::AddProject(path) => {
                     if self.config.add_project(&path) {

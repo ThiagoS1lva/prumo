@@ -33,3 +33,6 @@ velopack = "1.2.161"
 codegen-units = 1
 lto = "thin"
 strip = true
+
+[build-dependencies]
+winresource = "0.1.34"

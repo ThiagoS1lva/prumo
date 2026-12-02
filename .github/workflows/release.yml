@@ -43,7 +43,7 @@ jobs:
         run: |
           New-Item -ItemType Directory publish | Out-Null
           Copy-Item target/release/prumo.exe publish/
-          vpk pack -u Prumo -v $env:VERSION -p publish -e prumo.exe --packTitle Prumo -o Releases
+          vpk pack -u Prumo -v $env:VERSION -p publish -e prumo.exe --packTitle Prumo --icon assets/icon.ico -o Releases
 
       - name: Publicar
         shell: pwsh

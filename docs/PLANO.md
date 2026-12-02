@@ -144,6 +144,13 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 - "Adicionar projeto" abre o seletor de pastas (`rfd`).
 - Seção "Sugestões": pastas que têm sessões mas não foram adicionadas, ignorando a pasta de sondagem e pastas temporárias. Um clique adiciona.
 
+### Busca, fixar, arquivar, ordem e sugestões
+- Busca no topo da sidebar (Ctrl+F foca, Esc limpa), sem diferenciar maiúsculas nem acentos.
+- Menu da conversa: "Fixar no topo", "Arquivar", "Continuar no terminal", "Abrir pasta". Fixadas e arquivadas ficam no `config.toml` pela chave `provider:id`.
+- Menu do projeto: "Mover para cima/baixo" (congela a ordem atual e liga `manual_project_order`) e "Voltar a ordenar por atividade".
+- Sugestões: `+` adiciona, `×` ignora (`ignored_suggestions`); "Mostrar ignoradas" desfaz.
+- Ícone do app (prumo de pedreiro) gerado por `assets/make_icon.py`, embutido no `.exe` pelo `build.rs` (`winresource`), na janela e no instalador (`vpk --icon`).
+
 ### Painel de pace (rodapé da sidebar)
 - Um bloco por provider. O Claude tem Sessão + Semanal; o Antigravity tem os grupos Gemini e Claude/GPT, cada um com 5h + Semanal.
 - Cada janela: rótulo, barra de "restante" com o tracinho do ritmo, % restante e ícone do estado de pace.
@@ -230,8 +237,7 @@ Itens conscientemente deixados de fora da v0.1. Mantenha esta lista atualizada.
   - Barra de Contexto da conversa.
   - Eventos de rate limit ao vivo durante os turnos.
 - **Plano B da cota do Claude:** o pedido de controle "usage" via `stream-json`, o mesmo que o Agent SDK usa. Dá dados estruturados, mas a API é marcada como experimental.
-- **Sidebar:** busca, fixar, arquivar e ordenação manual de projetos.
 - Estimativa local de tokens do Antigravity.
-- Ação "Ignorar" nas sugestões (hoje só some quando a pasta deixa de existir ou vira projeto).
 - **Assinatura de código**, só se o teste de bloqueio da fase 0 falhar: SignPath Foundation (gratuito para open source, sujeito a aprovação), Azure Trusted Signing (pago, conferir se atende pessoa física no Brasil) ou pedir liberação à TI.
 - Tema claro.
+- Arrastar e soltar para reordenar projetos (hoje: "Mover para cima/baixo" no menu do projeto).

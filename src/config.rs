@@ -12,6 +12,12 @@ pub struct Config {
     /// Notificações do Windows quando uma janela passa do ritmo ou está quase no fim.
     #[serde(default = "default_true")]
     pub notifications: bool,
+    /// Projetos na ordem do arquivo (definida pelo usuário) em vez de por atividade recente.
+    #[serde(default)]
+    pub manual_project_order: bool,
+    /// Pastas que não aparecem mais nas sugestões.
+    #[serde(default)]
+    pub ignored_suggestions: Vec<PathBuf>,
     /// Conversas fixadas no topo do projeto (chaves de `Thread::key`).
     #[serde(default)]
     pub pinned: Vec<String>,
@@ -42,6 +48,8 @@ impl Default for Config {
         Self {
             refresh_minutes: default_refresh_minutes(),
             notifications: true,
+            manual_project_order: false,
+            ignored_suggestions: Vec::new(),
             pinned: Vec::new(),
             archived: Vec::new(),
             projects: Vec::new(),
@@ -79,6 +87,36 @@ impl Config {
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join("config.toml"), toml::to_string_pretty(self)?)?;
         Ok(())
+    }
+
+    /// Move o projeto na posição `pos` (na ordem exibida `order`, com índices de `projects`)
+    /// `delta` posições. Na primeira vez, congela a ordem exibida e liga a ordem manual.
+    pub fn move_project(&mut self, order: &[usize], index: usize, delta: isize) {
+        if !self.manual_project_order {
+            let mut reordered: Vec<ProjectConfig> =
+                order.iter().map(|&i| self.projects[i].clone()).collect();
+            // Projetos fora da ordem exibida (não deveria acontecer) vão para o fim.
+            for (i, p) in self.projects.iter().enumerate() {
+                if !order.contains(&i) {
+                    reordered.push(p.clone());
+                }
+            }
+            self.projects = reordered;
+            self.manual_project_order = true;
+            let Some(pos) = order.iter().position(|&i| i == index) else {
+                return;
+            };
+            self.swap_by(pos, delta);
+        } else {
+            self.swap_by(index, delta);
+        }
+    }
+
+    fn swap_by(&mut self, pos: usize, delta: isize) {
+        let target = pos as isize + delta;
+        if target >= 0 && (target as usize) < self.projects.len() {
+            self.projects.swap(pos, target as usize);
+        }
     }
 
     /// Liga ou desliga a chave na lista (fixar/arquivar).
@@ -126,6 +164,34 @@ mod tests {
         let texto = toml::to_string_pretty(&cfg).unwrap();
         let lido: Config = toml::from_str(&texto).unwrap();
         assert_eq!(lido, cfg);
+    }
+
+    #[test]
+    fn mover_projeto_congela_a_ordem_exibida() {
+        let mut cfg = Config::default();
+        for p in ["a", "b", "c"] {
+            cfg.add_project(Path::new(p));
+        }
+        // Exibidos por atividade como c, a, b; sobe o "b" (índice 1 no arquivo).
+        cfg.move_project(&[2, 0, 1], 1, -1);
+        assert!(cfg.manual_project_order);
+        let nomes: Vec<_> = cfg
+            .projects
+            .iter()
+            .map(|p| p.path.display().to_string())
+            .collect();
+        assert_eq!(nomes, ["c", "b", "a"]);
+        // Já manual: índices do arquivo. Desce o "c" (0).
+        cfg.move_project(&[0, 1, 2], 0, 1);
+        let nomes: Vec<_> = cfg
+            .projects
+            .iter()
+            .map(|p| p.path.display().to_string())
+            .collect();
+        assert_eq!(nomes, ["b", "c", "a"]);
+        // Fora dos limites não faz nada.
+        cfg.move_project(&[0, 1, 2], 0, -1);
+        assert_eq!(cfg.projects[0].path, Path::new("b"));
     }
 
     #[test]

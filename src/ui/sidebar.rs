@@ -135,6 +135,23 @@ impl PrumoApp {
                     self.actions.push(Action::OpenFolder(view.path.clone()));
                     ui.close();
                 }
+                ui.separator();
+                if ui.button("Mover para cima").clicked() {
+                    self.actions
+                        .push(Action::MoveProject(view.config_index, -1));
+                    ui.close();
+                }
+                if ui.button("Mover para baixo").clicked() {
+                    self.actions.push(Action::MoveProject(view.config_index, 1));
+                    ui.close();
+                }
+                if self.config.manual_project_order
+                    && ui.button("Voltar a ordenar por atividade").clicked()
+                {
+                    self.actions.push(Action::ResetProjectOrder);
+                    ui.close();
+                }
+                ui.separator();
                 if ui.button("Remover projeto").clicked() {
                     self.actions.push(Action::RemoveProject(view.config_index));
                     ui.close();
@@ -211,7 +228,8 @@ impl PrumoApp {
     }
 
     fn suggestion_list(&mut self, ui: &mut egui::Ui) {
-        if self.suggestions.is_empty() {
+        let ignored = self.config.ignored_suggestions.len();
+        if self.suggestions.is_empty() && ignored == 0 {
             return;
         }
         ui.add_space(4.0);
@@ -233,11 +251,23 @@ impl PrumoApp {
                         } else {
                             format!("{} conversas", s.thread_count)
                         };
+                        if ui
+                            .small_button("×")
+                            .on_hover_text("Ignorar esta pasta")
+                            .clicked()
+                        {
+                            self.actions.push(Action::IgnoreSuggestion(s.path.clone()));
+                        }
                         ui.add(
                             egui::Label::new(format!("{} · {conversas}", project_name(&s.path)))
                                 .truncate(),
                         )
                         .on_hover_text(s.path.display().to_string());
+                    });
+                }
+                if ignored > 0 {
+                    small_link(ui, format!("Mostrar ignoradas ({ignored})"), || {
+                        self.actions.push(Action::RestoreSuggestions)
                     });
                 }
             });
