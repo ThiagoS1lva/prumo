@@ -282,9 +282,7 @@ fn icon_toggle_button(
             Color32::TRANSPARENT
         };
         ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-        let color = if active {
-            style::ACCENT
-        } else if resp.hovered() {
+        let color = if active || resp.hovered() {
             style::TEXT_PRIMARY
         } else {
             style::TEXT_MUTED

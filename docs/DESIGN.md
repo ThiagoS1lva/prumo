@@ -35,7 +35,7 @@ Constantes em `src/ui/style.rs`. Os nomes novos substituem os da v0.4.
 | `ACCENT_CLAUDE` | `#CF6B47` | Assinatura nas conversas do Claude (terracota) |
 | `ACCENT_ANTIGRAVITY` | `#3F88FC` | Assinatura nas conversas do Antigravity (azul do logo) |
 | `accent(provider)` | um dos dois acima | A assinatura em uso; nunca use as constantes direto nos widgets |
-| `accent_soft(provider)` | assinatura a 14% | Fundo de itens com assinatura (Planejar ligado, cartão de permissão, seleção de texto) |
+| `accent_soft(provider)` | assinatura a 14% | Fundo de itens com assinatura (Planejar ligado, cartão de permissão, seleção múltipla). A seleção de texto usa a assinatura a 35%, com o texto em `TEXT_PRIMARY` |
 | `accent_line(provider)` | assinatura a 45% | Borda com assinatura (permissão, anel de foco, sublinhado de link) |
 | `PRIMARY_BG` / `PRIMARY_FG` | `#EDEDED` / `#111112` | Botão primário e botão enviar |
 | `GREEN` | `#5FC98A` | Sucesso, CI passou, arquivo adicionado, linhas `+` |

@@ -312,7 +312,7 @@ impl PrumoApp {
             actions: Vec::new(),
             update_ready: None,
             transcript: None,
-            markdown: Default::default(),
+            markdown: crate::ui::style::markdown_cache(),
             transcript_layout: Default::default(),
             settings_open: false,
             show_sidebar: true,
@@ -1660,6 +1660,13 @@ impl eframe::App for PrumoApp {
         self.poll_attachments(&ctx);
         self.poll_gh_bridge(&ctx);
         self.mcp.poll(&ctx);
+        crate::ui::style::set_active_provider(
+            ui,
+            crate::ui::style::active_provider(
+                self.selected.as_ref().map(|(p, _)| *p),
+                self.config.last_provider,
+            ),
+        );
 
         // Fechar com chat rodando pede confirmação.
         if ctx.input(|i| i.viewport().close_requested())

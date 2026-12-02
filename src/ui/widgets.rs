@@ -154,7 +154,7 @@ impl GitBadge {
         let count = |n: u32, color: Color32| {
             (n > 0).then(|| truncated(ui, &n.to_string(), font.clone(), color, 40.0))
         };
-        let ahead = count(status.ahead, style::ACCENT);
+        let ahead = count(status.ahead, style::TEXT_SECONDARY);
         let behind = count(status.behind, style::AMBER);
         let dot = if status.conflicts > 0 {
             Some(style::RED)
@@ -200,7 +200,7 @@ impl GitBadge {
         );
         x += self.branch.size().x;
         for (galley, up, color) in [
-            (&self.ahead, true, style::ACCENT),
+            (&self.ahead, true, style::TEXT_SECONDARY),
             (&self.behind, false, style::AMBER),
         ] {
             let Some(g) = galley else { continue };
@@ -416,17 +416,14 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
         0.12,
     );
     if multi_selected {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(6),
-            Color32::from_rgba_unmultiplied(91, 156, 246, 38),
-        );
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), style::accent_soft(ui));
         let bar = Rect::from_min_max(
             pos2(rect.left() + 1.0, rect.top() + 5.0),
             pos2(rect.left() + 3.5, rect.bottom() - 5.0),
         );
         ui.painter()
-            .rect_filled(bar, CornerRadius::same(2), style::ACCENT);
+            .rect_filled(bar, CornerRadius::same(2), style::accent(ui));
     } else if selected {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(6), style::BG_SURFACE_ACTIVE);
@@ -436,7 +433,7 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
             pos2(rect.left() + 3.5, rect.bottom() - 5.0),
         );
         ui.painter()
-            .rect_filled(bar, CornerRadius::same(2), style::ACCENT);
+            .rect_filled(bar, CornerRadius::same(2), style::accent(ui));
     } else if hover_t > 0.01 {
         let fill = style::lerp_color(Color32::TRANSPARENT, style::BG_SURFACE_HOVER, hover_t);
         ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
@@ -475,7 +472,7 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
                 ui.painter().circle_filled(c, 4.0, style::AMBER);
             }
             RowStatus::Unseen => {
-                ui.painter().circle_filled(c, 4.0, style::ACCENT);
+                ui.painter().circle_filled(c, 4.0, style::accent(ui));
             }
             RowStatus::None => {}
         }
@@ -486,7 +483,7 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
     } else if selected {
         style::TEXT_PRIMARY
     } else {
-        Color32::from_rgb(212, 216, 224)
+        Color32::from_gray(214)
     };
     let title = truncated(
         ui,
@@ -549,7 +546,7 @@ pub fn usage_bar(
         } else if matches!(pace.map(|p| p.status), Some(PaceStatus::Ahead)) {
             style::AMBER
         } else {
-            Color32::from_rgb(225, 228, 235)
+            style::TEXT_SECONDARY
         };
         let pct_color = if critical {
             style::RED
@@ -581,7 +578,7 @@ pub fn usage_bar(
             let x = bar.left() + bar.width() * (p.window_remaining_percent() as f32 / 100.0);
             painter.line_segment(
                 [pos2(x, bar.top() - 4.0), pos2(x, bar.bottom() + 4.0)],
-                Stroke::new(1.8, Color32::from_rgba_unmultiplied(215, 222, 235, 220)),
+                Stroke::new(1.8, style::TEXT_PRIMARY),
             );
         }
     }

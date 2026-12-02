@@ -1,5 +1,5 @@
-//! Sistema visual do Prumo: paleta em 3 camadas, fontes nativas do Windows, cursor pointer e
-//! helpers de botões e cartões.
+//! Sistema visual do Prumo (docs/DESIGN.md): paleta neutra com a assinatura por agente, fontes
+//! nativas do Windows, cursor pointer e helpers de botões e cartões.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,30 +8,159 @@ use eframe::egui::{
     self, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily, FontId, Margin,
     Response, RichText, Stroke, TextStyle, Ui, epaint::Shadow,
 };
+use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 
-// Superfícies (3 camadas de profundidade)
-pub const BG_BASE: Color32 = Color32::from_rgb(15, 17, 21);
-pub const BG_SIDEBAR: Color32 = Color32::from_rgb(20, 23, 30);
-pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);
-pub const BG_SURFACE_HOVER: Color32 = Color32::from_rgb(34, 40, 54);
-pub const BG_SURFACE_ACTIVE: Color32 = Color32::from_rgb(41, 48, 66);
-pub const BG_CODE: Color32 = Color32::from_rgb(12, 14, 19);
+use crate::model::Provider;
+
+// Superfícies (veja docs/DESIGN.md, seção 2)
+pub const BG_BASE: Color32 = Color32::from_rgb(0x0B, 0x0B, 0x0C);
+pub const BG_PANEL: Color32 = Color32::from_rgb(0x14, 0x14, 0x15);
+pub const BG_SURFACE: Color32 = Color32::from_rgb(0x1B, 0x1B, 0x1D);
+pub const BG_HOVER: Color32 = Color32::from_rgb(0x23, 0x23, 0x26);
+pub const BG_ACTIVE: Color32 = Color32::from_rgb(0x2B, 0x2B, 0x2F);
+pub const BG_CODE: Color32 = Color32::from_rgb(0x0F, 0x0F, 0x10);
+
+// Apelidos da v0.4, só durante a migração (saem na fase 9 da v0.5).
+pub const BG_SIDEBAR: Color32 = BG_PANEL;
+pub const BG_SURFACE_HOVER: Color32 = BG_HOVER;
+pub const BG_SURFACE_ACTIVE: Color32 = BG_ACTIVE;
 
 // Bordas
-pub const BORDER: Color32 = Color32::from_rgb(38, 44, 58);
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(60, 70, 92);
+pub const BORDER: Color32 = Color32::from_rgb(0x22, 0x22, 0x25);
+pub const BORDER_STRONG: Color32 = Color32::from_rgb(0x34, 0x34, 0x3A);
 
 // Texto
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(236, 238, 242);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(155, 163, 180);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(104, 112, 130);
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xED, 0xED, 0xED);
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0xA1, 0xA1, 0xA6);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x6B, 0x6B, 0x70);
 
-// Acentos semânticos
-pub const ACCENT: Color32 = Color32::from_rgb(91, 156, 246);
-pub const ACCENT_TEXT: Color32 = Color32::from_rgb(11, 14, 20);
-pub const GREEN: Color32 = Color32::from_rgb(52, 211, 153);
-pub const AMBER: Color32 = Color32::from_rgb(251, 191, 36);
-pub const RED: Color32 = Color32::from_rgb(248, 113, 113);
+// Assinatura por agente: nos widgets use `accent(ui)`, nunca as constantes direto.
+pub const ACCENT_CLAUDE: Color32 = Color32::from_rgb(0xCF, 0x6B, 0x47);
+pub const ACCENT_ANTIGRAVITY: Color32 = Color32::from_rgb(0x3F, 0x88, 0xFC);
+
+// Botão primário e enviar
+pub const PRIMARY_BG: Color32 = Color32::from_rgb(0xED, 0xED, 0xED);
+pub const PRIMARY_FG: Color32 = Color32::from_rgb(0x11, 0x11, 0x12);
+
+// Linhas de diff (`+` e `−`): verde e vermelho de status a 12%, pré-multiplicados.
+pub const DIFF_ADDED_BG: Color32 = Color32::from_rgba_premultiplied(11, 24, 17, 31);
+pub const DIFF_REMOVED_BG: Color32 = Color32::from_rgba_premultiplied(27, 12, 11, 31);
+
+// Status (fixos, não seguem o agente)
+pub const GREEN: Color32 = Color32::from_rgb(0x5F, 0xC9, 0x8A);
+pub const AMBER: Color32 = Color32::from_rgb(0xE0, 0xA8, 0x4A);
+pub const RED: Color32 = Color32::from_rgb(0xE0, 0x62, 0x5C);
+
+/// Nome do tema de realce de sintaxe dos blocos de código (`assets/syntax/prumo.tmTheme`).
+pub const SYNTAX_THEME: &str = "prumo";
+
+/// A cor de assinatura de um provider.
+pub fn accent_of(provider: Provider) -> Color32 {
+    match provider {
+        Provider::Claude => ACCENT_CLAUDE,
+        Provider::Antigravity => ACCENT_ANTIGRAVITY,
+    }
+}
+
+/// A assinatura a 45%: bordas com assinatura (permissão, anel de foco, sublinhado de link).
+pub fn accent_line_of(provider: Provider) -> Color32 {
+    with_alpha(accent_of(provider), 0.45)
+}
+
+/// A assinatura a 14%: fundo de itens com assinatura (seleção múltipla, Planejar ligado).
+pub fn accent_soft_of(provider: Provider) -> Color32 {
+    with_alpha(accent_of(provider), 0.14)
+}
+
+/// Fundo de status: a cor a 8% (pílulas, avisos).
+pub fn status_bg(c: Color32) -> Color32 {
+    with_alpha(c, 0.08)
+}
+
+/// Borda de status: a cor a 25%.
+pub fn status_line(c: Color32) -> Color32 {
+    with_alpha(c, 0.25)
+}
+
+pub fn with_alpha(c: Color32, alpha: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (alpha * 255.0).round() as u8)
+}
+
+/// Fundo da seleção de texto: a assinatura a 35%, forte o bastante para ler sobre ela.
+fn selection_bg(provider: Provider) -> Color32 {
+    with_alpha(accent_of(provider), 0.35)
+}
+
+fn active_provider_id() -> egui::Id {
+    egui::Id::unique("prumo_provider_ativo")
+}
+
+/// Provider cuja assinatura vale no quadro: o da conversa aberta (inclusive uma conversa nova,
+/// que já tem o agente escolhido no segmentado) ou, sem conversa, o padrão das configurações.
+pub fn active_provider(selected: Option<Provider>, default: Provider) -> Provider {
+    selected.unwrap_or(default)
+}
+
+/// Guarda o provider ativo no contexto e ajusta o tema (seleção de texto, links) só quando ele
+/// muda. Chamado uma vez por quadro, no início de `App::ui`, com o `Ui` raiz: ele já foi criado
+/// com o estilo antigo e os painéis herdam o estilo dele, então recebe o novo na hora.
+pub fn set_active_provider(ui: &mut Ui, provider: Provider) {
+    let ctx = ui.ctx().clone();
+    let id = active_provider_id();
+    if ctx.data(|d| d.get_temp::<Provider>(id)) == Some(provider) {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(id, provider));
+    ctx.global_style_mut(|style| {
+        let v = &mut style.visuals;
+        v.selection.bg_fill = selection_bg(provider);
+        v.hyperlink_color = accent_of(provider);
+    });
+    ui.set_style(ctx.global_style());
+}
+
+fn current_provider(ctx: &egui::Context) -> Provider {
+    ctx.data(|d| d.get_temp::<Provider>(active_provider_id()))
+        .unwrap_or(Provider::Claude)
+}
+
+/// A assinatura em uso no quadro (veja `set_active_provider`).
+pub fn accent(ui: &Ui) -> Color32 {
+    accent_in(ui.ctx())
+}
+
+/// `accent` para quem só tem o contexto (pintura em camada própria).
+pub fn accent_in(ctx: &egui::Context) -> Color32 {
+    accent_of(current_provider(ctx))
+}
+
+/// `accent_soft_of` do provider ativo.
+pub fn accent_soft(ui: &Ui) -> Color32 {
+    accent_soft_of(current_provider(ui.ctx()))
+}
+
+/// `accent_line_of` do provider ativo.
+pub fn accent_line(ui: &Ui) -> Color32 {
+    accent_line_of(current_provider(ui.ctx()))
+}
+
+/// Cache do Markdown com o tema de sintaxe do Prumo carregado.
+pub fn markdown_cache() -> CommonMarkCache {
+    let mut cache = CommonMarkCache::default();
+    // O tema vem embutido no binário; se falhar, o viewer cai no tema padrão do egui_commonmark.
+    let _ = cache.add_syntax_theme_from_bytes(
+        SYNTAX_THEME,
+        include_bytes!("../../assets/syntax/prumo.tmTheme"),
+    );
+    cache
+}
+
+/// `CommonMarkViewer` já com o tema de sintaxe do Prumo.
+pub fn markdown_viewer<'f>() -> CommonMarkViewer<'f> {
+    CommonMarkViewer::new()
+        .syntax_theme_dark(SYNTAX_THEME)
+        .syntax_theme_light(SYNTAX_THEME)
+}
 
 pub fn apply(ctx: &egui::Context) {
     install_windows_fonts(ctx);
@@ -47,14 +176,14 @@ pub fn apply(ctx: &egui::Context) {
 
         style.text_styles.insert(
             TextStyle::Heading,
-            FontId::new(17.0, FontFamily::Proportional),
+            FontId::new(15.0, FontFamily::Proportional),
         );
         style
             .text_styles
             .insert(TextStyle::Body, FontId::new(13.5, FontFamily::Proportional));
         style.text_styles.insert(
             TextStyle::Button,
-            FontId::new(13.0, FontFamily::Proportional),
+            FontId::new(12.5, FontFamily::Proportional),
         );
         style.text_styles.insert(
             TextStyle::Small,
@@ -68,17 +197,20 @@ pub fn apply(ctx: &egui::Context) {
         let v = &mut style.visuals;
         v.dark_mode = true;
         v.panel_fill = BG_BASE;
-        v.window_fill = BG_SURFACE;
-        v.window_stroke = Stroke::new(1.0, BORDER);
+        v.window_fill = BG_PANEL;
+        v.window_stroke = Stroke::new(1.0, BORDER_STRONG);
         v.window_corner_radius = CornerRadius::same(10);
         v.menu_corner_radius = CornerRadius::same(8);
         v.extreme_bg_color = BG_CODE;
-        v.faint_bg_color = BG_SIDEBAR;
+        v.faint_bg_color = BG_PANEL;
         v.interact_cursor = Some(CursorIcon::PointingHand);
         v.override_text_color = Some(TEXT_PRIMARY);
         v.weak_text_alpha = 0.65;
-        v.selection.bg_fill = Color32::from_rgba_unmultiplied(91, 156, 246, 52);
-        v.selection.stroke = Stroke::new(1.0, ACCENT);
+        // Seleção de texto e links seguem a assinatura (veja `set_active_provider`). O egui pinta
+        // o texto selecionado com `selection.stroke`, então ele fica neutro.
+        v.selection.bg_fill = selection_bg(Provider::Claude);
+        v.selection.stroke = Stroke::new(1.0, TEXT_PRIMARY);
+        v.hyperlink_color = ACCENT_CLAUDE;
 
         v.popup_shadow = Shadow {
             offset: [0, 6],
@@ -106,29 +238,29 @@ pub fn apply(ctx: &egui::Context) {
         v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
         v.widgets.inactive.corner_radius = radius;
 
-        v.widgets.hovered.bg_fill = BG_SURFACE_HOVER;
-        v.widgets.hovered.weak_bg_fill = BG_SURFACE_HOVER;
+        v.widgets.hovered.bg_fill = BG_HOVER;
+        v.widgets.hovered.weak_bg_fill = BG_HOVER;
         v.widgets.hovered.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
         v.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
         v.widgets.hovered.corner_radius = radius;
         v.widgets.hovered.expansion = 0.0;
 
-        v.widgets.active.bg_fill = BG_SURFACE_ACTIVE;
-        v.widgets.active.weak_bg_fill = BG_SURFACE_ACTIVE;
-        v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
+        v.widgets.active.bg_fill = BG_ACTIVE;
+        v.widgets.active.weak_bg_fill = BG_ACTIVE;
+        v.widgets.active.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
         v.widgets.active.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
         v.widgets.active.corner_radius = radius;
         v.widgets.active.expansion = 0.0;
 
-        v.widgets.open.bg_fill = BG_SURFACE_HOVER;
-        v.widgets.open.weak_bg_fill = BG_SURFACE_HOVER;
+        v.widgets.open.bg_fill = BG_HOVER;
+        v.widgets.open.weak_bg_fill = BG_HOVER;
         v.widgets.open.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
         v.widgets.open.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
         v.widgets.open.corner_radius = radius;
     });
 }
 
-/// Família de fonte em negrito real (`Segoe UI Bold`), com fallback para `Proportional`.
+/// Família de destaque (`Segoe UI Semibold`), com fallback para `Proportional`.
 pub fn bold_family() -> FontFamily {
     FontFamily::Name("bold".into())
 }
@@ -145,8 +277,8 @@ pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
-/// Carrega `Segoe UI`, `Segoe UI Bold` e `Cascadia Mono`/`Consolas` da pasta de fontes do Windows,
-/// mantendo as fontes embutidas do egui como fallback para símbolos.
+/// Carrega `Segoe UI Variable` (ou `Segoe UI`), `Segoe UI Semibold` e `Cascadia Mono`/`Consolas`
+/// da pasta de fontes do Windows, mantendo as fontes embutidas do egui como fallback para símbolos.
 fn install_windows_fonts(ctx: &egui::Context) {
     let fonts_dir = std::env::var_os("WINDIR")
         .map(PathBuf::from)
@@ -156,7 +288,7 @@ fn install_windows_fonts(ctx: &egui::Context) {
     let mut defs = FontDefinitions::default();
     let mut changed = false;
 
-    if let Some(bytes) = first_font(&fonts_dir, &["segoeui.ttf"]) {
+    if let Some(bytes) = first_font(&fonts_dir, &[BODY_FONT, "segoeui.ttf"]) {
         defs.font_data
             .insert("segoe_ui".into(), Arc::new(FontData::from_owned(bytes)));
         defs.families
@@ -171,7 +303,7 @@ fn install_windows_fonts(ctx: &egui::Context) {
         .get(&FontFamily::Proportional)
         .cloned()
         .unwrap_or_default();
-    if let Some(bytes) = first_font(&fonts_dir, &["segoeuib.ttf", "seguisb.ttf"]) {
+    if let Some(bytes) = first_font(&fonts_dir, &["seguisb.ttf", "segoeuib.ttf"]) {
         defs.font_data.insert(
             "segoe_ui_bold".into(),
             Arc::new(FontData::from_owned(bytes)),
@@ -199,6 +331,9 @@ fn install_windows_fonts(ctx: &egui::Context) {
     }
 }
 
+/// Fonte do corpo. A `SegUIVar.ttf` é variável e o egui usa só a instância padrão (Text, 400).
+const BODY_FONT: &str = "SegUIVar.ttf";
+
 fn first_font(dir: &std::path::Path, candidates: &[&str]) -> Option<Vec<u8>> {
     candidates
         .iter()
@@ -207,7 +342,7 @@ fn first_font(dir: &std::path::Path, candidates: &[&str]) -> Option<Vec<u8>> {
 
 pub fn sidebar_frame(_ctx: &egui::Context) -> egui::Frame {
     egui::Frame::new()
-        .fill(BG_SIDEBAR)
+        .fill(BG_PANEL)
         .stroke(Stroke::new(1.0, BORDER))
         .inner_margin(Margin::symmetric(10, 10))
 }
@@ -232,10 +367,10 @@ pub fn ghost_button(ui: &mut Ui, label: impl Into<RichText>) -> Response {
     .on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// Botão primário preenchido com a cor de acento.
+/// Botão primário: claro sobre o fundo escuro (não usa a assinatura).
 pub fn primary_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
-    let fill = if enabled { ACCENT } else { BG_SURFACE_HOVER };
-    let text = if enabled { ACCENT_TEXT } else { TEXT_MUTED };
+    let fill = if enabled { PRIMARY_BG } else { BG_HOVER };
+    let text = if enabled { PRIMARY_FG } else { TEXT_MUTED };
     let resp = ui.add_enabled(
         enabled,
         egui::Button::new(RichText::new(label).color(text).strong())
@@ -254,12 +389,66 @@ pub fn primary_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
 pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
     ui.add(
         egui::Button::new(RichText::new(label).color(RED).strong())
-            .fill(Color32::from_rgba_unmultiplied(248, 113, 113, 24))
-            .stroke(Stroke::new(
-                1.0,
-                Color32::from_rgba_unmultiplied(248, 113, 113, 70),
-            ))
+            .fill(with_alpha(RED, 0.08))
+            .stroke(Stroke::new(1.0, with_alpha(RED, 0.25)))
             .corner_radius(CornerRadius::same(6)),
     )
     .on_hover_cursor(CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assinatura_por_provider() {
+        assert_eq!(accent_of(Provider::Claude), ACCENT_CLAUDE);
+        assert_eq!(accent_of(Provider::Antigravity), ACCENT_ANTIGRAVITY);
+        assert_eq!(accent_line_of(Provider::Claude).a(), 115);
+        assert_eq!(accent_soft_of(Provider::Antigravity).a(), 36);
+    }
+
+    #[test]
+    fn provider_ativo_segue_a_conversa_e_cai_no_padrao() {
+        // Conversa aberta (inclusive nova, já com o agente do segmentado) manda.
+        assert_eq!(
+            active_provider(Some(Provider::Antigravity), Provider::Claude),
+            Provider::Antigravity
+        );
+        // Sem conversa aberta, vale o padrão das configurações.
+        assert_eq!(
+            active_provider(None, Provider::Antigravity),
+            Provider::Antigravity
+        );
+    }
+
+    #[test]
+    fn trocar_provider_atualiza_tema_e_assinatura() {
+        let ctx = egui::Context::default();
+        let mut cor = Color32::TRANSPARENT;
+        let mut selecao = Color32::TRANSPARENT;
+        for provider in [Provider::Claude, Provider::Antigravity] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                set_active_provider(ui, provider);
+                cor = accent(ui);
+                selecao = ui.visuals().selection.bg_fill;
+            });
+            out.textures_delta.clear();
+            assert_eq!(cor, accent_of(provider));
+            assert_eq!(selecao, selection_bg(provider));
+        }
+    }
+
+    #[test]
+    fn tema_de_sintaxe_embutido_carrega() {
+        let mut cache = CommonMarkCache::default();
+        assert!(
+            cache
+                .add_syntax_theme_from_bytes(
+                    SYNTAX_THEME,
+                    include_bytes!("../../assets/syntax/prumo.tmTheme"),
+                )
+                .is_ok()
+        );
+    }
 }

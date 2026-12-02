@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Tema de realce de sintaxe do Prumo (cores em docs/DESIGN.md, seção 2). -->
+<plist version="1.0">
+<dict>
+	<key>name</key><string>prumo</string>
+	<key>settings</key>
+	<array>
+		<dict>
+			<key>settings</key>
+			<dict>
+				<key>background</key><string>#0F0F10</string>
+				<key>foreground</key><string>#D6D6D8</string>
+				<key>caret</key><string>#EDEDED</string>
+				<key>selection</key><string>#2B2B2F</string>
+				<key>lineHighlight</key><string>#1B1B1D</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Comentário</string>
+			<key>scope</key><string>comment, punctuation.definition.comment</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#66666B</string><key>fontStyle</key><string>italic</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Palavra-chave</string>
+			<key>scope</key><string>keyword, storage, keyword.operator.word</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#E29A76</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Operador</string>
+			<key>scope</key><string>keyword.operator</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#A1A1A6</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>String</string>
+			<key>scope</key><string>string, string punctuation.definition.string, constant.character.escape</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#A9C98C</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Função</string>
+			<key>scope</key><string>entity.name.function, support.function, meta.function-call entity.name, variable.function</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#E6D3A3</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Tipo</string>
+			<key>scope</key><string>entity.name.type, entity.name.class, entity.name.struct, entity.name.enum, entity.name.trait, entity.name.interface, support.type, support.class, storage.type.primitive, storage.type.numeric, storage.type.string, entity.other.inherited-class</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#93BCCB</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Número e constante</string>
+			<key>scope</key><string>constant.numeric, constant.language, constant.other, support.constant</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#D7A9C9</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Tag e atributo</string>
+			<key>scope</key><string>entity.name.tag</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#E29A76</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Atributo</string>
+			<key>scope</key><string>entity.other.attribute-name, meta.attribute</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#E6D3A3</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Chave de JSON/TOML</string>
+			<key>scope</key><string>meta.mapping.key string, support.type.property-name, entity.name.tag.toml</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#93BCCB</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Pontuação</string>
+			<key>scope</key><string>punctuation</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#A1A1A6</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Inserido</string>
+			<key>scope</key><string>markup.inserted</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#5FC98A</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Removido</string>
+			<key>scope</key><string>markup.deleted</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#E0625C</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Alterado</string>
+			<key>scope</key><string>markup.changed</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#E0A84A</string></dict>
+		</dict>
+		<dict>
+			<key>name</key><string>Título</string>
+			<key>scope</key><string>markup.heading</string>
+			<key>settings</key>
+			<dict><key>foreground</key><string>#E6D3A3</string><key>fontStyle</key><string>bold</string></dict>
+		</dict>
+	</array>
+</dict>
+</plist>

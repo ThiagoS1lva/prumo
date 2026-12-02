@@ -671,11 +671,7 @@ impl PrumoApp {
             if let Some((msg, is_err)) = &self.mcp.feedback {
                 ui.add_space(6.0);
                 let color = if *is_err { style::RED } else { style::GREEN };
-                let bg = if *is_err {
-                    Color32::from_rgba_unmultiplied(248, 113, 113, 20)
-                } else {
-                    Color32::from_rgba_unmultiplied(52, 211, 153, 20)
-                };
+                let bg = style::status_bg(color);
                 egui::Frame::new()
                     .fill(bg)
                     .stroke(Stroke::new(1.0, color.linear_multiply(0.5)))
@@ -831,7 +827,7 @@ impl PrumoApp {
                             badge(ui, s.scope.label(), style::TEXT_MUTED);
                             if !s.tools.is_empty() {
                                 let tip = s.tools.join("\n");
-                                badge(ui, &format!("{} tools", s.tools.len()), style::ACCENT)
+                                badge(ui, &format!("{} tools", s.tools.len()), style::TEXT_SECONDARY)
                                     .on_hover_text(tip);
                             }
 
@@ -885,7 +881,7 @@ impl PrumoApp {
                                             ui,
                                             RichText::new(format!("Copiar p/ {}", other.label()))
                                                 .size(11.5)
-                                                .color(style::ACCENT),
+                                                .color(style::accent(ui)),
                                         )
                                         .on_hover_text(format!(
                                             "Cadastra uma cópia deste servidor no {}",
@@ -1201,7 +1197,9 @@ impl PrumoApp {
                         );
                         if style::ghost_button(
                             ui,
-                            RichText::new("+ Adicionar").size(11.5).color(style::ACCENT),
+                            RichText::new("+ Adicionar")
+                                .size(11.5)
+                                .color(style::accent(ui)),
                         )
                         .clicked()
                         {
