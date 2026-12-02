@@ -38,8 +38,8 @@ pub fn config_dir() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|b| b.config_dir().join("prumo"))
 }
 
-/// `%LOCALAPPDATA%\prumo\sonda`: pasta onde rodam as sondagens de `/usage`. O `claude -p` cria
-/// uma sessão no diretório atual, então essa pasta é ignorada na sidebar.
+/// `%LOCALAPPDATA%\prumo\sonda`: pasta onde rodam as sondagens de `/usage`. A sondagem do Claude
+/// usa `--no-session-persistence`, mas a pasta continua ignorada na sidebar por segurança.
 pub fn probe_dir() -> PathBuf {
     let dir = directories::BaseDirs::new()
         .map(|b| b.data_local_dir().join("prumo").join("sonda"))

@@ -86,7 +86,7 @@ A geometria da janela (tamanho e posição) fica com a persistência do próprio
 - `agy conversations list` não mostra a pasta da conversa, então não serve para a sidebar.
 
 ### 3.3 Cota do Claude: `claude -p /usage`
-- Comando: `claude -p "/usage" --output-format json`, rodado com cwd em `%LOCALAPPDATA%\prumo\sonda`. O `claude -p` cria uma sessão no diretório atual, e essa pasta é ignorada pela sidebar.
+- Comando: `claude -p "/usage" --output-format json --no-session-persistence`, rodado com cwd em `%LOCALAPPDATA%\prumo\sonda`. Sem `--no-session-persistence`, cada sondagem gravaria uma sessão em `~/.claude/projects`.
 - Custo: 0 turnos e 0 tokens (`num_turns: 0`, `local_command: "usage"`), cerca de 0,4 s.
 - O campo `result` é **texto para humanos**. Exemplo em `tests/fixtures/usage/claude-usage.json`:
   ```

@@ -15,7 +15,7 @@ ADE minimalista em Rust (eframe/egui) para Windows: sidebar por projeto e pace d
 ## Armadilhas conhecidas
 
 - **Git Bash converte `/usage` em caminho.** `agy -p "/usage"` rodado no Git Bash vira `C:/Program Files/Git/usage`, e o `agy` executa **um turno de verdade**, gastando cota. Nos testes manuais pelo Git Bash use `MSYS_NO_PATHCONV=1`. No código use `std::process::Command` com o argumento literal, nunca passando por um shell.
-- **`claude -p` cria uma sessão no diretório atual.** Rode as sondagens com cwd em `%LOCALAPPDATA%\prumo\sonda` e ignore essa pasta na sidebar, senão as sondagens viram "threads".
+- **`claude -p` grava uma sessão em `~/.claude/projects` a cada chamada** (com sondagem a cada 5 min, cerca de 288 arquivos por dia). Passe sempre `--no-session-persistence` nas sondagens. A pasta de sondagem (`%LOCALAPPDATA%\prumo\sonda`) continua ignorada na sidebar.
 - **A fonte padrão do egui não tem `▸ ▾ ↻ ＋`**: esses símbolos viram quadrados. Use texto ASCII ("+", "Atualizar") ou desenhe com o `painter` (veja `widgets::collapse_arrow`).
 - **API do eframe/egui 0.38 difere da maioria dos exemplos online**: `App::ui(&mut self, ui, frame)` (não `update`), `egui::Panel::left/bottom(...).show(ui, ...)` e `ctx.global_style_mut`. Na dúvida, leia a fonte em `~/.cargo/registry/src/*/egui-0.38.0`.
 - **`reset_time` em `1970-01-01T00:00:00Z` no `agy /usage`** indica janela ainda não iniciada. Mostre "Não iniciada" e não calcule pace.

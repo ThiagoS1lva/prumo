@@ -1,4 +1,4 @@
-//! Cota do Claude via `claude -p /usage --output-format json`.
+//! Cota do Claude via `claude -p /usage --output-format json --no-session-persistence`.
 //!
 //! O campo `result` é texto para humanos, por exemplo:
 //! `Current session: 10% used · resets Dec 2, 1:10am (America/Sao_Paulo)`.
@@ -19,7 +19,14 @@ use crate::model::{ProviderUsage, UsageGroup, UsageWindow, WindowKind};
 pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
     let out = probe::run(
         "claude",
-        &["-p", "/usage", "--output-format", "json"],
+        // Sem `--no-session-persistence`, cada sondagem grava uma sessão em ~/.claude/projects.
+        &[
+            "-p",
+            "/usage",
+            "--output-format",
+            "json",
+            "--no-session-persistence",
+        ],
         probe_dir,
         Duration::from_secs(60),
     )?;
