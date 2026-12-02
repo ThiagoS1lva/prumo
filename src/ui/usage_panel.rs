@@ -8,8 +8,9 @@ use eframe::egui::{
 
 use crate::app::{Action, PrumoApp};
 use crate::model::{Provider, cost_since};
+use crate::sources::mcp::{McpServer, McpStatus};
 use crate::time_fmt;
-use crate::ui::{style, widgets};
+use crate::ui::{mcp_modal, style, widgets};
 
 impl PrumoApp {
     pub(crate) fn usage_panel(&mut self, ui: &mut egui::Ui) {
@@ -142,6 +143,224 @@ impl PrumoApp {
                 );
                 ui.add_space(8.0);
                 context_row(ui, selected_context);
+
+                // Divisória + seção compacta de MCPs logo abaixo de Contexto.
+                ui.add_space(8.0);
+                let mcp_line = ui.available_rect_before_wrap();
+                ui.painter().hline(
+                    mcp_line.x_range(),
+                    mcp_line.top(),
+                    Stroke::new(1.0, style::BORDER),
+                );
+                ui.add_space(8.0);
+                self.mcp_panel_section(ui);
+            });
+    }
+
+    fn mcp_panel_section(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let selected_cwd = self.selected_cwd();
+        let selected_provider = self.selected.as_ref().map(|(p, _)| *p);
+        self.mcp.ensure_loaded(selected_cwd.clone(), &ctx);
+
+        let visible: Vec<McpServer> = self
+            .mcp
+            .servers
+            .iter()
+            .filter(|s| selected_provider.is_none_or(|p| s.provider == p))
+            .cloned()
+            .collect();
+
+        let active_count = visible
+            .iter()
+            .filter(|s| match s.provider {
+                Provider::Claude => {
+                    s.enabled
+                        && selected_cwd
+                            .as_deref()
+                            .is_none_or(|cwd| !self.config.is_claude_mcp_disabled(cwd, &s.name))
+                }
+                Provider::Antigravity => {
+                    s.enabled
+                        || selected_cwd.as_deref().is_some_and(|cwd| {
+                            self.config.is_agy_mcp_enabled_for_project(cwd, &s.name)
+                        })
+                }
+            })
+            .count();
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("MCP")
+                    .size(12.5)
+                    .strong()
+                    .color(style::TEXT_PRIMARY),
+            );
+            if self.mcp.loading || self.mcp.busy.is_some() {
+                ui.add(egui::Spinner::new().size(10.0));
+            } else if !visible.is_empty() {
+                let lbl = if active_count == 1 {
+                    "1 ativo".to_string()
+                } else {
+                    format!("{active_count} ativos")
+                };
+                ui.label(RichText::new(lbl).size(11.0).color(style::TEXT_MUTED));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if style::ghost_button(
+                    ui,
+                    RichText::new("Gerenciar…").size(11.5).color(style::ACCENT),
+                )
+                .on_hover_text("Abrir gerenciador completo de servidores MCP")
+                .clicked()
+                {
+                    self.actions.push(Action::OpenMcpModal);
+                }
+            });
+        });
+
+        ui.add_space(4.0);
+
+        if visible.is_empty() {
+            let empty_text = if self.mcp.loading {
+                "Carregando servidores MCP..."
+            } else {
+                "Nenhum MCP configurado"
+            };
+            ui.label(
+                RichText::new(empty_text)
+                    .size(11.5)
+                    .color(style::TEXT_MUTED),
+            );
+            return;
+        }
+
+        let busy = self.mcp.busy.is_some();
+        egui::ScrollArea::vertical()
+            .id_salt("mcp_cotas_lista")
+            .max_height(160.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for s in &visible {
+                    let is_active = match s.provider {
+                        Provider::Claude => {
+                            s.enabled
+                                && selected_cwd.as_deref().is_none_or(|cwd| {
+                                    !self.config.is_claude_mcp_disabled(cwd, &s.name)
+                                })
+                        }
+                        Provider::Antigravity => {
+                            s.enabled
+                                || selected_cwd.as_deref().is_some_and(|cwd| {
+                                    self.config.is_agy_mcp_enabled_for_project(cwd, &s.name)
+                                })
+                        }
+                    };
+                    let project_only_agy = s.provider == Provider::Antigravity
+                        && !s.enabled
+                        && is_active;
+
+                    let base_status = self.mcp.effective_status(s);
+                    let dot_color = if !is_active {
+                        style::TEXT_MUTED
+                    } else if project_only_agy {
+                        style::ACCENT
+                    } else {
+                        mcp_modal::status_color(base_status)
+                    };
+
+                    let mut tip = format!(
+                        "{} · {} ({})\n{}",
+                        s.provider.label(),
+                        s.transport.kind_label(),
+                        s.scope.label(),
+                        s.transport.summary()
+                    );
+                    if !s.tools.is_empty() {
+                        tip.push_str(&format!("\n{} ferramenta(s) em cache", s.tools.len()));
+                    }
+                    if s.provider == Provider::Antigravity && s.enabled {
+                        tip.push_str(
+                            "\nAtivo globalmente no Antigravity (desmarcar desativa globalmente para permitir uso só por projeto).",
+                        );
+                    } else if project_only_agy {
+                        tip.push_str("\nInjetado só neste projeto via ACP.");
+                    } else if let McpStatus::Error(err) = base_status {
+                        tip.push_str(&format!("\nErro: {err}"));
+                    }
+
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        let mut checked = is_active;
+                        let can_toggle = !busy
+                            && (selected_cwd.is_some() || s.provider == Provider::Antigravity)
+                            && !(s.provider == Provider::Claude && !s.enabled);
+                        let cb = ui
+                            .add_enabled(can_toggle, egui::Checkbox::without_text(&mut checked))
+                            .on_hover_text(&tip);
+                        if cb.changed() {
+                            match s.provider {
+                                Provider::Claude => {
+                                    if let Some(cwd) = &selected_cwd {
+                                        self.actions.push(Action::ToggleProjectClaudeMcp(
+                                            cwd.clone(),
+                                            s.name.clone(),
+                                        ));
+                                    }
+                                }
+                                Provider::Antigravity => {
+                                    if !s.enabled {
+                                        if let Some(cwd) = &selected_cwd {
+                                            self.actions.push(Action::ToggleProjectAgyMcp(
+                                                cwd.clone(),
+                                                s.name.clone(),
+                                            ));
+                                        } else {
+                                            self.actions.push(Action::ToggleGlobalAgyMcp(
+                                                s.name.clone(),
+                                                true,
+                                            ));
+                                        }
+                                    } else {
+                                        self.actions.push(Action::ToggleGlobalAgyMcp(
+                                            s.name.clone(),
+                                            false,
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+
+                        mcp_modal::paint_status_dot(ui, dot_color, &tip);
+
+                        let name_color = if is_active {
+                            style::TEXT_PRIMARY
+                        } else {
+                            style::TEXT_MUTED
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&s.name).size(12.0).color(name_color),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&tip);
+
+                        if project_only_agy {
+                            ui.label(
+                                RichText::new("proj")
+                                    .size(10.0)
+                                    .color(style::ACCENT),
+                            );
+                        } else if !s.tools.is_empty() {
+                            ui.label(
+                                RichText::new(format!("{}", s.tools.len()))
+                                    .size(10.5)
+                                    .color(style::TEXT_MUTED),
+                            );
+                        }
+                    });
+                }
             });
     }
 }
