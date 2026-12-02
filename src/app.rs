@@ -133,6 +133,8 @@ pub struct PrumoApp {
     pub pending_quote: Option<PendingQuote>,
     /// Área da transcrição no quadro atual (filtra seleções fora da conversa).
     pub transcript_rect: Option<egui::Rect>,
+    /// Seleção de texto capturada no `on_end_pass` (após `LabelSelectionState`).
+    pub settled_selection: SelectionSink,
     /// Estado da busca e aba ativa no seletor unificado de modelo/esforço.
     pub picker_search: String,
     pub picker_tab: crate::ui::model_picker::PickerTab,
@@ -151,6 +153,14 @@ impl PrumoApp {
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         egui_extras::install_image_loaders(&cc.egui_ctx);
         crate::ui::style::apply(&cc.egui_ctx);
+
+        // Registra um plugin próprio via `add_plugin` (após os built-ins como
+        // `LabelSelectionState`), pois `ctx.on_end_pass` usa `CallbackPlugin` que roda ANTES
+        // do `LabelSelectionState` e não enxergava `OutputCommand::TextSelectionSettled`.
+        let settled_selection: SelectionSink = std::sync::Arc::new(std::sync::Mutex::new(None));
+        cc.egui_ctx.add_plugin(QuoteSelectionPlugin {
+            sink: settled_selection.clone(),
+        });
 
         let config = Config::load();
         let probe_dir = crate::config::probe_dir();
@@ -185,6 +195,7 @@ impl PrumoApp {
             quotes: Vec::new(),
             pending_quote: None,
             transcript_rect: None,
+            settled_selection,
             picker_search: String::new(),
             picker_tab: crate::ui::model_picker::PickerTab::Favorites,
             chats: HashMap::new(),
@@ -929,6 +940,45 @@ impl eframe::App for PrumoApp {
     }
 }
 
+/// Texto selecionado ao soltar o mouse, com posição final e origem do arraste.
+pub struct SettledSelection {
+    pub text: String,
+    pub pos: egui::Pos2,
+    pub origin: Option<egui::Pos2>,
+}
+
+pub type SelectionSink = std::sync::Arc<std::sync::Mutex<Option<SettledSelection>>>;
+
+/// Plugin registrado depois do `LabelSelectionState` para capturar `TextSelectionSettled`.
+struct QuoteSelectionPlugin {
+    sink: SelectionSink,
+}
+
+impl egui::Plugin for QuoteSelectionPlugin {
+    fn debug_name(&self) -> &'static str {
+        "PrumoQuoteSelection"
+    }
+
+    fn on_end_pass(&mut self, ui: &mut egui::Ui) {
+        let settled = ui.ctx().output(|o| {
+            o.commands.iter().rev().find_map(|cmd| match cmd {
+                egui::OutputCommand::TextSelectionSettled(s) => Some(s.clone()),
+                _ => None,
+            })
+        });
+        if let Some(text) = settled
+            && !text.trim().is_empty()
+            && let Some(pos) = ui
+                .ctx()
+                .input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()))
+        {
+            let origin = ui.ctx().input(|i| i.pointer.press_origin());
+            *self.sink.lock().unwrap() = Some(SettledSelection { text, pos, origin });
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
 /// Devolve o intervalo inclusivo de chaves entre `anchor` e `target` dentro de `ordered`.
 fn select_range(ordered: &[String], anchor: Option<&str>, target: &str) -> Vec<String> {
     let Some(t_idx) = ordered.iter().position(|k| k == target) else {
@@ -947,7 +997,8 @@ fn select_range(ordered: &[String], anchor: Option<&str>, target: &str) -> Vec<S
 
 #[cfg(test)]
 mod tests {
-    use super::select_range;
+    use super::{QuoteSelectionPlugin, select_range};
+    use eframe::egui;
 
     #[test]
     fn shift_click_seleciona_intervalo_nos_dois_sentidos() {
@@ -955,5 +1006,76 @@ mod tests {
         assert_eq!(select_range(&keys, Some("b"), "d"), ["b", "c", "d"]);
         assert_eq!(select_range(&keys, Some("d"), "b"), ["b", "c", "d"]);
         assert_eq!(select_range(&keys, None, "c"), ["c"]);
+    }
+
+    #[test]
+    fn plugin_captura_texto_selecionado_ao_soltar_mouse() {
+        let ctx = egui::Context::default();
+        let sink = std::sync::Arc::new(std::sync::Mutex::new(None));
+        ctx.add_plugin(QuoteSelectionPlugin { sink: sink.clone() });
+
+        let mut label_rect = egui::Rect::NOTHING;
+        let run_frame = |events: Vec<egui::Event>, rect_out: &mut egui::Rect| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600.0, 200.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let resp = ui.label("Olá! Como posso ajudar você hoje?");
+                    *rect_out = resp.rect;
+                });
+            });
+            out.textures_delta.clear();
+        };
+
+        // Frame 1: layout inicial para descobrir onde o label foi desenhado.
+        run_frame(vec![], &mut label_rect);
+        assert!(label_rect.width() > 20.0);
+        let start = egui::pos2(label_rect.left() + 10.0, label_rect.center().y);
+        let end = egui::pos2(label_rect.right() - 10.0, label_rect.center().y);
+
+        // Frame 2: pressiona o botão no início do texto.
+        run_frame(
+            vec![
+                egui::Event::PointerMoved(start),
+                egui::Event::PointerButton {
+                    pos: start,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut label_rect,
+        );
+        // Frame 3: arrasta até quase o fim do texto.
+        run_frame(vec![egui::Event::PointerMoved(end)], &mut label_rect);
+        // Frame 4: solta o botão do mouse.
+        run_frame(
+            vec![egui::Event::PointerButton {
+                pos: end,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            &mut label_rect,
+        );
+
+        let captured = sink.lock().unwrap().take();
+        assert!(
+            captured.is_some(),
+            "QuoteSelectionPlugin deveria capturar TextSelectionSettled ao soltar o mouse"
+        );
+        let settled = captured.unwrap();
+        assert!(
+            settled.text.contains("posso ajudar"),
+            "texto capturado inesperado: {:?}",
+            settled.text
+        );
+        assert!(label_rect.expand(20.0).contains(settled.pos));
     }
 }

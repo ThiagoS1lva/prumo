@@ -239,38 +239,28 @@ impl PrumoApp {
         });
     }
     /// Detecta seleção de texto encerrada dentro da transcrição e abre o popover de "Citar".
-    pub(crate) fn check_quote_selection(&mut self, ctx: &egui::Context) {
+    pub(crate) fn check_quote_selection(&mut self, _ctx: &egui::Context) {
+        let captured = self.settled_selection.lock().unwrap().take();
+        let Some(settled) = captured else {
+            return;
+        };
         let Some(transcript_rect) = self.transcript_rect else {
             return;
         };
         let Some((_, chat_id)) = self.selected.clone() else {
             return;
         };
-        let settled = ctx.output(|o| {
-            o.commands.iter().rev().find_map(|cmd| match cmd {
-                egui::OutputCommand::TextSelectionSettled(s) => Some(s.clone()),
-                _ => None,
-            })
-        });
-        let Some(text) = settled else {
-            return;
-        };
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
-            return;
-        }
-        let pointer = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
-        let Some(pos) = pointer else {
-            return;
-        };
-        if !transcript_rect.contains(pos) {
+        let trimmed = settled.text.trim();
+        let inside = transcript_rect.contains(settled.pos)
+            || settled.origin.is_some_and(|o| transcript_rect.contains(o));
+        if trimmed.is_empty() || !inside {
             return;
         }
         self.pending_quote = Some(crate::app::PendingQuote {
             chat_id,
             text: trimmed.to_string(),
             comment: String::new(),
-            pos: pos + egui::vec2(0.0, 12.0),
+            pos: settled.pos + egui::vec2(0.0, 12.0),
             just_opened: true,
         });
     }
@@ -293,6 +283,8 @@ impl PrumoApp {
 
         let mut keep = true;
         let mut save = false;
+        let mut clear_selection = false;
+        let was_just_opened = pq.just_opened;
 
         let area_resp = egui::Area::new(egui::Id::unique("quote_popover"))
             .order(egui::Order::Foreground)
@@ -329,6 +321,7 @@ impl PrumoApp {
                                             .italics()
                                             .color(style::TEXT_SECONDARY),
                                     )
+                                    .selectable(false)
                                     .truncate(),
                                 );
                             });
@@ -363,6 +356,7 @@ impl PrumoApp {
                         }
                         if esc {
                             keep = false;
+                            clear_selection = true;
                         }
 
                         ui.add_space(8.0);
@@ -377,6 +371,7 @@ impl PrumoApp {
                             .clicked()
                             {
                                 keep = false;
+                                clear_selection = true;
                             }
                         });
                     });
@@ -389,11 +384,14 @@ impl PrumoApp {
                     .interact_pos()
                     .is_some_and(|p| !area_resp.response.rect.contains(p))
         });
-        if clicked_outside && !pq.just_opened {
+        if clicked_outside && !was_just_opened {
             keep = false;
         }
 
         if save {
+            ctx.plugin::<egui::text_selection::LabelSelectionState>()
+                .lock()
+                .clear_selection();
             self.actions.push(Action::AddQuote(
                 pq.chat_id,
                 crate::chat::session::Quote {
@@ -403,6 +401,10 @@ impl PrumoApp {
             ));
         } else if keep {
             self.pending_quote = Some(pq);
+        } else if clear_selection {
+            ctx.plugin::<egui::text_selection::LabelSelectionState>()
+                .lock()
+                .clear_selection();
         }
     }
 }
