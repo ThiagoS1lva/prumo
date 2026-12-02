@@ -3,6 +3,7 @@
 pub mod changes_panel;
 pub mod composer;
 mod detail;
+pub mod github_panel;
 pub mod images;
 pub mod mcp_modal;
 pub mod md_viewer;

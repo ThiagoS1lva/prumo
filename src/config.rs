@@ -59,6 +59,12 @@ pub struct Config {
     /// Modelos favoritados no seletor (`"claude:opus"`, `"antigravity:gemini-4-neon"`, ...).
     #[serde(default)]
     pub favorite_models: Vec<String>,
+    /// Integração com o GitHub via `gh` (PRs e CI). O Git local fica sempre ligado.
+    #[serde(default = "default_true")]
+    pub github_enabled: bool,
+    /// Intervalo entre sondagens do GitHub com a janela em foco, em minutos.
+    #[serde(default = "default_github_refresh_minutes")]
+    pub github_refresh_minutes: u64,
     #[serde(default, rename = "projeto")]
     pub projects: Vec<ProjectConfig>,
 }
@@ -74,10 +80,17 @@ pub struct ProjectConfig {
     /// Servidores MCP do Antigravity (desabilitados globalmente) injetados só neste projeto (ACP `mcpServers`).
     #[serde(default)]
     pub mcp_enabled: Vec<String>,
+    /// Liga ou desliga a sondagem do GitHub só neste projeto (`None` herda `github_enabled`).
+    #[serde(default)]
+    pub github: Option<bool>,
 }
 
 fn default_refresh_minutes() -> u64 {
     5
+}
+
+fn default_github_refresh_minutes() -> u64 {
+    2
 }
 
 fn default_idle_minutes() -> u64 {
@@ -116,6 +129,8 @@ impl Default for Config {
             archived: Vec::new(),
             deleted: Vec::new(),
             favorite_models: Vec::new(),
+            github_enabled: true,
+            github_refresh_minutes: default_github_refresh_minutes(),
             projects: Vec::new(),
         }
     }
@@ -207,6 +222,7 @@ impl Config {
             collapsed: false,
             mcp_disabled: Vec::new(),
             mcp_enabled: Vec::new(),
+            github: None,
         });
         true
     }
@@ -268,6 +284,31 @@ impl Config {
             proj.mcp_enabled.push(name.to_string());
             true
         }
+    }
+
+    /// A sondagem do GitHub está ativa para este projeto?
+    pub fn is_github_enabled_for(&self, cwd: &Path) -> bool {
+        if !self.github_enabled {
+            return false;
+        }
+        self.find_project(cwd)
+            .and_then(|p| p.github)
+            .unwrap_or(true)
+    }
+
+    /// Alterna a sondagem do GitHub só neste projeto. Retorna `true` se ficou ligada.
+    pub fn toggle_project_github(&mut self, cwd: &Path) -> bool {
+        if self.find_project(cwd).is_none() {
+            self.add_project(cwd);
+        }
+        let next = !self
+            .find_project(cwd)
+            .and_then(|p| p.github)
+            .unwrap_or(true);
+        if let Some(proj) = self.find_project_mut(cwd) {
+            proj.github = if next { None } else { Some(false) };
+        }
+        next
     }
 }
 

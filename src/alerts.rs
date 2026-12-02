@@ -6,11 +6,13 @@
 //! mesmos avisos a cada vez que o Prumo abre.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, Utc};
 
 use crate::model::{Provider, ProviderUsage};
 use crate::pace::{self, PaceStatus};
+use crate::sources::github::{GithubSnapshot, ReviewDecision};
 use crate::time_fmt;
 
 /// Restante (%) a partir do qual a janela conta como "quase no fim".
@@ -119,6 +121,58 @@ impl AlertTracker {
     }
 }
 
+/// Avisos do GitHub: CI que falhou na branch ou PR que recebeu aprovação / pedido de mudanças.
+/// A primeira leitura de cada projeto só serve de referência (não dispara avisos antigos ao abrir).
+#[derive(Default)]
+pub struct GithubAlertTracker {
+    primed: HashSet<PathBuf>,
+    seen_failed_runs: HashSet<u64>,
+    pr_reviews: HashMap<(PathBuf, u64), Option<ReviewDecision>>,
+}
+
+impl GithubAlertTracker {
+    pub fn observe(
+        &mut self,
+        project_path: &Path,
+        project_name: &str,
+        snap: &GithubSnapshot,
+    ) -> Vec<Alert> {
+        let key = project_path.to_path_buf();
+        let primed = self.primed.contains(&key);
+        let mut alerts = Vec::new();
+
+        for run in snap.branch_runs() {
+            if run.is_failed() && self.seen_failed_runs.insert(run.id) && primed {
+                alerts.push(Alert {
+                    title: format!("CI falhou em {project_name}"),
+                    body: format!("{} na branch {}", run.workflow_name, run.head_branch),
+                });
+            }
+        }
+
+        if let Some(pr) = &snap.pr {
+            let pr_key = (key.clone(), pr.number);
+            let prev = self.pr_reviews.insert(pr_key, pr.review_decision);
+            if primed && prev.flatten() != pr.review_decision {
+                match pr.review_decision {
+                    Some(ReviewDecision::Approved) => alerts.push(Alert {
+                        title: format!("PR #{} aprovado em {project_name}", pr.number),
+                        body: pr.title.clone(),
+                    }),
+                    Some(ReviewDecision::ChangesRequested) => alerts.push(Alert {
+                        title: format!("PR #{} pediu mudanças em {project_name}", pr.number),
+                        body: pr.title.clone(),
+                    }),
+                    _ => {}
+                }
+            }
+        }
+
+        self.primed.insert(key);
+        alerts
+    }
+}
+
 /// Mostra o aviso como notificação do Windows, sem travar a UI. `app_id` é o AppUserModelID:
 /// o do Prumo instalado (atalho do Velopack) ou, fora da instalação, o do PowerShell.
 pub fn show(app_id: &str, alert: Alert) {
@@ -223,6 +277,82 @@ mod tests {
             t.observe(Provider::Claude, &usage(30.0, depois), now())
                 .len(),
             1
+        );
+    }
+
+    #[test]
+    fn github_primeira_leitura_nao_avisa_e_falha_nova_ou_review_avisa() {
+        use crate::sources::github::{
+            CheckSummary, GithubRepo, PullRequest, RunConclusion, RunStatus, WorkflowRun,
+        };
+
+        let mut tracker = GithubAlertTracker::default();
+        let path = Path::new("C:/proj");
+        let base_snap = |runs: Vec<WorkflowRun>, review: Option<ReviewDecision>| GithubSnapshot {
+            repo: GithubRepo {
+                owner: "o".into(),
+                name: "r".into(),
+            },
+            branch: Some("main".into()),
+            pr: Some(PullRequest {
+                number: 7,
+                title: "Ajuste CI".into(),
+                state: "OPEN".into(),
+                head_ref: "main".into(),
+                is_draft: false,
+                review_decision: review,
+                checks: CheckSummary::default(),
+                url: "https://github.com/o/r/pull/7".into(),
+                updated_at: None,
+            }),
+            runs,
+        };
+        let failed_run = |id: u64| WorkflowRun {
+            id,
+            workflow_name: "CI".into(),
+            status: RunStatus::Completed,
+            conclusion: Some(RunConclusion::Failure),
+            head_branch: "main".into(),
+            head_sha: "abc".into(),
+            event: "push".into(),
+            url: format!("https://github.com/o/r/actions/runs/{id}"),
+            created_at: None,
+        };
+
+        // 1ª leitura: referência silenciosa mesmo já tendo run falho e PR aprovado.
+        assert!(
+            tracker
+                .observe(
+                    path,
+                    "prumo",
+                    &base_snap(vec![failed_run(1)], Some(ReviewDecision::ReviewRequired))
+                )
+                .is_empty()
+        );
+        // 2ª leitura: run falho novo + PR aprovado -> 2 avisos.
+        let alerts = tracker.observe(
+            path,
+            "prumo",
+            &base_snap(
+                vec![failed_run(2), failed_run(1)],
+                Some(ReviewDecision::Approved),
+            ),
+        );
+        assert_eq!(alerts.len(), 2);
+        assert_eq!(alerts[0].title, "CI falhou em prumo");
+        assert_eq!(alerts[1].title, "PR #7 aprovado em prumo");
+        // 3ª leitura igual: não repete.
+        assert!(
+            tracker
+                .observe(
+                    path,
+                    "prumo",
+                    &base_snap(
+                        vec![failed_run(2), failed_run(1)],
+                        Some(ReviewDecision::Approved),
+                    )
+                )
+                .is_empty()
         );
     }
 

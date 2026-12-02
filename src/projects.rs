@@ -197,6 +197,7 @@ mod tests {
             collapsed: false,
             mcp_disabled: Vec::new(),
             mcp_enabled: Vec::new(),
+            github: None,
         }
     }
 
