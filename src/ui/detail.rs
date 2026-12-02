@@ -12,7 +12,16 @@ impl PrumoApp {
         if let Some(status) = self.status.clone() {
             ui.horizontal(|ui| {
                 ui.colored_label(style::RED, status);
-                if ui.small_button("✕").clicked() {
+                if widgets::solar_icon_button(
+                    ui,
+                    widgets::SolarIcon::Close,
+                    14.0,
+                    egui::vec2(20.0, 20.0),
+                    style::TEXT_SECONDARY,
+                    style::TEXT_PRIMARY,
+                )
+                .clicked()
+                {
                     self.status = None;
                 }
             });

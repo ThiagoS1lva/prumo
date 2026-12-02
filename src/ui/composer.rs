@@ -13,7 +13,7 @@ use crate::app::{Action, PrumoApp};
 use crate::chat::session::SelectOption;
 use crate::chat::{self, EFFORTS, MODELS, MODES};
 use crate::model::Provider;
-use crate::ui::style;
+use crate::ui::{style, widgets};
 
 impl PrumoApp {
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui, id: &str) {
@@ -591,17 +591,16 @@ fn mode_picker(ui: &mut egui::Ui, id: &str, current: &str, actions: &mut Vec<Act
             galley,
             style::TEXT_SECONDARY,
         );
-        let cx = rect.right() - 9.0;
-        let cy = rect.center().y;
-        ui.painter().add(egui::Shape::convex_polygon(
-            vec![
-                egui::pos2(cx - 3.0, cy + 1.5),
-                egui::pos2(cx + 3.0, cy + 1.5),
-                egui::pos2(cx, cy - 2.0),
-            ],
+        let arrow_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - 9.0, rect.center().y),
+            egui::Vec2::splat(11.0),
+        );
+        widgets::paint_solar_icon(
+            ui,
+            widgets::SolarIcon::ArrowUp,
+            arrow_rect,
             style::TEXT_MUTED,
-            Stroke::NONE,
-        ));
+        );
     }
 
     egui::Popup::from_toggle_button_response(&btn)

@@ -433,10 +433,16 @@ impl PrumoApp {
             .show(ui, |ui| {
                 for s in self.suggestions.iter().take(MAX_SUGGESTIONS) {
                     ui.horizontal(|ui| {
-                        if ui
-                            .small_button("+")
-                            .on_hover_text("Adicionar como projeto")
-                            .clicked()
+                        if widgets::solar_icon_button(
+                            ui,
+                            widgets::SolarIcon::Add,
+                            14.0,
+                            egui::vec2(20.0, 20.0),
+                            style::TEXT_SECONDARY,
+                            style::TEXT_PRIMARY,
+                        )
+                        .on_hover_text("Adicionar como projeto")
+                        .clicked()
                         {
                             self.actions.push(Action::AddProject(s.path.clone()));
                         }
@@ -445,10 +451,16 @@ impl PrumoApp {
                         } else {
                             format!("{} conversas", s.thread_count)
                         };
-                        if ui
-                            .small_button("×")
-                            .on_hover_text("Ignorar esta pasta")
-                            .clicked()
+                        if widgets::solar_icon_button(
+                            ui,
+                            widgets::SolarIcon::Close,
+                            14.0,
+                            egui::vec2(20.0, 20.0),
+                            style::TEXT_MUTED,
+                            style::RED,
+                        )
+                        .on_hover_text("Ignorar esta pasta")
+                        .clicked()
                         {
                             self.actions.push(Action::IgnoreSuggestion(s.path.clone()));
                         }

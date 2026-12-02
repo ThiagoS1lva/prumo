@@ -30,6 +30,83 @@ pub fn paint_logo(ui: &Ui, provider: Provider, rect: Rect) {
     egui::Image::new(logo(provider)).paint_at(ui, rect);
 }
 
+/// Ícones do pacote Solar (estilo Linear/Bold) embutidos como SVG.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SolarIcon {
+    Settings,
+    Thinking,
+    Read,
+    Write,
+    Run,
+    Search,
+    Other,
+    ArrowRight,
+    ArrowDown,
+    ArrowUp,
+    Star,
+    StarFilled,
+    Check,
+    Sidebar,
+    Add,
+    Close,
+}
+
+pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
+    match icon {
+        SolarIcon::Settings => egui::include_image!("../../assets/icons/solar/settings.svg"),
+        SolarIcon::Thinking => egui::include_image!("../../assets/icons/solar/thinking.svg"),
+        SolarIcon::Read => egui::include_image!("../../assets/icons/solar/read.svg"),
+        SolarIcon::Write => egui::include_image!("../../assets/icons/solar/write.svg"),
+        SolarIcon::Run => egui::include_image!("../../assets/icons/solar/run.svg"),
+        SolarIcon::Search => egui::include_image!("../../assets/icons/solar/search.svg"),
+        SolarIcon::Other => egui::include_image!("../../assets/icons/solar/other.svg"),
+        SolarIcon::ArrowRight => egui::include_image!("../../assets/icons/solar/arrow-right.svg"),
+        SolarIcon::ArrowDown => egui::include_image!("../../assets/icons/solar/arrow-down.svg"),
+        SolarIcon::ArrowUp => egui::include_image!("../../assets/icons/solar/arrow-up.svg"),
+        SolarIcon::Star => egui::include_image!("../../assets/icons/solar/star.svg"),
+        SolarIcon::StarFilled => egui::include_image!("../../assets/icons/solar/star-filled.svg"),
+        SolarIcon::Check => egui::include_image!("../../assets/icons/solar/check.svg"),
+        SolarIcon::Sidebar => egui::include_image!("../../assets/icons/solar/sidebar.svg"),
+        SolarIcon::Add => egui::include_image!("../../assets/icons/solar/add.svg"),
+        SolarIcon::Close => egui::include_image!("../../assets/icons/solar/close.svg"),
+    }
+}
+
+pub fn paint_solar_icon(ui: &Ui, icon: SolarIcon, rect: Rect, color: Color32) {
+    paint_solar_icon_ex(ui, icon, rect, color, false);
+}
+
+pub fn paint_solar_icon_ex(ui: &Ui, icon: SolarIcon, rect: Rect, color: Color32, flip_x: bool) {
+    let mut img = egui::Image::new(solar_source(icon)).tint(color);
+    if flip_x {
+        img = img.uv(Rect::from_min_max(pos2(1.0, 0.0), pos2(0.0, 1.0)));
+    }
+    img.paint_at(ui, rect);
+}
+
+/// Botão compacto com ícone Solar centralizado e hover sutil.
+pub fn solar_icon_button(
+    ui: &mut Ui,
+    icon: SolarIcon,
+    icon_size: f32,
+    btn_size: Vec2,
+    color: Color32,
+    hover_color: Color32,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(btn_size, Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        if resp.hovered() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(5), style::BG_SURFACE_HOVER);
+        }
+        let tint = if resp.hovered() { hover_color } else { color };
+        let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
+        paint_solar_icon(ui, icon, icon_rect, tint);
+    }
+    resp
+}
+
 /// Texto numa linha só, cortado com "…" se passar de `max_width`.
 fn truncated(
     ui: &Ui,
@@ -88,116 +165,38 @@ impl ToolIcon {
     }
 }
 
-/// Desenha um ícone vetorial minimalista (14×14) para pensamento, leitura, escrita, execução ou busca.
+/// Desenha um ícone Solar (14×14) para pensamento, leitura, escrita, execução ou busca.
 pub fn paint_tool_icon(ui: &mut Ui, kind: ToolIcon, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let p = ui.painter();
-    let c = rect.center();
-    let stroke = Stroke::new(1.35, color);
-    match kind {
-        ToolIcon::Thinking => {
-            // Estrela/faísca de 4 pontas minimalista (pensamento/raciocínio).
-            let r = 5.5;
-            let k = 1.6;
-            let pts = vec![
-                pos2(c.x, c.y - r),
-                pos2(c.x + k, c.y - k),
-                pos2(c.x + r, c.y),
-                pos2(c.x + k, c.y + k),
-                pos2(c.x, c.y + r),
-                pos2(c.x - k, c.y + k),
-                pos2(c.x - r, c.y),
-                pos2(c.x - k, c.y - k),
-            ];
-            p.add(egui::Shape::closed_line(pts, stroke));
-        }
-        ToolIcon::Read => {
-            // Folha de documento com duas linhas de texto.
-            let doc = Rect::from_center_size(c, egui::vec2(9.5, 11.5));
-            p.rect_stroke(doc, CornerRadius::same(2), stroke, egui::StrokeKind::Middle);
-            p.line_segment(
-                [
-                    pos2(doc.left() + 2.5, c.y - 1.5),
-                    pos2(doc.right() - 2.5, c.y - 1.5),
-                ],
-                Stroke::new(1.1, color),
-            );
-            p.line_segment(
-                [
-                    pos2(doc.left() + 2.5, c.y + 1.8),
-                    pos2(doc.right() - 3.5, c.y + 1.8),
-                ],
-                Stroke::new(1.1, color),
-            );
-        }
-        ToolIcon::Write => {
-            // Lápis diagonal minimalista.
-            p.line_segment(
-                [pos2(c.x - 4.0, c.y + 4.0), pos2(c.x + 3.5, c.y - 3.5)],
-                stroke,
-            );
-            p.line_segment(
-                [pos2(c.x + 1.5, c.y - 5.0), pos2(c.x + 5.0, c.y - 1.5)],
-                Stroke::new(1.2, color),
-            );
-            p.line_segment(
-                [pos2(c.x - 5.0, c.y + 5.0), pos2(c.x - 1.8, c.y + 4.2)],
-                Stroke::new(1.2, color),
-            );
-        }
-        ToolIcon::Run => {
-            // Prompt de terminal `>_`.
-            p.line_segment([pos2(c.x - 4.8, c.y - 3.2), pos2(c.x - 1.2, c.y)], stroke);
-            p.line_segment([pos2(c.x - 1.2, c.y), pos2(c.x - 4.8, c.y + 3.2)], stroke);
-            p.line_segment(
-                [pos2(c.x + 0.5, c.y + 3.2), pos2(c.x + 5.0, c.y + 3.2)],
-                stroke,
-            );
-        }
-        ToolIcon::Search => {
-            // Lupa.
-            let lc = c - egui::vec2(1.2, 1.2);
-            p.circle_stroke(lc, 3.6, stroke);
-            p.line_segment(
-                [lc + egui::vec2(2.6, 2.6), lc + egui::vec2(5.4, 5.4)],
-                stroke,
-            );
-        }
-        ToolIcon::Other => {
-            p.circle_filled(c, 3.0, color);
-        }
-    }
-}
-
-/// Seta de recolher desenhada à mão (a fonte padrão do egui não tem ▸/▾).
-pub fn collapse_arrow(ui: &mut Ui, collapsed: bool) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-    let c = rect.center();
-    let s = 3.5;
-    let points = if collapsed {
-        vec![
-            pos2(c.x - s * 0.6, c.y - s),
-            pos2(c.x + s * 0.8, c.y),
-            pos2(c.x - s * 0.6, c.y + s),
-        ]
-    } else {
-        vec![
-            pos2(c.x - s, c.y - s * 0.6),
-            pos2(c.x + s, c.y - s * 0.6),
-            pos2(c.x, c.y + s * 0.8),
-        ]
+    let icon = match kind {
+        ToolIcon::Thinking => SolarIcon::Thinking,
+        ToolIcon::Read => SolarIcon::Read,
+        ToolIcon::Write => SolarIcon::Write,
+        ToolIcon::Run => SolarIcon::Run,
+        ToolIcon::Search => SolarIcon::Search,
+        ToolIcon::Other => SolarIcon::Other,
     };
-    ui.painter().add(egui::Shape::convex_polygon(
-        points,
-        ui.visuals().weak_text_color(),
-        Stroke::NONE,
-    ));
+    paint_solar_icon(ui, icon, rect, color);
 }
 
-/// Botão com uma engrenagem desenhada (a fonte padrão não tem o ⚙).
+/// Seta de recolher usando Solar Icons (a fonte padrão do egui não tem ▸/▾).
+pub fn collapse_arrow(ui: &mut Ui, collapsed: bool) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let icon = if collapsed {
+        SolarIcon::ArrowRight
+    } else {
+        SolarIcon::ArrowDown
+    };
+    paint_solar_icon(ui, icon, rect, ui.visuals().weak_text_color());
+}
+
+/// Botão com o ícone de configurações Solar.
 pub fn gear_button(ui: &mut Ui) -> Response {
     let resp = ui
         .add_sized(
@@ -208,18 +207,15 @@ pub fn gear_button(ui: &mut Ui) -> Response {
                 .corner_radius(CornerRadius::same(6)),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let c = resp.rect.center();
-    let color = if resp.hovered() {
-        style::TEXT_PRIMARY
-    } else {
-        style::TEXT_SECONDARY
-    };
-    let painter = ui.painter();
-    for k in 0..8 {
-        let dir = Vec2::angled(k as f32 * std::f32::consts::FRAC_PI_4);
-        painter.line_segment([c + dir * 3.5, c + dir * 6.0], Stroke::new(1.8, color));
+    if ui.is_rect_visible(resp.rect) {
+        let color = if resp.hovered() {
+            style::TEXT_PRIMARY
+        } else {
+            style::TEXT_SECONDARY
+        };
+        let icon_rect = Rect::from_center_size(resp.rect.center(), Vec2::splat(15.0));
+        paint_solar_icon(ui, SolarIcon::Settings, icon_rect, color);
     }
-    painter.circle_stroke(c, 3.8, Stroke::new(1.6, color));
     resp
 }
 

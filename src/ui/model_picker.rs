@@ -433,17 +433,14 @@ fn picker_pill_button(ui: &mut Ui, provider: Provider, text: &str) -> Response {
             style::TEXT_PRIMARY,
         );
         // Setinha discreta apontando para cima.
-        let cx = rect.right() - 9.0;
-        let cy = rect.center().y;
-        ui.painter().add(egui::Shape::convex_polygon(
-            vec![
-                pos2(cx - 3.0, cy + 1.5),
-                pos2(cx + 3.0, cy + 1.5),
-                pos2(cx, cy - 2.0),
-            ],
+        let arrow_rect =
+            Rect::from_center_size(pos2(rect.right() - 9.0, rect.center().y), Vec2::splat(11.0));
+        widgets::paint_solar_icon(
+            ui,
+            widgets::SolarIcon::ArrowUp,
+            arrow_rect,
             style::TEXT_MUTED,
-            Stroke::NONE,
-        ));
+        );
     }
     resp
 }
@@ -662,48 +659,24 @@ fn vertical_divider(ui: &mut Ui, height: f32) {
 
 fn draw_search_icon(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-    let c = rect.center() - egui::vec2(1.5, 1.5);
-    let stroke = Stroke::new(1.4, style::TEXT_MUTED);
-    ui.painter().circle_stroke(c, 4.2, stroke);
-    ui.painter()
-        .line_segment([c + egui::vec2(3.0, 3.0), c + egui::vec2(6.2, 6.2)], stroke);
+    if ui.is_rect_visible(rect) {
+        widgets::paint_solar_icon(ui, widgets::SolarIcon::Search, rect, style::TEXT_MUTED);
+    }
 }
 
 fn draw_check(ui: &Ui, center: egui::Pos2, color: Color32) {
-    let stroke = Stroke::new(1.6, color);
-    let p1 = pos2(center.x - 4.0, center.y + 0.5);
-    let p2 = pos2(center.x - 1.0, center.y + 3.5);
-    let p3 = pos2(center.x + 4.5, center.y - 3.0);
-    ui.painter().line_segment([p1, p2], stroke);
-    ui.painter().line_segment([p2, p3], stroke);
+    let rect = Rect::from_center_size(center, Vec2::splat(13.0));
+    widgets::paint_solar_icon(ui, widgets::SolarIcon::Check, rect, color);
 }
 
 fn draw_star(ui: &Ui, center: egui::Pos2, r: f32, filled: bool, color: Color32) {
-    let inner = r * 0.44;
-    let mut pts = Vec::with_capacity(10);
-    for i in 0..10 {
-        let angle = -std::f32::consts::FRAC_PI_2 + (i as f32) * std::f32::consts::PI / 5.0;
-        let rad = if i % 2 == 0 { r } else { inner };
-        pts.push(pos2(
-            center.x + rad * angle.cos(),
-            center.y + rad * angle.sin(),
-        ));
-    }
-    if filled {
-        // Estrela de 5 pontas composta por 5 triângulos saindo do centro (evita artefato côncavo).
-        for i in 0..10 {
-            let a = pts[i];
-            let b = pts[(i + 1) % 10];
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![center, a, b],
-                color,
-                Stroke::NONE,
-            ));
-        }
+    let icon = if filled {
+        widgets::SolarIcon::StarFilled
     } else {
-        ui.painter()
-            .add(egui::Shape::closed_line(pts, Stroke::new(1.2, color)));
-    }
+        widgets::SolarIcon::Star
+    };
+    let rect = Rect::from_center_size(center, Vec2::splat(r * 2.1));
+    widgets::paint_solar_icon(ui, icon, rect, color);
 }
 
 fn claude_default_models() -> Vec<SelectOption> {

@@ -194,7 +194,7 @@ fn paint_prumo_mark(ui: &mut Ui) {
     p.add(egui::Shape::convex_polygon(pts, style::AMBER, Stroke::NONE));
 }
 
-/// Botão de ícone de painel lateral (esquerda ou direita).
+/// Botão de ícone de painel lateral (esquerda ou direita) com Solar Icons.
 fn panel_toggle_button(ui: &mut Ui, left_side: bool, active: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 24.0), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
@@ -207,25 +207,19 @@ fn panel_toggle_button(ui: &mut Ui, left_side: bool, active: bool) -> Response {
             Color32::TRANSPARENT
         };
         ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-        let box_rect = Rect::from_center_size(rect.center(), egui::vec2(13.0, 11.0));
         let color = if active || resp.hovered() {
             style::TEXT_PRIMARY
         } else {
             style::TEXT_MUTED
         };
-        ui.painter().rect_stroke(
-            box_rect,
-            CornerRadius::same(2),
-            Stroke::new(1.2, color),
-            egui::StrokeKind::Middle,
+        let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(15.0));
+        widgets::paint_solar_icon_ex(
+            ui,
+            widgets::SolarIcon::Sidebar,
+            icon_rect,
+            color,
+            !left_side,
         );
-        let div_x = if left_side {
-            box_rect.left() + 4.2
-        } else {
-            box_rect.right() - 4.2
-        };
-        ui.painter()
-            .vline(div_x, box_rect.y_range(), Stroke::new(1.2, color));
     }
     resp
 }
