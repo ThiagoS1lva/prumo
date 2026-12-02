@@ -896,7 +896,12 @@ fn items_ui(
             // de quebrar na largura da coluna.
             let mut max_rect = ui.available_rect_before_wrap();
             max_rect.set_width(width);
-            let mut child = ui.new_child(egui::UiBuilder::new().id_salt(i).max_rect(max_rect));
+            // Id fixo por item (`scope_id`), não `id_salt`: com `id_salt` o id do filho inclui
+            // um contador que só sobe para os itens desenhados, então pular os de fora da tela
+            // mudava o id dos rótulos e o egui desfazia a seleção de texto (o Citar parava).
+            let item_id = ui.scope_id().with(("item", i));
+            let mut child =
+                ui.new_child(egui::UiBuilder::new().scope_id(item_id).max_rect(max_rect));
             item_ui(&mut child, item, cache, images, layout, cwd, id);
             let mut used = child.min_rect();
             used.set_width(used.width().min(width));
@@ -1183,6 +1188,89 @@ mod tests {
         assert!(out.contains("Linha 1  \nLinha 2\n\n"));
         assert!(out.contains("fn a() {}\nfn b() {}"));
         assert!(out.contains("| A | B |\n| - | - |\n| 1 | 2 |"));
+    }
+
+    /// Selecionar texto numa conversa longa (com itens pulados fora da tela) tem que funcionar:
+    /// é a seleção que abre o "Citar". Regressão: o id dos itens dependia de quantos tinham sido
+    /// pulados, mudava quando a seleção desligava a virtualização, e o egui desfazia a seleção.
+    #[test]
+    fn selecao_de_texto_funciona_com_itens_pulados() {
+        let text =
+            "Resposta do modelo com uma linha comprida para selecionar arrastando. ".repeat(4);
+        let items: Vec<Item> = (0..40)
+            .map(|_| Item::Assistant { text: text.clone() })
+            .collect();
+        let visible: Vec<&Item> = items.iter().collect();
+        let ctx = egui::Context::default();
+        let mut cache = CommonMarkCache::default();
+        let mut images = ImageCache::default();
+        let mut layout = TranscriptLayout::default();
+        let mut area = egui::Rect::NOTHING;
+        let mut frame = |events: Vec<egui::Event>, area: &mut egui::Rect| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 600.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                // Mesma regra de `conversation_body`.
+                let virtualize = !ui
+                    .ctx()
+                    .plugin::<egui::text_selection::LabelSelectionState>()
+                    .lock()
+                    .has_selection();
+                *area = ui.max_rect();
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        column(ui, |ui| {
+                            layout.prepare("t", true, ui.available_width());
+                            items_ui(
+                                ui,
+                                &visible,
+                                0,
+                                &mut layout,
+                                virtualize,
+                                &mut cache,
+                                &mut images,
+                                None,
+                                "t",
+                            );
+                        });
+                    });
+            });
+            out.textures_delta.clear();
+        };
+        for _ in 0..4 {
+            frame(vec![], &mut area);
+        }
+        let start = egui::pos2(area.left() + 30.0, area.center().y);
+        let btn = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            vec![egui::Event::PointerMoved(start), btn(start, true)],
+            &mut area,
+        );
+        for dx in [60.0, 150.0, 200.0] {
+            frame(
+                vec![egui::Event::PointerMoved(start + egui::vec2(dx, 2.0))],
+                &mut area,
+            );
+        }
+        assert!(
+            ctx.plugin::<egui::text_selection::LabelSelectionState>()
+                .lock()
+                .has_selection(),
+            "a seleção sumiu ao desligar a virtualização"
+        );
     }
 
     /// A miniatura chega depois (decodificada numa thread), mas a bolha já nasce com a altura
