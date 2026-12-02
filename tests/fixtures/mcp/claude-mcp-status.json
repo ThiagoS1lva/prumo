@@ -1,0 +1,38 @@
+{
+  "default": {
+    "subtype": "success",
+    "request_id": "mcp-1",
+    "response": {
+      "mcpServers": [
+        {
+          "name": "supabase",
+          "status": "pending",
+          "config": {
+            "type": "http",
+            "url": "https://mcp.supabase.com/mcp"
+          },
+          "transport": "http",
+          "urlHost": "mcp.supabase.com",
+          "scope": "user",
+          "source": "user"
+        }
+      ]
+    }
+  },
+  "strict_empty": {
+    "subtype": "success",
+    "request_id": "mcp-1",
+    "response": {
+      "mcpServers": []
+    }
+  },
+  "set_servers_empty": {
+    "subtype": "success",
+    "request_id": "r-3",
+    "response": {
+      "added": [],
+      "removed": [],
+      "errors": {}
+    }
+  }
+}

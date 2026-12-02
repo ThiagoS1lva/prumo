@@ -1,6 +1,6 @@
 # Prumo
 
-ADE minimalista em Rust (eframe/egui) para Windows: sidebar por projeto e pace de uso das cotas do Claude e do Antigravity. O plano completo, com decisões, arquitetura e fases, está em [docs/PLANO.md](docs/PLANO.md). Leia antes de mudar escopo ou arquitetura.
+ADE minimalista em Rust (eframe/egui) para Windows: sidebar por projeto, chat integrado do Claude (`stream-json`) e do Antigravity (`agy acp`), e pace de uso das cotas. O plano completo, com decisões, arquitetura e backlog, está em [docs/PLANO.md](docs/PLANO.md) (além de [docs/v0.3.md](docs/v0.3.md), [docs/v0.4.md](docs/v0.4.md), [docs/imagens.md](docs/imagens.md) e [docs/mcp.md](docs/mcp.md)). Leia antes de mudar escopo ou arquitetura.
 
 ## Regras do repositório
 
