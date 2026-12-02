@@ -1,0 +1,4 @@
+# Runtime do C embutido no .exe: o Prumo não depende do vcruntime140.dll
+# (Visual C++ Redistributable) na máquina onde roda.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
