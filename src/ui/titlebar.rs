@@ -56,7 +56,14 @@ impl PrumoApp {
                     }),
             )
             .show(ui, |ui| {
+                // Interação de arraste registrada ANTES dos botões para que os botões desenhados
+                // depois sempre vençam o hit-test do egui.
                 let full_rect = ui.max_rect();
+                let drag_resp = ui.interact(
+                    full_rect,
+                    ui.scope_id().with("titlebar_drag"),
+                    Sense::click_and_drag(),
+                );
                 let mut interactive_rects: Vec<Rect> = Vec::new();
 
                 ui.horizontal_centered(|ui| {
@@ -148,12 +155,6 @@ impl PrumoApp {
                     });
                 });
 
-                // Arrastar ou dar duplo clique em qualquer área livre da titlebar.
-                let drag_resp = ui.interact(
-                    full_rect,
-                    ui.scope_id().with("titlebar_drag"),
-                    Sense::click_and_drag(),
-                );
                 let pointer_on_btn = ctx.input(|i| {
                     i.pointer
                         .interact_pos()
@@ -304,7 +305,11 @@ fn handle_window_resize(ctx: &egui::Context) {
     let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
         return;
     };
-    let edge = 5.0;
+    let edge = 4.0;
+    // Não intercepta cliques sobre os botões da janela no canto superior direito.
+    if pos.y - screen.top() < TITLEBAR_HEIGHT && screen.right() - pos.x < 120.0 {
+        return;
+    }
     let left = pos.x - screen.left() <= edge;
     let right = screen.right() - pos.x <= edge;
     let top = pos.y - screen.top() <= edge;
