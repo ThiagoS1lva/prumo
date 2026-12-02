@@ -1,0 +1,271 @@
+# Prumo: sistema visual (v0.5)
+
+Guia do visual do Prumo a partir da v0.5: princípios, tokens, layout, componentes e como implementar tudo no `egui` sem perder desempenho. A referência aprovada é a maquete em [`docs/design/maquete.html`](design/maquete.html) (abra no navegador do Windows, para usar as fontes reais). Na dúvida entre este texto e a maquete, vale este texto; o que só existe na maquete está listado em [Fora do escopo](#10-fora-do-escopo).
+
+## 1. Princípios
+
+1. **Cinza neutro, sem tom.** Fundos e bordas não puxam para o azul nem para o quente. O azul-acinzentado da v0.4 era o que dava a cara de "tema escuro genérico".
+2. **Cor tem função.** A interface é branca e cinza. Cor só aparece para:
+   - **assinatura** (terracota): foco, seleção, item ativo, toggles ligados e o indicador de "respondendo";
+   - **status**: verde, âmbar e vermelho para sucesso, atenção e erro;
+   - **identidade do provider**: os logos do Claude e do Antigravity.
+3. **O botão principal é claro**, com texto escuro. A terracota não é a cor dos botões.
+4. **Painéis flutuantes.** A janela tem o fundo mais escuro; sidebar, conversa e painel lateral são cartões com cantos arredondados, separados por um espaço de 6 px.
+5. **Toda ação é um botão.** Não existe texto clicável solto (o antigo "Gerenciar…" azul). Os níveis são primário, secundário, ghost, só ícone e destrutivo.
+6. **Poucos tamanhos de fonte; a hierarquia vem do peso e da cor.** Números (tokens, percentuais, valores, caminhos) em monoespaçada.
+7. **Desempenho primeiro.** Tudo aqui é constante de estilo ou desenho simples com o `painter`. Nada de blur, degradê grande ou sombra por item da transcrição (veja a [seção 8](#8-implementação-no-egui)).
+
+## 2. Cores
+
+Constantes em `src/ui/style.rs`. Os nomes novos substituem os da v0.4.
+
+| Token | Hex | Uso |
+|---|---|---|
+| `BG_BASE` | `#0B0B0C` | Moldura da janela, faixa de ícones, fundo de inputs e do bloco de cotas |
+| `BG_PANEL` | `#141415` | Cartões flutuantes: sidebar, conversa, painel lateral, modal de configurações |
+| `BG_SURFACE` | `#1B1B1D` | Cartões dentro dos painéis, campo de mensagem, popovers, item selecionado |
+| `BG_HOVER` | `#232326` | Hover de linhas, botões ghost e ícones |
+| `BG_ACTIVE` | `#2B2B2F` | Segmento ativo, trilho das barras, botão parar |
+| `BG_CODE` | `#0F0F10` | Blocos de código e diffs |
+| `BORDER` | `#222225` | Borda dos cartões e separadores |
+| `BORDER_STRONG` | `#34343A` | Borda de controles (secundário, select, campo de mensagem, popover) |
+| `TEXT_PRIMARY` | `#EDEDED` | Texto principal |
+| `TEXT_SECONDARY` | `#A1A1A6` | Texto de apoio, ícones em repouso |
+| `TEXT_MUTED` | `#6B6B70` | Rótulos de seção, metadados, placeholders |
+| `ACCENT` | `#CF6B47` | Terracota de assinatura |
+| `ACCENT_SOFT` | `#CF6B47` a 14% | Fundo de itens com assinatura (Planejar ligado, cartão de permissão, seleção de texto) |
+| `ACCENT_LINE` | `#CF6B47` a 45% | Borda com assinatura (permissão, anel de foco, sublinhado de link) |
+| `PRIMARY_BG` / `PRIMARY_FG` | `#EDEDED` / `#111112` | Botão primário e botão enviar |
+| `GREEN` | `#5FC98A` | Sucesso, CI passou, arquivo adicionado, linhas `+` |
+| `AMBER` | `#E0A84A` | Atenção, cota acima do ritmo, arquivo modificado, "precisa autenticar" |
+| `RED` | `#E0625C` | Erro, CI falhou, arquivo removido, linhas `−`, ações destrutivas |
+
+Regras:
+
+- **Fundos de status** usam a cor a 8% com borda a 25% (pílulas, linhas de diff a 8%).
+- **A terracota não aparece em mais de 2 ou 3 lugares por tela.** Se ela começar a se espalhar, troque por `TEXT_PRIMARY`.
+- **O laranja do logo do Claude (`#D97757`) é parecido com a terracota.** Os dois convivem porque o logo é pequeno e sempre acompanha um nome; não use a terracota como cor do Claude.
+- **Realce de sintaxe** (blocos de código): palavra-chave `#E29A76`, string `#A9C98C`, função `#E6D3A3`, tipo `#93BCCB`, número `#D7A9C9`, comentário `#66666B` em itálico. Isso vale para o tema do `syntect` usado pelo `CommonMarkViewer`.
+
+## 3. Tipografia
+
+| Papel | Fonte | Tamanho | Peso | Exemplo |
+|---|---|---|---|---|
+| Display | Segoe UI Variable Display | 20 | Semibold | Título de página das configurações |
+| Título | Segoe UI Variable Display | 15 | Semibold | Títulos no Markdown, título de modal |
+| Corpo | Segoe UI Variable Text | 13,5 | Regular | Mensagens, itens da sidebar |
+| Botão | Segoe UI Variable Text | 12,5 | Medium | Botões e abas |
+| Secundário | Segoe UI Variable Text | 12,5 | Regular | Descrições, linhas de ferramenta |
+| Rótulo | Segoe UI Variable Text | 11,5 | Medium | "Projetos", "Fixadas", "Pull request" |
+| Mono | Cascadia Mono | 12,5 (11 a 12 em metadados) | Regular | Caminhos, comandos, tokens, percentuais |
+
+- **Rótulos de seção ficam em caixa normal**, não em CAIXA ALTA. "ALTERAÇÕES", "PULL REQUEST" etc. da v0.4 passam para "Alterações", "Pull request".
+- **Todas as fontes vêm do Windows 11** (`C:\Windows\Fonts`) e não aumentam o binário.
+  - A Segoe UI Variable é `SegUIVar.ttf`, uma fonte variável. O `egui` usa só a instância padrão dela, sem escolher peso. **Teste a renderização antes de adotar**; se a instância padrão não ficar boa, mantenha `segoeui.ttf` para o corpo.
+  - O peso de destaque passa a ser o **Semibold** (`seguisb.ttf`), não o Bold (`segoeuib.ttf`), que fica pesado demais nos tamanhos pequenos.
+  - Mono: `CascadiaMono.ttf`, com `consola.ttf` como reserva (já é assim hoje).
+
+## 4. Espaço, cantos e sombras
+
+- **Grade de 2 px**, com os valores mais usados: 4, 6, 8, 10, 12, 14, 18, 24.
+- **Cantos:** 10 px nos cartões e painéis, 12 px no campo de mensagem, 14 px no modal de configurações, 8 px nos popovers internos e itens da faixa de ícones, 6 px em botões, inputs e linhas, 4 px em código inline e segmentos.
+- **Alturas:** botão 28 px (pequeno 24), linha de lista 28 a 30 px, input 30 px, cabeçalho de painel 46 px, barra de título 38 px.
+- **Sombras só em sobreposições:** popover `0 12 32` preto a 55%; modal `0 24 70` preto a 60%. Cartões não têm sombra; a separação vem do tom e da borda.
+
+## 5. Layout
+
+```
+┌──────────────────────────────────────────────────────────────────────────┐
+│ ▣ Prumo / projeto / título da conversa                        — □ ×     │ barra de título (38)
+├────┬───────────────┬──────────────────────────────┬──────────────────────┤
+│ 💬 │ Buscar        │ Título da conversa       ⋯   │ Alterações | X.md    │
+│ ＋ │ Fixadas       │                              │                      │
+│ ±5 │ Projetos      │   transcrição (até 740)      │   painel lateral     │
+│ ⎇• │  conversas    │                              │   (400)              │
+│ ◔  │ Sugestões     │                              │                      │
+│    │ ┌Cotas──────┐ │  ┌ campo de mensagem ─────┐  │                      │
+│ ⚙  │ └───────────┘ │  └────────────────────────┘  │                      │
+│ TO │ ● status  v.. │  chips: projeto · branch · ctx│                      │
+└────┴───────────────┴──────────────────────────────┴──────────────────────┘
+ faixa  sidebar (264)   conversa (flexível)
+ (48)
+```
+
+- **Barra de título:** marca, trilha `projeto / conversa` e os botões da janela. As cotas **não** ficam aqui.
+- **Faixa de ícones** (48 px, sobre o `BG_BASE`, sem cartão), de cima para baixo:
+  - Conversas (mostra ou esconde a sidebar);
+  - Nova conversa;
+  - Alterações, com o número de arquivos;
+  - GitHub, com o ponto do status do CI;
+  - Cotas;
+  - espaço;
+  - Configurações;
+  - avatar.
+  
+  O item ativo tem fundo `BG_SURFACE` e um traço de 2 px de terracota à esquerda. Alterações, GitHub e Cotas abrem e fecham o painel lateral.
+- **Sidebar:**
+  - Busca, Fixadas, Projetos (com conversas) e Sugestões.
+  - No pé, o **bloco de cotas** e a linha de status dos agentes com a versão.
+- **Conversa:**
+  - Cabeçalho só com o título e as ações ("Continuar no terminal" e o menu ⋯). O modelo **não** aparece no cabeçalho, porque já está no campo de mensagem.
+  - A transcrição e o campo de mensagem ficam numa coluna centralizada de até 740 px.
+- **Painel lateral** (400 px): Alterações, leitor de Markdown, GitHub ou Cotas. Quando Alterações e um `.md` estão abertos juntos, viram abas no cabeçalho do painel.
+
+## 6. Componentes
+
+### 6.1 Botões e controles
+
+| Tipo | Visual | Quando usar |
+|---|---|---|
+| Primário | Fundo `PRIMARY_BG`, texto `PRIMARY_FG` | A ação principal da área (Permitir, Salvar, Novo). No máximo um por área |
+| Secundário | `BG_SURFACE` com borda `BORDER_STRONG` | Ações de apoio (Pedir commit, Verificar conexões, Recarregar) |
+| Ghost | Só texto `TEXT_SECONDARY`; fundo `BG_HOVER` no hover | Ações leves (Ignorar, Configurar, Começar conversa). Substitui todos os `small_link` |
+| Só ícone | 28×28 (24 no pequeno), ícone `TEXT_SECONDARY` | Fechar, atualizar, ⋯, anexar. Sempre com tooltip |
+| Destrutivo | Texto `RED` (ghost) ou fundo `RED` (no botão final de confirmação) | Negar, Excluir |
+
+- **Segmentado:** trilho `BG_BASE` com borda; o segmento ativo em `BG_ACTIVE`. Use para Esforço, Puro/Estilizado, filtros e o provider.
+- **Toggle** (30×18): desligado em `BG_ACTIVE`; ligado em terracota, com a bolinha branca.
+- **Select:** parece um botão secundário com uma seta à direita.
+- **Input:** fundo `BG_BASE`, borda `BORDER`; no foco, borda `ACCENT_LINE` e um anel de 3 px em `ACCENT_SOFT`.
+- **Pílula:** 20 px de altura, raio total. Neutra, de status ou de assinatura (ex.: "Rascunho").
+- **Atalhos de teclado** aparecem como `kbd`: mono 10,5, borda `BORDER_STRONG`.
+
+### 6.2 Sidebar
+
+- **Item de conversa** (30 px): logo do provider à esquerda; quando a conversa está respondendo, o logo dá lugar a um ponto terracota pulsante. O título é truncado com reticências e o tempo relativo fica à direita. Selecionado: fundo `BG_SURFACE`.
+- **Projeto:** seta para recolher, nome em Medium e a branch em `TEXT_MUTED` à direita. Os botões "+" e ⋯ só aparecem no hover.
+- **"Mostrar mais N"** é um botão ghost pequeno, não um link.
+- **Bloco de cotas no pé da sidebar:** fundo `BG_BASE` e borda; fica `BG_SURFACE` no hover, e o clique abre o painel de Cotas. Tem 3 linhas, cada uma com logo, nome da janela, barra de 4 px com o tracinho de ritmo e o percentual em mono:
+  - **Conversa aberta do Claude:** Sessão e Semana do Claude, e na terceira linha a janela **mais cheia** do Gemini (5 h ou semana).
+  - **Conversa aberta do Antigravity:** 5 h e Semana do Gemini, e na terceira linha a janela mais cheia do Claude.
+  - **Sem conversa aberta:** usar o provider padrão das configurações.
+  - A terceira linha fica separada por um tracejado, e o tooltip dela mostra as duas janelas do outro agente.
+  - A barra fica âmbar quando passa do ritmo, e vermelha a partir de 90%. "Não iniciada" aparece no lugar do percentual, sem barra (veja a armadilha do `reset_time` no `CLAUDE.md`).
+
+### 6.3 Transcrição
+
+- **Mensagem do usuário:** cartão `BG_SURFACE` alinhado à direita (até 88% da coluna). Citações ficam dentro dele, com um traço terracota à esquerda; imagens aparecem como miniaturas.
+- **Resposta do modelo:** texto direto sobre o painel, sem cartão.
+- **Raciocínio e ferramentas:** linhas de 28 px com ícone, texto em `TEXT_SECONDARY`, caminhos e comandos em mono, e a duração à direita. Grupos se expandem com um fio vertical à esquerda.
+- **Edição:** cartão `BG_CODE` com cabeçalho (ícone, caminho, `+N` verde e `−N` vermelho) e o diff com números de linha.
+- **Menção a `.md`:** chip mono com borda, ícone de documento em terracota e fundo `ACCENT_SOFT` no hover; abre o leitor no painel lateral. Links da web: sublinhado em `ACCENT_LINE`.
+- **Pedido de permissão:** cartão com borda `ACCENT_LINE` e fundo `ACCENT_SOFT`; o comando fica num bloco mono. A linha de ações tem o motivo (input), Negar (destrutivo), Permitir sempre nesta conversa (secundário) e Permitir (primário).
+- **Trabalhando:** ponto terracota pulsante, o texto "Trabalhando…" com brilho e o tempo e os tokens em mono; `Esc` interrompe.
+- **Mensagem na fila:** borda tracejada, com a pílula "na fila".
+- **"Conversa alterada fora do Prumo":** faixa âmbar acima do campo de mensagem, com Ignorar (ghost) e Recarregar (secundário).
+
+### 6.4 Campo de mensagem
+
+- **Cartão** `BG_SURFACE` com borda `BORDER_STRONG` e raio 12. De cima para baixo:
+  1. **Anexos:** miniaturas de imagem e chips de citação, todos com ×.
+  2. **Texto.**
+  3. **Barra:** anexar (ícone), **Planejar** (toggle; ligado fica terracota), espaço, botão do modelo (logo + nome + "· esforço" + seta), enviar (quadrado claro de 30 px com seta) e parar (quadrado `BG_ACTIVE`) enquanto o turno roda.
+- **Chips abaixo do cartão:** pasta do projeto, branch com `+N −N` e um anel com o contexto usado (abre Cotas). À direita, a dica "Enter envia · Shift+Enter quebra linha".
+- **Seletor de modelo:** popover de 320 px **centralizado no botão do modelo e logo acima dele**, cobrindo parte do campo de mensagem. Se não couber, desliza horizontalmente para dentro da área da conversa (margem de 8 px), sem ser cortado. Conteúdo:
+  - busca;
+  - Favoritos, com atalho `Ctrl+1..9`;
+  - grupos por provider (o outro provider fica desabilitado, com a nota "Troca de provider disponível em conversas novas");
+  - Esforço em segmentado no rodapé.
+- **Menu `/`:** popover de 380 px **alinhado à borda esquerda do campo de mensagem e logo acima dele**. Cada linha tem o comando em mono, a descrição e a pílula "Skill" quando for o caso. ↑↓ e Enter navegam.
+
+### 6.5 Painel lateral
+
+- **Cabeçalho** (46 px): título ou abas, ações e fechar.
+- **Alterações:**
+  - Linha de arquivo com a seta, a letra do tipo colorida (M âmbar, A verde, D vermelho), o caminho (pasta em `TEXT_MUTED`) e `+N −N`.
+  - O diff abre embaixo, num cartão `BG_CODE`.
+  - A seção "Commitado na branch" vem depois.
+  - "Pedir commit" é secundário.
+- **Leitor de Markdown:** abas com Alterações quando os dois estão abertos; segmentado Puro/Estilizado; ícones para copiar e fechar. Uma trilha com voltar, o caminho e "atualizado há N".
+- **GitHub:**
+  - Cartão do PR (pílula de estado, número, branches, título, checks; ações Ver no GitHub e Corrigir no chat).
+  - Execuções do CI com ponto de status, nome, branch, tempo e duração; Corrigir no chat nas que falharam.
+  - Issues atribuídas, cada uma com "Começar conversa".
+- **Cotas:**
+  - Um cartão por provider: barras de 6 px com o tracinho de ritmo (2 px, `TEXT_PRIMARY`, com contorno da cor do cartão), percentual em mono e, embaixo, o ritmo e a renovação.
+  - Cartão do contexto da conversa, com o gasto estimado.
+  - Resumo dos MCPs com o ponto de status e o botão ghost **Configurar**, que abre as configurações na página de MCP.
+
+### 6.6 Configurações (modal)
+
+- **Abre** pela engrenagem da faixa de ícones ou por `Ctrl+,`.
+- **Fecha** pelo X, pelo `Esc` ou pelo clique fora.
+- **Tamanho fixo e proporcional à janela:** `min(980, largura − 48)` × `min(680, altura − 48)`, raio 14. A rolagem ocupa todo o conteúdo e o modal **não muda de tamanho** ao trocar de página. Isso também evita a armadilha do `ScrollArea` com `auto_shrink` dentro de `egui::Modal` (veja o `CLAUDE.md`).
+- **Navegação à esquerda** (232 px, `BG_BASE`): título com o atalho, busca e grupos:
+  - **App:** Geral, Avisos, Cotas;
+  - **Agentes:** Claude, Antigravity, Servidores MCP (com o total);
+  - **Integrações:** GitHub;
+  - **Outros:** Sobre o Prumo.
+- **Página:** título Display, frase de apoio em `TEXT_MUTED` e grupos.
+  - Cada grupo é um cartão `BG_SURFACE` com linhas: título e descrição à esquerda, controle à direita.
+  - Mudanças são salvas na hora, sem botão Salvar.
+- **Servidores MCP** é uma página do modal, não mais um modal separado (`mcp_modal.rs` vira página).
+  - **Barra:** busca, segmentado Todos/Claude/Antigravity, Verificar conexões (secundário) e Novo (primário).
+  - **Formulário de novo servidor:** abre como cartão no topo da lista, com o segmentado Formulário/Colar JSON.
+  - **Cada linha:** ponto de status, nome em mono, pílula do transporte, pílula de problema ("precisa autenticar", "falhou ao conectar"), comando ou URL em mono `TEXT_MUTED`, logos dos providers (apagados onde não está ativo), toggle e menu ⋯. "Autenticar" aparece como botão secundário na própria linha.
+- **Confirmações** (excluir conversas, fechar com turno rodando): modal pequeno de 400 px, por cima do de configurações. Título, texto e as ações Cancelar (ghost) e a ação final (destrutiva sólida).
+
+### 6.7 Nova conversa
+
+- **Pergunta centralizada** ("O que vamos fazer em *projeto*?") em Display, com a branch e o número de arquivos alterados embaixo.
+- **Escolha do agente:** segmentado Claude/Antigravity.
+- **Campo de mensagem** com os chips.
+- **Atalhos das issues atribuídas:** cartões em duas colunas que começam a conversa com o contexto da issue.
+
+## 7. Interação
+
+- **Cursor de mão em tudo que é clicável:** linhas, chips, bloco de cotas, abas, toggles, opções de menu e botões. No `egui`, use `on_hover_cursor(CursorIcon::PointingHand)` em respostas de `interact` e `Sense::click()` (o `interact_cursor` global só cobre widgets padrão).
+- **Hover:** transição de cor de ~100 ms com `lerp_color` e `ctx.animate_bool_with_time`. O egui só redesenha enquanto a animação está em curso.
+- **Foco por teclado:** anel `ACCENT_SOFT` de 3 px com a borda `ACCENT_LINE`.
+- **`Esc`, em ordem:** fecha a confirmação; depois o modal de configurações; depois o popover aberto; por fim, interrompe o turno.
+- **Atalhos:**
+  - `Ctrl+B` sidebar
+  - `Ctrl+N` nova conversa
+  - `Ctrl+F` busca
+  - `Ctrl+Shift+G` alterações
+  - `Ctrl+,` configurações
+  - `Ctrl+1..9` modelo favorito
+- **Tooltips:** em todo botão só de ícone, com o atalho quando houver.
+
+## 8. Implementação no egui
+
+- **Painéis flutuantes:** o painel externo usa `BG_BASE` sem margem; cada área é um `egui::Frame` com `fill(BG_PANEL)`, `stroke(BORDER)`, `corner_radius(10)` e `inner_margin` próprio. O espaço de 6 px vem da margem externa entre os painéis.
+- **Ícones:** os SVGs Solar em `assets/icons/solar`, recoloridos com `tint`. Ícones que faltam (ex.: conversa, pasta, sino, tomada, ⋯, atualizar) entram como SVG no mesmo estilo (traço 1,5, cantos arredondados). Não use símbolos Unicode; a fonte não tem a maioria deles.
+- **Barras, tracinho de ritmo, pontos, anel de contexto e toggle:** desenhe com o `painter` (`rect_filled`, `circle_filled`, arcos via `Shape::Path`). É barato e não depende de widget.
+- **Ponto pulsante e brilho do "Trabalhando…":** anime a opacidade ou a cor pelo tempo e peça `request_repaint_after` só enquanto o turno roda. Parado, nada se redesenha.
+- **Popovers:** use `egui::Area` com `Order::Foreground`, ancorado ao `Rect` do botão do quadro atual. Calcule a posição como na maquete: centralizar no botão, ficar acima dele e limitar à área da conversa.
+- **Modal de configurações:** `egui::Modal` com `Frame` de tamanho fixo e `ScrollArea` com `auto_shrink([false, false])`. Se o `Modal` atrapalhar (Esc, clique fora, empilhar a confirmação), troque por um `egui::Area` próprio com o fundo escurecido pintado.
+- **Não fazer:**
+  - blur ou vidro;
+  - imagem de fundo;
+  - degradê em áreas grandes;
+  - sombra em itens da transcrição;
+  - qualquer cálculo por quadro em `ui/transcript.rs` além do que já existe (veja as armadilhas de virtualização no `CLAUDE.md`).
+- **Campo novo que muda a altura de um item da transcrição** entra no `fingerprint` (regra já existente).
+
+## 9. Ordem de implementação
+
+Cada etapa é um commit (ou mais), validado com `fmt`, `clippy` e `test`. Juntas, formam a **v0.5.0**.
+
+1. **Tokens e fontes:** cores, Semibold, Segoe UI Variable (se passar no teste), realce de sintaxe e rótulos em caixa normal.
+2. **Moldura:** painéis flutuantes, barra de título enxuta e faixa de ícones (`ui/rail.rs`), que leva os botões que hoje estão na barra de título.
+3. **Botões:** os helpers `primary_button`, `secondary_button`, `ghost_button`, `icon_button` e `danger_button` em `style.rs` ou `widgets.rs`; troca de todos os `small_link` e do "Gerenciar…".
+4. **Sidebar:** item de conversa com logo e ponto pulsante, e o bloco de cotas no pé (com a regra do agente da conversa).
+5. **Configurações em modal com navegação;** MCP vira página (`mcp_modal.rs` → página dentro de `settings.rs` ou `ui/settings/`).
+6. **Campo de mensagem em cartão,** com os chips e os popovers reposicionados (seletor de modelo e menu `/`).
+7. **Transcrição:** cartão do usuário, linhas de ferramenta, cartão de edição, chip de `.md` e cartão de permissão.
+8. **Painel lateral:** cabeçalhos e listas de Alterações, Markdown, GitHub e Cotas no novo padrão.
+9. **Nova conversa:** estado vazio com a pergunta, o agente e as issues.
+
+## 10. Fora do escopo
+
+Itens que aparecem na maquete só como ilustração e **não** fazem parte da v0.5. Os que valem a pena estão na seção "Depois" do [`PLANO.md`](PLANO.md):
+
+- heatmap de uso por dia;
+- "Ordem da sidebar" (Atividade/Manual) nas configurações;
+- aviso de "turno terminou com o app em segundo plano";
+- "Procurar atualizações" e "Abrir pasta de dados" em Sobre;
+- "Ligar o GitHub em todos os projetos";
+- "Excluir conversas arquivadas" em lote;
+- busca dentro das configurações;
+- tema claro.
