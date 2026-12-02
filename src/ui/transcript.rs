@@ -52,10 +52,7 @@ impl PrumoApp {
         let items: Vec<Item> = match (&chat, thread) {
             (Some(chat), _) => {
                 if chat.loading && chat.items().is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(RichText::new("Lendo a conversa…").weak());
-                    });
+                    centered_loading(ui);
                     return;
                 }
                 chat.items().to_vec()
@@ -67,10 +64,7 @@ impl PrumoApp {
                 t.refresh(thread, ui.ctx());
                 match &t.items {
                     None => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label(RichText::new("Lendo a conversa…").weak());
-                        });
+                        centered_loading(ui);
                         return;
                     }
                     Some(Err(e)) => {
@@ -488,6 +482,16 @@ fn empty_new_chat(ui: &mut egui::Ui, id: &str, chat: &ChatSession, actions: &mut
                         ));
                     }
                 });
+        });
+    });
+}
+
+fn centered_loading(ui: &mut egui::Ui) {
+    ui.centered_and_justified(|ui| {
+        ui.vertical_centered(|ui| {
+            ui.add(egui::Spinner::new().size(20.0));
+            ui.add_space(6.0);
+            ui.label(RichText::new("Lendo a conversa…").color(style::TEXT_SECONDARY));
         });
     });
 }

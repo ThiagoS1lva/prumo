@@ -76,9 +76,6 @@ impl PrumoApp {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     self.project_list(ui);
-                    if self.search.trim().is_empty() {
-                        self.suggestion_list(ui);
-                    }
                 });
         });
     }
@@ -341,6 +338,7 @@ impl PrumoApp {
         }
     }
 
+    #[allow(dead_code)]
     fn suggestion_list(&mut self, ui: &mut egui::Ui) {
         let ignored = self.config.ignored_suggestions.len();
         if self.suggestions.is_empty() && ignored == 0 {

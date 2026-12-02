@@ -8,7 +8,6 @@ use eframe::egui::{
     RichText, Stroke, TextFormat,
     text::{CCursor, CCursorRange, LayoutJob, TextWrapping},
 };
-use egui_commonmark::CommonMarkViewer;
 
 use crate::app::{Action, PrumoApp};
 use crate::chat::session::SelectOption;
@@ -100,7 +99,6 @@ impl PrumoApp {
         let border = style::lerp_color(style::BORDER_STRONG, style::ACCENT, focus_t);
 
         let mut has_text = false;
-        let mut draft_non_empty = false;
 
         egui::Frame::new()
             .fill(style::BG_SURFACE)
@@ -110,90 +108,66 @@ impl PrumoApp {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
 
-                let previewing = self.preview_draft;
-                let draft_text = match self.chats.get(id) {
-                    Some(c) => c.draft.clone(),
-                    None => self.draft.clone(),
+                let (enter, shift_enter, esc) = ui.input(|i| {
+                    (
+                        i.key_pressed(Key::Enter) && !i.modifiers.shift,
+                        i.key_pressed(Key::Enter) && i.modifiers.shift,
+                        i.key_pressed(Key::Escape),
+                    )
+                });
+                let draft = match self.chats.get_mut(id) {
+                    Some(c) => &mut c.draft,
+                    None => &mut self.draft,
                 };
-                draft_non_empty = !draft_text.trim().is_empty();
-                if !draft_non_empty && self.preview_draft {
-                    self.preview_draft = false;
+                let hint = if running {
+                    "Mensagem para depois deste turno (vai para a fila)".to_string()
+                } else {
+                    format!(
+                        "Escreva para o {} (Markdown · Enter envia · Shift+Enter quebra linha)",
+                        provider.label()
+                    )
+                };
+                let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
+                    let job = markdown_layout_job(buf.as_str(), wrap_width);
+                    ui.fonts_mut(|f| f.layout_job(job))
+                };
+                let mut output = egui::TextEdit::multiline(draft)
+                    .id(edit_id)
+                    .frame(egui::Frame::NONE)
+                    .hint_text(RichText::new(hint).color(style::TEXT_MUTED))
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY)
+                    .layouter(&mut layouter)
+                    .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+                    .show(ui);
+
+                // Regras de entrada ao vivo (estilo T3 Code): `- ` / `* ` vira `• ` na hora,
+                // e Shift+Enter continua a lista automaticamente.
+                if output.response.changed() {
+                    let cursor: usize = output
+                        .cursor_range
+                        .map(|r| r.primary.index.into())
+                        .unwrap_or_else(|| draft.chars().count());
+                    if let Some(new_cursor) = apply_markdown_input_rules(draft, cursor, shift_enter)
+                    {
+                        output
+                            .state
+                            .cursor
+                            .set_char_range(Some(CCursorRange::one(CCursor::new(new_cursor))));
+                        output.state.store(ui.ctx(), output.response.id);
+                    }
                 }
 
-                if previewing && draft_non_empty {
-                    let md = normalize_bullets_to_markdown(&draft_text);
-                    egui::ScrollArea::vertical()
-                        .id_salt(("compositor_previa", id))
-                        .max_height(180.0)
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            CommonMarkViewer::new().show(ui, &mut self.markdown, &md);
-                        });
-                    has_text = !outside;
-                } else {
-                    let (enter, shift_enter, esc) = ui.input(|i| {
-                        (
-                            i.key_pressed(Key::Enter) && !i.modifiers.shift,
-                            i.key_pressed(Key::Enter) && i.modifiers.shift,
-                            i.key_pressed(Key::Escape),
-                        )
-                    });
-                    let draft = match self.chats.get_mut(id) {
-                        Some(c) => &mut c.draft,
-                        None => &mut self.draft,
-                    };
-                    let hint = if running {
-                        "Mensagem para depois deste turno (vai para a fila)".to_string()
-                    } else {
-                        format!(
-                            "Escreva para o {} (Markdown · Enter envia · Shift+Enter quebra linha)",
-                            provider.label()
-                        )
-                    };
-                    let mut layouter =
-                        |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
-                            let job = markdown_layout_job(buf.as_str(), wrap_width);
-                            ui.fonts_mut(|f| f.layout_job(job))
-                        };
-                    let mut output = egui::TextEdit::multiline(draft)
-                        .id(edit_id)
-                        .frame(egui::Frame::NONE)
-                        .hint_text(RichText::new(hint).color(style::TEXT_MUTED))
-                        .desired_rows(3)
-                        .desired_width(f32::INFINITY)
-                        .layouter(&mut layouter)
-                        .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
-                        .show(ui);
-
-                    // Regras de entrada ao vivo (estilo T3 Code): `- ` / `* ` vira `• ` na hora,
-                    // e Shift+Enter continua a lista automaticamente.
-                    if output.response.changed() {
-                        let cursor: usize = output
-                            .cursor_range
-                            .map(|r| r.primary.index.into())
-                            .unwrap_or_else(|| draft.chars().count());
-                        if let Some(new_cursor) =
-                            apply_markdown_input_rules(draft, cursor, shift_enter)
-                        {
-                            output
-                                .state
-                                .cursor
-                                .set_char_range(Some(CCursorRange::one(CCursor::new(new_cursor))));
-                            output.state.store(ui.ctx(), output.response.id);
-                        }
-                    }
-
-                    let resp = output.response;
-                    // Com a conversa alterada por fora, enviar espera Recarregar ou Ignorar.
-                    has_text = !draft.trim().is_empty() && !outside;
-                    if resp.has_focus() && enter && has_text {
-                        self.actions.push(Action::SendChat(id.into()));
-                    }
-                    // Esc interrompe quando o foco está no compositor ou em lugar nenhum.
-                    let focus_elsewhere = ui.memory(|m| m.focused().is_some()) && !resp.has_focus();
-                    if esc && running && !focus_elsewhere {
-                        self.actions.push(Action::Interrupt(id.into()));
-                    }
+                let resp = output.response;
+                // Com a conversa alterada por fora, enviar espera Recarregar ou Ignorar.
+                has_text = !draft.trim().is_empty() && !outside;
+                if resp.has_focus() && enter && has_text {
+                    self.actions.push(Action::SendChat(id.into()));
+                }
+                // Esc interrompe quando o foco está no compositor ou em lugar nenhum.
+                let focus_elsewhere = ui.memory(|m| m.focused().is_some()) && !resp.has_focus();
+                if esc && running && !focus_elsewhere {
+                    self.actions.push(Action::Interrupt(id.into()));
                 }
 
                 ui.add_space(6.0);
@@ -230,24 +204,6 @@ impl PrumoApp {
                                 .clicked()
                         {
                             self.actions.push(Action::Interrupt(id.into()));
-                        }
-                        if draft_non_empty {
-                            let toggle = if self.preview_draft {
-                                "Editar"
-                            } else {
-                                "Prévia"
-                            };
-                            if style::ghost_button(
-                                ui,
-                                RichText::new(toggle)
-                                    .size(12.0)
-                                    .color(style::TEXT_SECONDARY),
-                            )
-                            .on_hover_text("Alternar entre edição e prévia renderizada do Markdown")
-                            .clicked()
-                            {
-                                self.preview_draft = !self.preview_draft;
-                            }
                         }
                     });
                 });

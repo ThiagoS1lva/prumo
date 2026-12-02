@@ -100,8 +100,6 @@ pub struct PrumoApp {
     pub settings_open: bool,
     /// Rascunho do compositor de uma conversa sem chat aberto.
     pub draft: String,
-    /// Prévia de Markdown ligada no compositor.
-    pub preview_draft: bool,
     /// Estado da busca e aba ativa no seletor unificado de modelo/esforço.
     pub picker_search: String,
     pub picker_tab: crate::ui::model_picker::PickerTab,
@@ -146,7 +144,6 @@ impl PrumoApp {
             markdown: Default::default(),
             settings_open: false,
             draft: String::new(),
-            preview_draft: false,
             picker_search: String::new(),
             picker_tab: crate::ui::model_picker::PickerTab::Favorites,
             chats: HashMap::new(),
@@ -558,10 +555,7 @@ impl PrumoApp {
                     }
                     self.save_config();
                 }
-                Action::SendChat(id) => {
-                    self.preview_draft = false;
-                    self.send_chat(&id, ctx);
-                }
+                Action::SendChat(id) => self.send_chat(&id, ctx),
                 Action::Interrupt(id) => {
                     if let Some(c) = self.chats.get_mut(&id) {
                         c.interrupt();
