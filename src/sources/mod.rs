@@ -10,6 +10,7 @@ pub mod claude_transcript;
 pub mod claude_usage;
 pub mod commands;
 pub mod git;
+pub mod github;
 pub mod mcp;
 pub mod probe;
 

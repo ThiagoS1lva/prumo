@@ -13,12 +13,61 @@ use super::SourceError;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Saída completa de um processo executado via `run_raw`.
+#[derive(Debug, Clone)]
+pub struct ProbeOutput {
+    pub code: Option<i32>,
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Erro ao tentar iniciar ou aguardar o processo (antes de obter um exit code).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SpawnError {
+    NotFound(String),
+    Timeout(Duration),
+    Other(String),
+}
+
+impl SpawnError {
+    pub fn into_source_error(self, binary: &str) -> SourceError {
+        match self {
+            Self::NotFound(_) => SourceError::new(format!("`{binary}` não encontrado no PATH")),
+            Self::Timeout(t) => {
+                SourceError::new(format!("`{binary}` não respondeu em {}s", t.as_secs()))
+            }
+            Self::Other(msg) => SourceError::new(msg),
+        }
+    }
+}
+
 pub fn run(
     binary: &str,
     args: &[&str],
     cwd: &Path,
     timeout: Duration,
 ) -> Result<String, SourceError> {
+    let out = run_raw(binary, args, cwd, timeout).map_err(|e| e.into_source_error(binary))?;
+    if !out.success && out.stdout.trim().is_empty() {
+        let code = out
+            .code
+            .map_or_else(|| "sinal".to_string(), |c| format!("exit code: {c}"));
+        return Err(SourceError::with_raw(
+            format!("`{binary}` terminou com erro ({code})"),
+            out.stderr,
+        ));
+    }
+    Ok(out.stdout)
+}
+
+/// Executa o binário e devolve stdout, stderr e exit code sem classificar erro por conta própria.
+pub fn run_raw(
+    binary: &str,
+    args: &[&str],
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<ProbeOutput, SpawnError> {
     let mut cmd = Command::new(binary);
     cmd.args(args)
         .current_dir(cwd)
@@ -34,9 +83,9 @@ pub fn run(
 
     let mut child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            SourceError::new(format!("`{binary}` não encontrado no PATH"))
+            SpawnError::NotFound(binary.to_string())
         } else {
-            SourceError::new(format!("Falha ao executar `{binary}`: {e}"))
+            SpawnError::Other(format!("Falha ao executar `{binary}`: {e}"))
         }
     })?;
 
@@ -63,27 +112,23 @@ pub fn run(
             Ok(None) if started.elapsed() > timeout => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(SourceError::new(format!(
-                    "`{binary}` não respondeu em {}s",
-                    timeout.as_secs()
-                )));
+                return Err(SpawnError::Timeout(timeout));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(e) => {
-                return Err(SourceError::new(format!(
+                return Err(SpawnError::Other(format!(
                     "Falha ao aguardar `{binary}`: {e}"
                 )));
             }
         }
     };
 
-    let out = out_reader.join().unwrap_or_default();
-    let err = err_reader.join().unwrap_or_default();
-    if !status.success() && out.trim().is_empty() {
-        return Err(SourceError::with_raw(
-            format!("`{binary}` terminou com erro ({status})"),
-            err,
-        ));
-    }
-    Ok(out)
+    let stdout = out_reader.join().unwrap_or_default();
+    let stderr = err_reader.join().unwrap_or_default();
+    Ok(ProbeOutput {
+        code: status.code(),
+        success: status.success(),
+        stdout,
+        stderr,
+    })
 }

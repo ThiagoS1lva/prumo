@@ -32,6 +32,14 @@ pub struct UsageState {
     pub at: Option<DateTime<Utc>>,
 }
 
+#[derive(Default)]
+pub struct GithubState {
+    pub loading: bool,
+    pub result:
+        Option<Result<crate::sources::github::GithubSnapshot, crate::sources::github::GithubError>>,
+    pub at: Option<DateTime<Utc>>,
+}
+
 /// Ações disparadas pela UI e aplicadas depois do desenho, para não brigar com o borrow do estado.
 pub enum Action {
     ToggleCollapse(usize),
@@ -99,6 +107,11 @@ pub enum Action {
     CloseChanges,
     /// Relê o Git do projeto agora.
     RefreshGit(PathBuf),
+    /// Relê PR e CI do projeto agora (botão "Atualizar" no card do GitHub).
+    RefreshGithub(PathBuf),
+    ToggleGithubEnabled,
+    SetGithubRefreshMinutes(u64),
+    ToggleProjectGithub(PathBuf),
     /// Leva texto e/ou citação ao compositor da conversa selecionada, se for do projeto, ou de
     /// uma conversa nova nele. Nunca envia sozinho.
     PrefillChat(PathBuf, String, Option<Quote>),
@@ -142,6 +155,8 @@ pub struct PrumoApp {
     pub usage: HashMap<Provider, UsageState>,
     /// Estado do Git local por pasta de projeto (`config.projects[].path`).
     pub git: HashMap<PathBuf, GitEntry>,
+    /// Estado do GitHub (PR e CI) por pasta de projeto.
+    pub github: HashMap<PathBuf, GithubState>,
     pub selected: Option<(Provider, String)>,
     /// Chaves (`Thread::key`) selecionadas em massa dentro de um projeto (Shift+Click / Ctrl+Click).
     pub multi_selected: HashSet<String>,
@@ -165,6 +180,7 @@ pub struct PrumoApp {
     pub settings_open: bool,
     pub show_sidebar: bool,
     pub show_usage_panel: bool,
+    pub show_github_panel: bool,
     /// Rascunho do compositor de uma conversa sem chat aberto.
     pub draft: String,
     /// Citações anexadas quando a conversa ainda não tem `ChatSession`.
@@ -208,6 +224,9 @@ pub struct PrumoApp {
     allow_close: bool,
     ignored_dirs: Vec<PathBuf>,
     alerts: crate::alerts::AlertTracker,
+    github_alerts: crate::alerts::GithubAlertTracker,
+    last_focused: Option<bool>,
+    last_gh_active: Option<(Option<PathBuf>, Option<String>, bool)>,
     toast_app_id: String,
 }
 
@@ -227,7 +246,13 @@ impl PrumoApp {
         let config = Config::load();
         let probe_dir = crate::config::probe_dir();
         let ignored_dirs = vec![probe_dir.clone(), std::env::temp_dir()];
-        let workers = Workers::start(cc.egui_ctx.clone(), config.refresh_minutes, probe_dir);
+        let workers = Workers::start(
+            cc.egui_ctx.clone(),
+            config.refresh_minutes,
+            config.github_enabled,
+            config.github_refresh_minutes,
+            probe_dir,
+        );
         let (attach_tx, attach_rx) = crossbeam_channel::unbounded();
         let (picked_tx, picked_rx) = crossbeam_channel::unbounded();
         Self {
@@ -241,6 +266,7 @@ impl PrumoApp {
             suggestions: Vec::new(),
             usage: HashMap::new(),
             git: HashMap::new(),
+            github: HashMap::new(),
             selected: None,
             multi_selected: HashSet::new(),
             multi_anchor: None,
@@ -257,6 +283,7 @@ impl PrumoApp {
             settings_open: false,
             show_sidebar: true,
             show_usage_panel: false,
+            show_github_panel: false,
             draft: String::new(),
             quotes: Vec::new(),
             attachments: Vec::new(),
@@ -283,6 +310,9 @@ impl PrumoApp {
             allow_close: false,
             ignored_dirs,
             alerts: Default::default(),
+            github_alerts: Default::default(),
+            last_focused: None,
+            last_gh_active: None,
             toast_app_id: crate::updater::toast_app_id(),
         }
     }
@@ -351,12 +381,40 @@ impl PrumoApp {
                             Ok(Some(_)) => {}
                         }
                     }
+                    // Se `ahead` caiu a 0 na mesma branch, houve `git push`: agenda consulta de CI.
+                    if let Ok(Some(new_st)) = &result
+                        && new_st.ahead == 0
+                        && let Some(prev_st) = self.git.get(&path).and_then(GitEntry::status)
+                        && prev_st.ahead > 0
+                        && prev_st.branch == new_st.branch
+                        && self.config.is_github_enabled_for(&path)
+                    {
+                        self.workers
+                            .notify_git_push(path.clone(), new_st.branch.clone());
+                    }
                     self.git.insert(path, GitEntry { result, at });
                 }
                 Update::GitChanges { path, result, at } => {
                     if self.changes.project.as_ref() == Some(&path) {
                         self.changes.apply(result, at);
                     }
+                }
+                Update::GithubStarted(path) => {
+                    self.github.entry(path).or_default().loading = true;
+                }
+                Update::Github { path, result, at } => {
+                    if let Ok(snap) = &result {
+                        let name = projects::project_name(&path);
+                        for alert in self.github_alerts.observe(&path, &name, snap) {
+                            if self.config.notifications {
+                                crate::alerts::show(&self.toast_app_id, alert);
+                            }
+                        }
+                    }
+                    let state = self.github.entry(path).or_default();
+                    state.loading = false;
+                    state.result = Some(result);
+                    state.at = Some(at);
                 }
                 Update::Commands {
                     provider,
@@ -586,6 +644,48 @@ impl PrumoApp {
                 .find(|t| t.id == id)
                 .map(|t| t.cwd.clone())
         })
+    }
+
+    /// Estado agregado do CI do projeto ativo, para o ponto colorido na barra de título.
+    pub(crate) fn active_ci_state(&self) -> Option<crate::sources::github::CiState> {
+        let project = self.current_project()?;
+        if !self.config.is_github_enabled_for(&project) {
+            return None;
+        }
+        self.github
+            .get(&project)?
+            .result
+            .as_ref()?
+            .as_ref()
+            .ok()?
+            .ci_state()
+    }
+
+    /// Mantém o worker do GitHub sincronizado com o projeto ativo, branch e foco da janela.
+    fn sync_github_worker(&mut self, ctx: &egui::Context) {
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        if self.last_focused != Some(focused) {
+            self.last_focused = Some(focused);
+            self.workers.set_github_focused(focused);
+        }
+        let project = self.current_project();
+        let (branch, enabled) = match &project {
+            Some(p) => {
+                let b = self
+                    .git
+                    .get(p)
+                    .and_then(GitEntry::status)
+                    .and_then(|s| s.branch.clone());
+                (b, self.config.is_github_enabled_for(p))
+            }
+            None => (None, false),
+        };
+        let key = (project, branch, enabled);
+        if self.last_gh_active.as_ref() != Some(&key) {
+            self.workers
+                .set_github_active(key.0.clone(), key.1.clone(), key.2);
+            self.last_gh_active = Some(key);
+        }
     }
 
     /// Intercepta cliques em links `.md` na transcrição para abrir no leitor lateral interno
@@ -1071,6 +1171,40 @@ impl PrumoApp {
                     self.workers.watch_git_changes(None);
                 }
                 Action::RefreshGit(project) => self.workers.refresh_git(project),
+                Action::RefreshGithub(project) => {
+                    let branch = self
+                        .git
+                        .get(&project)
+                        .and_then(GitEntry::status)
+                        .and_then(|s| s.branch.clone());
+                    self.workers.refresh_github(project, branch);
+                }
+                Action::ToggleGithubEnabled => {
+                    self.config.github_enabled = !self.config.github_enabled;
+                    self.workers.set_github_config(
+                        self.config.github_enabled,
+                        self.config.github_refresh_minutes,
+                    );
+                    self.save_config();
+                }
+                Action::SetGithubRefreshMinutes(m) => {
+                    self.config.github_refresh_minutes = m;
+                    self.workers
+                        .set_github_config(self.config.github_enabled, m);
+                    self.save_config();
+                }
+                Action::ToggleProjectGithub(project) => {
+                    let now_enabled = self.config.toggle_project_github(&project);
+                    self.save_config();
+                    if now_enabled {
+                        let branch = self
+                            .git
+                            .get(&project)
+                            .and_then(GitEntry::status)
+                            .and_then(|s| s.branch.clone());
+                        self.workers.refresh_github(project, branch);
+                    }
+                }
                 Action::PrefillChat(project, text, quote) => {
                     self.prefill_chat(project, text, quote);
                 }
@@ -1382,6 +1516,7 @@ impl eframe::App for PrumoApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.drain_updates();
         let ctx = ui.ctx().clone();
+        self.sync_github_worker(&ctx);
         self.poll_chats(&ctx);
         self.images.poll(&ctx);
         self.poll_attachments(&ctx);
@@ -1455,6 +1590,23 @@ impl eframe::App for PrumoApp {
                         }),
                 )
                 .show(ui, |ui| self.usage_panel(ui));
+        }
+
+        if self.show_github_panel {
+            egui::Panel::right("painel_github")
+                .resizable(false)
+                .default_size(284.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(crate::ui::style::BG_BASE)
+                        .inner_margin(egui::Margin {
+                            left: 8,
+                            right: 12,
+                            top: 12,
+                            bottom: 12,
+                        }),
+                )
+                .show(ui, |ui| self.github_panel(ui));
         }
 
         if self.settings_open {

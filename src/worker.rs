@@ -13,6 +13,7 @@ use notify::Watcher;
 use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
 use crate::sources::commands::{self, SlashCommand};
 use crate::sources::git::{self, GitChanges, GitStatus};
+use crate::sources::github::{self, GithubError, GithubSnapshot};
 use crate::sources::{SourceError, agy_sessions, agy_usage, claude_sessions, claude_usage};
 
 pub enum Update {
@@ -45,6 +46,14 @@ pub enum Update {
         result: Result<GitChanges, SourceError>,
         at: DateTime<Utc>,
     },
+    /// Sondagem do GitHub iniciada para este projeto.
+    GithubStarted(PathBuf),
+    /// Estado do GitHub (PR da branch e execuções do Actions) de um projeto.
+    Github {
+        path: PathBuf,
+        result: Result<GithubSnapshot, GithubError>,
+        at: DateTime<Utc>,
+    },
     /// Lista de comandos `/` e skills descoberta via probe em segundo plano.
     Commands {
         provider: Provider,
@@ -73,19 +82,61 @@ enum GitCmd {
     WatchChanges(Option<PathBuf>),
 }
 
+/// Pedidos para a thread do GitHub (`gh`).
+enum GithubCmd {
+    /// Projeto selecionado no momento, sua branch e se a integração está ligada para ele.
+    SetActive {
+        path: Option<PathBuf>,
+        branch: Option<String>,
+        enabled: bool,
+    },
+    /// Janela em foco (2 min) ou fora de foco (10 min).
+    SetFocused(bool),
+    /// Configuração global (liga/desliga e intervalo em foco).
+    SetConfig {
+        enabled: bool,
+        interval_minutes: u64,
+    },
+    /// Botão "Atualizar" do card do GitHub.
+    RefreshNow {
+        path: PathBuf,
+        branch: Option<String>,
+    },
+    /// Detectamos um `git push` (ahead caiu a 0): agenda leitura de runs em 15 s.
+    PushDetected {
+        path: PathBuf,
+        branch: Option<String>,
+    },
+}
+
 pub struct Workers {
     pub updates: Receiver<Update>,
     usage_cmds: Sender<UsageCmd>,
     git_cmds: Sender<GitCmd>,
+    github_cmds: Sender<GithubCmd>,
 }
 
 impl Workers {
-    pub fn start(ctx: egui::Context, refresh_minutes: u64, probe_dir: PathBuf) -> Self {
+    pub fn start(
+        ctx: egui::Context,
+        refresh_minutes: u64,
+        github_enabled: bool,
+        github_refresh_minutes: u64,
+        probe_dir: PathBuf,
+    ) -> Self {
         let (tx, updates) = unbounded();
         let (usage_cmds, refresh_rx) = unbounded();
         let (git_cmds, git_rx) = unbounded();
+        let (github_cmds, github_rx) = unbounded();
         spawn_sessions(ctx.clone(), tx.clone());
         spawn_git(ctx.clone(), tx.clone(), git_rx);
+        spawn_github(
+            ctx.clone(),
+            tx.clone(),
+            github_rx,
+            github_enabled,
+            github_refresh_minutes,
+        );
         crate::updater::spawn(ctx.clone(), tx.clone());
         spawn_command_probe(ctx.clone(), tx.clone(), probe_dir.clone());
         spawn_usage(ctx, tx, refresh_rx, refresh_minutes, probe_dir);
@@ -93,6 +144,7 @@ impl Workers {
             updates,
             usage_cmds,
             git_cmds,
+            github_cmds,
         }
     }
 
@@ -124,6 +176,38 @@ impl Workers {
     /// Muda o intervalo das sondagens automáticas (vale a partir da próxima espera).
     pub fn set_usage_interval(&self, minutes: u64) {
         let _ = self.usage_cmds.send(UsageCmd::Interval(minutes));
+    }
+
+    /// Informa ao worker do GitHub qual projeto/branch está ativo e se o GitHub está ligado nele.
+    pub fn set_github_active(&self, path: Option<PathBuf>, branch: Option<String>, enabled: bool) {
+        let _ = self.github_cmds.send(GithubCmd::SetActive {
+            path,
+            branch,
+            enabled,
+        });
+    }
+
+    pub fn set_github_focused(&self, focused: bool) {
+        let _ = self.github_cmds.send(GithubCmd::SetFocused(focused));
+    }
+
+    pub fn set_github_config(&self, enabled: bool, interval_minutes: u64) {
+        let _ = self.github_cmds.send(GithubCmd::SetConfig {
+            enabled,
+            interval_minutes,
+        });
+    }
+
+    pub fn refresh_github(&self, path: PathBuf, branch: Option<String>) {
+        let _ = self
+            .github_cmds
+            .send(GithubCmd::RefreshNow { path, branch });
+    }
+
+    pub fn notify_git_push(&self, path: PathBuf, branch: Option<String>) {
+        let _ = self
+            .github_cmds
+            .send(GithubCmd::PushDetected { path, branch });
     }
 }
 
@@ -396,6 +480,193 @@ fn spawn_git(ctx: egui::Context, tx: Sender<Update>, cmd_rx: Receiver<GitCmd>) {
             }
         })
         .expect("thread do git");
+}
+
+/// Intervalo de sondagem do GitHub quando a janela está fora de foco (economiza cota).
+const GITHUB_UNFOCUSED_POLL: Duration = Duration::from_secs(10 * 60);
+/// Intervalo curto enquanto há um workflow rodando na branch ativa.
+const GITHUB_RUNNING_POLL: Duration = Duration::from_secs(30);
+/// Espera após detectar `git push` para o Actions registrar o run.
+const GITHUB_AFTER_PUSH: Duration = Duration::from_secs(15);
+
+/// Worker do GitHub (`gh`): sonda só o projeto ativo, nunca dispara duas chamadas simultâneas
+/// para o mesmo projeto, acelera para 30 s enquanto houver CI rodando e 15 s após um push.
+fn spawn_github(
+    ctx: egui::Context,
+    tx: Sender<Update>,
+    cmd_rx: Receiver<GithubCmd>,
+    initial_enabled: bool,
+    initial_minutes: u64,
+) {
+    std::thread::Builder::new()
+        .name("github".into())
+        .spawn(move || {
+            let (done_tx, done_rx) = unbounded::<(PathBuf, bool)>();
+            let mut global_enabled = initial_enabled;
+            let mut focus_interval = Duration::from_secs(initial_minutes.max(1) * 60);
+            let mut focused = true;
+            // (path, branch, enabled_for_project)
+            let mut active: Option<(PathBuf, Option<String>, bool)> = None;
+            let mut in_flight: HashSet<PathBuf> = HashSet::new();
+            let mut last_fetched: HashMap<PathBuf, Instant> = HashMap::new();
+            let mut last_branch: HashMap<PathBuf, Option<String>> = HashMap::new();
+            let mut has_running: HashMap<PathBuf, bool> = HashMap::new();
+            let mut push_due: Option<(Instant, PathBuf, Option<String>)> = None;
+
+            let launch =
+                |path: PathBuf,
+                 branch: Option<String>,
+                 in_flight: &mut HashSet<PathBuf>,
+                 last_fetched: &mut HashMap<PathBuf, Instant>,
+                 last_branch: &mut HashMap<PathBuf, Option<String>>| {
+                    if !in_flight.insert(path.clone()) {
+                        return;
+                    }
+                    last_fetched.insert(path.clone(), Instant::now());
+                    last_branch.insert(path.clone(), branch.clone());
+                    let _ = tx.send(Update::GithubStarted(path.clone()));
+                    ctx.request_repaint();
+                    let tx = tx.clone();
+                    let ctx = ctx.clone();
+                    let done_tx = done_tx.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("gh-fetch".into())
+                        .spawn(move || {
+                            let result = github::fetch(&path, branch.as_deref());
+                            let running =
+                                result.as_ref().is_ok_and(GithubSnapshot::has_in_progress);
+                            let _ = tx.send(Update::Github {
+                                path: path.clone(),
+                                result,
+                                at: Utc::now(),
+                            });
+                            ctx.request_repaint();
+                            let _ = done_tx.send((path, running));
+                        });
+                };
+
+            loop {
+                let now = Instant::now();
+                let mut next_due: Option<Instant> = push_due.as_ref().map(|(at, _, _)| *at);
+                if global_enabled
+                    && let Some((path, _, true)) = &active
+                    && !in_flight.contains(path)
+                {
+                    let period = if has_running.get(path).copied().unwrap_or(false) {
+                        GITHUB_RUNNING_POLL
+                    } else if focused {
+                        focus_interval
+                    } else {
+                        focus_interval.max(GITHUB_UNFOCUSED_POLL)
+                    };
+                    let due = last_fetched.get(path).map_or(now, |last| *last + period);
+                    next_due = Some(next_due.map_or(due, |d| d.min(due)));
+                }
+
+                let timeout = next_due.map_or(Duration::from_secs(60), |d| {
+                    d.saturating_duration_since(now)
+                });
+                crossbeam_channel::select! {
+                    recv(cmd_rx) -> msg => match msg {
+                        Ok(GithubCmd::SetActive { path, branch, enabled }) => {
+                            let changed = match (&active, &path) {
+                                (Some((ap, ab, ae)), Some(p)) => {
+                                    ap != p || ab != &branch || *ae != enabled
+                                }
+                                (None, None) => false,
+                                _ => true,
+                            };
+                            if changed {
+                                active = path.map(|p| (p, branch, enabled));
+                                if global_enabled
+                                    && let Some((p, b, true)) = active.clone()
+                                {
+                                    let branch_changed =
+                                        last_branch.get(&p).is_some_and(|prev| prev != &b);
+                                    let stale = last_fetched
+                                        .get(&p)
+                                        .is_none_or(|t| t.elapsed() >= focus_interval);
+                                    if branch_changed || stale {
+                                        launch(
+                                            p,
+                                            b,
+                                            &mut in_flight,
+                                            &mut last_fetched,
+                                            &mut last_branch,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        Ok(GithubCmd::SetFocused(f)) => {
+                            focused = f;
+                        }
+                        Ok(GithubCmd::SetConfig { enabled, interval_minutes }) => {
+                            global_enabled = enabled;
+                            focus_interval = Duration::from_secs(interval_minutes.max(1) * 60);
+                        }
+                        Ok(GithubCmd::RefreshNow { path, branch }) => {
+                            launch(
+                                path,
+                                branch,
+                                &mut in_flight,
+                                &mut last_fetched,
+                                &mut last_branch,
+                            );
+                        }
+                        Ok(GithubCmd::PushDetected { path, branch }) => {
+                            if global_enabled {
+                                push_due = Some((Instant::now() + GITHUB_AFTER_PUSH, path, branch));
+                            }
+                        }
+                        Err(_) => return,
+                    },
+                    recv(done_rx) -> done => {
+                        if let Ok((path, running)) = done {
+                            in_flight.remove(&path);
+                            has_running.insert(path, running);
+                        }
+                    },
+                    default(timeout) => {}
+                }
+
+                let now = Instant::now();
+                if let Some((at, path, branch)) = &push_due
+                    && now >= *at
+                {
+                    let (p, b) = (path.clone(), branch.clone());
+                    push_due = None;
+                    if global_enabled {
+                        launch(p, b, &mut in_flight, &mut last_fetched, &mut last_branch);
+                    }
+                }
+                if global_enabled
+                    && let Some((path, branch, true)) = active.clone()
+                    && !in_flight.contains(&path)
+                {
+                    let period = if has_running.get(&path).copied().unwrap_or(false) {
+                        GITHUB_RUNNING_POLL
+                    } else if focused {
+                        focus_interval
+                    } else {
+                        focus_interval.max(GITHUB_UNFOCUSED_POLL)
+                    };
+                    if last_fetched
+                        .get(&path)
+                        .is_none_or(|last| now.duration_since(*last) >= period)
+                    {
+                        launch(
+                            path,
+                            branch,
+                            &mut in_flight,
+                            &mut last_fetched,
+                            &mut last_branch,
+                        );
+                    }
+                }
+            }
+        })
+        .expect("thread do github");
 }
 
 /// Probe único na inicialização: pergunta ao `claude -p` (0 tokens, sem persistir sessão)

@@ -8,6 +8,7 @@ use crate::chat::{self, EFFORTS, MODELS, MODES};
 use crate::ui::style;
 
 const REFRESH_OPTIONS: [u64; 4] = [5, 10, 15, 30];
+const GITHUB_REFRESH_OPTIONS: [u64; 4] = [2, 5, 10, 15];
 const IDLE_OPTIONS: [(u64, &str); 3] = [(15, "15 min"), (30, "30 min"), (60, "1 h")];
 
 impl PrumoApp {
@@ -207,10 +208,46 @@ impl PrumoApp {
             });
             ui.add_space(12.0);
 
+            section(ui, "GitHub");
+            let mut gh_enabled = self.config.github_enabled;
+            if ui
+                .checkbox(&mut gh_enabled, "Integrar com o GitHub (PR e CI via `gh`)")
+                .clicked()
+            {
+                self.actions.push(Action::ToggleGithubEnabled);
+            }
+            if self.config.github_enabled {
+                ui.horizontal(|ui| {
+                    ui.label("Atualizar a cada");
+                    let current = self.config.github_refresh_minutes;
+                    egui::ComboBox::from_id_salt("intervalo_github")
+                        .selected_text(format!("{current} min"))
+                        .show_ui(ui, |ui| {
+                            for m in GITHUB_REFRESH_OPTIONS {
+                                if ui
+                                    .selectable_label(current == m, format!("{m} min"))
+                                    .clicked()
+                                {
+                                    self.actions.push(Action::SetGithubRefreshMinutes(m));
+                                }
+                            }
+                        });
+                });
+            }
+            ui.label(
+                RichText::new("O Git local (branch e alterações) continua sempre ligado.")
+                    .weak()
+                    .small(),
+            );
+            ui.add_space(12.0);
+
             section(ui, "Avisos do Windows");
             let mut notifications = self.config.notifications;
             if ui
-                .checkbox(&mut notifications, "Avisar ritmo acima e cota no fim")
+                .checkbox(
+                    &mut notifications,
+                    "Avisar ritmo, cota no fim, CI falhou e PR revisado",
+                )
                 .clicked()
             {
                 self.actions.push(Action::ToggleNotifications);

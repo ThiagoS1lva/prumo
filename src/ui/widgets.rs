@@ -54,6 +54,8 @@ pub enum SolarIcon {
     Gauge,
     /// Alterações do Git (documento com + e -).
     Changes,
+    /// Integração com o GitHub (PR e CI).
+    Github,
 }
 
 pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
@@ -77,6 +79,7 @@ pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
         SolarIcon::Paperclip => egui::include_image!("../../assets/icons/solar/paperclip.svg"),
         SolarIcon::Gauge => egui::include_image!("../../assets/icons/solar/gauge.svg"),
         SolarIcon::Changes => egui::include_image!("../../assets/icons/solar/changes.svg"),
+        SolarIcon::Github => egui::include_image!("../../assets/icons/solar/github.svg"),
     }
 }
 
