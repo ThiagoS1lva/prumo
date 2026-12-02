@@ -153,13 +153,16 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 - **GitHub Actions:**
   - `ci.yml`: `cargo fmt --check`, `cargo clippy -D warnings` e `cargo test` em `windows-latest`, a cada push.
   - `release.yml`: a cada tag `v*`, `cargo build --release`, `vpk pack` e upload para a Release.
-- Assinatura de código: fora do escopo. O SmartScreen vai avisar na primeira instalação.
+- **Executável sem dependências:** CRT estático (`+crt-static`) e SQLite embutido (`rusqlite` com `bundled`). A máquina de destino só precisa ter o `claude` e o `agy` instalados e logados.
+- **Assinatura de código:** fora do escopo da v0.1. O SmartScreen avisa na primeira instalação. Se a TI da empresa bloquear executáveis não assinados, as alternativas estão em "Depois".
 
 ## 7. Fases e tarefas (v0.1)
 
 ### Fase 0: ambiente
 - [ ] Instalar o Rust (`winget install Rustlang.Rustup`, toolchain `stable-x86_64-pc-windows-msvc`) e o Visual Studio Build Tools (workload C++).
 - [ ] `cargo init`, `.gitignore`, `rustfmt.toml`, CI básico.
+- [ ] `.cargo/config.toml` com `rustflags = ["-C", "target-feature=+crt-static"]` para `x86_64-pc-windows-msvc`: o runtime do C vai dentro do `.exe`, que deixa de depender do `vcruntime140.dll` (Visual C++ Redistributable) na máquina.
+- [ ] **Teste de bloqueio no PC do trabalho:** levar uma janela eframe vazia, compilada em release, para o PC do trabalho e rodar a partir de `%LOCALAPPDATA%`. Descobre logo se SmartScreen, AppLocker ou o antivírus corporativo bloqueiam executáveis não assinados, antes de investir no resto.
 
 ### Fase 1: esqueleto
 - [ ] Janela eframe com tema escuro, layout sidebar + painel principal, geometria persistida.
@@ -198,7 +201,9 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 | O schema do `conversation_summaries.db` muda | Erro isolado na fonte do Antigravity; o resto do app segue funcionando. |
 | O formato dos JSONL do Claude muda | Ler só campos estáveis (`cwd`, `sessionId`, `timestamp`) e tratar o resto como opcional. |
 | Rodar `/usage` por um shell que converte o argumento | Sempre usar `std::process::Command` com o argumento literal, nunca via shell (veja `CLAUDE.md`). |
-| SmartScreen bloqueia o instalador | Aceito no uso pessoal ("Executar assim mesmo"). |
+| SmartScreen avisa ao abrir o instalador | Aceito no uso pessoal: "Mais informações → Executar assim mesmo", ou `Unblock-File` no PowerShell. |
+| AppLocker, WDAC ou antivírus corporativo bloqueiam executáveis não assinados em `%LOCALAPPDATA%` | Teste de bloqueio na fase 0. Se bloquear: pedir liberação à TI ou assinar o executável (ver "Depois"). |
+| PC sem o Visual C++ Redistributable | CRT estático (`+crt-static`). |
 
 ## 9. Depois
 
@@ -215,4 +220,5 @@ Itens conscientemente deixados de fora da v0.1. Mantenha esta lista atualizada.
 - **Sidebar:** busca, fixar, arquivar e ordenação manual de projetos.
 - Estimativa local de tokens do Antigravity.
 - Notificações (por exemplo, "acima do ritmo na semanal").
+- **Assinatura de código**, só se o teste de bloqueio da fase 0 falhar: SignPath Foundation (gratuito para open source, sujeito a aprovação), Azure Trusted Signing (pago, conferir se atende pessoa física no Brasil) ou pedir liberação à TI.
 - Tema claro.
