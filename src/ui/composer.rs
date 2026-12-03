@@ -656,17 +656,15 @@ impl PrumoApp {
                 let name = dir
                     .file_name()
                     .map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into());
-                chip(ui, &name, None).on_hover_text(dir.display().to_string());
+                chip(ui, &name, &[]).on_hover_text(dir.display().to_string());
             }
             if let Some(st) = status
                 && let Some(branch) = &st.branch
             {
-                let changed = st.staged + st.unstaged + st.untracked + st.conflicts;
-                let extra = (changed > 0).then(|| (format!("{changed} alterados"), style::AMBER));
-                if chip(ui, branch, extra.as_ref().map(|(t, c)| (t.as_str(), *c)))
-                    .on_hover_text("Alterações (Ctrl+Shift+G)")
-                    .clicked()
-                {
+                let (extras, hover) = branch_chip_parts(st);
+                let extras: Vec<(&str, Color32)> =
+                    extras.iter().map(|(t, c)| (t.as_str(), *c)).collect();
+                if chip(ui, branch, &extras).on_hover_text(hover).clicked() {
                     self.actions.push(Action::ToggleChanges(None));
                 }
             }
@@ -695,14 +693,47 @@ impl PrumoApp {
     }
 }
 
-/// Chip discreto abaixo do campo de mensagem, com um sufixo colorido opcional.
-fn chip(ui: &mut egui::Ui, text: &str, extra: Option<(&str, Color32)>) -> egui::Response {
+/// Sufixos do chip da branch (`+N −N` das linhas; só a contagem de arquivos quando não há
+/// linhas, ex.: só arquivos novos) e o texto do hover.
+fn branch_chip_parts(st: &crate::sources::git::GitStatus) -> (Vec<(String, Color32)>, String) {
+    let files = st.staged + st.unstaged + st.untracked + st.conflicts;
+    let mut extras = Vec::new();
+    if st.lines_added > 0 {
+        extras.push((format!("+{}", st.lines_added), style::GREEN));
+    }
+    if st.lines_removed > 0 {
+        extras.push((format!("−{}", st.lines_removed), style::RED));
+    }
+    if extras.is_empty() && files > 0 {
+        extras.push((crate::ui::changes_panel::files_label(files), style::AMBER));
+    }
+    let hover = if files > 0 {
+        format!(
+            "{} · Alterações (Ctrl+Shift+G)",
+            crate::ui::changes_panel::files_label(files)
+        )
+    } else {
+        "Sem alterações · Alterações (Ctrl+Shift+G)".into()
+    };
+    (extras, hover)
+}
+
+/// Chip discreto abaixo do campo de mensagem, com sufixos coloridos.
+fn chip(ui: &mut egui::Ui, text: &str, extras: &[(&str, Color32)]) -> egui::Response {
     let font = FontId::proportional(11.5);
     let main = ui
         .painter()
         .layout_no_wrap(text.to_string(), font.clone(), style::TEXT_SECONDARY);
-    let extra = extra.map(|(t, c)| (ui.painter().layout_no_wrap(t.to_string(), font, c), c));
-    let extra_w = extra.as_ref().map_or(0.0, |(g, _)| g.size().x + 6.0);
+    let extras: Vec<_> = extras
+        .iter()
+        .map(|(t, c)| {
+            (
+                ui.painter().layout_no_wrap(t.to_string(), font.clone(), *c),
+                *c,
+            )
+        })
+        .collect();
+    let extra_w: f32 = extras.iter().map(|(g, _)| g.size().x + 5.0).sum();
     let size = egui::vec2(main.size().x + extra_w + 16.0, 22.0);
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     if ui.is_rect_visible(rect) {
@@ -713,14 +744,16 @@ fn chip(ui: &mut egui::Ui, text: &str, extra: Option<(&str, Color32)>) -> egui::
         };
         ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
         let y = rect.center().y - main.size().y / 2.0;
-        let x = rect.left() + 8.0 + main.size().x + 6.0;
+        let mut x = rect.left() + 8.0 + main.size().x + 5.0;
         ui.painter().galley(
             egui::pos2(rect.left() + 8.0, y),
             main,
             style::TEXT_SECONDARY,
         );
-        if let Some((g, c)) = extra {
+        for (g, c) in extras {
+            let w = g.size().x;
             ui.painter().galley(egui::pos2(x, y), g, c);
+            x += w + 5.0;
         }
     }
     resp
@@ -1460,6 +1493,29 @@ fn mode_picker(ui: &mut egui::Ui, id: &str, current: &str, actions: &mut Vec<Act
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chip_da_branch_mostra_linhas_ou_arquivos() {
+        use crate::sources::git::GitStatus;
+        let st = GitStatus {
+            unstaged: 2,
+            lines_added: 12,
+            lines_removed: 3,
+            ..Default::default()
+        };
+        let (extras, hover) = branch_chip_parts(&st);
+        let texts: Vec<_> = extras.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(texts, ["+12", "−3"]);
+        assert!(hover.starts_with("2 arquivos"));
+        // Só arquivos novos: sem linhas, mostra a contagem de arquivos.
+        let st = GitStatus {
+            untracked: 1,
+            ..Default::default()
+        };
+        let (extras, _) = branch_chip_parts(&st);
+        assert_eq!(extras[0].0, "1 arquivo");
+        assert!(branch_chip_parts(&GitStatus::default()).0.is_empty());
+    }
 
     #[test]
     fn markdown_layouter_preserva_texto_exato() {

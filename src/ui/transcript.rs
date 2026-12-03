@@ -707,12 +707,22 @@ impl PrumoApp {
             .and_then(crate::app::GitEntry::status)
             .and_then(|st| {
                 let branch = st.branch.clone()?;
-                let changed = st.staged + st.unstaged + st.untracked + st.conflicts;
-                Some(match changed {
-                    0 => branch,
-                    1 => format!("{branch} · 1 arquivo alterado"),
-                    n => format!("{branch} · {n} arquivos alterados"),
-                })
+                let files = st.staged + st.unstaged + st.untracked + st.conflicts;
+                let mut line = branch;
+                if files > 0 {
+                    line.push_str(&format!(
+                        " · {}",
+                        crate::ui::changes_panel::files_label(files)
+                    ));
+                }
+                if st.lines_added > 0 {
+                    line.push_str(&format!(" · +{}", st.lines_added));
+                }
+                if st.lines_removed > 0 {
+                    let sep = if st.lines_added > 0 { " " } else { " · " };
+                    line.push_str(&format!("{sep}−{}", st.lines_removed));
+                }
+                Some(line)
             });
         let issues = self
             .github
