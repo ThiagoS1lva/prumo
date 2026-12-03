@@ -461,7 +461,8 @@ pub fn linkify_md_mentions(md: &str, cwd: Option<&Path>, conversation_id: Option
                 let prefix = &chunk[full.start()..bare.start()];
                 let raw = bare.as_str();
                 if let Some(resolved) = resolve_markdown_url(raw, cwd, conversation_id) {
-                    return format!("{prefix}[{raw}]({})", path_to_file_url(&resolved));
+                    // Em crases como as outras: a menção vira um chip mono na cor do link.
+                    return format!("{prefix}[`{raw}`]({})", path_to_file_url(&resolved));
                 }
                 return caps[0].to_string();
             }
@@ -569,7 +570,7 @@ mod tests {
         let input = "Veja `README.md` e também README.md.\nLink pronto: [README.md](file:///x/README.md).\n```\nREADME.md\n```";
         let out = linkify_md_mentions(input, Some(&dir), None);
         assert!(out.contains("[`README.md`](file:///"));
-        assert!(out.contains("e também [README.md](file:///"));
+        assert!(out.contains("e também [`README.md`](file:///"));
         assert!(out.contains("[README.md](file:///x/README.md)"));
         assert!(out.contains("```\nREADME.md\n```"));
 

@@ -169,10 +169,11 @@ pub fn apply(ctx: &egui::Context) {
 
         style.interaction.tooltip_delay = 0.25;
 
-        style.text_styles.insert(
-            TextStyle::Heading,
-            FontId::new(15.0, FontFamily::Proportional),
-        );
+        // Semibold: o `CommonMarkViewer` usa este estilo no título de nível 1 (os outros níveis
+        // só mudam de tamanho, sem gancho para o peso).
+        style
+            .text_styles
+            .insert(TextStyle::Heading, FontId::new(15.0, bold_family()));
         style
             .text_styles
             .insert(TextStyle::Body, FontId::new(13.5, FontFamily::Proportional));
