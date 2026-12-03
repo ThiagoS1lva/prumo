@@ -60,6 +60,7 @@ pub struct ChangesState {
     /// Alterações e `.md` abertos juntos: o cabeçalho mostra as duas abas no lugar do título.
     pub tabs: bool,
     pub data: Option<GitChanges>,
+    pub not_a_repo: bool,
     pub error: Option<SourceError>,
     pub at: Option<DateTime<Utc>>,
     /// Seções recolhidas: 0 = Alterações, 1 = Commitado na branch.
@@ -83,6 +84,7 @@ impl Default for ChangesState {
             show_markdown: false,
             tabs: false,
             data: None,
+            not_a_repo: false,
             error: None,
             at: None,
             collapsed: [false; 2],
@@ -102,6 +104,7 @@ impl ChangesState {
     pub fn open_for(&mut self, project: PathBuf) {
         if self.project.as_ref() != Some(&project) {
             self.data = None;
+            self.not_a_repo = false;
             self.error = None;
             self.at = None;
             self.expanded.clear();
@@ -119,9 +122,22 @@ impl ChangesState {
         self.selection = None;
     }
 
+    /// A pasta aberta não está num repositório Git (estado, não erro).
+    pub fn set_not_a_repo(&mut self, at: DateTime<Utc>) {
+        self.at = Some(at);
+        self.not_a_repo = true;
+        self.data = None;
+        self.error = None;
+        self.expanded.clear();
+        self.diffs.clear();
+        self.show_big.clear();
+        self.selection = None;
+    }
+
     /// Lista nova vinda do worker do Git.
     pub fn apply(&mut self, result: Result<GitChanges, SourceError>, at: DateTime<Utc>) {
         self.at = Some(at);
+        self.not_a_repo = false;
         match result {
             Ok(data) => {
                 if self.data.as_ref() == Some(&data) {
@@ -421,6 +437,12 @@ impl PrumoApp {
             });
         });
 
+        if self.changes.not_a_repo {
+            ui.label(
+                RichText::new("Esta pasta não está num repositório Git.").color(style::TEXT_MUTED),
+            );
+            return;
+        }
         if let Some(err) = &self.changes.error {
             let resp = ui.colored_label(style::RED, &err.message);
             if let Some(raw) = &err.raw {
@@ -935,5 +957,29 @@ mod tests {
         };
         let text = commit_request(&[f]);
         assert!(text.ends_with("\n- M src/a.rs"));
+    }
+
+    #[test]
+    fn nao_e_repositorio_limpa_dados_e_nao_vira_erro() {
+        let mut st = ChangesState::default();
+        let now = Utc::now();
+        st.open_for(PathBuf::from("C:/tmp/sem-git"));
+        st.set_not_a_repo(now);
+        assert!(st.not_a_repo);
+        assert!(st.error.is_none());
+        assert!(st.data.is_none());
+
+        st.apply(
+            Ok(GitChanges {
+                root: PathBuf::from("C:/tmp/sem-git"),
+                has_head: false,
+                worktree: Vec::new(),
+                base: None,
+                branch: Vec::new(),
+            }),
+            now,
+        );
+        assert!(!st.not_a_repo);
+        assert!(st.data.is_some());
     }
 }
