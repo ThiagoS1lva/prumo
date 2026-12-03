@@ -1515,6 +1515,12 @@ fn diff_ui(ui: &mut egui::Ui, diff: &[DiffLine]) {
                 .max_height(420.0)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
+                    // Calha de números quando o diff veio do `structuredPatch`.
+                    let gutter = diff
+                        .iter()
+                        .filter_map(|l| l.line)
+                        .max()
+                        .map(|n| n.to_string().len());
                     for line in diff.iter().take(MAX_DIFF_LINES) {
                         let (prefix, fg, bg) = match line.kind {
                             DiffKind::Added => ("+ ", style::GREEN, style::DIFF_ADDED_BG),
@@ -1528,15 +1534,22 @@ fn diff_ui(ui: &mut egui::Ui, diff: &[DiffLine]) {
                             .inner_margin(egui::Margin::symmetric(8, 0))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(format!("{prefix}{}", line.text))
-                                            .monospace()
-                                            .size(12.0)
-                                            .color(fg),
-                                    )
-                                    .wrap(),
+                                let font = egui::FontId::monospace(12.0);
+                                let mut job = egui::text::LayoutJob::default();
+                                if let Some(width) = gutter {
+                                    let n = line.line.map(|n| n.to_string()).unwrap_or_default();
+                                    job.append(
+                                        &format!("{n:>width$}  "),
+                                        0.0,
+                                        egui::TextFormat::simple(font.clone(), style::TEXT_MUTED),
+                                    );
+                                }
+                                job.append(
+                                    &format!("{prefix}{}", line.text),
+                                    0.0,
+                                    egui::TextFormat::simple(font, fg),
                                 );
+                                ui.add(egui::Label::new(job).wrap());
                             });
                     }
                     if diff.len() > MAX_DIFF_LINES {

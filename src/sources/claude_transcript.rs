@@ -76,6 +76,9 @@ pub enum DiffKind {
 pub struct DiffLine {
     pub kind: DiffKind,
     pub text: String,
+    /// Número da linha no arquivo (o novo para adicionadas e iguais, o antigo para removidas).
+    /// Só existe quando o diff vem do `structuredPatch` do Claude.
+    pub line: Option<u32>,
 }
 
 /// Procura `<id>.jsonl` nas pastas de projeto do Claude.
@@ -103,6 +106,7 @@ pub fn parse(reader: impl BufRead, cwd: &Path) -> Vec<Item> {
     let mut leaf: Option<String> = None;
     let mut results: HashMap<String, ToolResult> = HashMap::new();
     let mut finished: HashMap<String, DateTime<Utc>> = HashMap::new();
+    let mut patches: HashMap<String, Vec<DiffLine>> = HashMap::new();
     for line in reader.lines().map_while(Result::ok) {
         // Filtro barato antes do JSON: as linhas de request (enormes) não interessam.
         let relevant = line.contains("\"type\":\"user\"")
@@ -130,10 +134,15 @@ pub fn parse(reader: impl BufRead, cwd: &Path) -> Vec<Item> {
         }
         if message && !sidechain && kind == "user" {
             collect_results(&v, &mut results);
+            let ids = result_ids(&v);
             if let Some(at) = line_time(&v) {
-                for id in result_ids(&v) {
-                    finished.insert(id, at);
+                for id in &ids {
+                    finished.insert(id.clone(), at);
                 }
+            }
+            // O `toolUseResult` é da linha; só dá para ligar quando ela responde uma ferramenta.
+            if let ([id], Some(diff)) = (ids.as_slice(), patch_diff(&v)) {
+                patches.insert(id.clone(), diff);
             }
         }
         nodes.insert(
@@ -170,6 +179,13 @@ pub fn parse(reader: impl BufRead, cwd: &Path) -> Vec<Item> {
                 let start = items.len();
                 assistant_line(v, cwd, &mut items, &mut results);
                 // Duração: do horário da resposta que pediu a ferramenta ao do resultado.
+                for item in &mut items[start..] {
+                    if let Item::Tool(t) = item
+                        && let Some(diff) = patches.remove(&t.id)
+                    {
+                        t.diff = Some(diff);
+                    }
+                }
                 if let Some(at) = line_time(v) {
                     for item in &mut items[start..] {
                         if let Item::Tool(t) = item
@@ -281,7 +297,14 @@ impl Live {
             Some("user") => {
                 let mut results = HashMap::new();
                 collect_results(v, &mut results);
+                let patch = (results.len() == 1).then(|| patch_diff(v)).flatten();
                 for (id, result) in results {
+                    if let Some(diff) = &patch
+                        && let Some(Item::Tool(t)) =
+                            self.tools.get(&id).and_then(|&i| self.items.get_mut(i))
+                    {
+                        t.diff = Some(diff.clone());
+                    }
                     if let Some(Item::Tool(t)) =
                         self.tools.get(&id).and_then(|&i| self.items.get_mut(i))
                     {
@@ -498,6 +521,7 @@ pub fn diff_for(name: &str, input: &Value) -> Option<Vec<DiffLine>> {
                     out.push(DiffLine {
                         kind: DiffKind::Same,
                         text: "…".into(),
+                        line: None,
                     });
                 }
                 out.extend(line_diff(&s(e, "old_string")?, &s(e, "new_string")?));
@@ -519,8 +543,59 @@ pub fn line_diff(old: &str, new: &str) -> Vec<DiffLine> {
                 similar::ChangeTag::Delete => DiffKind::Removed,
             },
             text: c.value().trim_end_matches(['\r', '\n']).to_string(),
+            line: None,
         })
         .collect()
+}
+
+/// Diff com números de linha a partir do `toolUseResult.structuredPatch` de uma edição do
+/// Claude (hunks com `oldStart`/`newStart` e linhas prefixadas por ` `, `+` ou `-`). `None` sem
+/// hunks (criação de arquivo, edição ainda não aplicada).
+pub fn patch_diff(v: &Value) -> Option<Vec<DiffLine>> {
+    let result = v
+        .get("toolUseResult")
+        .or_else(|| v.get("tool_use_result"))?;
+    let hunks = result.get("structuredPatch")?.as_array()?;
+    if hunks.is_empty() {
+        return None;
+    }
+    let num = |h: &Value, k: &str| h.get(k).and_then(Value::as_u64).map(|n| n as u32);
+    let mut out = Vec::new();
+    for (i, h) in hunks.iter().enumerate() {
+        if i > 0 {
+            out.push(DiffLine {
+                kind: DiffKind::Same,
+                text: "…".into(),
+                line: None,
+            });
+        }
+        let (mut old, mut new) = (num(h, "oldStart")?, num(h, "newStart")?);
+        for raw in h.get("lines")?.as_array()?.iter().filter_map(Value::as_str) {
+            let (kind, line) = match raw.chars().next() {
+                Some('+') => {
+                    new += 1;
+                    (DiffKind::Added, new - 1)
+                }
+                Some('-') => {
+                    old += 1;
+                    (DiffKind::Removed, old - 1)
+                }
+                Some(' ') | None => {
+                    old += 1;
+                    new += 1;
+                    (DiffKind::Same, new - 1)
+                }
+                // "\ No newline at end of file" e afins.
+                _ => continue,
+            };
+            out.push(DiffLine {
+                kind,
+                text: raw.get(1..).unwrap_or_default().to_string(),
+                line: Some(line),
+            });
+        }
+    }
+    Some(out)
 }
 
 fn result_text(content: Option<&Value>) -> String {
@@ -650,6 +725,36 @@ mod tests {
             tool.diff
         );
         assert!(matches!(&items[3], Item::Assistant { text } if text == "Pronto, **corrigido**."));
+    }
+
+    #[test]
+    fn diff_com_numeros_de_linha_pelo_structured_patch() {
+        let jsonl = concat!(
+            r#"{"uuid":"a1","parentUuid":null,"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"C:/p/a.rs","old_string":"b","new_string":"B"}}]}}"#,
+            "\n",
+            r#"{"uuid":"u1","parentUuid":"a1","type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},"toolUseResult":{"filePath":"C:/p/a.rs","structuredPatch":[{"oldStart":10,"oldLines":3,"newStart":10,"newLines":3,"lines":[" a","-b","+B"," c"]}]}}"#,
+            "\n",
+        );
+        let items = parse(jsonl.as_bytes(), Path::new("C:/p"));
+        let Some(Item::Tool(t)) = items.first() else {
+            panic!("sem ferramenta");
+        };
+        let lines: Vec<_> = t
+            .diff
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|l| (l.kind, l.text.as_str(), l.line))
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                (DiffKind::Same, "a", Some(10)),
+                (DiffKind::Removed, "b", Some(11)),
+                (DiffKind::Added, "B", Some(11)),
+                (DiffKind::Same, "c", Some(12)),
+            ]
+        );
     }
 
     #[test]
