@@ -42,6 +42,9 @@ pub enum Event {
         is_error: bool,
         subtype: String,
         errors: Vec<String>,
+        /// Texto final do turno; num erro de conta (`subtype` "success" e `errors` vazio) é ele
+        /// que diz o motivo, ex.: "Failed to authenticate: OAuth session expired...".
+        result: String,
     },
 }
 
@@ -163,6 +166,7 @@ pub fn parse(line: &str) -> Option<Event> {
                         .collect()
                 })
                 .unwrap_or_default(),
+            result: s(&v, "result"),
         }),
         _ => None,
     }

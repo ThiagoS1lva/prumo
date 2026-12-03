@@ -18,7 +18,7 @@ use super::protocol::{self, Event, PermissionRequest};
 use super::{EFFORTS, MODELS};
 use crate::model::Provider;
 use crate::sources::claude_transcript::{self, Item, Live};
-use crate::sources::{commands, mcp};
+use crate::sources::{account, commands, mcp};
 
 /// Data de modificação e tamanho do JSONL.
 type Stamp = (SystemTime, u64);
@@ -191,18 +191,12 @@ impl ClaudeBackend {
                 is_error,
                 subtype,
                 errors,
+                result,
             } => {
                 self.pending_approvals.clear();
                 // Interrupção já aparece como aviso na transcrição; outros erros vão para o topo.
-                let error = if is_error && subtype != "error_during_execution" {
-                    Some(if errors.is_empty() {
-                        format!("O turno terminou com erro ({subtype})")
-                    } else {
-                        errors.join("\n")
-                    })
-                } else {
-                    None
-                };
+                let error = (is_error && subtype != "error_during_execution")
+                    .then(|| turn_error(&subtype, &errors, &result));
                 if let Some(p) = &mut self.process {
                     self.context_request =
                         p.control(json!({ "subtype": "get_context_usage" })).ok();
@@ -213,6 +207,23 @@ impl ClaudeBackend {
                 });
             }
         }
+    }
+}
+
+/// Mensagem de um turno que terminou com erro: `errors`, senão o `result`, senão o `subtype`.
+/// Falta de login ganha uma frase clara; o texto original vem na linha de baixo.
+fn turn_error(subtype: &str, errors: &[String], result: &str) -> String {
+    let detail = if !errors.is_empty() {
+        errors.join("\n")
+    } else if !result.trim().is_empty() {
+        result.trim().to_string()
+    } else {
+        return format!("O turno terminou com erro ({subtype})");
+    };
+    if account::looks_like_auth_error(&detail) {
+        format!("Sem login no Claude: a sessão expirou ou a conta foi desconectada.\n{detail}")
+    } else {
+        detail
     }
 }
 
@@ -471,4 +482,31 @@ fn count_messages_from(path: &Path, mut offset: u64, mut count: usize) -> (u64, 
         }
     }
     (offset, count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turn_error;
+
+    #[test]
+    fn erro_de_login_no_result_vira_mensagem_clara() {
+        // Linha real: `is_error` true, `subtype` "success", `errors` vazio e o motivo no `result`.
+        let msg = turn_error(
+            "success",
+            &[],
+            "Failed to authenticate: OAuth session expired and could not be refreshed",
+        );
+        assert!(msg.starts_with("Sem login no Claude"), "{msg}");
+        assert!(msg.contains("OAuth session expired"));
+
+        assert_eq!(
+            turn_error("success", &[], "Prompt is too long"),
+            "Prompt is too long"
+        );
+        assert_eq!(
+            turn_error("error_max_turns", &[], ""),
+            "O turno terminou com erro (error_max_turns)"
+        );
+        assert_eq!(turn_error("x", &["a".into(), "b".into()], "r"), "a\nb");
+    }
 }

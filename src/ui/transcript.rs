@@ -630,6 +630,15 @@ fn live_ui(
     if let Some(error) = &chat.error {
         ui.add_space(8.0);
         ui.colored_label(style::RED, error);
+        if crate::sources::account::looks_like_auth_error(error) {
+            ui.add_space(4.0);
+            let label = format!("Entrar no {}", chat.provider.label());
+            if style::secondary_button(ui, label.as_str()).clicked() {
+                actions.push(Action::OpenSettings(Some(
+                    crate::ui::settings::SettingsPage::for_provider(chat.provider),
+                )));
+            }
+        }
     }
 }
 
