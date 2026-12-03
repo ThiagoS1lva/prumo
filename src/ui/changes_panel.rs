@@ -627,7 +627,7 @@ impl PrumoApp {
                     return;
                 };
                 if resp.hovered() {
-                    painter.rect_filled(view, CornerRadius::same(4), style::BG_SURFACE_HOVER);
+                    painter.rect_filled(view, CornerRadius::same(4), style::BG_HOVER);
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 let open = self.changes.expanded.contains(key);

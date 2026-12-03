@@ -191,7 +191,7 @@ fn window_button(ui: &mut Ui, kind: WindowBtn) -> Response {
     if ui.is_rect_visible(rect) {
         let hover_bg = match kind {
             WindowBtn::Close => Color32::from_rgb(212, 62, 62),
-            _ => style::BG_SURFACE_HOVER,
+            _ => style::BG_HOVER,
         };
         if resp.hovered() {
             ui.painter()

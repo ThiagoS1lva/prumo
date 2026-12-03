@@ -90,6 +90,7 @@ impl PrumoApp {
     fn conversation_body(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
         self.transcript_rect = Some(ui.max_rect());
         let show_thinking = self.config.show_thinking;
+        let start = self.new_chat_start(id);
         let Self {
             chats,
             transcript,
@@ -170,7 +171,7 @@ impl PrumoApp {
                         if let Some(chat) = chat.as_deref()
                             && chat.is_new
                         {
-                            empty_new_chat(ui, id, chat, actions);
+                            empty_new_chat(ui, id, chat, start.as_ref(), actions);
                         } else {
                             ui.add_space(32.0);
                             ui.vertical_centered(|ui| {
@@ -373,7 +374,7 @@ impl PrumoApp {
             .fixed_pos(egui::pos2(x, y))
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(style::BG_SIDEBAR)
+                    .fill(style::BG_PANEL)
                     .stroke(egui::Stroke::new(1.0, style::BORDER_STRONG))
                     .corner_radius(egui::CornerRadius::same(10))
                     .shadow(ctx.global_style().visuals.window_shadow)
@@ -684,26 +685,76 @@ fn dashed_rect(ui: &egui::Ui, rect: egui::Rect, color: Color32) {
     ));
 }
 
-/// Estado vazio de uma conversa nova: monograma do projeto e seletor segmentado para alternar
-/// entre Claude e Antigravity antes da primeira mensagem.
-fn empty_new_chat(ui: &mut egui::Ui, id: &str, chat: &ChatSession, actions: &mut Vec<Action>) {
+/// O que o estado vazio da conversa nova mostra além do projeto: branch e arquivos alterados, e
+/// as issues abertas do GitHub.
+struct NewChatStart {
+    project: std::path::PathBuf,
+    git: Option<String>,
+    issues: Vec<crate::sources::github::GithubIssue>,
+}
+
+impl PrumoApp {
+    /// Só monta os dados com a conversa nova e vazia (o estado vazio é o único que os usa).
+    fn new_chat_start(&self, id: &str) -> Option<NewChatStart> {
+        let chat = self.chats.get(id)?;
+        if !chat.is_new || !chat.items().is_empty() {
+            return None;
+        }
+        let project = self.current_project()?;
+        let git = self
+            .git
+            .get(&project)
+            .and_then(crate::app::GitEntry::status)
+            .and_then(|st| {
+                let branch = st.branch.clone()?;
+                let changed = st.staged + st.unstaged + st.untracked + st.conflicts;
+                Some(match changed {
+                    0 => branch,
+                    1 => format!("{branch} · 1 arquivo alterado"),
+                    n => format!("{branch} · {n} arquivos alterados"),
+                })
+            });
+        let issues = self
+            .github
+            .get(&project)
+            .and_then(|g| g.result.as_ref())
+            .and_then(|r| r.as_ref().ok())
+            .map(|snap| snap.issues.iter().take(3).cloned().collect())
+            .unwrap_or_default();
+        Some(NewChatStart {
+            project,
+            git,
+            issues,
+        })
+    }
+}
+
+/// Estado vazio de uma conversa nova: "O que vamos fazer em *projeto*?", branch e alterações,
+/// o segmentado Claude/Antigravity (troca a cor de assinatura na hora) e as issues abertas.
+fn empty_new_chat(
+    ui: &mut egui::Ui,
+    id: &str,
+    chat: &ChatSession,
+    start: Option<&NewChatStart>,
+    actions: &mut Vec<Action>,
+) {
     let project = project_name(&chat.cwd);
     ui.add_space(48.0);
     ui.vertical_centered(|ui| {
         widgets::monogram(ui, &project, 36.0);
-        ui.add_space(10.0);
-        ui.label(
-            RichText::new(&project)
-                .size(18.0)
-                .strong()
-                .color(style::TEXT_PRIMARY),
-        );
-        ui.add_space(2.0);
-        ui.label(
-            RichText::new("Escolha o agente e escreva abaixo para começar.")
-                .size(13.0)
-                .color(style::TEXT_SECONDARY),
-        );
+        ui.add_space(12.0);
+        let font = egui::FontId::new(20.0, style::bold_family());
+        let mut title = egui::text::LayoutJob::default();
+        let plain = |c| egui::TextFormat::simple(font.clone(), c);
+        title.append("O que vamos fazer em ", 0.0, plain(style::TEXT_PRIMARY));
+        title.append(&project, 0.0, plain(style::accent(ui)));
+        title.append("?", 0.0, plain(style::TEXT_PRIMARY));
+        ui.label(title);
+        ui.add_space(4.0);
+        let sub = start
+            .and_then(|s| s.git.clone())
+            .unwrap_or_else(|| "Escolha o agente e escreva abaixo para começar.".into());
+        ui.label(RichText::new(sub).size(12.5).color(style::TEXT_SECONDARY));
         ui.add_space(16.0);
 
         // Seletor segmentado (pill) Claude | Antigravity, centralizado e com indicador deslizante.
@@ -725,7 +776,7 @@ fn empty_new_chat(ui: &mut egui::Ui, id: &str, chat: &ChatSession, actions: &mut
         ui.horizontal(|ui| {
             ui.add_space(pad_x);
             egui::Frame::new()
-                .fill(style::BG_SIDEBAR)
+                .fill(style::BG_PANEL)
                 .stroke(egui::Stroke::new(1.0, style::BORDER))
                 .corner_radius(10)
                 .inner_margin(4)
@@ -761,12 +812,11 @@ fn empty_new_chat(ui: &mut egui::Ui, id: &str, chat: &ChatSession, actions: &mut
                             egui::pos2(active_x, total_rect.min.y),
                             egui::vec2(seg_w, seg_h),
                         );
-                        ui.painter()
-                            .rect_filled(active_rect, 7.0, style::BG_SURFACE_ACTIVE);
+                        ui.painter().rect_filled(active_rect, 7.0, style::BG_ACTIVE);
                         ui.painter().rect_stroke(
                             active_rect,
                             7.0,
-                            egui::Stroke::new(1.0, style::BORDER_STRONG),
+                            egui::Stroke::new(1.0, style::accent_line(ui)),
                             egui::StrokeKind::Inside,
                         );
 
@@ -813,6 +863,23 @@ fn empty_new_chat(ui: &mut egui::Ui, id: &str, chat: &ChatSession, actions: &mut
                 });
         });
     });
+
+    if let Some(start) = start
+        && !start.issues.is_empty()
+    {
+        ui.add_space(28.0);
+        ui.label(
+            RichText::new("Issues abertas")
+                .size(11.5)
+                .color(style::TEXT_MUTED),
+        );
+        ui.add_space(6.0);
+        let now = chrono::Utc::now();
+        for issue in &start.issues {
+            crate::ui::github_panel::issue_card(ui, &start.project, issue, now, actions);
+            ui.add_space(4.0);
+        }
+    }
 }
 
 fn centered_loading(ui: &mut egui::Ui) {
