@@ -394,10 +394,7 @@ impl PrumoApp {
                 let hint = if running {
                     "Mensagem para depois deste turno (vai para a fila)".to_string()
                 } else {
-                    format!(
-                        "Escreva para o {} (Markdown · Enter envia · Shift+Enter quebra linha)",
-                        provider.label()
-                    )
+                    format!("Escreva para o {}…", provider.label())
                 };
                 let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
                     let job = markdown_layout_job(buf.as_str(), wrap_width, style::accent(ui));
@@ -471,18 +468,6 @@ impl PrumoApp {
                     {
                         self.actions.push(Action::PickImages(id.into()));
                     }
-                    self.model_effort_picker(
-                        ui,
-                        crate::ui::model_picker::PickerContext {
-                            id,
-                            provider,
-                            model,
-                            effort,
-                            live_models: &models,
-                            live_efforts: &efforts,
-                            can_switch_provider,
-                        },
-                    );
                     mode_picker(ui, id, &mode, &mut self.actions);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -503,9 +488,22 @@ impl PrumoApp {
                         {
                             self.actions.push(Action::Interrupt(id.into()));
                         }
+                        self.model_effort_picker(
+                            ui,
+                            crate::ui::model_picker::PickerContext {
+                                id,
+                                provider,
+                                model,
+                                effort,
+                                live_models: &models,
+                                live_efforts: &efforts,
+                                can_switch_provider,
+                            },
+                        );
                     });
                 });
             });
+        self.composer_chips(ui, id, cwd.as_deref());
 
         // Popup flutuante de comandos `/` e skills logo acima do cartão do compositor.
         let post_trigger = {
@@ -554,10 +552,7 @@ impl PrumoApp {
                     .fixed_pos(pos2(card_rect.left(), card_rect.top() - 6.0))
                     .interactable(true)
                     .show(ui.ctx(), |ui| {
-                        egui::Frame::new()
-                            .fill(style::BG_SIDEBAR)
-                            .stroke(Stroke::new(1.0, style::BORDER_STRONG))
-                            .corner_radius(CornerRadius::same(10))
+                        style::popover_frame()
                             .inner_margin(Margin::same(6))
                             .show(ui, |ui| {
                                 ui.set_width(popup_width - 12.0);
@@ -641,6 +636,128 @@ impl PrumoApp {
             self.slash_menu.dismissed = None;
         }
     }
+}
+
+impl PrumoApp {
+    /// Chips abaixo do cartão: pasta do projeto, branch com o número de arquivos alterados e o
+    /// anel do contexto (abre Cotas). À direita, a dica de teclado.
+    fn composer_chips(&mut self, ui: &mut egui::Ui, id: &str, cwd: Option<&std::path::Path>) {
+        let project = self.current_project();
+        let status = project
+            .as_ref()
+            .and_then(|p| self.git.get(p))
+            .and_then(crate::app::GitEntry::status);
+        let context = self.chats.get(id).and_then(|c| c.context);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.add_space(4.0);
+            if let Some(dir) = cwd {
+                let name = dir
+                    .file_name()
+                    .map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into());
+                chip(ui, &name, None).on_hover_text(dir.display().to_string());
+            }
+            if let Some(st) = status
+                && let Some(branch) = &st.branch
+            {
+                let changed = st.staged + st.unstaged + st.untracked + st.conflicts;
+                let extra = (changed > 0).then(|| (format!("{changed} alterados"), style::AMBER));
+                if chip(ui, branch, extra.as_ref().map(|(t, c)| (t.as_str(), *c)))
+                    .on_hover_text("Alterações (Ctrl+Shift+G)")
+                    .clicked()
+                {
+                    self.actions.push(Action::ToggleChanges(None));
+                }
+            }
+            if let Some((used, max)) = context.filter(|&(_, m)| m > 0) {
+                let frac = (used as f32 / max as f32).clamp(0.0, 1.0);
+                if context_ring(ui, frac)
+                    .on_hover_text(format!(
+                        "Contexto: {} de {} · abre Cotas",
+                        crate::ui::usage_panel::compact_tokens(used),
+                        crate::ui::usage_panel::compact_tokens(max)
+                    ))
+                    .clicked()
+                {
+                    self.side_pane = Some(crate::ui::side_pane::SidePane::Usage);
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Enter envia · Shift+Enter quebra linha · / comandos")
+                        .size(11.0)
+                        .color(style::TEXT_MUTED),
+                );
+            });
+        });
+    }
+}
+
+/// Chip discreto abaixo do campo de mensagem, com um sufixo colorido opcional.
+fn chip(ui: &mut egui::Ui, text: &str, extra: Option<(&str, Color32)>) -> egui::Response {
+    let font = FontId::proportional(11.5);
+    let main = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), style::TEXT_SECONDARY);
+    let extra = extra.map(|(t, c)| (ui.painter().layout_no_wrap(t.to_string(), font, c), c));
+    let extra_w = extra.as_ref().map_or(0.0, |(g, _)| g.size().x + 6.0);
+    let size = egui::vec2(main.size().x + extra_w + 16.0, 22.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let fill = if resp.hovered() {
+            style::BG_HOVER
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+        let y = rect.center().y - main.size().y / 2.0;
+        let x = rect.left() + 8.0 + main.size().x + 6.0;
+        ui.painter().galley(
+            egui::pos2(rect.left() + 8.0, y),
+            main,
+            style::TEXT_SECONDARY,
+        );
+        if let Some((g, c)) = extra {
+            ui.painter().galley(egui::pos2(x, y), g, c);
+        }
+    }
+    resp
+}
+
+/// Anel de 14 px com a fração do contexto usada (âmbar acima de 80%, vermelho acima de 92%).
+fn context_ring(ui: &mut egui::Ui, frac: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), egui::Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        if resp.hovered() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(6), style::BG_HOVER);
+        }
+        let c = rect.center();
+        let r = 6.0;
+        ui.painter()
+            .circle_stroke(c, r, Stroke::new(2.0, style::BG_ACTIVE));
+        let color = if frac > 0.92 {
+            style::RED
+        } else if frac > 0.80 {
+            style::AMBER
+        } else {
+            style::TEXT_SECONDARY
+        };
+        let n = (frac * 40.0).ceil().max(1.0) as usize;
+        let points: Vec<egui::Pos2> = (0..=n)
+            .map(|i| {
+                let a = -std::f32::consts::FRAC_PI_2
+                    + std::f32::consts::TAU * frac * i as f32 / n as f32;
+                c + r * egui::vec2(a.cos(), a.sin())
+            })
+            .collect();
+        ui.painter()
+            .add(egui::Shape::line(points, Stroke::new(2.0, color)));
+    }
+    resp
 }
 
 impl PrumoApp {
@@ -1243,11 +1360,15 @@ fn append_inline_markdown(
 /// Seletor de modo de permissão em pílula, com popup alinhado acima do botão.
 fn mode_picker(ui: &mut egui::Ui, id: &str, current: &str, actions: &mut Vec<Action>) {
     let label = chat::mode_label(current);
-    let galley = ui.painter().layout_no_wrap(
-        label.to_string(),
-        FontId::proportional(12.5),
-        style::TEXT_SECONDARY,
-    );
+    // O modo de planejamento fica na cor de assinatura, para lembrar que nada será editado.
+    let text_color = if current == "plan" {
+        style::accent(ui)
+    } else {
+        style::TEXT_SECONDARY
+    };
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_string(), FontId::proportional(12.5), text_color);
     let width = 10.0 + galley.size().x + 18.0;
     let (rect, btn) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::click());
     let btn = btn.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1264,7 +1385,7 @@ fn mode_picker(ui: &mut egui::Ui, id: &str, current: &str, actions: &mut Vec<Act
         ui.painter().galley(
             egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0),
             galley,
-            style::TEXT_SECONDARY,
+            text_color,
         );
         let arrow_rect = egui::Rect::from_center_size(
             egui::pos2(rect.right() - 9.0, rect.center().y),

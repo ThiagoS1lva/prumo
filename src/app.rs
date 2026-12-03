@@ -239,7 +239,6 @@ pub struct PrumoApp {
     pub settled_selection: SelectionSink,
     /// Estado da busca e aba ativa no seletor unificado de modelo/esforço.
     pub picker_search: String,
-    pub picker_tab: crate::ui::model_picker::PickerTab,
     /// Estado do popup de autocomplete `/` no compositor.
     pub slash_menu: crate::ui::composer::SlashMenuState,
     /// Painel lateral direito de leitura de arquivos Markdown (`.md`).
@@ -341,7 +340,6 @@ impl PrumoApp {
             transcript_rect: None,
             settled_selection,
             picker_search: String::new(),
-            picker_tab: crate::ui::model_picker::PickerTab::Favorites,
             slash_menu: Default::default(),
             md_viewer: Default::default(),
             mcp: Default::default(),
