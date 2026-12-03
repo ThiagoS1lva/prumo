@@ -414,10 +414,7 @@ impl PrumoApp {
                 Update::Git { path, result, at } => {
                     if self.changes.project.as_ref() == Some(&path) {
                         match &result {
-                            Ok(None) => self.changes.apply(
-                                Err(SourceError::new("Esta pasta não está num repositório Git")),
-                                at,
-                            ),
+                            Ok(None) => self.changes.set_not_a_repo(at),
                             Err(e) => self.changes.apply(Err(e.clone()), at),
                             Ok(Some(_)) => {}
                         }

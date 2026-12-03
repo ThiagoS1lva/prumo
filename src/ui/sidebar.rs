@@ -290,6 +290,7 @@ impl PrumoApp {
             // Cabeçalho do projeto: monograma, nome e estado do Git. Clique recolhe (no crachá do
             // Git, abre as alterações); botão direito abre o menu.
             let mut badge_rect: Option<egui::Rect> = None;
+            let mut more_button: Option<(egui::Response, egui::Id)> = None;
             // "+" só aparece com o mouse sobre a linha do projeto.
             let row_hovered = ui.rect_contains_pointer(egui::Rect::from_min_size(
                 ui.cursor().min,
@@ -330,6 +331,15 @@ impl PrumoApp {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         widgets::collapse_arrow(ui, collapsed);
+                        // ⋯ com id fixo: continua desenhado enquanto o menu está aberto, mesmo
+                        // com o mouse fora da linha.
+                        let more_id = ui.make_persistent_id(("menu_projeto", view.config_index));
+                        let popup_id = more_id.with("popup");
+                        let menu_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+                        if row_hovered || menu_open {
+                            more_button =
+                                Some((project_more_button(ui, more_id, menu_open), popup_id));
+                        }
                         if row_hovered
                             && view.path.is_dir()
                             && style::icon_button_small(
@@ -366,56 +376,41 @@ impl PrumoApp {
             } else if header.clicked() && !searching {
                 self.actions.push(Action::ToggleCollapse(view.config_index));
             }
-            header.context_menu(|ui| {
-                if ui.button("Abrir pasta").clicked() {
-                    self.actions.push(Action::OpenFolder(view.path.clone()));
-                    ui.close();
-                }
-                if git.is_some() && ui.button("Ver alterações").clicked() {
-                    self.actions.push(Action::OpenChanges(view.path.clone()));
-                    ui.close();
-                }
-                if git.is_some() {
-                    let gh_snap = self
-                        .github
+            let has_git = git.is_some();
+            let pr = has_git
+                .then(|| {
+                    self.github
                         .get(&view.path)
                         .and_then(|g| g.result.as_ref())
-                        .and_then(|r| r.as_ref().ok());
-                    if ui.button("Abrir no GitHub").clicked() {
-                        self.actions.push(Action::OpenGithubRepo(view.path.clone()));
-                        ui.close();
-                    }
-                    if let Some(pr) = gh_snap.and_then(|s| s.pr.as_ref())
-                        && ui
-                            .button(format!("Abrir PR #{} no GitHub", pr.number))
-                            .clicked()
-                    {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(pr.url.clone()));
-                        ui.close();
-                    }
-                }
-                ui.separator();
-                if ui.button("Mover para cima").clicked() {
-                    self.actions
-                        .push(Action::MoveProject(view.config_index, -1));
-                    ui.close();
-                }
-                if ui.button("Mover para baixo").clicked() {
-                    self.actions.push(Action::MoveProject(view.config_index, 1));
-                    ui.close();
-                }
-                if self.config.manual_project_order
-                    && ui.button("Voltar a ordenar por atividade").clicked()
-                {
-                    self.actions.push(Action::ResetProjectOrder);
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button("Remover projeto").clicked() {
-                    self.actions.push(Action::RemoveProject(view.config_index));
-                    ui.close();
-                }
+                        .and_then(|r| r.as_ref().ok())
+                        .and_then(|s| s.pr.as_ref())
+                })
+                .flatten();
+            let manual_order = self.config.manual_project_order;
+            header.context_menu(|ui| {
+                project_menu(
+                    ui,
+                    &mut self.actions,
+                    &view.path,
+                    view.config_index,
+                    has_git,
+                    pr,
+                    manual_order,
+                );
             });
+            if let Some((more, popup_id)) = more_button {
+                egui::Popup::menu(&more).id(popup_id).show(|ui| {
+                    project_menu(
+                        ui,
+                        &mut self.actions,
+                        &view.path,
+                        view.config_index,
+                        has_git,
+                        pr,
+                        manual_order,
+                    );
+                });
+            }
             if collapsed {
                 ui.add_space(6.0);
                 continue;
@@ -676,4 +671,76 @@ fn list_action(ui: &mut egui::Ui, text: String, on_click: impl FnOnce()) {
             on_click();
         }
     });
+}
+
+/// Menu do projeto: o mesmo no botão direito do cabeçalho e no botão ⋯.
+fn project_menu(
+    ui: &mut egui::Ui,
+    actions: &mut Vec<Action>,
+    path: &std::path::Path,
+    config_index: usize,
+    has_git: bool,
+    pr: Option<&crate::sources::github::PullRequest>,
+    manual_order: bool,
+) {
+    if ui.button("Abrir pasta").clicked() {
+        actions.push(Action::OpenFolder(path.to_path_buf()));
+        ui.close();
+    }
+    if has_git && ui.button("Ver alterações").clicked() {
+        actions.push(Action::OpenChanges(path.to_path_buf()));
+        ui.close();
+    }
+    if has_git {
+        if ui.button("Abrir no GitHub").clicked() {
+            actions.push(Action::OpenGithubRepo(path.to_path_buf()));
+            ui.close();
+        }
+        if let Some(pr) = pr
+            && ui
+                .button(format!("Abrir PR #{} no GitHub", pr.number))
+                .clicked()
+        {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(pr.url.clone()));
+            ui.close();
+        }
+    }
+    ui.separator();
+    if ui.button("Mover para cima").clicked() {
+        actions.push(Action::MoveProject(config_index, -1));
+        ui.close();
+    }
+    if ui.button("Mover para baixo").clicked() {
+        actions.push(Action::MoveProject(config_index, 1));
+        ui.close();
+    }
+    if manual_order && ui.button("Voltar a ordenar por atividade").clicked() {
+        actions.push(Action::ResetProjectOrder);
+        ui.close();
+    }
+    ui.separator();
+    if ui.button("Remover projeto").clicked() {
+        actions.push(Action::RemoveProject(config_index));
+        ui.close();
+    }
+}
+
+/// Botão ⋯ do cabeçalho do projeto (24 px), com id fixo para o menu.
+fn project_more_button(ui: &mut egui::Ui, id: egui::Id, open: bool) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::hover());
+    let resp = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Mais ações do projeto");
+    if resp.hovered() || open {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(6), style::BG_HOVER);
+    }
+    widgets::paint_solar_icon(
+        ui,
+        widgets::SolarIcon::More,
+        egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(14.0)),
+        style::TEXT_SECONDARY,
+    );
+    resp
 }
