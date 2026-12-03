@@ -14,6 +14,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use crate::chat::attachment::Attachment;
@@ -53,6 +54,9 @@ pub struct Tool {
     pub input: String,
     pub diff: Option<Vec<DiffLine>>,
     pub result: Option<ToolResult>,
+    /// Do pedido ao resultado: pelos `timestamp` do JSONL ou medido ao vivo. `None` enquanto
+    /// roda ou quando a linha não traz o horário.
+    pub duration: Option<std::time::Duration>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +102,7 @@ pub fn parse(reader: impl BufRead, cwd: &Path) -> Vec<Item> {
     let mut nodes: HashMap<String, Node> = HashMap::new();
     let mut leaf: Option<String> = None;
     let mut results: HashMap<String, ToolResult> = HashMap::new();
+    let mut finished: HashMap<String, DateTime<Utc>> = HashMap::new();
     for line in reader.lines().map_while(Result::ok) {
         // Filtro barato antes do JSON: as linhas de request (enormes) não interessam.
         let relevant = line.contains("\"type\":\"user\"")
@@ -125,6 +130,11 @@ pub fn parse(reader: impl BufRead, cwd: &Path) -> Vec<Item> {
         }
         if message && !sidechain && kind == "user" {
             collect_results(&v, &mut results);
+            if let Some(at) = line_time(&v) {
+                for id in result_ids(&v) {
+                    finished.insert(id, at);
+                }
+            }
         }
         nodes.insert(
             uuid,
@@ -156,7 +166,20 @@ pub fn parse(reader: impl BufRead, cwd: &Path) -> Vec<Item> {
     let mut items = Vec::new();
     for v in &chain {
         match v.get("type").and_then(Value::as_str) {
-            Some("assistant") => assistant_line(v, cwd, &mut items, &mut results),
+            Some("assistant") => {
+                let start = items.len();
+                assistant_line(v, cwd, &mut items, &mut results);
+                // Duração: do horário da resposta que pediu a ferramenta ao do resultado.
+                if let Some(at) = line_time(v) {
+                    for item in &mut items[start..] {
+                        if let Item::Tool(t) = item
+                            && let Some(end) = finished.get(&t.id)
+                        {
+                            t.duration = (*end - at).to_std().ok();
+                        }
+                    }
+                }
+            }
             Some("user") => user_line(v, &mut items),
             Some("system")
                 if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") =>
@@ -206,6 +229,7 @@ fn assistant_line(
                     result: results.remove(&id),
                     id,
                     name,
+                    duration: None,
                 })));
             }
             _ => {}
@@ -219,6 +243,8 @@ fn assistant_line(
 pub struct Live {
     pub items: Vec<Item>,
     tools: HashMap<String, usize>,
+    /// Quando cada ferramenta foi pedida ao vivo, para medir a duração.
+    started: HashMap<String, std::time::Instant>,
     cwd: PathBuf,
 }
 
@@ -235,6 +261,7 @@ impl Live {
         Self {
             items,
             tools,
+            started: HashMap::new(),
             cwd: cwd.to_path_buf(),
         }
     }
@@ -247,6 +274,7 @@ impl Live {
                 for (i, item) in self.items.iter().enumerate().skip(start) {
                     if let Item::Tool(t) = item {
                         self.tools.insert(t.id.clone(), i);
+                        self.started.insert(t.id.clone(), std::time::Instant::now());
                     }
                 }
             }
@@ -258,6 +286,7 @@ impl Live {
                         self.tools.get(&id).and_then(|&i| self.items.get_mut(i))
                     {
                         t.result = Some(result);
+                        t.duration = self.started.remove(&id).map(|s| s.elapsed());
                     }
                 }
                 user_line(v, &mut self.items);
@@ -265,6 +294,28 @@ impl Live {
             _ => {}
         }
     }
+}
+
+/// Horário da linha do JSONL (`timestamp`, RFC 3339). As linhas do `stream-json` não têm.
+fn line_time(v: &Value) -> Option<DateTime<Utc>> {
+    let raw = v.get("timestamp").and_then(Value::as_str)?;
+    DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|d| d.with_timezone(&Utc))
+}
+
+/// IDs das ferramentas respondidas na linha (`tool_result`).
+fn result_ids(v: &Value) -> Vec<String> {
+    v.pointer("/message/content")
+        .and_then(Value::as_array)
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
+                .map(|b| str_field(b, "tool_use_id").to_string())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Guarda os `tool_result` da linha, pelo ID da ferramenta.
@@ -599,6 +650,32 @@ mod tests {
             tool.diff
         );
         assert!(matches!(&items[3], Item::Assistant { text } if text == "Pronto, **corrigido**."));
+    }
+
+    #[test]
+    fn duracao_da_ferramenta_pelos_horarios() {
+        let jsonl = concat!(
+            r#"{"uuid":"u1","parentUuid":null,"type":"user","timestamp":"2026-12-02T10:00:00.000Z","message":{"content":"roda"}}"#,
+            "\n",
+            r#"{"uuid":"a1","parentUuid":"u1","type":"assistant","timestamp":"2026-12-02T10:00:01.500Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo test"}}]}}"#,
+            "\n",
+            r#"{"uuid":"u2","parentUuid":"a1","type":"user","timestamp":"2026-12-02T10:00:13.700Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#,
+            "\n",
+            r#"{"uuid":"a2","parentUuid":"u2","type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"ls"}}]}}"#,
+            "\n",
+        );
+        let items = parse(jsonl.as_bytes(), Path::new("C:/p"));
+        let tools: Vec<_> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Tool(t) => Some(t.duration),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            tools,
+            vec![Some(std::time::Duration::from_millis(12_200)), None]
+        );
     }
 
     #[test]
