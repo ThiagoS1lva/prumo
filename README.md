@@ -2,7 +2,7 @@
 
 ADE minimalista em Rust (`eframe`/`egui`) para Windows. Reúne as conversas do **Claude Code** e do **Antigravity** por projeto, com chat integrado e acompanhamento do ritmo (*pace*) das cotas de 5h e semanais.
 
-Versão atual: **v0.5.1**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura e decisões.
+Versão atual: **v0.6.0**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura e decisões.
 
 ## Recursos
 
@@ -10,6 +10,7 @@ Versão atual: **v0.5.1**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura 
 - **Chat integrado (Claude e Antigravity):** usa os binários oficiais (`claude` via `stream-json` e `agy acp`), suportando múltiplos chats em paralelo, fila de mensagens, interrupção (`Esc`), aprovações inline com diff colorido, barra de contexto e aviso de alteração externa.
 - **Imagens no chat:** cole com `Ctrl+V`, arraste arquivos sobre a conversa ou escolha pelo botão de clipe (PNG, JPEG, GIF e WebP), com miniaturas na transcrição e visualizador em tela cheia.
 - **Comandos `/` e skills:** autocomplete dinâmico por provider, combinando comandos nativos, skills locais e a lista ao vivo do processo (incluindo `/artifact`).
+- **Menções `@arquivo`:** autocomplete de arquivos do projeto (`git ls-files` com fallback recursivo), com busca fuzzy, destaque no compositor e suporte a caminhos com espaços.
 - **Leitor lateral de Markdown (`.md`):** clique em caminhos `.md` citados no chat ou use `/artifact` para abrir no painel lateral com recarga automática e alternância entre visualização estilizada e texto puro.
 - **Citar trechos:** arraste o mouse sobre qualquer texto da conversa para citar no compositor com comentário opcional.
 - **Seletor unificado de modelo e esforço:** troca rápida de provider (em conversas novas), modelo, nível de esforço e favoritos com atalhos `Ctrl+1..9`.

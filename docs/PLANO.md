@@ -73,7 +73,7 @@ src/
     settings.rs      modal de configurações com navegação e páginas
     mcp_page.rs      página "Servidores MCP" (CRUD, colar JSON, cópia entre providers, OAuth)
     transcript.rs    transcrição virtualizada, citações, aprovações, diffs e bolhas com imagens
-    composer.rs      compositor multi-linha com Markdown ao vivo, anexos, fila e popup `/`
+    composer.rs      compositor multi-linha com Markdown ao vivo, anexos, fila e popups `/` e `@`
     model_picker.rs  seletor unificado de 3 colunas (favoritos, provider/modelos, esforço)
     md_viewer.rs     leitor lateral de arquivos .md e `/artifact` (estilizado / texto puro)
     changes_panel.rs aba "Alterações" no painel da direita (arquivos alterados e diff, só leitura)
@@ -203,7 +203,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 ### Painel principal (conversa e leitor `.md`)
 - Cabeçalho compacto com título, provider, modelo, gasto estimado, "Continuar no terminal" (`wt -d <pasta> claude --resume <id>` ou `agy --resume <id>`, com fallback `cmd /c start`), fixar e arquivar.
 - Transcrição com rolagem virtualizada fluida (`TranscriptLayout` + cache de Markdown), suporte a **Citar** (arrastar para selecionar texto abre o popover de citação com comentário opcional), ferramentas/raciocínio recolhíveis e aprovações inline.
-- Compositor com destaque de Markdown ao vivo, seletor unificado de provider/modelo/esforço/favoritos (`Ctrl+1..9`), autocomplete dinâmico de comandos `/` e skills (incluindo `/artifact`), anexar imagens (`Ctrl+V`, arrastar e soltar, botão de clipe) e fila de mensagens.
+- Compositor com destaque de Markdown ao vivo, seletor unificado de provider/modelo/esforço/favoritos (`Ctrl+1..9`), autocomplete dinâmico de comandos `/` e skills (incluindo `/artifact`), menções de arquivos com `@caminho`, anexar imagens (`Ctrl+V`, arrastar e soltar, botão de clipe) e fila de mensagens.
 - **Leitor lateral de Markdown (`.md`):** abre à direita ao clicar em caminhos `.md` no chat ou via `/artifact`, com abas recentes, recarga automática se o arquivo mudar e alternância Estilizado/Puro. Fecha automaticamente ao trocar de conversa.
 
 ## 6. Distribuição
