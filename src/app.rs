@@ -146,9 +146,9 @@ pub enum Action {
     ToggleNotifications,
     ToggleShowThinking,
     SetRefreshMinutes(u64),
-    OpenSettings,
+    /// Abre as configurações; `None` volta à última página vista.
+    OpenSettings(Option<crate::ui::settings::SettingsPage>),
     CloseSettings,
-    OpenMcpModal,
     ToggleProjectClaudeMcp(PathBuf, String),
     ToggleProjectAgyMcp(PathBuf, String),
     ToggleGlobalAgyMcp(String, bool),
@@ -204,6 +204,7 @@ pub struct PrumoApp {
     /// Alturas medidas dos itens da transcrição (pula os fora da tela) e Markdown já formatado.
     pub transcript_layout: crate::ui::transcript::TranscriptLayout,
     pub settings_open: bool,
+    pub settings_page: crate::ui::settings::SettingsPage,
     pub show_sidebar: bool,
     /// Conteúdo do painel lateral da direita (um por vez).
     pub side_pane: Option<crate::ui::side_pane::SidePane>,
@@ -244,7 +245,7 @@ pub struct PrumoApp {
     /// Painel lateral direito de leitura de arquivos Markdown (`.md`).
     pub md_viewer: crate::ui::md_viewer::MdViewerState,
     /// Estado do gerenciador de MCPs (seção em Cotas + modal completo).
-    pub mcp: crate::ui::mcp_modal::McpUiState,
+    pub mcp: crate::ui::mcp_page::McpUiState,
     /// Painel lateral "Alterações" (arquivos alterados e diffs do Git).
     pub changes: crate::ui::changes_panel::ChangesState,
     /// Cache de comandos `/` recebidos ao vivo dos harnesses ou do probe, por `(provider, cwd)`.
@@ -317,6 +318,7 @@ impl PrumoApp {
             markdown: crate::ui::style::markdown_cache(),
             transcript_layout: Default::default(),
             settings_open: false,
+            settings_page: Default::default(),
             show_sidebar: true,
             side_pane: None,
             files_open_before: (false, false),
@@ -1615,11 +1617,19 @@ impl PrumoApp {
                     self.workers.set_usage_interval(m);
                     self.save_config();
                 }
-                Action::OpenSettings => self.settings_open = true,
-                Action::CloseSettings => self.settings_open = false,
-                Action::OpenMcpModal => {
-                    self.mcp.open = true;
-                    self.mcp.request_refresh(self.selected_cwd(), ctx);
+                Action::OpenSettings(page) => {
+                    self.settings_open = true;
+                    if let Some(page) = page {
+                        self.settings_page = page;
+                    }
+                    if self.settings_page == crate::ui::settings::SettingsPage::Mcp {
+                        self.mcp.request_refresh(self.selected_cwd(), ctx);
+                    }
+                }
+                Action::CloseSettings => {
+                    self.settings_open = false;
+                    self.mcp.editor = None;
+                    self.mcp.confirm_remove = None;
                 }
                 Action::ToggleProjectClaudeMcp(cwd, name) => {
                     let now_enabled = self.config.toggle_project_claude_mcp(&cwd, &name);
@@ -1704,13 +1714,6 @@ impl eframe::App for PrumoApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm_close = true;
         }
-        if self.confirm_close {
-            self.close_dialog(&ctx);
-        }
-        if self.confirm_delete.is_some() {
-            self.delete_dialog(&ctx);
-        }
-
         self.global_shortcuts(&ctx);
         self.side_pane = crate::ui::side_pane::follow_files(
             self.side_pane,
@@ -1783,11 +1786,16 @@ impl eframe::App for PrumoApp {
                 });
         }
 
+        // Modais: o último mostrado no quadro fica por cima e recebe o Esc. As confirmações vêm
+        // depois das configurações para aparecer sobre elas.
         if self.settings_open {
             self.settings(ui.ctx());
         }
-        if self.mcp.open {
-            self.mcp_modal(ui.ctx());
+        if self.confirm_close {
+            self.close_dialog(&ctx);
+        }
+        if self.confirm_delete.is_some() {
+            self.delete_dialog(&ctx);
         }
 
         self.transcript_rect = None;
@@ -1880,7 +1888,7 @@ impl PrumoApp {
                 .push(Action::NewChat(self.config.last_provider, cwd));
         }
         if ctrl_comma {
-            self.actions.push(Action::OpenSettings);
+            self.actions.push(Action::OpenSettings(None));
         }
         if ctrl_shift_g {
             self.actions.push(Action::ToggleChanges(None));

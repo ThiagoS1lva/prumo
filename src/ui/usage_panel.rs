@@ -8,7 +8,7 @@ use crate::app::{Action, PrumoApp};
 use crate::model::{Provider, cost_since};
 use crate::sources::mcp::{McpServer, McpStatus};
 use crate::time_fmt;
-use crate::ui::{mcp_modal, style, widgets};
+use crate::ui::{mcp_page, style, widgets};
 
 impl PrumoApp {
     pub(crate) fn usage_panel(&mut self, ui: &mut egui::Ui) {
@@ -195,14 +195,16 @@ impl PrumoApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if style::ghost_button(
                     ui,
-                    RichText::new("Gerenciar…")
+                    RichText::new("Configurar")
                         .size(11.5)
                         .color(style::TEXT_SECONDARY),
                 )
-                .on_hover_text("Abrir gerenciador completo de servidores MCP")
+                .on_hover_text("Servidores MCP nas configurações")
                 .clicked()
                 {
-                    self.actions.push(Action::OpenMcpModal);
+                    self.actions.push(Action::OpenSettings(Some(
+                        crate::ui::settings::SettingsPage::Mcp,
+                    )));
                 }
             });
         });
@@ -254,7 +256,7 @@ impl PrumoApp {
                     } else if project_only_agy {
                         style::ACCENT_ANTIGRAVITY
                     } else {
-                        mcp_modal::status_color(base_status)
+                        mcp_page::status_color(base_status)
                     };
 
                     let mut tip = format!(
@@ -320,7 +322,7 @@ impl PrumoApp {
                             }
                         }
 
-                        mcp_modal::paint_status_dot(ui, dot_color, &tip);
+                        mcp_page::paint_status_dot(ui, dot_color, &tip);
 
                         let name_color = if is_active {
                             style::TEXT_PRIMARY

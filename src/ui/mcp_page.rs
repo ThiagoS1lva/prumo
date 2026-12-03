@@ -223,7 +223,6 @@ pub enum McpTaskResult {
 }
 
 pub struct McpUiState {
-    pub open: bool,
     pub servers: Vec<McpServer>,
     pub loaded: bool,
     pub loaded_for_cwd: Option<PathBuf>,
@@ -245,7 +244,6 @@ impl Default for McpUiState {
     fn default() -> Self {
         let (tx, rx) = unbounded();
         Self {
-            open: false,
             servers: Vec::new(),
             loaded: false,
             loaded_for_cwd: None,
@@ -598,102 +596,71 @@ impl PrumoApp {
             .or_else(|| self.selected_thread().map(|t| t.cwd.clone()))
     }
 
-    pub(crate) fn mcp_modal(&mut self, ctx: &egui::Context) {
+    /// Página "Servidores MCP" do modal de configurações.
+    pub(crate) fn mcp_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let cwd = self.active_mcp_cwd();
         self.mcp.ensure_loaded(self.selected_cwd(), ctx);
+        let busy = self.mcp.busy.is_some();
 
-        let mut close = false;
-        let response = egui::Modal::new(egui::Id::unique("gerenciar_mcps")).show(ctx, |ui| {
-            ui.set_width(640.0);
-
-            // Cabeçalho
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Servidores MCP")
-                        .font(FontId::new(16.0, style::bold_family()))
-                        .color(style::TEXT_PRIMARY),
-                );
-                if self.mcp.loading || self.mcp.busy.is_some() {
-                    ui.add(egui::Spinner::new().size(13.0));
-                }
-                if let Some(msg) = &self.mcp.busy {
-                    ui.label(RichText::new(msg).size(12.0).color(style::TEXT_MUTED));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar (Esc)")
-                        .clicked()
-                    {
-                        close = true;
-                    }
-                    let busy = self.mcp.busy.is_some();
-                    if self.mcp.editor.is_none()
-                        && style::primary_button(ui, "+ Novo", !busy).clicked()
-                    {
-                        self.mcp.editor = Some(McpEditorState::new_empty(self.mcp.filter_provider));
-                        self.mcp.feedback = None;
-                    }
-                    if self.mcp.editor.is_none()
-                        && style::ghost_button(
-                            ui,
-                            RichText::new("Verificar conexões")
-                                .size(12.0)
-                                .color(style::TEXT_SECONDARY),
-                        )
-                        .on_hover_text("Roda `claude mcp list` em segundo plano para checar saúde")
-                        .clicked()
-                        && !busy
-                    {
-                        self.mcp.spawn_check_health(cwd.clone(), ctx);
-                    }
-                    if self.mcp.editor.is_none()
-                        && style::ghost_button(
-                            ui,
-                            RichText::new("Atualizar")
-                                .size(12.0)
-                                .color(style::TEXT_SECONDARY),
-                        )
-                        .clicked()
-                        && !busy
-                    {
-                        self.mcp.request_refresh(self.selected_cwd(), ctx);
-                    }
-                });
-            });
-
-            if let Some((msg, is_err)) = &self.mcp.feedback {
-                ui.add_space(6.0);
-                let color = if *is_err { style::RED } else { style::GREEN };
-                let bg = style::status_bg(color);
-                egui::Frame::new()
-                    .fill(bg)
-                    .stroke(Stroke::new(1.0, color.linear_multiply(0.5)))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(Margin::symmetric(10, 6))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(msg).size(12.0).color(color));
-                    });
-            }
-
-            ui.add_space(10.0);
-
-            if self.mcp.editor.is_some() {
-                self.mcp_editor_ui(ui, &cwd, ctx);
-            } else {
-                self.mcp_list_ui(ui, &cwd, ctx);
+        ui.horizontal(|ui| {
+            crate::ui::settings::page_title(
+                ui,
+                "Servidores MCP",
+                "Os servidores do Claude e do Antigravity, com o projeto da conversa aberta.",
+            );
+            if self.mcp.loading || busy {
+                ui.add(egui::Spinner::new().size(13.0));
             }
         });
+        if let Some(msg) = &self.mcp.busy {
+            ui.label(RichText::new(msg).size(12.0).color(style::TEXT_MUTED));
+        }
 
-        if close || response.should_close() {
-            self.mcp.open = false;
-            self.mcp.editor = None;
-            self.mcp.confirm_remove = None;
+        if let Some((msg, is_err)) = &self.mcp.feedback {
+            ui.add_space(6.0);
+            let color = if *is_err { style::RED } else { style::GREEN };
+            egui::Frame::new()
+                .fill(style::status_bg(color))
+                .stroke(Stroke::new(1.0, style::status_line(color)))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(msg).size(12.0).color(color));
+                });
+        }
+        ui.add_space(10.0);
+
+        if self.mcp.editor.is_some() {
+            egui::ScrollArea::vertical()
+                .id_salt("mcp_editor")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    egui::Frame::new()
+                        .fill(style::BG_SURFACE)
+                        .stroke(Stroke::new(1.0, style::BORDER))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::same(14))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            self.mcp_editor_ui(ui, &cwd, ctx);
+                        });
+                });
+        } else {
+            self.mcp_list_ui(ui, &cwd, ctx);
         }
     }
 
     fn mcp_list_ui(&mut self, ui: &mut egui::Ui, cwd: &Path, ctx: &egui::Context) {
-        // Barra de filtro por provider + busca.
+        // Barra: busca, filtro por provider, Verificar conexões e Novo.
+        let busy = self.mcp.busy.is_some();
         ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.mcp.search)
+                    .hint_text("Buscar por nome, comando ou URL")
+                    .desired_width((ui.available_width() - 420.0).max(140.0)),
+            );
+            ui.add_space(4.0);
             for (opt, label) in [
                 (None, "Todos"),
                 (Some(Provider::Claude), "Claude"),
@@ -704,14 +671,26 @@ impl PrumoApp {
                     self.mcp.filter_provider = opt;
                 }
             }
-            ui.add_space(8.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.mcp.search)
-                    .hint_text("Buscar por nome, comando ou URL...")
-                    .desired_width(ui.available_width()),
-            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if style::primary_button(ui, "Novo", !busy).clicked() {
+                    self.mcp.editor = Some(McpEditorState::new_empty(self.mcp.filter_provider));
+                    self.mcp.feedback = None;
+                }
+                if style::secondary_button(ui, "Verificar conexões")
+                    .on_hover_text("Roda `claude mcp list` em segundo plano para checar a saúde")
+                    .clicked()
+                    && !busy
+                {
+                    self.mcp.spawn_check_health(cwd.to_path_buf(), ctx);
+                }
+                if style::icon_button_small(ui, widgets::SolarIcon::Refresh, "Reler a lista")
+                    .clicked()
+                    && !busy
+                {
+                    self.mcp.request_refresh(self.selected_cwd(), ctx);
+                }
+            });
         });
-
         ui.add_space(8.0);
 
         let query = self.mcp.search.trim().to_ascii_lowercase();
@@ -742,9 +721,10 @@ impl PrumoApp {
         let mut to_login: Option<String> = None;
         let mut to_logout: Option<String> = None;
 
-        // Altura fixa ligada à janela: evita o bug clássico de `ScrollArea` com `auto_shrink`
-        // dentro de `egui::Modal` encolher ao filtrar 1 item e ficar travado ao voltar para Todos.
-        let list_height = (ctx.content_rect().height() * 0.55).clamp(280.0, 440.0);
+        // Altura fixa (o resto da página, que tem tamanho fixo): evita o bug clássico de
+        // `ScrollArea` com `auto_shrink` dentro de `egui::Modal` encolher ao filtrar 1 item e
+        // ficar travado ao voltar para Todos.
+        let list_height = mcp_list_height(ui.available_height());
         egui::ScrollArea::vertical()
             .id_salt(("mcp_modal_lista", self.mcp.filter_provider))
             .min_scrolled_height(list_height)
@@ -757,7 +737,7 @@ impl PrumoApp {
                         ui.set_width(ui.available_width());
                         ui.label(
                             RichText::new(if self.mcp.servers.is_empty() {
-                                "Nenhum servidor MCP encontrado. Clique em \"+ Novo\" para adicionar."
+                                "Nenhum servidor MCP encontrado. Clique em \"Novo\" para adicionar."
                             } else {
                                 "Nenhum servidor MCP corresponde ao filtro."
                             })
@@ -794,8 +774,12 @@ impl PrumoApp {
                             style::pill(ui, s.scope.label(), style::TEXT_MUTED);
                             if !s.tools.is_empty() {
                                 let tip = s.tools.join("\n");
-                                style::pill(ui, &format!("{} tools", s.tools.len()), style::TEXT_SECONDARY)
-                                    .on_hover_text(tip);
+                                style::pill(
+                                    ui,
+                                    &format!("{} tools", s.tools.len()),
+                                    style::TEXT_SECONDARY,
+                                )
+                                .on_hover_text(tip);
                             }
 
                             ui.with_layout(
@@ -1303,9 +1287,21 @@ impl PrumoApp {
     }
 }
 
+/// Altura da lista de servidores: o espaço que sobra na página, nunca menos que 200.
+pub fn mcp_list_height(available: f32) -> f32 {
+    available.max(200.0)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::split_args;
+    use super::{mcp_list_height, split_args};
+
+    #[test]
+    fn altura_da_lista_nao_depende_do_filtro() {
+        // A página tem tamanho fixo; a altura vem só do espaço dela, nunca do número de itens.
+        assert_eq!(mcp_list_height(420.0), 420.0);
+        assert_eq!(mcp_list_height(50.0), 200.0);
+    }
 
     #[test]
     fn divide_argumentos_com_aspas() {
