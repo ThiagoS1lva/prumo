@@ -12,6 +12,7 @@ pub mod rail;
 mod settings;
 pub mod side_pane;
 mod sidebar;
+mod sidebar_quota;
 pub mod style;
 mod titlebar;
 pub mod transcript;

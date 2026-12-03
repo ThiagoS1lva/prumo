@@ -16,26 +16,17 @@ const MAX_SUGGESTIONS: usize = 6;
 
 impl PrumoApp {
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui) {
+        self.sidebar_footer(ui);
+
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new("Projetos")
-                    .size(12.5)
-                    .strong()
-                    .color(style::TEXT_SECONDARY),
+                    .font(egui::FontId::new(11.5, style::bold_family()))
+                    .color(style::TEXT_MUTED),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::gear_button(ui)
-                    .on_hover_text("Configurações")
+                if style::icon_button_small(ui, widgets::SolarIcon::Add, "Adicionar projeto")
                     .clicked()
-                {
-                    self.actions.push(Action::OpenSettings);
-                }
-                if style::ghost_button(
-                    ui,
-                    RichText::new("+").size(15.0).color(style::TEXT_SECONDARY),
-                )
-                .on_hover_text("Adicionar projeto")
-                .clicked()
                 {
                     self.actions.push(Action::PickProjectFolder);
                 }
@@ -125,6 +116,50 @@ impl PrumoApp {
                     self.project_list(ui);
                 });
         });
+    }
+
+    /// Pé da sidebar: bloco de cotas (abre o painel de Cotas) e a linha de status dos agentes.
+    fn sidebar_footer(&mut self, ui: &mut egui::Ui) {
+        use crate::model::Provider;
+        use crate::ui::sidebar_quota::{self, UsageView};
+        let view = |p: Provider| match self.usage.get(&p).and_then(|s| s.result.as_ref()) {
+            Some(Ok(u)) => UsageView::Ready(u),
+            Some(Err(_)) => UsageView::Failed,
+            None => UsageView::Loading,
+        };
+        let (claude, agy) = (view(Provider::Claude), view(Provider::Antigravity));
+        let selected = self.selected.as_ref();
+        let active = style::active_provider(selected.map(|(p, _)| *p), self.config.last_provider);
+        let agy_model = match selected {
+            Some((Provider::Antigravity, id)) => self.chats.get(id).and_then(|c| c.model.clone()),
+            _ => None,
+        }
+        .or_else(|| self.config.agy_model.clone());
+        let rows = sidebar_quota::sidebar_quota_rows(active, agy_model.as_deref(), claude, agy);
+        let other_view = match active {
+            Provider::Claude => agy,
+            Provider::Antigravity => claude,
+        };
+        let updated = self.usage.values().filter_map(|s| s.at).max();
+        let now = Utc::now();
+        let mut open_usage = false;
+        egui::Panel::bottom("pe_sidebar")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                left: 0,
+                right: 0,
+                top: 8,
+                bottom: 0,
+            }))
+            .show(ui, |ui| {
+                open_usage = sidebar_quota::quota_block(ui, &rows, other_view, updated, now);
+                ui.add_space(6.0);
+                sidebar_quota::status_line(ui, claude, agy);
+            });
+        if open_usage {
+            self.side_pane = Some(crate::ui::side_pane::SidePane::Usage);
+        }
     }
 
     /// Campo de busca: Ctrl+F foca, Esc limpa.
@@ -255,6 +290,11 @@ impl PrumoApp {
             // Cabeçalho do projeto: monograma, nome e estado do Git. Clique recolhe (no crachá do
             // Git, abre as alterações); botão direito abre o menu.
             let mut badge_rect: Option<egui::Rect> = None;
+            // "+" só aparece com o mouse sobre a linha do projeto.
+            let row_hovered = ui.rect_contains_pointer(egui::Rect::from_min_size(
+                ui.cursor().min,
+                egui::vec2(ui.available_width(), 24.0),
+            ));
             let header = ui
                 .horizontal(|ui| {
                     widgets::monogram(ui, &view.name, 20.0);
@@ -279,7 +319,7 @@ impl PrumoApp {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(&view.name)
-                                    .strong()
+                                    .font(egui::FontId::new(13.5, style::bold_family()))
                                     .color(style::TEXT_PRIMARY),
                             )
                             .truncate(),
@@ -290,12 +330,13 @@ impl PrumoApp {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         widgets::collapse_arrow(ui, collapsed);
-                        if view.path.is_dir()
-                            && style::ghost_button(
+                        if row_hovered
+                            && view.path.is_dir()
+                            && style::icon_button_small(
                                 ui,
-                                RichText::new("+").size(14.0).color(style::TEXT_SECONDARY),
+                                widgets::SolarIcon::Add,
+                                "Nova conversa neste projeto (Ctrl+N)",
                             )
-                            .on_hover_text("Nova conversa neste projeto (Ctrl+N)")
                             .clicked()
                         {
                             self.actions.push(Action::NewChat(
