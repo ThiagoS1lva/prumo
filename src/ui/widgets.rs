@@ -61,6 +61,8 @@ pub enum SolarIcon {
     Bell,
     Plug,
     Info,
+    /// Três pontos (menu ⋯).
+    More,
 }
 
 pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
@@ -83,6 +85,7 @@ pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
         SolarIcon::Bell => egui::include_image!("../../assets/icons/solar/bell.svg"),
         SolarIcon::Plug => egui::include_image!("../../assets/icons/solar/plug.svg"),
         SolarIcon::Info => egui::include_image!("../../assets/icons/solar/info.svg"),
+        SolarIcon::More => egui::include_image!("../../assets/icons/solar/more.svg"),
         SolarIcon::Add => egui::include_image!("../../assets/icons/solar/add.svg"),
         SolarIcon::Close => egui::include_image!("../../assets/icons/solar/close.svg"),
         SolarIcon::Paperclip => egui::include_image!("../../assets/icons/solar/paperclip.svg"),
