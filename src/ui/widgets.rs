@@ -324,29 +324,6 @@ pub fn collapse_arrow(ui: &mut Ui, collapsed: bool) {
     paint_solar_icon(ui, icon, rect, ui.visuals().weak_text_color());
 }
 
-/// Botão com o ícone de configurações Solar.
-pub fn gear_button(ui: &mut Ui) -> Response {
-    let resp = ui
-        .add_sized(
-            [26.0, 24.0],
-            egui::Button::new("")
-                .fill(Color32::TRANSPARENT)
-                .stroke(Stroke::NONE)
-                .corner_radius(CornerRadius::same(6)),
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if ui.is_rect_visible(resp.rect) {
-        let color = if resp.hovered() {
-            style::TEXT_PRIMARY
-        } else {
-            style::TEXT_SECONDARY
-        };
-        let icon_rect = Rect::from_center_size(resp.rect.center(), Vec2::splat(15.0));
-        paint_solar_icon(ui, SolarIcon::Settings, icon_rect, color);
-    }
-    resp
-}
-
 pub fn monogram(ui: &mut Ui, name: &str, size: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let [r, g, b] = identity::PROJECT_COLORS[identity::color_index(name)];
@@ -377,20 +354,21 @@ pub struct RowStyle {
     pub status: RowStatus,
 }
 
-/// Estado do chat da conversa, mostrado antes do tempo.
+/// Estado do chat da conversa, mostrado na linha da sidebar.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum RowStatus {
     #[default]
     None,
-    /// Turno rodando: spinner.
+    /// Turno rodando: o logo vira um ponto pulsante na assinatura do provider da conversa.
     Running,
-    /// Esperando aprovação: ponto âmbar.
+    /// Esperando aprovação: ponto âmbar antes do tempo.
     Approval,
-    /// Terminou e ainda não foi vista: ponto azul.
+    /// Terminou e ainda não foi vista: ponto na assinatura antes do tempo.
     Unseen,
 }
 
-/// Linha da sidebar: logo do provider, título truncado e tempo compacto à direita.
+/// Linha da sidebar (30 px): logo do provider (ou ponto pulsante enquanto responde), título
+/// truncado e tempo compacto à direita.
 pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<Utc>) -> Response {
     let RowStyle {
         selected,
@@ -398,13 +376,15 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
         dimmed,
         status,
     } = style;
-    let height = 28.0;
+    let height = 30.0;
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if !ui.is_rect_visible(rect) {
         return response;
     }
+    // A assinatura é a do provider desta conversa, não a da conversa aberta.
+    let accent = style::accent_of(thread.provider);
     let hover_t = ui.ctx().animate_bool_with_time(
         ui.make_persistent_id(("row_hover", thread.provider, &thread.id)),
         response.hovered(),
@@ -414,23 +394,16 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
         ui.painter()
             .rect_filled(rect, CornerRadius::same(6), style::accent_soft(ui));
         let bar = Rect::from_min_max(
-            pos2(rect.left() + 1.0, rect.top() + 5.0),
-            pos2(rect.left() + 3.5, rect.bottom() - 5.0),
+            pos2(rect.left() + 1.0, rect.top() + 6.0),
+            pos2(rect.left() + 3.0, rect.bottom() - 6.0),
         );
         ui.painter()
-            .rect_filled(bar, CornerRadius::same(2), style::accent(ui));
+            .rect_filled(bar, CornerRadius::same(1), style::accent(ui));
     } else if selected {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), style::BG_SURFACE_ACTIVE);
-        // Barra lateral sutil de acento indicando a conversa selecionada.
-        let bar = Rect::from_min_max(
-            pos2(rect.left() + 1.0, rect.top() + 5.0),
-            pos2(rect.left() + 3.5, rect.bottom() - 5.0),
-        );
-        ui.painter()
-            .rect_filled(bar, CornerRadius::same(2), style::accent(ui));
+            .rect_filled(rect, CornerRadius::same(6), style::BG_SURFACE);
     } else if hover_t > 0.01 {
-        let fill = style::lerp_color(Color32::TRANSPARENT, style::BG_SURFACE_HOVER, hover_t);
+        let fill = style::lerp_color(Color32::TRANSPARENT, style::BG_HOVER, hover_t);
         ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     }
 
@@ -440,7 +413,22 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
         pos2(rect.left() + pad + icon / 2.0, rect.center().y),
         Vec2::splat(icon),
     );
-    paint_logo(ui, thread.provider, icon_rect);
+    if status == RowStatus::Running {
+        // Ponto pulsante: só pede quadros enquanto o turno roda.
+        let t = ui.input(|i| i.time) as f32;
+        let pulse = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.4).sin();
+        let c = icon_rect.center();
+        ui.painter().circle_filled(
+            c,
+            3.0 + 2.5 * pulse,
+            accent.gamma_multiply(0.25 * (1.0 - pulse)),
+        );
+        ui.painter().circle_filled(c, 3.5, accent);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(33));
+    } else {
+        paint_logo(ui, thread.provider, icon_rect);
+    }
 
     let font = FontId::proportional(13.0);
     let weak = style::TEXT_MUTED;
@@ -455,23 +443,15 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
     );
     let title_left = icon_rect.right() + 8.0;
     let mut title_right = time_pos.x - 10.0;
-    if status != RowStatus::None {
-        let c = pos2(time_pos.x - 10.0, rect.center().y);
-        match status {
-            RowStatus::Running => {
-                egui::Spinner::new()
-                    .size(11.0)
-                    .paint_at(ui, Rect::from_center_size(c, Vec2::splat(11.0)));
-            }
-            RowStatus::Approval => {
-                ui.painter().circle_filled(c, 4.0, style::AMBER);
-            }
-            RowStatus::Unseen => {
-                ui.painter().circle_filled(c, 4.0, style::accent(ui));
-            }
-            RowStatus::None => {}
-        }
-        title_right -= 16.0;
+    let dot = match status {
+        RowStatus::Approval => Some(style::AMBER),
+        RowStatus::Unseen => Some(accent),
+        RowStatus::None | RowStatus::Running => None,
+    };
+    if let Some(color) = dot {
+        ui.painter()
+            .circle_filled(pos2(time_pos.x - 9.0, rect.center().y), 3.5, color);
+        title_right -= 14.0;
     }
     let title_color = if dimmed {
         style::TEXT_MUTED
