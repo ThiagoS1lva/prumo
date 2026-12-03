@@ -112,13 +112,16 @@ impl PrumoApp {
                             RichText::new("Conversa alterada fora do Prumo.").color(style::AMBER),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if style::ghost_button(ui, "Ignorar")
-                                .on_hover_text("Continuar daqui sem as mensagens de fora")
-                                .clicked()
+                            if style::ghost_button(
+                                ui,
+                                RichText::new("Ignorar").color(style::TEXT_SECONDARY),
+                            )
+                            .on_hover_text("Continuar daqui sem as mensagens de fora")
+                            .clicked()
                             {
                                 self.actions.push(Action::IgnoreOutsideChange(id.into()));
                             }
-                            if style::primary_button(ui, "Recarregar", true)
+                            if style::secondary_button(ui, "Recarregar")
                                 .on_hover_text("Reler a conversa e reabrir o chat")
                                 .clicked()
                             {
@@ -459,15 +462,9 @@ impl PrumoApp {
 
                 ui.horizontal(|ui| {
                     if supports_images
-                        && widgets::solar_icon_button(
+                        && style::icon_button(
                             ui,
                             widgets::SolarIcon::Paperclip,
-                            16.0,
-                            egui::vec2(26.0, 26.0),
-                            style::TEXT_SECONDARY,
-                            style::TEXT_PRIMARY,
-                        )
-                        .on_hover_text(
                             "Anexar imagens (ou cole com Ctrl+V, ou arraste para a conversa)",
                         )
                         .clicked()
@@ -500,7 +497,7 @@ impl PrumoApp {
                             self.actions.push(Action::SendChat(id.into()));
                         }
                         if running
-                            && style::danger_button(ui, "Parar")
+                            && style::secondary_button(ui, "Parar")
                                 .on_hover_text("Interromper o turno (Esc)")
                                 .clicked()
                         {

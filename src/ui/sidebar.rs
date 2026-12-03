@@ -43,7 +43,7 @@ impl PrumoApp {
         });
         if let Some((version, _)) = &self.update_ready {
             let text = format!("Versão {version} pronta · Reiniciar para atualizar");
-            if ui.button(text).clicked() {
+            if style::secondary_button(ui, text).clicked() {
                 self.actions.push(Action::ApplyUpdate);
             }
         }
@@ -424,7 +424,7 @@ impl PrumoApp {
                         listing.normal.len() - THREADS_PER_PROJECT
                     )
                 };
-                small_link(ui, text, || {
+                list_action(ui, text, || {
                     self.actions.push(Action::ToggleShowMore(view.path.clone()))
                 });
             }
@@ -437,7 +437,7 @@ impl PrumoApp {
                     } else {
                         format!("Arquivadas ({})", listing.archived.len())
                     };
-                    small_link(ui, text, || {
+                    list_action(ui, text, || {
                         self.actions
                             .push(Action::ToggleShowArchived(view.path.clone()))
                     });
@@ -481,15 +481,11 @@ impl PrumoApp {
             .show(ui, |ui| {
                 for s in self.suggestions.iter().take(MAX_SUGGESTIONS) {
                     ui.horizontal(|ui| {
-                        if widgets::solar_icon_button(
+                        if style::icon_button_small(
                             ui,
                             widgets::SolarIcon::Add,
-                            14.0,
-                            egui::vec2(20.0, 20.0),
-                            style::TEXT_SECONDARY,
-                            style::TEXT_PRIMARY,
+                            "Adicionar como projeto",
                         )
-                        .on_hover_text("Adicionar como projeto")
                         .clicked()
                         {
                             self.actions.push(Action::AddProject(s.path.clone()));
@@ -499,15 +495,11 @@ impl PrumoApp {
                         } else {
                             format!("{} conversas", s.thread_count)
                         };
-                        if widgets::solar_icon_button(
+                        if style::icon_button_small(
                             ui,
                             widgets::SolarIcon::Close,
-                            14.0,
-                            egui::vec2(20.0, 20.0),
-                            style::TEXT_MUTED,
-                            style::RED,
+                            "Ignorar esta pasta",
                         )
-                        .on_hover_text("Ignorar esta pasta")
                         .clicked()
                         {
                             self.actions.push(Action::IgnoreSuggestion(s.path.clone()));
@@ -520,7 +512,7 @@ impl PrumoApp {
                     });
                 }
                 if ignored > 0 {
-                    small_link(ui, format!("Mostrar ignoradas ({ignored})"), || {
+                    list_action(ui, format!("Mostrar ignoradas ({ignored})"), || {
                         self.actions.push(Action::RestoreSuggestions)
                     });
                 }
@@ -635,10 +627,11 @@ fn thread_entry(
     });
 }
 
-fn small_link(ui: &mut egui::Ui, text: String, on_click: impl FnOnce()) {
+/// Ação leve de lista ("Mostrar mais", "Mostrar ignoradas"): botão fantasma pequeno.
+fn list_action(ui: &mut egui::Ui, text: String, on_click: impl FnOnce()) {
     ui.horizontal(|ui| {
-        ui.add_space(8.0);
-        if ui.link(RichText::new(text).small()).clicked() {
+        ui.add_space(4.0);
+        if style::ghost_button_small(ui, &text).clicked() {
             on_click();
         }
     });

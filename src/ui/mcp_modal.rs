@@ -620,16 +620,8 @@ impl PrumoApp {
                     ui.label(RichText::new(msg).size(12.0).color(style::TEXT_MUTED));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::solar_icon_button(
-                        ui,
-                        widgets::SolarIcon::Close,
-                        14.0,
-                        Vec2::splat(24.0),
-                        style::TEXT_MUTED,
-                        style::TEXT_PRIMARY,
-                    )
-                    .on_hover_text("Fechar")
-                    .clicked()
+                    if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar (Esc)")
+                        .clicked()
                     {
                         close = true;
                     }
@@ -708,32 +700,7 @@ impl PrumoApp {
                 (Some(Provider::Antigravity), "Antigravity"),
             ] {
                 let active = self.mcp.filter_provider == opt;
-                let fill = if active {
-                    style::BG_SURFACE_ACTIVE
-                } else {
-                    Color32::TRANSPARENT
-                };
-                let text_col = if active {
-                    style::TEXT_PRIMARY
-                } else {
-                    style::TEXT_SECONDARY
-                };
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new(label).size(12.0).color(text_col))
-                            .fill(fill)
-                            .stroke(Stroke::new(
-                                1.0,
-                                if active {
-                                    style::BORDER_STRONG
-                                } else {
-                                    style::BORDER
-                                },
-                            ))
-                            .corner_radius(CornerRadius::same(6)),
-                    )
-                    .clicked()
-                {
+                if style::segment(ui, label, active).clicked() {
                     self.mcp.filter_provider = opt;
                 }
             }
@@ -823,11 +790,11 @@ impl PrumoApp {
                                     .color(style::TEXT_PRIMARY),
                             );
 
-                            badge(ui, s.transport.kind_label(), style::TEXT_SECONDARY);
-                            badge(ui, s.scope.label(), style::TEXT_MUTED);
+                            style::pill(ui, s.transport.kind_label(), style::TEXT_SECONDARY);
+                            style::pill(ui, s.scope.label(), style::TEXT_MUTED);
                             if !s.tools.is_empty() {
                                 let tip = s.tools.join("\n");
-                                badge(ui, &format!("{} tools", s.tools.len()), style::TEXT_SECONDARY)
+                                style::pill(ui, &format!("{} tools", s.tools.len()), style::TEXT_SECONDARY)
                                     .on_hover_text(tip);
                             }
 
@@ -852,9 +819,9 @@ impl PrumoApp {
                                             to_remove = Some((s.provider, s.scope, s.name.clone()));
                                         }
                                     } else {
-                                        if style::ghost_button(
+                                        if style::danger_ghost_button(
                                             ui,
-                                            RichText::new("Remover").size(11.5).color(style::RED),
+                                            RichText::new("Remover").size(11.5),
                                         )
                                         .clicked()
                                             && !busy
@@ -881,7 +848,7 @@ impl PrumoApp {
                                             ui,
                                             RichText::new(format!("Copiar p/ {}", other.label()))
                                                 .size(11.5)
-                                                .color(style::accent(ui)),
+                                                .color(style::TEXT_SECONDARY),
                                         )
                                         .on_hover_text(format!(
                                             "Cadastra uma cópia deste servidor no {}",
@@ -1199,7 +1166,7 @@ impl PrumoApp {
                             ui,
                             RichText::new("+ Adicionar")
                                 .size(11.5)
-                                .color(style::accent(ui)),
+                                .color(style::TEXT_SECONDARY),
                         )
                         .clicked()
                         {
@@ -1334,18 +1301,6 @@ impl PrumoApp {
                 .spawn_save(entries, target, scope, orig, cwd.to_path_buf(), ctx);
         }
     }
-}
-
-fn badge(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
-    egui::Frame::new()
-        .fill(style::BG_SIDEBAR)
-        .stroke(Stroke::new(1.0, style::BORDER))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(5, 1))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).size(10.5).color(color));
-        })
-        .response
 }
 
 #[cfg(test)]
