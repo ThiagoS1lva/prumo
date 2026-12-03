@@ -479,16 +479,39 @@ fn run_row(
     actions: &mut Vec<Action>,
 ) {
     let color = run.ci_state().map_or(style::TEXT_MUTED, ci_color);
+    let short_sha: String = run.head_sha.chars().take(7).collect();
+    let title = run.display_title.trim();
+    let subtitle = if !title.is_empty() {
+        title.to_string()
+    } else if !short_sha.is_empty() {
+        format!("{short_sha} · {}", run.event)
+    } else {
+        run.event.clone()
+    };
+    let row_h = if subtitle.is_empty() { 24.0 } else { 38.0 };
     let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::click());
-    let resp = resp
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(format!(
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), Sense::click());
+    let tip = if subtitle.is_empty() {
+        format!(
             "{} ({}) · {} — abrir no GitHub",
             run.workflow_name,
             run.head_branch,
             run.status_label()
-        ));
+        )
+    } else {
+        format!(
+            "{} ({}) · {}\n{} · {} ({})\nAbrir no GitHub",
+            run.workflow_name,
+            run.head_branch,
+            run.status_label(),
+            subtitle,
+            short_sha,
+            run.event,
+        )
+    };
+    let resp = resp
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(tip);
     if ui.is_rect_visible(rect) {
         if resp.hovered() {
             ui.painter()
@@ -496,29 +519,43 @@ fn run_row(
         }
         let mut child = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(rect.shrink2(egui::vec2(6.0, 0.0)))
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                .max_rect(rect.shrink2(egui::vec2(6.0, 3.0)))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
         );
-        status_dot(&mut child, color);
-        child.add_space(2.0);
+        child.spacing_mut().item_spacing.y = 1.0;
         let label = if show_branch {
             format!("{} · {}", run.workflow_name, run.head_branch)
         } else {
             run.workflow_name.clone()
         };
-        child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some(at) = run.created_at {
-                let ago = time_fmt::compact_since(at, now);
-                ui.label(RichText::new(ago).size(10.5).color(style::TEXT_MUTED));
-            }
-            ui.label(RichText::new(run.status_label()).size(11.0).color(color));
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        child.horizontal(|ui| {
+            status_dot(ui, color);
+            ui.add_space(2.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(at) = run.created_at {
+                    let ago = time_fmt::compact_since(at, now);
+                    ui.label(RichText::new(ago).size(10.5).color(style::TEXT_MUTED));
+                }
+                ui.label(RichText::new(run.status_label()).size(11.0).color(color));
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(label).size(12.0).color(style::TEXT_PRIMARY),
+                        )
+                        .truncate(),
+                    );
+                });
+            });
+        });
+        if !subtitle.is_empty() {
+            child.horizontal(|ui| {
+                ui.add_space(13.0);
                 ui.add(
-                    egui::Label::new(RichText::new(label).size(12.0).color(style::TEXT_PRIMARY))
+                    egui::Label::new(RichText::new(&subtitle).size(11.0).color(style::TEXT_MUTED))
                         .truncate(),
                 );
             });
-        });
+        }
     }
     if resp.clicked() {
         ui.ctx().open_url(egui::OpenUrl::new_tab(run.url.clone()));
