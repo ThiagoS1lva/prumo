@@ -352,6 +352,37 @@ pub fn panel_frame() -> egui::Frame {
         .corner_radius(CornerRadius::same(10))
 }
 
+/// Altura do cabeçalho dos panes laterais: com a margem de 12 px do cartão, dá 46 px.
+pub const SIDE_HEADER_H: f32 = 34.0;
+
+/// Cabeçalho comum dos panes laterais (Alterações, `.md`, GitHub e Cotas). `add` roda da
+/// direita para a esquerda: fechar primeiro, depois as ações e, por último, um
+/// `left_to_right` com o título ou as abas. Embaixo, um fio `BORDER` de borda a borda do cartão.
+pub fn side_header(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, SIDE_HEADER_H),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            ui.set_min_size(egui::vec2(width, SIDE_HEADER_H));
+            ui.spacing_mut().item_spacing.x = 4.0;
+            add(ui);
+        },
+    );
+    let rect = ui.available_rect_before_wrap();
+    ui.painter().hline(
+        (rect.left() - 14.0)..=(rect.right() + 14.0),
+        rect.top() + 2.0,
+        Stroke::new(1.0, BORDER),
+    );
+    ui.add_space(12.0);
+}
+
+/// Título de um pane lateral (dentro de `side_header`).
+pub fn side_title(ui: &mut Ui, title: &str) -> Response {
+    ui.label(RichText::new(title).strong().size(13.5).color(TEXT_PRIMARY))
+}
+
 /// Popover (seletor de modelo, menu `/`): `BG_PANEL`, borda forte, raio 12 e sombra.
 pub fn popover_frame() -> egui::Frame {
     egui::Frame::new()

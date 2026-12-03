@@ -23,26 +23,18 @@ impl PrumoApp {
         egui::Frame::new().show(ui, |ui| {
                 ui.set_width(ui.available_width());
 
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Cotas")
-                            .size(13.0)
-                            .strong()
-                            .color(style::TEXT_PRIMARY),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                style::side_header(ui, |ui| {
+                    {
                         if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar cotas")
                         .clicked()
                         {
                             self.side_pane = None;
                         }
-                        if style::ghost_button(
+                        if style::icon_button_small(
                             ui,
-                            RichText::new("Atualizar")
-                                .size(11.5)
-                                .color(style::TEXT_SECONDARY),
+                            widgets::SolarIcon::Refresh,
+                            "Consultar as cotas agora",
                         )
-                        .on_hover_text("Consultar as cotas agora")
                         .clicked()
                         {
                             self.actions.push(Action::RefreshUsage);
@@ -57,7 +49,10 @@ impl PrumoApp {
                             };
                             ui.label(RichText::new(text).size(11.0).color(style::TEXT_MUTED));
                         }
-                    });
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            style::side_title(ui, "Cotas");
+                        });
+                    }
                 });
 
                 for provider in [Provider::Claude, Provider::Antigravity] {
@@ -401,8 +396,8 @@ fn context_row(ui: &mut egui::Ui, context: Option<(u64, u64)>) {
         let bar_left = rect.left() + 62.0;
         let bar_right = (right_pos.x - 10.0).max(bar_left + 20.0);
         let bar = Rect::from_min_max(
-            pos2(bar_left, rect.center().y - 2.0),
-            pos2(bar_right, rect.center().y + 2.0),
+            pos2(bar_left, rect.center().y - 3.0),
+            pos2(bar_right, rect.center().y + 3.0),
         );
         painter.rect_filled(bar, CornerRadius::same(2), style::BG_SURFACE_ACTIVE);
         if anim > 0.002 {

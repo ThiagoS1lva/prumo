@@ -57,6 +57,8 @@ pub struct ChangesState {
     pub project: Option<PathBuf>,
     /// Com o leitor `.md` também aberto: qual aba está na frente.
     pub show_markdown: bool,
+    /// Alterações e `.md` abertos juntos: o cabeçalho mostra as duas abas no lugar do título.
+    pub tabs: bool,
     pub data: Option<GitChanges>,
     pub error: Option<SourceError>,
     pub at: Option<DateTime<Utc>>,
@@ -79,6 +81,7 @@ impl Default for ChangesState {
             open: false,
             project: None,
             show_markdown: false,
+            tabs: false,
             data: None,
             error: None,
             at: None,
@@ -306,30 +309,30 @@ impl PrumoApp {
     /// quando os dois estão abertos.
     pub(crate) fn side_panel(&mut self, ui: &mut egui::Ui) {
         let both = self.changes.open && self.md_viewer.open;
-        if both {
-            let md_name = self
-                .md_viewer
-                .active_path
-                .as_deref()
-                .and_then(|p| p.file_name())
-                .and_then(|n| n.to_str())
-                .unwrap_or("Markdown")
-                .to_string();
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                if side_tab(ui, "Alterações", !self.changes.show_markdown) {
-                    self.changes.show_markdown = false;
-                }
-                if side_tab(ui, &md_name, self.changes.show_markdown) {
-                    self.changes.show_markdown = true;
-                }
-            });
-            ui.add_space(6.0);
-        }
+        self.changes.tabs = both;
         if self.changes.open && !(both && self.changes.show_markdown) {
             self.changes_panel(ui);
         } else {
             self.md_viewer_panel(ui);
+        }
+    }
+
+    /// Abas Alterações / arquivo `.md`, no lugar do título quando os dois estão abertos.
+    pub(crate) fn files_tabs(&mut self, ui: &mut egui::Ui) {
+        let md_name = self
+            .md_viewer
+            .active_path
+            .as_deref()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("Markdown")
+            .to_string();
+        ui.spacing_mut().item_spacing.x = 2.0;
+        if side_tab(ui, "Alterações", !self.changes.show_markdown) {
+            self.changes.show_markdown = false;
+        }
+        if side_tab(ui, &md_name, self.changes.show_markdown) {
+            self.changes.show_markdown = true;
         }
     }
 
@@ -343,96 +346,80 @@ impl PrumoApp {
         let project_name = crate::projects::project_name(&project);
         let total = self.changes.data.as_ref().map_or(0, |d| d.worktree.len());
 
-        // Cabeçalho: título, projeto e contagem; à direita fechar, atualizar e citar.
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar (Ctrl+Shift+G)")
-                    .clicked()
-                {
-                    self.actions.push(Action::CloseChanges);
-                }
-                let worktree = self
-                    .changes
-                    .data
-                    .as_ref()
-                    .map(|d| d.worktree.clone())
-                    .unwrap_or_default();
-                if !worktree.is_empty()
-                    && style::ghost_button(
-                        ui,
-                        RichText::new("Pedir commit")
-                            .size(11.5)
-                            .color(style::TEXT_SECONDARY),
-                    )
+        // Cabeçalho: título (ou as abas), projeto e contagem; à direita fechar, atualizar e citar.
+        style::side_header(ui, |ui| {
+            if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar (Ctrl+Shift+G)")
+                .clicked()
+            {
+                self.actions.push(Action::CloseChanges);
+            }
+            let worktree = self
+                .changes
+                .data
+                .as_ref()
+                .map(|d| d.worktree.clone())
+                .unwrap_or_default();
+            if !worktree.is_empty()
+                && style::secondary_button(ui, RichText::new("Pedir commit").size(12.0))
                     .on_hover_text(
                         "Coloca no compositor um pedido para o agente commitar estas alterações",
                     )
                     .clicked()
-                {
-                    self.actions.push(Action::PrefillChat(
-                        project.clone(),
-                        commit_request(&worktree),
-                        None,
-                    ));
-                }
+            {
+                self.actions.push(Action::PrefillChat(
+                    project.clone(),
+                    commit_request(&worktree),
+                    None,
+                ));
+            }
+            if style::icon_button_small(ui, widgets::SolarIcon::Refresh, "Atualizar").clicked() {
+                self.actions.push(Action::RefreshGit(project.clone()));
+            }
+            if let Some(sel) = &self.changes.selection {
+                let n = sel.end - sel.start + 1;
+                let label = if n == 1 {
+                    "Citar 1 linha".to_string()
+                } else {
+                    format!("Citar {n} linhas")
+                };
                 if style::ghost_button(
                     ui,
-                    RichText::new("Atualizar")
-                        .size(11.5)
-                        .color(style::TEXT_SECONDARY),
+                    RichText::new(label).size(11.5).color(style::TEXT_SECONDARY),
                 )
+                .on_hover_text("Leva as linhas marcadas ao compositor da conversa")
                 .clicked()
+                    && let Some((_, DiffEntry::Ready { diff, .. })) =
+                        self.changes.diffs.get(&sel.key)
                 {
-                    self.actions.push(Action::RefreshGit(project.clone()));
+                    let text = quote_text(&sel.key.1, diff, sel.start, sel.end);
+                    self.actions.push(Action::PrefillChat(
+                        project.clone(),
+                        String::new(),
+                        Some(Quote {
+                            text,
+                            comment: String::new(),
+                        }),
+                    ));
+                    self.changes.selection = None;
                 }
-                if let Some(sel) = &self.changes.selection {
-                    let n = sel.end - sel.start + 1;
-                    let label = if n == 1 {
-                        "Citar 1 linha".to_string()
-                    } else {
-                        format!("Citar {n} linhas")
-                    };
-                    if style::ghost_button(
-                        ui,
-                        RichText::new(label).size(11.5).color(style::TEXT_SECONDARY),
-                    )
-                    .on_hover_text("Leva as linhas marcadas ao compositor da conversa")
-                    .clicked()
-                        && let Some((_, DiffEntry::Ready { diff, .. })) =
-                            self.changes.diffs.get(&sel.key)
-                    {
-                        let text = quote_text(&sel.key.1, diff, sel.start, sel.end);
-                        self.actions.push(Action::PrefillChat(
-                            project.clone(),
-                            String::new(),
-                            Some(Quote {
-                                text,
-                                comment: String::new(),
-                            }),
-                        ));
-                        self.changes.selection = None;
-                    }
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if self.changes.tabs {
+                    self.files_tabs(ui);
+                    return;
                 }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new("Alterações")
-                            .strong()
-                            .size(13.5)
-                            .color(style::TEXT_PRIMARY),
-                    );
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!("{project_name} · {total}"))
-                                .size(12.0)
-                                .color(style::TEXT_MUTED),
-                        )
-                        .truncate(),
+                style::side_title(ui, "Alterações");
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{project_name} · {total}"))
+                            .size(12.0)
+                            .color(style::TEXT_MUTED),
                     )
-                    .on_hover_text(project.display().to_string());
-                });
+                    .truncate(),
+                )
+                .on_hover_text(project.display().to_string());
             });
         });
-        ui.add_space(6.0);
 
         if let Some(err) = &self.changes.error {
             let resp = ui.colored_label(style::RED, &err.message);

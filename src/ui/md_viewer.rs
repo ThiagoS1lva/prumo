@@ -148,23 +148,18 @@ impl PrumoApp {
             .map(|p| p.display().to_string())
             .unwrap_or_default();
 
-        // Cabeçalho: nome do arquivo, toggle Estilizado/Puro, copiar e fechar.
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // Cabeçalho: nome do arquivo (ou as abas), Puro/Estilizado, copiar e fechar.
+        style::side_header(ui, |ui| {
+            {
                 if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar leitor")
                     .clicked()
                 {
                     self.md_viewer.close();
                 }
 
-                if style::ghost_button(
-                    ui,
-                    RichText::new("Copiar")
-                        .size(11.5)
-                        .color(style::TEXT_SECONDARY),
-                )
-                .on_hover_text("Copiar Markdown puro")
-                .clicked()
+                if style::ghost_button_small(ui, "Copiar")
+                    .on_hover_text("Copiar Markdown puro")
+                    .clicked()
                 {
                     ui.ctx().copy_text(self.md_viewer.content.clone());
                 }
@@ -186,6 +181,10 @@ impl PrumoApp {
                     });
 
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if self.changes.tabs {
+                        self.files_tabs(ui);
+                        return;
+                    }
                     ui.add(
                         egui::Label::new(
                             RichText::new(&file_name)
@@ -197,7 +196,7 @@ impl PrumoApp {
                     )
                     .on_hover_text(&full_path);
                 });
-            });
+            }
         });
 
         // Abas compactas quando há mais de um arquivo `.md` aberto na sessão.

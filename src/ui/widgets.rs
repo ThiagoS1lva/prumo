@@ -547,14 +547,14 @@ pub fn usage_bar(
         );
 
         let bar = Rect::from_min_max(
-            pos2(rect.left() + label_w, rect.center().y - 2.0),
-            pos2(rect.right() - pct_w, rect.center().y + 2.0),
+            pos2(rect.left() + label_w, rect.center().y - 3.0),
+            pos2(rect.right() - pct_w, rect.center().y + 3.0),
         );
-        painter.rect_filled(bar, CornerRadius::same(2), style::BG_SURFACE_ACTIVE);
+        painter.rect_filled(bar, CornerRadius::same(3), style::BG_SURFACE_ACTIVE);
         if anim_frac > 0.002 {
             let mut fill = bar;
             fill.set_right(bar.left() + bar.width() * anim_frac);
-            painter.rect_filled(fill, CornerRadius::same(2), accent_color);
+            painter.rect_filled(fill, CornerRadius::same(3), accent_color);
         }
         // Tracinho vertical bem visível (claro, sobressaindo tanto na barra cheia quanto no trilho).
         if let Some(p) = pace {
