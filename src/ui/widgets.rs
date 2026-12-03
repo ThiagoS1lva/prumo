@@ -597,3 +597,70 @@ pub fn usage_bar(
         }
     })
 }
+
+/// Canto superior esquerdo de um popover de tamanho `size` acima de `anchor`, centralizado nele
+/// e a `gap` de distância. Desliza para dentro de `bounds` quando não cabe centralizado; se não
+/// couber acima, encosta no topo de `bounds`.
+pub fn anchor_above_centered(
+    anchor: eframe::egui::Rect,
+    size: eframe::egui::Vec2,
+    bounds: eframe::egui::Rect,
+    gap: f32,
+) -> eframe::egui::Pos2 {
+    let max_x = (bounds.right() - size.x).max(bounds.left());
+    let x = (anchor.center().x - size.x / 2.0).clamp(bounds.left(), max_x);
+    let max_y = (bounds.bottom() - size.y).max(bounds.top());
+    let y = (anchor.top() - gap - size.y).clamp(bounds.top(), max_y);
+    eframe::egui::pos2(x, y)
+}
+
+#[cfg(test)]
+mod anchor_tests {
+    use super::anchor_above_centered;
+    use eframe::egui::{Rect, pos2, vec2};
+
+    fn bounds() -> Rect {
+        Rect::from_min_max(pos2(8.0, 8.0), pos2(792.0, 592.0))
+    }
+
+    #[test]
+    fn centraliza_acima_quando_cabe() {
+        let anchor = Rect::from_min_size(pos2(380.0, 500.0), vec2(40.0, 26.0));
+        let p = anchor_above_centered(anchor, vec2(320.0, 300.0), bounds(), 6.0);
+        assert_eq!(p, pos2(240.0, 194.0));
+    }
+
+    #[test]
+    fn desliza_nas_bordas() {
+        let left = Rect::from_min_size(pos2(10.0, 500.0), vec2(40.0, 26.0));
+        assert_eq!(
+            anchor_above_centered(left, vec2(320.0, 300.0), bounds(), 6.0).x,
+            8.0
+        );
+        let right = Rect::from_min_size(pos2(760.0, 500.0), vec2(30.0, 26.0));
+        assert_eq!(
+            anchor_above_centered(right, vec2(320.0, 300.0), bounds(), 6.0).x,
+            792.0 - 320.0
+        );
+    }
+
+    #[test]
+    fn nunca_sai_dos_limites() {
+        let b = bounds();
+        for (ax, ay, w, h) in [
+            (0.0, 0.0, 320.0, 300.0),
+            (780.0, 20.0, 320.0, 700.0),
+            (400.0, 100.0, 900.0, 300.0),
+        ] {
+            let anchor = Rect::from_min_size(pos2(ax, ay), vec2(20.0, 20.0));
+            let p = anchor_above_centered(anchor, vec2(w, h), b, 6.0);
+            assert!(p.x >= b.left() && p.y >= b.top(), "{p:?}");
+            if w <= b.width() {
+                assert!(p.x + w <= b.right(), "{p:?}");
+            }
+            if h <= b.height() {
+                assert!(p.y + h <= b.bottom(), "{p:?}");
+            }
+        }
+    }
+}

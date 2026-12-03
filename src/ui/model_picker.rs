@@ -1,11 +1,10 @@
-//! Popover unificado de seleção de provider, favoritos, modelo e esforço (3 colunas):
-//! - esquerda: ícones de Favoritos (estrela), Claude e Antigravity;
-//! - centro: busca + lista de modelos com estrela para favoritar e atalho Ctrl+1..9;
-//! - direita: níveis de esforço do provider atual.
+//! Seletor de modelo e esforço: um popover de uma coluna, centralizado acima do botão
+//! (`widgets::anchor_above_centered`). Busca, Favoritos (`Ctrl+1..9`), os modelos de cada
+//! provider (a troca de provider só em conversa nova) e o esforço segmentado no rodapé.
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Key, Margin, Rect, Response, RichText,
-    Sense, Stroke, Ui, Vec2, pos2,
+    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Key, Rect, Response, RichText, Sense,
+    Stroke, Ui, Vec2, pos2,
 };
 
 use crate::app::{Action, PrumoApp};
@@ -15,9 +14,8 @@ use crate::chat::{EFFORTS, MODELS};
 use crate::model::Provider;
 use crate::ui::{style, widgets};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PickerTab {
-    #[default]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PickerTab {
     Favorites,
     Provider(Provider),
 }
@@ -117,14 +115,15 @@ impl PrumoApp {
         };
 
         let btn = picker_pill_button(ui, provider, &pill_text);
+        let open_id = ui.make_persistent_id(("model_picker_open", id));
+        let mut open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
         if btn.clicked() {
+            open = !open;
             self.picker_search.clear();
-            // Abre em Favoritos se houver algum; senão, direto no provider atual.
-            if self.config.favorite_models.is_empty() || !can_switch_provider {
-                self.picker_tab = PickerTab::Provider(provider);
-            } else {
-                self.picker_tab = PickerTab::Favorites;
-            }
+        }
+        if !open {
+            ui.data_mut(|d| d.insert_temp(open_id, false));
+            return;
         }
 
         let claude_models = if provider == Provider::Claude && !live_models.is_empty() {
@@ -143,206 +142,247 @@ impl PrumoApp {
             default_efforts(provider)
         };
 
-        egui::Popup::from_toggle_button_response(&btn)
-            .align(egui::RectAlign::TOP_START)
-            .gap(6.0)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .frame(
-                egui::Frame::new()
-                    .fill(style::BG_SIDEBAR)
-                    .stroke(Stroke::new(1.0, style::BORDER_STRONG))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::same(0)),
-            )
-            .show(|ui| {
-                ui.set_width(476.0);
-                ui.horizontal_top(|ui| {
+        // Centralizado acima do botão, dentro da área da conversa (margem de 8 px).
+        // O `clip_rect` aqui é o do compositor; na vertical vale a janela (sem a barra de título).
+        let clip = ui.clip_rect();
+        let screen = ui.ctx().content_rect();
+        let bounds = Rect::from_min_max(
+            pos2(clip.left(), screen.top() + 40.0),
+            pos2(clip.right(), btn.rect.bottom()),
+        )
+        .shrink(8.0);
+        let width = PICKER_WIDTH.min(bounds.width());
+        let height_id = open_id.with("altura");
+        let last_height = ui.data(|d| d.get_temp::<f32>(height_id).unwrap_or(360.0));
+        let pos =
+            widgets::anchor_above_centered(btn.rect, Vec2::new(width, last_height), bounds, 6.0);
+        let area = egui::Area::new(open_id.with("area"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .show(ui.ctx(), |ui| {
+                style::popover_frame().show(ui, |ui| {
+                    ui.set_width(width - 2.0);
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
-
-                    // 1. Rail lateral (Favoritos, Claude, Antigravity)
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(44.0, 290.0),
-                        egui::Layout::top_down(egui::Align::Center),
-                        |ui| {
-                            ui.add_space(10.0);
-                            if rail_star_button(ui, self.picker_tab == PickerTab::Favorites)
-                                .on_hover_text("Favoritos (Ctrl+1..9)")
-                                .clicked()
-                            {
-                                self.picker_tab = PickerTab::Favorites;
-                            }
-                            ui.add_space(6.0);
-                            for p in [Provider::Claude, Provider::Antigravity] {
-                                let active = self.picker_tab == PickerTab::Provider(p);
-                                if rail_provider_button(ui, p, active)
-                                    .on_hover_text(p.label())
-                                    .clicked()
-                                {
-                                    self.picker_tab = PickerTab::Provider(p);
-                                }
-                                ui.add_space(4.0);
-                            }
-                        },
-                    );
-
-                    vertical_divider(ui, 290.0);
-
-                    // 2. Coluna central: busca + lista de modelos
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(268.0, 290.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.add_space(8.0);
-                            // Campo de busca com lupa desenhada e sublinhado azul no foco.
-                            let search_id = ui.make_persistent_id(("picker_search", id));
-                            let search_focused = ui.memory(|m| m.has_focus(search_id));
-                            ui.horizontal(|ui| {
-                                ui.add_space(10.0);
-                                draw_search_icon(ui);
-                                ui.add_space(4.0);
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.picker_search)
-                                        .id(search_id)
-                                        .frame(egui::Frame::NONE)
-                                        .hint_text(
-                                            RichText::new("Buscar modelos…")
-                                                .color(style::TEXT_MUTED),
-                                        )
-                                        .desired_width(224.0),
-                                );
-                            });
-                            ui.add_space(4.0);
-                            let line_color = if search_focused {
-                                style::accent_line(ui)
-                            } else {
-                                style::BORDER
-                            };
-                            let rect = ui.available_rect_before_wrap();
-                            ui.painter().hline(
-                                (rect.left() + 10.0)..=(rect.right() - 10.0),
-                                rect.top(),
-                                Stroke::new(1.0, line_color),
-                            );
-                            ui.add_space(6.0);
-
-                            let query = self.picker_search.trim().to_lowercase();
-                            let entries = build_entries(
-                                self.picker_tab,
-                                &query,
-                                &self.config.favorite_models,
-                                &claude_models,
-                                &agy_models,
-                            );
-
-                            egui::ScrollArea::vertical()
-                                .id_salt(("picker_models", id))
-                                .max_height(240.0)
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    if entries.is_empty() {
-                                        ui.add_space(28.0);
-                                        ui.vertical_centered(|ui| {
-                                            let msg = if self.picker_tab == PickerTab::Favorites
-                                                && query.is_empty()
-                                            {
-                                                "Clique na estrela de um modelo\npara favoritar aqui."
-                                            } else {
-                                                "Nenhum modelo encontrado."
-                                            };
-                                            ui.label(
-                                                RichText::new(msg)
-                                                    .size(12.0)
-                                                    .color(style::TEXT_MUTED),
-                                            );
-                                        });
-                                        return;
-                                    }
-
-                                    for entry in &entries {
-                                        let is_selected =
-                                            entry.provider == provider && entry.value == model;
-                                        let fav_idx = self
-                                            .config
-                                            .favorite_models
-                                            .iter()
-                                            .position(|k| k == &entry.fav_key);
-                                        let allowed =
-                                            can_switch_provider || entry.provider == provider;
-                                        let shortcut = (self.picker_tab == PickerTab::Favorites
-                                            && query.is_empty())
-                                        .then_some(fav_idx)
-                                        .flatten()
-                                        .filter(|&i| i < 9)
-                                        .map(|i| format!("Ctrl+{}", i + 1));
-
-                                        let (row_clicked, star_clicked) = model_row(
-                                            ui,
-                                            entry.provider,
-                                            &entry.label,
-                                            is_selected,
-                                            fav_idx.is_some(),
-                                            shortcut.as_deref(),
-                                            allowed,
-                                        );
-                                        if star_clicked {
-                                            self.actions.push(Action::ToggleFavoriteModel(
-                                                entry.fav_key.clone(),
-                                            ));
-                                        } else if row_clicked && allowed {
-                                            // Não fecha o popover: permite escolher modelo e esforço juntos.
-                                            self.actions.push(Action::PickChatModel(
-                                                id.into(),
-                                                entry.provider,
-                                                entry.value.clone(),
-                                            ));
-                                        }
-                                    }
-                                });
-                        },
-                    );
-
-                    vertical_divider(ui, 290.0);
-
-                    // 3. Coluna direita: esforço (Thinking Level)
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(162.0, 290.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.add_space(10.0);
-                            ui.horizontal(|ui| {
-                                ui.add_space(12.0);
-                                ui.label(
-                                    RichText::new("Esforço")
-                                        .size(12.5)
-                                        .strong()
-                                        .color(style::TEXT_SECONDARY),
-                                );
-                            });
-                            ui.add_space(6.0);
-                            let rect = ui.available_rect_before_wrap();
-                            ui.painter().hline(
-                                (rect.left() + 10.0)..=(rect.right() - 10.0),
-                                rect.top(),
-                                Stroke::new(1.0, style::BORDER),
-                            );
-                            ui.add_space(6.0);
-
-                            for opt in &efforts {
-                                let active = opt.value == effort;
-                                if effort_row(ui, &opt.label, active).clicked() {
-                                    // Mantém aberto até o usuário clicar fora.
-                                    self.actions.push(Action::SetChatModelEffort(
-                                        id.into(),
-                                        model.clone(),
-                                        opt.value.clone(),
-                                    ));
-                                }
-                            }
+                    self.picker_body(
+                        ui,
+                        PickerBody {
+                            id,
+                            provider,
+                            model: &model,
+                            effort: &effort,
+                            can_switch_provider,
+                            claude_models: &claude_models,
+                            agy_models: &agy_models,
+                            efforts: &efforts,
                         },
                     );
                 });
             });
+        let rect = area.response.rect;
+        let outside = ui.input(|i| {
+            i.pointer.any_pressed()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| !rect.contains(p) && !btn.rect.contains(p))
+        });
+        let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+        if outside || esc {
+            open = false;
+        }
+        ui.data_mut(|d| {
+            d.insert_temp(open_id, open);
+            d.insert_temp(height_id, rect.height());
+        });
     }
+
+    /// Busca, Favoritos, os modelos de cada provider e o esforço no rodapé.
+    fn picker_body(&mut self, ui: &mut Ui, b: PickerBody<'_>) {
+        ui.add_space(8.0);
+        let search_id = ui.make_persistent_id(("picker_search", b.id));
+        let search_focused = ui.memory(|m| m.has_focus(search_id));
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            draw_search_icon(ui);
+            ui.add_space(6.0);
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut self.picker_search)
+                    .id(search_id)
+                    .frame(egui::Frame::NONE)
+                    .hint_text(RichText::new("Buscar modelos…").color(style::TEXT_MUTED))
+                    .desired_width(ui.available_width() - 12.0),
+            );
+            if !search_focused && !resp.has_focus() && self.picker_search.is_empty() {
+                resp.request_focus();
+            }
+        });
+        ui.add_space(8.0);
+        let rect = ui.available_rect_before_wrap();
+        ui.painter()
+            .hline(rect.x_range(), rect.top(), Stroke::new(1.0, style::BORDER));
+        ui.add_space(4.0);
+
+        let query = self.picker_search.trim().to_lowercase();
+        let mut sections: Vec<(Option<Provider>, &str, Vec<PickerEntry>)> = Vec::new();
+        if !query.is_empty() {
+            sections.push((
+                None,
+                "",
+                build_entries(
+                    PickerTab::Favorites,
+                    &query,
+                    &[],
+                    b.claude_models,
+                    b.agy_models,
+                ),
+            ));
+        } else {
+            if !self.config.favorite_models.is_empty() {
+                sections.push((
+                    None,
+                    "Favoritos",
+                    build_entries(
+                        PickerTab::Favorites,
+                        "",
+                        &self.config.favorite_models,
+                        b.claude_models,
+                        b.agy_models,
+                    ),
+                ));
+            }
+            for p in [Provider::Claude, Provider::Antigravity] {
+                if b.can_switch_provider || p == b.provider {
+                    sections.push((
+                        Some(p),
+                        p.label(),
+                        build_entries(
+                            PickerTab::Provider(p),
+                            "",
+                            &[],
+                            b.claude_models,
+                            b.agy_models,
+                        ),
+                    ));
+                }
+            }
+        }
+
+        egui::ScrollArea::vertical()
+            .id_salt(("picker_models", b.id))
+            .max_height(300.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                if sections.iter().all(|(_, _, e)| e.is_empty()) {
+                    ui.add_space(20.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new("Nenhum modelo encontrado.")
+                                .size(12.0)
+                                .color(style::TEXT_MUTED),
+                        );
+                    });
+                    ui.add_space(20.0);
+                    return;
+                }
+                for (logo, title, entries) in &sections {
+                    if !title.is_empty() {
+                        section_header(ui, *logo, title);
+                    }
+                    let favorites = title == &"Favoritos";
+                    for entry in entries {
+                        let fav_idx = self
+                            .config
+                            .favorite_models
+                            .iter()
+                            .position(|k| k == &entry.fav_key);
+                        let allowed = b.can_switch_provider || entry.provider == b.provider;
+                        let shortcut = favorites
+                            .then_some(fav_idx)
+                            .flatten()
+                            .filter(|&i| i < 9)
+                            .map(|i| format!("Ctrl+{}", i + 1));
+                        let (row_clicked, star_clicked) = model_row(
+                            ui,
+                            entry.provider,
+                            &entry.label,
+                            entry.provider == b.provider && &entry.value == b.model,
+                            fav_idx.is_some(),
+                            shortcut.as_deref(),
+                            allowed,
+                        );
+                        if star_clicked {
+                            self.actions
+                                .push(Action::ToggleFavoriteModel(entry.fav_key.clone()));
+                        } else if row_clicked && allowed {
+                            // Não fecha: dá para escolher modelo e esforço juntos.
+                            self.actions.push(Action::PickChatModel(
+                                b.id.into(),
+                                entry.provider,
+                                entry.value.clone(),
+                            ));
+                        }
+                    }
+                    ui.add_space(4.0);
+                }
+            });
+
+        if b.efforts.is_empty() {
+            return;
+        }
+        let rect = ui.available_rect_before_wrap();
+        ui.painter()
+            .hline(rect.x_range(), rect.top(), Stroke::new(1.0, style::BORDER));
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            ui.label(RichText::new("Esforço").size(11.5).color(style::TEXT_MUTED));
+        });
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(2.0, 4.0);
+            ui.add_space(10.0);
+            for opt in b.efforts {
+                if style::segment(ui, &opt.label, &opt.value == b.effort).clicked() {
+                    self.actions.push(Action::SetChatModelEffort(
+                        b.id.into(),
+                        b.model.clone(),
+                        opt.value.clone(),
+                    ));
+                }
+            }
+        });
+        ui.add_space(8.0);
+    }
+}
+
+const PICKER_WIDTH: f32 = 340.0;
+
+struct PickerBody<'a> {
+    id: &'a str,
+    provider: Provider,
+    model: &'a Option<String>,
+    effort: &'a Option<String>,
+    can_switch_provider: bool,
+    claude_models: &'a [SelectOption],
+    agy_models: &'a [SelectOption],
+    efforts: &'a [SelectOption],
+}
+
+/// Título de grupo do seletor: logo do provider (ou nada) e o nome em `TEXT_MUTED`.
+fn section_header(ui: &mut Ui, logo: Option<Provider>, title: &str) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::hover());
+    let mut x = rect.left() + 14.0;
+    if let Some(p) = logo {
+        let icon = Rect::from_center_size(pos2(x + 6.0, rect.center().y + 2.0), Vec2::splat(12.0));
+        widgets::paint_logo(ui, p, icon);
+        x += 18.0;
+    }
+    ui.painter().text(
+        pos2(x, rect.center().y + 2.0),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(11.5),
+        style::TEXT_MUTED,
+    );
 }
 
 fn build_entries(
@@ -445,63 +485,6 @@ fn picker_pill_button(ui: &mut Ui, provider: Provider, text: &str) -> Response {
     resp
 }
 
-fn rail_star_button(ui: &mut Ui, active: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(36.0, 32.0), Sense::click());
-    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    if ui.is_rect_visible(rect) {
-        if resp.hovered() {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), style::BG_SURFACE_HOVER);
-        }
-        draw_star(
-            ui,
-            rect.center(),
-            7.5,
-            active,
-            if active {
-                style::TEXT_PRIMARY
-            } else {
-                style::TEXT_MUTED
-            },
-        );
-        if active {
-            let bar = Rect::from_min_max(
-                pos2(rect.right() + 1.0, rect.top() + 5.0),
-                pos2(rect.right() + 3.5, rect.bottom() - 5.0),
-            );
-            ui.painter()
-                .rect_filled(bar, CornerRadius::same(2), style::accent(ui));
-        }
-    }
-    resp
-}
-
-fn rail_provider_button(ui: &mut Ui, provider: Provider, active: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(36.0, 32.0), Sense::click());
-    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    if ui.is_rect_visible(rect) {
-        if resp.hovered() || active {
-            let fill = if active {
-                style::BG_SURFACE_ACTIVE
-            } else {
-                style::BG_SURFACE_HOVER
-            };
-            ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-        }
-        let icon = Rect::from_center_size(rect.center(), Vec2::splat(16.0));
-        widgets::paint_logo(ui, provider, icon);
-        if active {
-            let bar = Rect::from_min_max(
-                pos2(rect.right() + 1.0, rect.top() + 5.0),
-                pos2(rect.right() + 3.5, rect.bottom() - 5.0),
-            );
-            ui.painter()
-                .rect_filled(bar, CornerRadius::same(2), style::accent(ui));
-        }
-    }
-    resp
-}
-
 /// Linha de modelo: `[logo] Nome [✓]` à esquerda e `[Ctrl+N] [★]` à direita.
 fn model_row(
     ui: &mut Ui,
@@ -512,7 +495,8 @@ fn model_row(
     shortcut: Option<&str>,
     allowed: bool,
 ) -> (bool, bool) {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(260.0, 30.0), Sense::click());
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), Sense::click());
     let star_rect = Rect::from_center_size(
         pos2(rect.right() - 16.0, rect.center().y),
         Vec2::splat(22.0),
@@ -606,55 +590,6 @@ fn model_row(
     let star_clicked = clicked && star_hovered;
     let row_clicked = clicked && !star_hovered;
     (row_clicked, star_clicked)
-}
-
-fn effort_row(ui: &mut Ui, label: &str, selected: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(154.0, 30.0), Sense::click());
-    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let hover_t = ui.ctx().animate_bool_with_time(
-        ui.make_persistent_id(("effort_row_hover", label)),
-        resp.hovered(),
-        0.12,
-    );
-    if ui.is_rect_visible(rect) {
-        if hover_t > 0.01 {
-            let inner = rect.shrink2(egui::vec2(6.0, 1.0));
-            ui.painter().rect_filled(
-                inner,
-                CornerRadius::same(6),
-                style::lerp_color(Color32::TRANSPARENT, style::BG_SURFACE_HOVER, hover_t),
-            );
-        }
-        let fg = if selected {
-            Color32::WHITE
-        } else {
-            style::TEXT_SECONDARY
-        };
-        ui.painter().text(
-            pos2(rect.left() + 14.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(13.0),
-            fg,
-        );
-        if selected {
-            draw_check(
-                ui,
-                pos2(rect.right() - 18.0, rect.center().y),
-                style::TEXT_PRIMARY,
-            );
-        }
-    }
-    resp
-}
-
-fn vertical_divider(ui: &mut Ui, height: f32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, height), Sense::hover());
-    ui.painter().vline(
-        rect.center().x,
-        rect.y_range(),
-        Stroke::new(1.0, style::BORDER),
-    );
 }
 
 fn draw_search_icon(ui: &mut Ui) {

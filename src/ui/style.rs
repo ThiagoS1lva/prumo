@@ -352,6 +352,20 @@ pub fn panel_frame() -> egui::Frame {
         .corner_radius(CornerRadius::same(10))
 }
 
+/// Popover (seletor de modelo, menu `/`): `BG_PANEL`, borda forte, raio 12 e sombra.
+pub fn popover_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(BG_PANEL)
+        .stroke(Stroke::new(1.0, BORDER_STRONG))
+        .corner_radius(CornerRadius::same(12))
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 8],
+            blur: 24,
+            spread: 0,
+            color: Color32::from_black_alpha(110),
+        })
+}
+
 pub fn card_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(BG_SURFACE)
