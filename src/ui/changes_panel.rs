@@ -856,6 +856,15 @@ impl PrumoApp {
     }
 }
 
+/// "1 arquivo" / "N arquivos".
+pub fn files_label(n: u32) -> String {
+    if n == 1 {
+        "1 arquivo".into()
+    } else {
+        format!("{n} arquivos")
+    }
+}
+
 /// Aba do topo do painel lateral (Alterações / arquivo `.md`). Devolve se foi clicada.
 fn side_tab(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
     style::segment(ui, label, active).clicked()

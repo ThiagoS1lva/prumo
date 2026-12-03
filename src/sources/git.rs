@@ -29,6 +29,10 @@ pub struct GitStatus {
     pub untracked: u32,
     /// Arquivos em conflito (merge/rebase).
     pub conflicts: u32,
+    /// Linhas adicionadas e removidas nos arquivos rastreados (staged ou não) em relação ao
+    /// `HEAD`. Arquivos novos entram em `untracked`, não aqui.
+    pub lines_added: u32,
+    pub lines_removed: u32,
 }
 
 impl GitStatus {
@@ -167,7 +171,33 @@ pub fn status(dir: &Path) -> Result<Option<GitStatus>, SourceError> {
         dir,
         STATUS_TIMEOUT,
     )?;
-    Ok(Some(parse_status(&out)))
+    let mut st = parse_status(&out);
+    // Só com mudança em arquivo rastreado e com `HEAD` (repositório sem commits não tem base).
+    if st.staged + st.unstaged > 0 && st.head_short.is_some() {
+        let out = probe::run(
+            "git",
+            &[
+                "--no-optional-locks",
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--numstat",
+                "-z",
+                "HEAD",
+            ],
+            dir,
+            STATUS_TIMEOUT,
+        )?;
+        (st.lines_added, st.lines_removed) = sum_numstat(&parse_numstat_z(&out));
+    }
+    Ok(Some(st))
+}
+
+/// Soma as linhas do `--numstat` (binários, sem contagem, não entram).
+pub fn sum_numstat(numstat: &[(Option<u32>, Option<u32>, String)]) -> (u32, u32) {
+    numstat.iter().fold((0, 0), |(a, r), (add, del, _)| {
+        (a + add.unwrap_or(0), r + del.unwrap_or(0))
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -694,6 +724,8 @@ mod tests {
     fn junta_name_status_e_numstat_com_renomeacao_e_binario() {
         let statuses = parse_name_status_z(&raw_fixture("name-status-z.bin"));
         let numstat = parse_numstat_z(&raw_fixture("numstat-z.bin"));
+        // O binário (sem contagem) não entra na soma.
+        assert_eq!(sum_numstat(&numstat), (4, 2));
         let files = merge_changes(statuses, &numstat);
         let resumo: Vec<_> = files
             .iter()
