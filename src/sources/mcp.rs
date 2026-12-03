@@ -234,6 +234,44 @@ pub fn is_sensitive_key(key: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
+/// Mascara os segredos de um comando ou URL para mostrar na lista: o valor depois de uma flag
+/// sensível (`--api-key X`), o de `--flag=X`/`CHAVE=X` com nome sensível, e parâmetros de
+/// query sensíveis (`?token=X`). O resto fica igual.
+pub fn mask_command(summary: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut mask_next = false;
+    for word in summary.split(' ') {
+        if mask_next && !word.is_empty() {
+            out.push(mask_secret(word));
+            mask_next = false;
+            continue;
+        }
+        if let Some((name, value)) = word.split_once('=')
+            && !value.is_empty()
+        {
+            // `--api-key=X`, `TOKEN=X` ou `https://h/p?token=X&a=b`.
+            if let Some((base, query)) = word.split_once('?') {
+                let params: Vec<String> = query
+                    .split('&')
+                    .map(|kv| match kv.split_once('=') {
+                        Some((k, v)) if is_sensitive_key(k) => format!("{k}={}", mask_secret(v)),
+                        _ => kv.to_string(),
+                    })
+                    .collect();
+                out.push(format!("{base}?{}", params.join("&")));
+            } else if is_sensitive_key(name.trim_start_matches('-')) {
+                out.push(format!("{name}={}", mask_secret(value)));
+            } else {
+                out.push(word.to_string());
+            }
+            continue;
+        }
+        mask_next = word.starts_with('-') && is_sensitive_key(word.trim_start_matches('-'));
+        out.push(word.to_string());
+    }
+    out.join(" ")
+}
+
 /// Mascara um valor sensível para exibição na UI (nunca expõe o segredo inteiro por padrão).
 pub fn mask_secret(value: &str) -> String {
     let trimmed = value.trim();
@@ -1090,6 +1128,26 @@ pub fn claude_reset_project_choices(cwd: &Path) -> Result<(), SourceError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mascara_segredos_no_comando() {
+        assert_eq!(
+            mask_command("npx -y @upstash/context7-mcp --api-key ctx7sk-abcdefghij1234"),
+            "npx -y @upstash/context7-mcp --api-key ••••1234"
+        );
+        assert_eq!(
+            mask_command("node srv.js --token=abcdefghijkl9999 --port=3000"),
+            "node srv.js --token=••••9999 --port=3000"
+        );
+        assert_eq!(
+            mask_command("https://mcp.exemplo.com/sse?apiKey=segredo123456&x=1"),
+            "https://mcp.exemplo.com/sse?apiKey=••••3456&x=1"
+        );
+        assert_eq!(
+            mask_command("uvx servidor --verbose"),
+            "uvx servidor --verbose"
+        );
+    }
+
     use super::*;
 
     #[test]
