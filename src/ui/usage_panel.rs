@@ -123,7 +123,36 @@ impl PrumoApp {
                     Stroke::new(1.0, style::BORDER),
                 );
                 ui.add_space(8.0);
-                context_row(ui, selected_context);
+                // Contexto num cartão, com o gasto estimado da conversa aberta.
+                let cost = self
+                    .selected
+                    .as_ref()
+                    .and_then(|(_, id)| self.threads.iter().find(|t| &t.id == id))
+                    .and_then(|t| t.cost_usd);
+                style::card_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    context_row(ui, selected_context);
+                    if let Some(cost) = cost {
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Gasto estimado da conversa")
+                                    .size(12.0)
+                                    .color(style::TEXT_SECONDARY),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(widgets::usd(cost))
+                                            .size(12.0)
+                                            .color(style::TEXT_PRIMARY),
+                                    );
+                                },
+                            );
+                        });
+                    }
+                });
 
                 // Divisória + seção compacta de MCPs logo abaixo de Contexto.
                 ui.add_space(8.0);

@@ -223,64 +223,7 @@ fn show_snapshot(
     section_label(ui, "Pull request");
     ui.add_space(4.0);
     if let Some(pr) = &snap.pr {
-        egui::Frame::new()
-            .fill(style::BG_SURFACE)
-            .stroke(Stroke::new(1.0, style::BORDER))
-            .corner_radius(CornerRadius::same(7))
-            .inner_margin(Margin::symmetric(9, 7))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let num = ui
-                        .add(
-                            egui::Label::new(
-                                RichText::new(format!("#{}", pr.number))
-                                    .size(12.0)
-                                    .strong()
-                                    .color(style::TEXT_PRIMARY),
-                            )
-                            .sense(Sense::click()),
-                        )
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Abrir PR no GitHub");
-                    if num.clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(pr.url.clone()));
-                    }
-                    if pr.is_draft {
-                        style::pill(ui, "Rascunho", style::TEXT_MUTED);
-                    }
-                    if let Some(dec) = pr.review_decision {
-                        let color = match dec {
-                            ReviewDecision::Approved => style::GREEN,
-                            ReviewDecision::ChangesRequested => style::RED,
-                            ReviewDecision::ReviewRequired => style::AMBER,
-                        };
-                        style::pill(ui, dec.label(), color);
-                    }
-                });
-                ui.add_space(3.0);
-                let title = ui
-                    .add(
-                        egui::Label::new(
-                            RichText::new(&pr.title)
-                                .size(12.0)
-                                .color(style::TEXT_PRIMARY),
-                        )
-                        .sense(Sense::click()),
-                    )
-                    .on_hover_cursor(CursorIcon::PointingHand);
-                if title.clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(pr.url.clone()));
-                }
-                if let Some(summary) = pr.checks.summary() {
-                    ui.add_space(4.0);
-                    let color = pr.checks.state().map_or(style::TEXT_MUTED, ci_color);
-                    ui.horizontal(|ui| {
-                        status_dot(ui, color);
-                        ui.label(RichText::new(summary).size(11.5).color(color));
-                    });
-                }
-            });
+        pr_card(ui, pr);
     } else {
         let msg = match &snap.branch {
             Some(b) => format!("Sem PR para `{b}`"),
@@ -357,6 +300,73 @@ fn show_snapshot(
             ui.add_space(4.0);
         }
     }
+}
+
+/// Estado do PR em PT-BR e a cor da pílula (o `gh` manda `OPEN`, `MERGED`, `CLOSED`).
+fn pr_state(state: &str, draft: bool) -> (&'static str, Color32) {
+    match state.to_ascii_uppercase().as_str() {
+        "MERGED" => ("Mesclado", style::TEXT_SECONDARY),
+        "CLOSED" => ("Fechado", style::RED),
+        _ if draft => ("Rascunho", style::TEXT_MUTED),
+        _ => ("Aberto", style::GREEN),
+    }
+}
+
+/// Cartão do PR da branch: estado, número, revisão, título, branch, checks e Abrir no GitHub.
+fn pr_card(ui: &mut egui::Ui, pr: &crate::sources::github::PullRequest) {
+    style::card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let (label, color) = pr_state(&pr.state, pr.is_draft);
+            style::pill(ui, label, color);
+            ui.label(
+                RichText::new(format!("#{}", pr.number))
+                    .monospace()
+                    .size(12.0)
+                    .color(style::TEXT_MUTED),
+            );
+            if let Some(dec) = pr.review_decision {
+                let color = match dec {
+                    ReviewDecision::Approved => style::GREEN,
+                    ReviewDecision::ChangesRequested => style::RED,
+                    ReviewDecision::ReviewRequired => style::AMBER,
+                };
+                style::pill(ui, dec.label(), color);
+            }
+        });
+        ui.add_space(6.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(&pr.title)
+                    .font(egui::FontId::new(13.5, style::bold_family()))
+                    .color(style::TEXT_PRIMARY),
+            )
+            .wrap(),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(&pr.head_ref)
+                .monospace()
+                .size(11.5)
+                .color(style::TEXT_SECONDARY),
+        );
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if let Some(summary) = pr.checks.summary() {
+                let color = pr.checks.state().map_or(style::TEXT_MUTED, ci_color);
+                status_dot(ui, color);
+                ui.label(RichText::new(summary).size(11.5).color(color));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if style::secondary_button(ui, RichText::new("Abrir no GitHub").size(12.0))
+                    .clicked()
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(pr.url.clone()));
+                }
+            });
+        });
+    });
 }
 
 pub(crate) fn issue_card(
@@ -592,5 +602,16 @@ pub(crate) fn ci_color(state: CiState) -> Color32 {
         CiState::Success => style::GREEN,
         CiState::Pending => style::AMBER,
         CiState::Failure => style::RED,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn estado_do_pr_em_portugues() {
+        assert_eq!(super::pr_state("OPEN", false).0, "Aberto");
+        assert_eq!(super::pr_state("OPEN", true).0, "Rascunho");
+        assert_eq!(super::pr_state("MERGED", false).0, "Mesclado");
+        assert_eq!(super::pr_state("closed", false).0, "Fechado");
     }
 }
