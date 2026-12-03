@@ -217,7 +217,7 @@ pub fn bubble_size(att: &Attachment) -> Vec2 {
 /// enquanto a textura não chega.
 pub fn paint_cover(ui: &egui::Ui, rect: Rect, tex: Option<&TextureHandle>, radius: u8) {
     let Some(tex) = tex else {
-        ui.painter().rect_filled(rect, radius, style::BG_SIDEBAR);
+        ui.painter().rect_filled(rect, radius, style::BG_PANEL);
         return;
     };
     let [w, h] = tex.resolution();

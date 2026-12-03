@@ -112,7 +112,7 @@ pub fn solar_icon_button(
     if ui.is_rect_visible(rect) {
         if resp.hovered() {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(5), style::BG_SURFACE_HOVER);
+                .rect_filled(rect, CornerRadius::same(5), style::BG_HOVER);
         }
         let tint = if resp.hovered() { hover_color } else { color };
         let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
@@ -550,7 +550,7 @@ pub fn usage_bar(
             pos2(rect.left() + label_w, rect.center().y - 3.0),
             pos2(rect.right() - pct_w, rect.center().y + 3.0),
         );
-        painter.rect_filled(bar, CornerRadius::same(3), style::BG_SURFACE_ACTIVE);
+        painter.rect_filled(bar, CornerRadius::same(3), style::BG_ACTIVE);
         if anim_frac > 0.002 {
             let mut fill = bar;
             fill.set_right(bar.left() + bar.width() * anim_frac);

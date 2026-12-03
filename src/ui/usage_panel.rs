@@ -399,7 +399,7 @@ fn context_row(ui: &mut egui::Ui, context: Option<(u64, u64)>) {
             pos2(bar_left, rect.center().y - 3.0),
             pos2(bar_right, rect.center().y + 3.0),
         );
-        painter.rect_filled(bar, CornerRadius::same(2), style::BG_SURFACE_ACTIVE);
+        painter.rect_filled(bar, CornerRadius::same(2), style::BG_ACTIVE);
         if anim > 0.002 {
             let mut fill = bar;
             fill.set_right(bar.left() + bar.width() * anim);

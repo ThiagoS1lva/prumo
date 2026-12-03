@@ -20,11 +20,6 @@ pub const BG_HOVER: Color32 = Color32::from_rgb(0x23, 0x23, 0x26);
 pub const BG_ACTIVE: Color32 = Color32::from_rgb(0x2B, 0x2B, 0x2F);
 pub const BG_CODE: Color32 = Color32::from_rgb(0x0F, 0x0F, 0x10);
 
-// Apelidos da v0.4, só durante a migração (saem na fase 9 da v0.5).
-pub const BG_SIDEBAR: Color32 = BG_PANEL;
-pub const BG_SURFACE_HOVER: Color32 = BG_HOVER;
-pub const BG_SURFACE_ACTIVE: Color32 = BG_ACTIVE;
-
 // Bordas
 pub const BORDER: Color32 = Color32::from_rgb(0x22, 0x22, 0x25);
 pub const BORDER_STRONG: Color32 = Color32::from_rgb(0x34, 0x34, 0x3A);

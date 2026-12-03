@@ -459,7 +459,7 @@ fn picker_pill_button(ui: &mut Ui, provider: Provider, text: &str) -> Response {
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     if ui.is_rect_visible(rect) {
         let fill = if resp.hovered() {
-            style::BG_SURFACE_HOVER
+            style::BG_HOVER
         } else {
             Color32::TRANSPARENT
         };
@@ -520,7 +520,7 @@ fn model_row(
             ui.painter().rect_filled(
                 inner,
                 CornerRadius::same(6),
-                style::lerp_color(Color32::TRANSPARENT, style::BG_SURFACE_HOVER, hover_t),
+                style::lerp_color(Color32::TRANSPARENT, style::BG_HOVER, hover_t),
             );
         }
         let icon =

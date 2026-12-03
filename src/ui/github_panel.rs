@@ -359,7 +359,7 @@ fn show_snapshot(
     }
 }
 
-fn issue_card(
+pub(crate) fn issue_card(
     ui: &mut egui::Ui,
     project: &std::path::Path,
     issue: &GithubIssue,
@@ -482,7 +482,7 @@ fn run_row(
     if ui.is_rect_visible(rect) {
         if resp.hovered() {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(5), style::BG_SURFACE_HOVER);
+                .rect_filled(rect, CornerRadius::same(5), style::BG_HOVER);
         }
         let mut child = ui.new_child(
             egui::UiBuilder::new()

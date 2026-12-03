@@ -308,7 +308,7 @@ impl PrumoApp {
                 if !quotes_snapshot.is_empty() {
                     for (idx, q) in quotes_snapshot.iter().enumerate() {
                         egui::Frame::new()
-                            .fill(style::BG_SIDEBAR)
+                            .fill(style::BG_PANEL)
                             .stroke(Stroke::new(1.0, style::BORDER))
                             .corner_radius(CornerRadius::same(7))
                             .inner_margin(Margin::symmetric(10, 6))
@@ -779,7 +779,7 @@ impl PrumoApp {
                         images::paint_cover(ui, rect, tex.as_ref(), 7);
                     }
                     None => {
-                        ui.painter().rect_filled(rect, 7, style::BG_SIDEBAR);
+                        ui.painter().rect_filled(rect, 7, style::BG_PANEL);
                         egui::Spinner::new().size(16.0).paint_at(
                             ui,
                             Rect::from_center_size(rect.center(), egui::Vec2::splat(16.0)),
@@ -933,12 +933,12 @@ fn slash_command_row(
     if ui.is_rect_visible(rect) {
         if selected {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), style::BG_SURFACE_ACTIVE);
+                .rect_filled(rect, CornerRadius::same(6), style::BG_ACTIVE);
         } else if hover_t > 0.01 {
             ui.painter().rect_filled(
                 rect,
                 CornerRadius::same(6),
-                style::lerp_color(Color32::TRANSPARENT, style::BG_SURFACE_HOVER, hover_t),
+                style::lerp_color(Color32::TRANSPARENT, style::BG_HOVER, hover_t),
             );
         }
 
@@ -1379,7 +1379,7 @@ fn mode_picker(ui: &mut egui::Ui, id: &str, current: &str, actions: &mut Vec<Act
     );
     if ui.is_rect_visible(rect) {
         if hover_t > 0.01 {
-            let fill = style::lerp_color(Color32::TRANSPARENT, style::BG_SURFACE_HOVER, hover_t);
+            let fill = style::lerp_color(Color32::TRANSPARENT, style::BG_HOVER, hover_t);
             ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
         }
         ui.painter().galley(
@@ -1405,7 +1405,7 @@ fn mode_picker(ui: &mut egui::Ui, id: &str, current: &str, actions: &mut Vec<Act
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .frame(
             egui::Frame::new()
-                .fill(style::BG_SIDEBAR)
+                .fill(style::BG_PANEL)
                 .stroke(Stroke::new(1.0, style::BORDER_STRONG))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::same(4)),
@@ -1426,20 +1426,13 @@ fn mode_picker(ui: &mut egui::Ui, id: &str, current: &str, actions: &mut Vec<Act
                 );
                 if ui.is_rect_visible(r) {
                     if active {
-                        ui.painter().rect_filled(
-                            r,
-                            CornerRadius::same(6),
-                            style::BG_SURFACE_ACTIVE,
-                        );
+                        ui.painter()
+                            .rect_filled(r, CornerRadius::same(6), style::BG_ACTIVE);
                     } else if item_t > 0.01 {
                         ui.painter().rect_filled(
                             r,
                             CornerRadius::same(6),
-                            style::lerp_color(
-                                Color32::TRANSPARENT,
-                                style::BG_SURFACE_HOVER,
-                                item_t,
-                            ),
+                            style::lerp_color(Color32::TRANSPARENT, style::BG_HOVER, item_t),
                         );
                     }
                     ui.painter().text(
