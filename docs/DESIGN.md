@@ -171,6 +171,7 @@ Regras:
   - grupos por provider (o outro provider fica desabilitado, com a nota "Troca de provider disponível em conversas novas");
   - Esforço em segmentado no rodapé.
 - **Menu `/`:** popover de 380 px **alinhado à borda esquerda do campo de mensagem e logo acima dele**. Cada linha tem o comando em mono, a descrição e a pílula "Skill" quando for o caso. ↑↓ e Enter navegam.
+- **Menu `@`:** popover com a mesma âncora e estilo do menu `/`, acionado por `@` (ignorando emails) para mencionar arquivos do projeto. Cada linha mostra o nome do arquivo em mono (`TEXT_PRIMARY`) e a pasta relativa em `TEXT_MUTED`, ranqueados por nome/caminho e arquivos alterados no Git. ↑↓, Tab, Enter e Esc navegam/dispensam.
 
 ### 6.5 Painel lateral
 

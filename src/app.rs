@@ -169,6 +169,15 @@ impl GitEntry {
     }
 }
 
+/// Entrada do cache em memória de arquivos do projeto para menções `@`.
+pub struct FileIndexEntry {
+    pub files: std::sync::Arc<Vec<crate::sources::files::ProjectFile>>,
+    pub loading: bool,
+    pub at: Option<Instant>,
+}
+
+const FILE_INDEX_TTL: Duration = Duration::from_secs(30);
+
 pub struct PrumoApp {
     pub config: Config,
     workers: Workers,
@@ -241,6 +250,12 @@ pub struct PrumoApp {
     pub picker_search: String,
     /// Estado do popup de autocomplete `/` no compositor.
     pub slash_menu: crate::ui::composer::SlashMenuState,
+    /// Estado do popup de autocomplete `@` no compositor.
+    pub mention_menu: crate::ui::composer::MentionMenuState,
+    /// Cache em memória de arquivos por pasta do projeto (para menções `@`).
+    file_index: HashMap<PathBuf, FileIndexEntry>,
+    file_index_tx: crossbeam_channel::Sender<(PathBuf, Vec<crate::sources::files::ProjectFile>)>,
+    file_index_rx: crossbeam_channel::Receiver<(PathBuf, Vec<crate::sources::files::ProjectFile>)>,
     /// Painel lateral direito de leitura de arquivos Markdown (`.md`).
     pub md_viewer: crate::ui::md_viewer::MdViewerState,
     /// Estado do gerenciador de MCPs (seção em Cotas + modal completo).
@@ -291,6 +306,7 @@ impl PrumoApp {
         let (picked_tx, picked_rx) = crossbeam_channel::unbounded();
         let (gh_log_tx, gh_log_rx) = crossbeam_channel::unbounded();
         let (gh_open_tx, gh_open_rx) = crossbeam_channel::unbounded();
+        let (file_index_tx, file_index_rx) = crossbeam_channel::unbounded();
         Self {
             config,
             workers,
@@ -341,6 +357,10 @@ impl PrumoApp {
             settled_selection,
             picker_search: String::new(),
             slash_menu: Default::default(),
+            mention_menu: Default::default(),
+            file_index: HashMap::new(),
+            file_index_tx,
+            file_index_rx,
             md_viewer: Default::default(),
             mcp: Default::default(),
             changes: Default::default(),
@@ -673,6 +693,82 @@ impl PrumoApp {
         {
             self.attach_notice = None;
         }
+    }
+
+    /// Recebe listagens de arquivos concluídas em segundo plano.
+    fn poll_file_index(&mut self, ctx: &egui::Context) {
+        let done: Vec<_> = self.file_index_rx.try_iter().collect();
+        if done.is_empty() {
+            return;
+        }
+        for (dir, files) in done {
+            self.file_index.insert(
+                dir,
+                FileIndexEntry {
+                    files: std::sync::Arc::new(files),
+                    loading: false,
+                    at: Some(Instant::now()),
+                },
+            );
+        }
+        ctx.request_repaint();
+    }
+
+    /// Garante que a lista de arquivos do projeto `dir` esteja em cache ou sendo carregada em fundo.
+    pub fn ensure_project_files(
+        &mut self,
+        dir: &std::path::Path,
+        ctx: &egui::Context,
+    ) -> (
+        std::sync::Arc<Vec<crate::sources::files::ProjectFile>>,
+        bool,
+    ) {
+        let needs_refresh = match self.file_index.get(dir) {
+            None => true,
+            Some(entry) => {
+                !entry.loading && entry.at.is_some_and(|at| at.elapsed() >= FILE_INDEX_TTL)
+            }
+        };
+        if needs_refresh {
+            let prev_files = self
+                .file_index
+                .get(dir)
+                .map(|e| e.files.clone())
+                .unwrap_or_default();
+            let prev_at = self.file_index.get(dir).and_then(|e| e.at);
+            self.file_index.insert(
+                dir.to_path_buf(),
+                FileIndexEntry {
+                    files: prev_files,
+                    loading: true,
+                    at: prev_at,
+                },
+            );
+            let tx = self.file_index_tx.clone();
+            let dir_buf = dir.to_path_buf();
+            let ctx = ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name("files".into())
+                .spawn(move || {
+                    let files = crate::sources::files::list_project_files(&dir_buf);
+                    let _ = tx.send((dir_buf, files));
+                    ctx.request_repaint();
+                });
+        }
+        let entry = self
+            .file_index
+            .get(dir)
+            .expect("entrada recém-inserida no file_index");
+        (entry.files.clone(), entry.loading)
+    }
+
+    /// Caminhos com alteração local no Git para desempate no popup `@`, quando disponíveis.
+    pub fn changed_files_for(&self, dir: &std::path::Path) -> Option<HashSet<String>> {
+        if self.changes.project.as_deref() != Some(dir) {
+            return None;
+        }
+        let data = self.changes.data.as_ref()?;
+        Some(data.worktree.iter().map(|f| f.path.clone()).collect())
     }
 
     /// Recebe logs de falha do CI e URLs resolvidas do GitHub em segundo plano.
@@ -1692,6 +1788,7 @@ impl eframe::App for PrumoApp {
         self.images.poll(&ctx);
         self.poll_attachments(&ctx);
         self.poll_gh_bridge(&ctx);
+        self.poll_file_index(&ctx);
         self.mcp.poll(&ctx);
         crate::ui::style::set_active_provider(
             ui,
