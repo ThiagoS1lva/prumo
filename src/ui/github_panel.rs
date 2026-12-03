@@ -126,7 +126,9 @@ impl PrumoApp {
                 )
                 .clicked()
                 {
-                    self.actions.push(Action::OpenSettings);
+                    self.actions.push(Action::OpenSettings(Some(
+                        crate::ui::settings::SettingsPage::Github,
+                    )));
                 }
                 return;
             }

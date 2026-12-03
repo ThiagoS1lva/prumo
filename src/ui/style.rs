@@ -508,23 +508,20 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     resp
 }
 
-/// `toggle` com rótulo à direita; clicar no rótulo também alterna.
-pub fn toggle_row(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
-    ui.horizontal(|ui| {
-        let mut resp = toggle(ui, on);
-        let text = ui
-            .add(
-                egui::Label::new(RichText::new(label).color(TEXT_PRIMARY))
-                    .sense(egui::Sense::click()),
-            )
-            .on_hover_cursor(CursorIcon::PointingHand);
-        if text.clicked() && ui.is_enabled() {
-            *on = !*on;
-            resp.mark_changed();
-        }
-        resp
-    })
-    .inner
+/// Atalho de teclado ("Ctrl ,"): mono 10,5 com borda `BORDER_STRONG`.
+pub fn kbd(ui: &mut Ui, keys: &str) -> Response {
+    egui::Frame::new()
+        .stroke(Stroke::new(1.0, BORDER_STRONG))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::symmetric(5, 1))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(keys)
+                    .font(FontId::monospace(10.5))
+                    .color(TEXT_MUTED),
+            );
+        })
+        .response
 }
 
 /// Pílula: 20 px de altura, texto e borda na cor dada sobre ela a 8% (status, assinatura ou

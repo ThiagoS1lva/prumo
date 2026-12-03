@@ -64,10 +64,14 @@ src/
     git.rs               `git status --porcelain=v2 --branch` -> GitStatus (branch, ↑/↓, alterações)
     mcp.rs               descoberta RO, CRUD via CLI (`claude mcp`/`agy mcp`), importador JSON e overrides por projeto
   ui/
-    titlebar.rs      barra de título customizada (toggle sidebar, breadcrumb, ícone de cotas, controles)
+    titlebar.rs      barra de título customizada (marca, breadcrumb, controles da janela)
+    rail.rs          faixa de ícones (conversas, nova, alterações, GitHub, cotas, configurações)
+    side_pane.rs     painel lateral único (Alterações/.md, GitHub ou Cotas)
     sidebar.rs       busca, fixadas, projetos, threads, seleção múltipla e ações em massa
-    usage_panel.rs   card de cotas + contexto + seção rápida de MCPs no canto superior direito
-    mcp_modal.rs     gerenciador completo de servidores MCP (CRUD, colar JSON, cópia entre providers, OAuth)
+    sidebar_quota.rs bloco de cotas no pé da sidebar e linha de status dos agentes
+    usage_panel.rs   pane de cotas + contexto + seção rápida de MCPs
+    settings.rs      modal de configurações com navegação e páginas
+    mcp_page.rs      página "Servidores MCP" (CRUD, colar JSON, cópia entre providers, OAuth)
     transcript.rs    transcrição virtualizada, citações, aprovações, diffs e bolhas com imagens
     composer.rs      compositor multi-linha com Markdown ao vivo, anexos, fila e popup `/`
     model_picker.rs  seletor unificado de 3 colunas (favoritos, provider/modelos, esforço)

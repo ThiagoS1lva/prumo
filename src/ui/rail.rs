@@ -128,7 +128,7 @@ impl PrumoApp {
             )
             .clicked()
             {
-                self.actions.push(Action::OpenSettings);
+                self.actions.push(Action::OpenSettings(None));
             }
         });
     }
