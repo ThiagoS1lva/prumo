@@ -147,6 +147,7 @@ pub enum RunConclusion {
 pub struct WorkflowRun {
     pub id: u64,
     pub workflow_name: String,
+    pub display_title: String,
     pub status: RunStatus,
     pub conclusion: Option<RunConclusion>,
     pub head_branch: String,
@@ -450,7 +451,7 @@ fn fetch_runs(project_dir: &Path) -> Result<Vec<WorkflowRun>, GithubError> {
             "--limit",
             "10",
             "--json",
-            "databaseId,workflowName,status,conclusion,headBranch,headSha,event,url,createdAt",
+            "databaseId,displayTitle,workflowName,status,conclusion,headBranch,headSha,event,url,createdAt",
         ],
         project_dir,
         GH_TIMEOUT,
@@ -622,6 +623,8 @@ struct RawCheck {
 struct RawRun {
     database_id: u64,
     workflow_name: String,
+    #[serde(default)]
+    display_title: String,
     status: String,
     #[serde(default)]
     conclusion: Option<String>,
@@ -756,6 +759,7 @@ pub fn parse_runs(json: &str) -> Result<Vec<WorkflowRun>, String> {
             WorkflowRun {
                 id: r.database_id,
                 workflow_name: r.workflow_name,
+                display_title: r.display_title,
                 status,
                 conclusion,
                 head_branch: r.head_branch,

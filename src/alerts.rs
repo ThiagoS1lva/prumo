@@ -311,6 +311,7 @@ mod tests {
         let failed_run = |id: u64| WorkflowRun {
             id,
             workflow_name: "CI".into(),
+            display_title: "build".into(),
             status: RunStatus::Completed,
             conclusion: Some(RunConclusion::Failure),
             head_branch: "main".into(),
