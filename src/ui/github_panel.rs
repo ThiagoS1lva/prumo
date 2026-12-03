@@ -33,43 +33,36 @@ impl PrumoApp {
             let updated_at = state.and_then(|s| s.at);
 
             // Cabeçalho: "GitHub" + "há X" + Atualizar + Fechar.
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("GitHub")
-                        .size(13.0)
-                        .strong()
-                        .color(style::TEXT_PRIMARY),
-                );
-                if loading {
-                    ui.add(egui::Spinner::new().size(10.0));
+            style::side_header(ui, |ui| {
+                if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar GitHub")
+                    .clicked()
+                {
+                    self.side_pane = None;
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar GitHub")
-                        .clicked()
-                    {
-                        self.side_pane = None;
-                    }
-                    if let Some(proj) = &project
-                        && self.config.is_github_enabled_for(proj)
-                        && style::ghost_button(
-                            ui,
-                            RichText::new("Atualizar")
-                                .size(11.5)
-                                .color(style::TEXT_SECONDARY),
-                        )
-                        .on_hover_text("Consultar PR e CI agora")
-                        .clicked()
-                    {
-                        self.actions.push(Action::RefreshGithub(proj.clone()));
-                    }
-                    if let Some(at) = updated_at {
-                        let ago = time_fmt::compact_since(at, now);
-                        let text = if ago == "agora" {
-                            "agora".to_string()
-                        } else {
-                            format!("há {ago}")
-                        };
-                        ui.label(RichText::new(text).size(11.0).color(style::TEXT_MUTED));
+                if let Some(proj) = &project
+                    && self.config.is_github_enabled_for(proj)
+                    && style::icon_button_small(
+                        ui,
+                        widgets::SolarIcon::Refresh,
+                        "Consultar PR e CI agora",
+                    )
+                    .clicked()
+                {
+                    self.actions.push(Action::RefreshGithub(proj.clone()));
+                }
+                if let Some(at) = updated_at {
+                    let ago = time_fmt::compact_since(at, now);
+                    let text = if ago == "agora" {
+                        "agora".to_string()
+                    } else {
+                        format!("há {ago}")
+                    };
+                    ui.label(RichText::new(text).size(11.0).color(style::TEXT_MUTED));
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    style::side_title(ui, "GitHub");
+                    if loading {
+                        ui.add(egui::Spinner::new().size(10.0));
                     }
                 });
             });

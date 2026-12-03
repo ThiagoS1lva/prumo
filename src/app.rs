@@ -1733,11 +1733,16 @@ impl eframe::App for PrumoApp {
             .frame(egui::Frame::new().fill(BG_BASE))
             .show(ui, |ui| self.rail(ui));
 
+        // A conversa fica com pelo menos `MIN_CENTER`: a sidebar e o painel lateral encolhem
+        // antes (sem isso, numa janela estreita a conversa passava por baixo da sidebar).
+        const MIN_CENTER: f32 = 380.0;
+        let reserve_pane = if self.side_pane.is_some() { 320.0 } else { 0.0 };
+        let sidebar_max = (ui.available_width() - MIN_CENTER - reserve_pane).clamp(220.0, 480.0);
         if self.show_sidebar {
             egui::Panel::left("sidebar")
                 .resizable(true)
                 .default_size(264.0)
-                .size_range(220.0..=480.0)
+                .size_range(220.0..=sidebar_max)
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
                     left: 0,
@@ -1762,7 +1767,7 @@ impl eframe::App for PrumoApp {
             egui::Panel::right("painel_lateral")
                 .resizable(true)
                 .default_size(400.0)
-                .size_range(320.0..=780.0)
+                .size_range(320.0..=(ui.available_width() - MIN_CENTER).clamp(320.0, 780.0))
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
                     left: gap,
