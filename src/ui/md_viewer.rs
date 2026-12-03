@@ -102,6 +102,11 @@ impl MdViewerState {
         }
     }
 
+    /// Quando o arquivo aberto mudou no disco pela última vez.
+    pub fn modified_at(&self) -> Option<SystemTime> {
+        self.last_modified
+    }
+
     fn load(&mut self, path: &Path) {
         self.last_check = Instant::now();
         match std::fs::read_to_string(path) {
@@ -199,41 +204,54 @@ impl PrumoApp {
             }
         });
 
-        // Abas compactas quando há mais de um arquivo `.md` aberto na sessão.
-        if self.md_viewer.history.len() > 1 {
-            ui.add_space(4.0);
-            let history = self.md_viewer.history.clone();
-            let mut switch_to: Option<PathBuf> = None;
-            egui::ScrollArea::horizontal()
-                .id_salt("md_viewer_tabs")
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        for path in &history {
-                            let label = path
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or("arquivo.md");
-                            let active =
-                                active_path.as_deref().is_some_and(|a| paths_equal(a, path));
-                            if style::segment(ui, label, active)
-                                .on_hover_text(path.display().to_string())
-                                .clicked()
-                                && !active
-                            {
-                                switch_to = Some(path.clone());
-                            }
-                        }
+        // Trilha: voltar ao arquivo anterior, caminho relativo ao projeto e "atualizado há N".
+        let previous = self.md_viewer.history.get(1).cloned();
+        let project = self.current_project();
+        let mut go_back = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let back_tip = previous
+                .as_deref()
+                .and_then(|p| p.file_name())
+                .map_or("Nenhum arquivo anterior".to_string(), |n| {
+                    format!("Voltar para {}", n.to_string_lossy())
+                });
+            let back = ui.add_enabled_ui(previous.is_some(), |ui| {
+                style::icon_button_small(ui, widgets::SolarIcon::ArrowLeft, &back_tip)
+            });
+            go_back = back.inner.clicked();
+            if let Some(at) = self.md_viewer.modified_at() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let at: chrono::DateTime<chrono::Utc> = at.into();
+                    let ago = crate::time_fmt::compact_since(at, chrono::Utc::now());
+                    let text = if ago == "agora" {
+                        "atualizado agora".to_string()
+                    } else {
+                        format!("atualizado há {ago}")
+                    };
+                    ui.label(RichText::new(text).size(11.0).color(style::TEXT_MUTED));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(trail_path(
+                                    active_path.as_deref(),
+                                    project.as_deref(),
+                                ))
+                                .monospace()
+                                .size(11.5)
+                                .color(style::TEXT_SECONDARY),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&full_path);
                     });
                 });
-            if let Some(p) = switch_to {
-                self.md_viewer.open_file(p);
             }
+        });
+        if go_back && let Some(p) = previous {
+            self.md_viewer.open_file(p);
         }
-
-        ui.add_space(6.0);
-        ui.separator();
-        ui.add_space(6.0);
+        ui.add_space(8.0);
 
         if let Some(err) = &self.md_viewer.error {
             ui.colored_label(style::RED, err);
@@ -398,6 +416,17 @@ pub fn resolve_markdown_url(
     None
 }
 
+/// Caminho mostrado na trilha: relativo ao projeto quando o arquivo está dentro dele, com `/`.
+pub fn trail_path(path: Option<&Path>, project: Option<&Path>) -> String {
+    let Some(path) = path else {
+        return String::new();
+    };
+    let shown = project
+        .and_then(|root| path.strip_prefix(root).ok())
+        .unwrap_or(path);
+    shown.display().to_string().replace('\\', "/")
+}
+
 /// Transforma menções soltas ou em crases de arquivos `.md` existentes (ex.: `` `docs/PLANO.md` ``
 /// ou `CLAUDE.md`) em links clicáveis `[texto](file:///...)`, preservando links já existentes e
 /// blocos de código cercados.
@@ -558,6 +587,20 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn caminho_da_trilha_relativo_ao_projeto() {
+        let root = Path::new("C:/proj");
+        assert_eq!(
+            trail_path(Some(Path::new("C:/proj/docs/PLANO.md")), Some(root)),
+            "docs/PLANO.md"
+        );
+        assert_eq!(
+            trail_path(Some(Path::new("C:/outro/LEIA.md")), Some(root)),
+            "C:/outro/LEIA.md"
+        );
+        assert_eq!(trail_path(None, Some(root)), "");
     }
 
     #[test]
