@@ -360,19 +360,53 @@ pub fn card_frame() -> egui::Frame {
         .inner_margin(Margin::same(12))
 }
 
-/// Botão fantasma: sem caixa em repouso, fundo suave no hover.
+// Botões (docs/DESIGN.md, seção 6.1). Todos com cursor de mão; o hover vem dos `visuals`.
+
+/// Botão fantasma: sem caixa, fundo `BG_HOVER` no hover. Para ações leves (Ignorar,
+/// Configurar, Começar conversa); substitui os links soltos. O texto padrão é `TEXT_SECONDARY`
+/// (passe `RichText` com cor só para status, como âmbar).
 pub fn ghost_button(ui: &mut Ui, label: impl Into<RichText>) -> Response {
     let label: RichText = label.into();
     ui.add(
         egui::Button::new(label)
-            .fill(Color32::TRANSPARENT)
+            .frame_when_inactive(false)
             .stroke(Stroke::NONE)
             .corner_radius(CornerRadius::same(6)),
     )
     .on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// Botão primário: claro sobre o fundo escuro (não usa a assinatura).
+/// Variante pequena (11,5) do `ghost_button`, para cabeçalhos e linhas densas.
+pub fn ghost_button_small(ui: &mut Ui, label: &str) -> Response {
+    ghost_colored(ui, RichText::new(label).size(11.5), TEXT_SECONDARY)
+}
+
+/// Ação destrutiva leve (Negar, Remover): texto `RED`, sem caixa.
+pub fn danger_ghost_button(ui: &mut Ui, label: impl Into<RichText>) -> Response {
+    ghost_colored(ui, label.into(), RED)
+}
+
+fn ghost_colored(ui: &mut Ui, label: RichText, color: Color32) -> Response {
+    ui.add(
+        egui::Button::new(label.color(color))
+            .frame_when_inactive(false)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::same(6)),
+    )
+    .on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Botão secundário: `BG_SURFACE` com borda, para ações de apoio (Recarregar, Verificar).
+pub fn secondary_button(ui: &mut Ui, label: impl Into<RichText>) -> Response {
+    ui.add(
+        egui::Button::new(label.into().color(TEXT_PRIMARY))
+            .stroke(Stroke::new(1.0, BORDER_STRONG))
+            .corner_radius(CornerRadius::same(6)),
+    )
+    .on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Botão primário: claro sobre o fundo escuro (não usa a assinatura). No máximo um por área.
 pub fn primary_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
     let fill = if enabled { PRIMARY_BG } else { BG_HOVER };
     let text = if enabled { PRIMARY_FG } else { TEXT_MUTED };
@@ -390,15 +424,121 @@ pub fn primary_button(ui: &mut Ui, label: &str, enabled: bool) -> Response {
     }
 }
 
-/// Botão discreto de ação destrutiva / interromper.
+/// Botão final de uma confirmação destrutiva (Excluir, Confirmar): fundo `RED`.
 pub fn danger_button(ui: &mut Ui, label: &str) -> Response {
     ui.add(
-        egui::Button::new(RichText::new(label).color(RED).strong())
-            .fill(with_alpha(RED, 0.08))
-            .stroke(Stroke::new(1.0, with_alpha(RED, 0.25)))
+        egui::Button::new(RichText::new(label).color(Color32::WHITE).strong())
+            .fill(RED)
+            .stroke(Stroke::NONE)
             .corner_radius(CornerRadius::same(6)),
     )
     .on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Botão só de ícone (28×28), sempre com tooltip.
+pub fn icon_button(ui: &mut Ui, icon: crate::ui::widgets::SolarIcon, tip: &str) -> Response {
+    crate::ui::widgets::solar_icon_button(
+        ui,
+        icon,
+        15.0,
+        egui::vec2(28.0, 28.0),
+        TEXT_SECONDARY,
+        TEXT_PRIMARY,
+    )
+    .on_hover_text(tip)
+}
+
+/// Variante pequena (24×24) do `icon_button`, para cabeçalhos de painel.
+pub fn icon_button_small(ui: &mut Ui, icon: crate::ui::widgets::SolarIcon, tip: &str) -> Response {
+    crate::ui::widgets::solar_icon_button(
+        ui,
+        icon,
+        13.0,
+        egui::vec2(24.0, 24.0),
+        TEXT_SECONDARY,
+        TEXT_PRIMARY,
+    )
+    .on_hover_text(tip)
+}
+
+/// Segmento de um controle segmentado (abas pequenas, filtros, modos): o ativo em `BG_ACTIVE`.
+pub fn segment(ui: &mut Ui, label: &str, active: bool) -> Response {
+    let text =
+        RichText::new(label)
+            .size(12.0)
+            .color(if active { TEXT_PRIMARY } else { TEXT_SECONDARY });
+    let mut button = egui::Button::new(text)
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(4));
+    button = if active {
+        button.fill(BG_ACTIVE)
+    } else {
+        button.frame_when_inactive(false)
+    };
+    ui.add(button).on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Interruptor (30×18) pintado com o `painter`: desligado em `BG_ACTIVE`, ligado na assinatura.
+/// Devolve a resposta com `changed()` quando o valor muda.
+pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
+    let size = egui::vec2(30.0, 18.0);
+    let (rect, mut resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let enabled = ui.is_enabled();
+    if enabled {
+        resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    }
+    if ui.is_rect_visible(rect) {
+        let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
+        let track = lerp_color(BG_ACTIVE, accent(ui), t);
+        let track = if enabled {
+            track
+        } else {
+            track.gamma_multiply(0.5)
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(9), track);
+        let x = egui::lerp((rect.left() + 9.0)..=(rect.right() - 9.0), t);
+        let knob = if enabled { Color32::WHITE } else { TEXT_MUTED };
+        painter.circle_filled(egui::pos2(x, rect.center().y), 6.5, knob);
+    }
+    resp
+}
+
+/// `toggle` com rótulo à direita; clicar no rótulo também alterna.
+pub fn toggle_row(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    ui.horizontal(|ui| {
+        let mut resp = toggle(ui, on);
+        let text = ui
+            .add(
+                egui::Label::new(RichText::new(label).color(TEXT_PRIMARY))
+                    .sense(egui::Sense::click()),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if text.clicked() && ui.is_enabled() {
+            *on = !*on;
+            resp.mark_changed();
+        }
+        resp
+    })
+    .inner
+}
+
+/// Pílula: 20 px de altura, texto e borda na cor dada sobre ela a 8% (status, assinatura ou
+/// neutra com `TEXT_SECONDARY`).
+pub fn pill(ui: &mut Ui, text: &str, color: Color32) -> Response {
+    egui::Frame::new()
+        .fill(status_bg(color))
+        .stroke(Stroke::new(1.0, status_line(color)))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(7, 2))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(10.5).color(color));
+        })
+        .response
 }
 
 #[cfg(test)]
@@ -441,6 +581,25 @@ mod tests {
             out.textures_delta.clear();
             assert_eq!(cor, accent_of(provider));
             assert_eq!(selecao, selection_bg(provider));
+        }
+    }
+
+    /// Ação em texto azul clicável (`ui.link`, `Hyperlink`) parece amadora e some no tema novo;
+    /// use `ghost_button` (docs/DESIGN.md, seção 6.1).
+    #[test]
+    fn ui_sem_links_soltos_de_acao() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        let proibidos = [concat!("ui", ".link("), concat!("Hyper", "link::")];
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            for p in proibidos {
+                assert!(
+                    !text.contains(p),
+                    "{} usa {p}; troque por style::ghost_button",
+                    path.display()
+                );
+            }
         }
     }
 

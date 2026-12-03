@@ -181,7 +181,10 @@ impl PrumoApp {
                             });
                         }
                     }
-                    if hidden > 0 && ui.button(format!("Mostrar {hidden} anteriores")).clicked() {
+                    if hidden > 0
+                        && style::ghost_button_small(ui, &format!("Mostrar {hidden} anteriores"))
+                            .clicked()
+                    {
                         want_all = true;
                     }
                     transcript_layout.prepare(id, show_thinking, ui.available_width());
@@ -538,9 +541,7 @@ fn live_ui(
                             actions.push(Action::AnswerApproval(id.into(), index, Answer::Allow));
                         }
                         if approval.can_allow_always
-                            && ui
-                                .button("Permitir sempre nesta conversa")
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            && style::secondary_button(ui, "Permitir sempre nesta conversa")
                                 .on_hover_text(
                                     "Aplica a regra sugerida pelo Claude Code só nesta conversa",
                                 )
@@ -552,7 +553,7 @@ fn live_ui(
                                 Answer::AllowAlways,
                             ));
                         }
-                        if style::danger_button(ui, "Negar").clicked() {
+                        if style::danger_ghost_button(ui, "Negar").clicked() {
                             actions.push(Action::AnswerApproval(id.into(), index, Answer::Deny));
                         }
                         if approval.supports_reason {

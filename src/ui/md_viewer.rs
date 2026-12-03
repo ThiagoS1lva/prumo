@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime};
 
-use eframe::egui::{self, Color32, CornerRadius, CursorIcon, FontId, Margin, RichText, Stroke};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Margin, RichText, Stroke};
 use regex::Regex;
 
 use crate::app::PrumoApp;
@@ -151,16 +151,8 @@ impl PrumoApp {
         // Cabeçalho: nome do arquivo, toggle Estilizado/Puro, copiar e fechar.
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::solar_icon_button(
-                    ui,
-                    widgets::SolarIcon::Close,
-                    14.0,
-                    egui::vec2(24.0, 24.0),
-                    style::TEXT_SECONDARY,
-                    style::TEXT_PRIMARY,
-                )
-                .on_hover_text("Fechar leitor")
-                .clicked()
+                if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar leitor")
+                    .clicked()
                 {
                     self.md_viewer.close();
                 }
@@ -225,30 +217,7 @@ impl PrumoApp {
                                 .unwrap_or("arquivo.md");
                             let active =
                                 active_path.as_deref().is_some_and(|a| paths_equal(a, path));
-                            let btn = egui::Button::new(RichText::new(label).size(11.5).color(
-                                if active {
-                                    Color32::WHITE
-                                } else {
-                                    style::TEXT_SECONDARY
-                                },
-                            ))
-                            .fill(if active {
-                                style::BG_SURFACE_ACTIVE
-                            } else {
-                                Color32::TRANSPARENT
-                            })
-                            .stroke(Stroke::new(
-                                1.0,
-                                if active {
-                                    style::BORDER_STRONG
-                                } else {
-                                    style::BORDER
-                                },
-                            ))
-                            .corner_radius(CornerRadius::same(6));
-                            if ui
-                                .add(btn)
-                                .on_hover_cursor(CursorIcon::PointingHand)
+                            if style::segment(ui, label, active)
                                 .on_hover_text(path.display().to_string())
                                 .clicked()
                                 && !active
@@ -312,23 +281,7 @@ impl PrumoApp {
 }
 
 fn mode_chip(ui: &mut egui::Ui, label: &str, active: bool, on_click: impl FnOnce()) {
-    let btn = egui::Button::new(RichText::new(label).size(11.5).color(if active {
-        Color32::WHITE
-    } else {
-        style::TEXT_SECONDARY
-    }))
-    .fill(if active {
-        style::BG_SURFACE_ACTIVE
-    } else {
-        Color32::TRANSPARENT
-    })
-    .stroke(Stroke::NONE)
-    .corner_radius(CornerRadius::same(4));
-    if ui
-        .add(btn)
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .clicked()
-    {
+    if style::segment(ui, label, active).clicked() {
         on_click();
     }
 }

@@ -31,15 +31,7 @@ impl PrumoApp {
                             .color(style::TEXT_PRIMARY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if widgets::solar_icon_button(
-                            ui,
-                            widgets::SolarIcon::Close,
-                            13.0,
-                            egui::vec2(20.0, 20.0),
-                            style::TEXT_MUTED,
-                            style::TEXT_PRIMARY,
-                        )
-                        .on_hover_text("Fechar cotas")
+                        if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar cotas")
                         .clicked()
                         {
                             self.side_pane = None;
@@ -205,7 +197,7 @@ impl PrumoApp {
                     ui,
                     RichText::new("Gerenciar…")
                         .size(11.5)
-                        .color(style::accent(ui)),
+                        .color(style::TEXT_SECONDARY),
                 )
                 .on_hover_text("Abrir gerenciador completo de servidores MCP")
                 .clicked()
@@ -292,7 +284,8 @@ impl PrumoApp {
                             && (selected_cwd.is_some() || s.provider == Provider::Antigravity)
                             && !(s.provider == Provider::Claude && !s.enabled);
                         let cb = ui
-                            .add_enabled(can_toggle, egui::Checkbox::without_text(&mut checked))
+                            .add_enabled_ui(can_toggle, |ui| style::toggle(ui, &mut checked))
+                            .inner
                             .on_hover_text(&tip);
                         if cb.changed() {
                             match s.provider {

@@ -44,16 +44,8 @@ impl PrumoApp {
                     ui.add(egui::Spinner::new().size(10.0));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::solar_icon_button(
-                        ui,
-                        widgets::SolarIcon::Close,
-                        13.0,
-                        egui::vec2(20.0, 20.0),
-                        style::TEXT_MUTED,
-                        style::TEXT_PRIMARY,
-                    )
-                    .on_hover_text("Fechar GitHub")
-                    .clicked()
+                    if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar GitHub")
+                        .clicked()
                     {
                         self.side_pane = None;
                     }
@@ -130,7 +122,7 @@ impl PrumoApp {
                     ui,
                     RichText::new("Ligar nas configurações")
                         .size(11.5)
-                        .color(style::accent(ui)),
+                        .color(style::TEXT_SECONDARY),
                 )
                 .clicked()
                 {
@@ -151,7 +143,7 @@ impl PrumoApp {
                     ui,
                     RichText::new("Ligar neste projeto")
                         .size(11.5)
-                        .color(style::accent(ui)),
+                        .color(style::TEXT_SECONDARY),
                 )
                 .clicked()
                 {
@@ -250,7 +242,7 @@ fn show_snapshot(
                                 RichText::new(format!("#{}", pr.number))
                                     .size(12.0)
                                     .strong()
-                                    .color(style::accent(ui)),
+                                    .color(style::TEXT_PRIMARY),
                             )
                             .sense(Sense::click()),
                         )
@@ -260,7 +252,7 @@ fn show_snapshot(
                         ui.ctx().open_url(egui::OpenUrl::new_tab(pr.url.clone()));
                     }
                     if pr.is_draft {
-                        pill(ui, "Rascunho", style::TEXT_MUTED);
+                        style::pill(ui, "Rascunho", style::TEXT_MUTED);
                     }
                     if let Some(dec) = pr.review_decision {
                         let color = match dec {
@@ -268,7 +260,7 @@ fn show_snapshot(
                             ReviewDecision::ChangesRequested => style::RED,
                             ReviewDecision::ReviewRequired => style::AMBER,
                         };
-                        pill(ui, dec.label(), color);
+                        style::pill(ui, dec.label(), color);
                     }
                 });
                 ui.add_space(3.0);
@@ -306,7 +298,7 @@ fn show_snapshot(
                 ui,
                 RichText::new("Pedir ao agente para abrir o PR")
                     .size(11.5)
-                    .color(style::accent(ui)),
+                    .color(style::TEXT_SECONDARY),
             )
             .on_hover_text(
                 "Preenche o compositor com o pedido de abertura de PR (não envia sozinho)",
@@ -393,7 +385,7 @@ fn issue_card(
                             RichText::new(format!("#{}", issue.number))
                                 .size(11.5)
                                 .strong()
-                                .color(style::accent(ui)),
+                                .color(style::TEXT_PRIMARY),
                         )
                         .sense(Sense::click()),
                     )
@@ -403,7 +395,7 @@ fn issue_card(
                     ui.ctx().open_url(egui::OpenUrl::new_tab(issue.url.clone()));
                 }
                 for label in issue.labels.iter().take(2) {
-                    pill(ui, label, style::TEXT_SECONDARY);
+                    style::pill(ui, label, style::TEXT_SECONDARY);
                 }
                 if let Some(at) = issue.updated_at {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -434,7 +426,7 @@ fn issue_card(
                 ui,
                 RichText::new("Começar conversa")
                     .size(11.0)
-                    .color(style::accent(ui)),
+                    .color(style::TEXT_SECONDARY),
             )
             .on_hover_text("Abre uma conversa nova preenchida com o contexto desta issue")
             .clicked()
@@ -550,7 +542,7 @@ fn run_row(
                 ui,
                 RichText::new("Corrigir no chat")
                     .size(11.0)
-                    .color(style::accent(ui)),
+                    .color(style::TEXT_SECONDARY),
             )
             .on_hover_text("Baixa o log de falha e insere no compositor para você revisar e enviar")
             .clicked()
@@ -591,17 +583,6 @@ fn section_label(ui: &mut egui::Ui, text: &str) {
             .strong()
             .color(style::TEXT_MUTED),
     );
-}
-
-fn pill(ui: &mut egui::Ui, text: &str, color: Color32) {
-    egui::Frame::new()
-        .fill(color.gamma_multiply(0.16))
-        .stroke(Stroke::new(1.0, color.gamma_multiply(0.35)))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(5, 1))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).size(10.5).color(color));
-        });
 }
 
 fn status_dot(ui: &mut egui::Ui, color: Color32) {

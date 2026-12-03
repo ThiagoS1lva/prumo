@@ -346,16 +346,8 @@ impl PrumoApp {
         // Cabeçalho: título, projeto e contagem; à direita fechar, atualizar e citar.
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::solar_icon_button(
-                    ui,
-                    widgets::SolarIcon::Close,
-                    14.0,
-                    egui::vec2(24.0, 24.0),
-                    style::TEXT_SECONDARY,
-                    style::TEXT_PRIMARY,
-                )
-                .on_hover_text("Fechar (Ctrl+Shift+G)")
-                .clicked()
+                if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar (Ctrl+Shift+G)")
+                    .clicked()
                 {
                     self.actions.push(Action::CloseChanges);
                 }
@@ -402,7 +394,7 @@ impl PrumoApp {
                     };
                     if style::ghost_button(
                         ui,
-                        RichText::new(label).size(11.5).color(style::accent(ui)),
+                        RichText::new(label).size(11.5).color(style::TEXT_SECONDARY),
                     )
                     .on_hover_text("Leva as linhas marcadas ao compositor da conversa")
                     .clicked()
@@ -879,21 +871,7 @@ impl PrumoApp {
 
 /// Aba do topo do painel lateral (Alterações / arquivo `.md`). Devolve se foi clicada.
 fn side_tab(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
-    let btn = egui::Button::new(RichText::new(label).size(12.0).color(if active {
-        style::TEXT_PRIMARY
-    } else {
-        style::TEXT_SECONDARY
-    }))
-    .fill(if active {
-        style::BG_SURFACE_ACTIVE
-    } else {
-        Color32::TRANSPARENT
-    })
-    .stroke(Stroke::NONE)
-    .corner_radius(CornerRadius::same(6));
-    ui.add(btn)
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    style::segment(ui, label, active).clicked()
 }
 
 /// Seta de recolher desenhada com o `painter` (a fonte padrão não tem ▸ ▾).

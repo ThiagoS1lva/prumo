@@ -12,16 +12,7 @@ impl PrumoApp {
         if let Some(status) = self.status.clone() {
             ui.horizontal(|ui| {
                 ui.colored_label(style::RED, status);
-                if widgets::solar_icon_button(
-                    ui,
-                    widgets::SolarIcon::Close,
-                    14.0,
-                    egui::vec2(20.0, 20.0),
-                    style::TEXT_SECONDARY,
-                    style::TEXT_PRIMARY,
-                )
-                .clicked()
-                {
+                if style::icon_button_small(ui, widgets::SolarIcon::Close, "Dispensar").clicked() {
                     self.status = None;
                 }
             });
@@ -86,8 +77,7 @@ impl PrumoApp {
         let pinned = self.config.pinned.contains(&key);
         let archived = self.config.archived.contains(&key);
         ui.horizontal(|ui| {
-            if ui
-                .button(RichText::new("Continuar no terminal").strong())
+            if style::secondary_button(ui, "Continuar no terminal")
                 .on_hover_text(format!(
                     "{} --resume {}",
                     thread.provider.binary(),
@@ -97,15 +87,21 @@ impl PrumoApp {
             {
                 self.actions.push(Action::Resume(thread.clone()));
             }
-            if ui
-                .button(if pinned { "Desafixar" } else { "Fixar no topo" })
-                .clicked()
+            if style::ghost_button(
+                ui,
+                RichText::new(if pinned { "Desafixar" } else { "Fixar no topo" })
+                    .color(style::TEXT_SECONDARY),
+            )
+            .clicked()
             {
                 self.actions.push(Action::TogglePin(key.clone()));
             }
-            if ui
-                .button(if archived { "Desarquivar" } else { "Arquivar" })
-                .clicked()
+            if style::ghost_button(
+                ui,
+                RichText::new(if archived { "Desarquivar" } else { "Arquivar" })
+                    .color(style::TEXT_SECONDARY),
+            )
+            .clicked()
             {
                 self.actions.push(Action::ToggleArchive(key.clone()));
             }

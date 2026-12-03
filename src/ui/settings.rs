@@ -181,10 +181,7 @@ impl PrumoApp {
 
             section(ui, "Conversas");
             let mut thinking = self.config.show_thinking;
-            if ui
-                .checkbox(&mut thinking, "Mostrar o raciocínio (thinking)")
-                .clicked()
-            {
+            if style::toggle_row(ui, &mut thinking, "Mostrar o raciocínio (thinking)").changed() {
                 self.actions.push(Action::ToggleShowThinking);
             }
             ui.add_space(12.0);
@@ -210,9 +207,12 @@ impl PrumoApp {
 
             section(ui, "GitHub");
             let mut gh_enabled = self.config.github_enabled;
-            if ui
-                .checkbox(&mut gh_enabled, "Integrar com o GitHub (PR e CI via `gh`)")
-                .clicked()
+            if style::toggle_row(
+                ui,
+                &mut gh_enabled,
+                "Integrar com o GitHub (PR e CI via `gh`)",
+            )
+            .changed()
             {
                 self.actions.push(Action::ToggleGithubEnabled);
             }
@@ -243,16 +243,16 @@ impl PrumoApp {
 
             section(ui, "Avisos do Windows");
             let mut notifications = self.config.notifications;
-            if ui
-                .checkbox(
-                    &mut notifications,
-                    "Avisar ritmo, cota no fim, CI falhou e PR revisado",
-                )
-                .clicked()
+            if style::toggle_row(
+                ui,
+                &mut notifications,
+                "Avisar ritmo, cota no fim, CI falhou e PR revisado",
+            )
+            .changed()
             {
                 self.actions.push(Action::ToggleNotifications);
             }
-            if ui.button("Testar aviso").clicked() {
+            if style::secondary_button(ui, "Testar aviso").clicked() {
                 self.actions.push(Action::TestNotification);
             }
 
@@ -284,14 +284,13 @@ impl PrumoApp {
             ui.label(text);
             ui.add_space(12.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Cancelar").clicked() {
-                    self.actions.push(Action::CancelClose);
+                if style::danger_button(ui, "Fechar").clicked() {
+                    self.actions.push(Action::ConfirmClose);
                 }
-                if ui
-                    .button(RichText::new("Fechar").color(crate::ui::style::RED))
+                if style::ghost_button(ui, RichText::new("Cancelar").color(style::TEXT_SECONDARY))
                     .clicked()
                 {
-                    self.actions.push(Action::ConfirmClose);
+                    self.actions.push(Action::CancelClose);
                 }
             });
         });
@@ -323,7 +322,7 @@ impl PrumoApp {
                 if style::danger_button(ui, "Excluir").clicked() {
                     self.actions.push(Action::ConfirmDeleteThreads);
                 }
-                if style::ghost_button(ui, "Cancelar").clicked() {
+                if style::ghost_button(ui, RichText::new("Cancelar").color(style::TEXT_SECONDARY)).clicked() {
                     self.actions.push(Action::CancelDeleteThreads);
                 }
             });
