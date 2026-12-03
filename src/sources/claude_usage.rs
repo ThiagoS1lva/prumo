@@ -14,7 +14,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 use super::{SourceError, probe};
-use crate::model::{ProviderUsage, UsageGroup, UsageWindow, WindowKind};
+use crate::model::{Provider, ProviderUsage, UsageGroup, UsageWindow, WindowKind};
 
 pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
     let out = probe::run(
@@ -29,7 +29,8 @@ pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
         ],
         probe_dir,
         Duration::from_secs(60),
-    )?;
+    )
+    .map_err(|e| e.check_login(Provider::Claude))?;
     parse(&out, Local::now())
 }
 
@@ -61,7 +62,9 @@ pub fn parse(json: &str, now: DateTime<Local>) -> Result<ProviderUsage, SourceEr
     })?;
     let text = out.result.replace("\r\n", "\n");
     if out.is_error {
-        return Err(SourceError::with_raw("O Claude retornou um erro", text));
+        return Err(
+            SourceError::with_raw("O Claude retornou um erro", text).check_login(Provider::Claude)
+        );
     }
 
     let mut windows = Vec::new();
@@ -91,13 +94,10 @@ pub fn parse(json: &str, now: DateTime<Local>) -> Result<ProviderUsage, SourceEr
     }
 
     if windows.is_empty() {
-        let lower = text.to_lowercase();
-        let message = if lower.contains("login") || lower.contains("log in") {
-            "Faça login no Claude (rode `claude` e use /login)"
-        } else {
-            "Formato do /usage do Claude mudou"
-        };
-        return Err(SourceError::with_raw(message, text));
+        return Err(
+            SourceError::with_raw("Formato do /usage do Claude mudou", text)
+                .check_login(Provider::Claude),
+        );
     }
 
     let details = text
@@ -249,6 +249,7 @@ mod tests {
         let err = parse(&json, now()).unwrap_err();
         assert_eq!(err.message, "Formato do /usage do Claude mudou");
         assert_eq!(err.raw.as_deref(), Some("Algo novo e diferente"));
+        assert!(!err.needs_login);
     }
 
     #[test]
@@ -257,5 +258,15 @@ mod tests {
             serde_json::json!({"is_error": false, "result": "Please run /login"}).to_string();
         let err = parse(&json, now()).unwrap_err();
         assert!(err.message.contains("login"));
+        assert!(err.needs_login);
+
+        // Sessão OAuth expirada: não tem a palavra "login", e antes virava "Formato mudou".
+        let expired = "Failed to authenticate: OAuth session expired and could not be refreshed";
+        for is_error in [false, true] {
+            let json = serde_json::json!({"is_error": is_error, "result": expired}).to_string();
+            let err = parse(&json, now()).unwrap_err();
+            assert!(err.needs_login, "{err:?}");
+            assert_eq!(err.raw.as_deref(), Some(expired));
+        }
     }
 }

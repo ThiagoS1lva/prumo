@@ -204,6 +204,10 @@ Regras:
 - **Página:** título Display, frase de apoio em `TEXT_MUTED` e grupos.
   - Cada grupo é um cartão `BG_SURFACE` com linhas: título e descrição à esquerda, controle à direita.
   - Mudanças são salvas na hora, sem botão Salvar.
+- **Conta** (primeiro grupo das páginas Claude e Antigravity):
+  - **Claude:** uma linha com o estado (`claude auth status`): "Conectado" com e-mail e plano e o botão Sair (secundário), ou "Desconectado" com Entrar (primário). Se as cotas acusarem falta de login, o título vira "Sessão expirada" e aparece "Entrar de novo" (primário). Entrar abre o `claude auth login` num console próprio; enquanto espera, uma linha com spinner; no fim, o resultado em `GREEN`/`RED`.
+  - **Antigravity:** só a orientação de entrar pelo app Antigravity (o `agy` não tem `auth`).
+- **Erro de login fora das configurações:** no cartão de cotas e no erro do chat, a mensagem em `RED` ganha embaixo o botão secundário "Entrar no Claude"/"Entrar no Antigravity", que abre a página do provider.
 - **Servidores MCP** é uma página do modal, não mais um modal separado (`mcp_modal.rs` vira página).
   - **Barra:** busca, segmentado Todos/Claude/Antigravity, Verificar conexões (secundário) e Novo (primário).
   - **Formulário de novo servidor:** abre como cartão no topo da lista, com o segmentado Formulário/Colar JSON.

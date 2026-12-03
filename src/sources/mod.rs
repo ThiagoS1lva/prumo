@@ -2,6 +2,7 @@
 //!
 //! Regra do repo: nada aqui lê ou usa tokens OAuth. Veja `CLAUDE.md`.
 
+pub mod account;
 pub mod agy_sessions;
 pub mod agy_usage;
 pub mod claude_cost;
@@ -23,6 +24,8 @@ pub struct SourceError {
     pub message: String,
     /// Saída bruta, mostrada no tooltip para ajudar a diagnosticar.
     pub raw: Option<String>,
+    /// Falta login no provider: a UI oferece o botão de entrar.
+    pub needs_login: bool,
 }
 
 impl SourceError {
@@ -30,6 +33,7 @@ impl SourceError {
         Self {
             message: message.into(),
             raw: None,
+            needs_login: false,
         }
     }
 
@@ -37,7 +41,29 @@ impl SourceError {
         Self {
             message: message.into(),
             raw: Some(raw.into()),
+            needs_login: false,
         }
+    }
+
+    /// Se a mensagem ou a saída bruta indicam falta de login, troca a mensagem por uma que diga
+    /// isso e marca `needs_login` (a saída original continua no tooltip).
+    pub fn check_login(mut self, provider: crate::model::Provider) -> Self {
+        let hit = account::looks_like_auth_error(&self.message)
+            || self
+                .raw
+                .as_deref()
+                .is_some_and(account::looks_like_auth_error);
+        if hit {
+            if self.raw.is_none() {
+                self.raw = Some(std::mem::take(&mut self.message));
+            }
+            self.message = format!(
+                "Sem login no {}: a sessão expirou ou a conta foi desconectada",
+                provider.label()
+            );
+            self.needs_login = true;
+        }
+        self
     }
 }
 

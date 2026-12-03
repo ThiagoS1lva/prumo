@@ -39,6 +39,14 @@ enum NavIcon {
 }
 
 impl SettingsPage {
+    /// Página de um provider (onde fica a conta dele).
+    pub fn for_provider(provider: Provider) -> Self {
+        match provider {
+            Provider::Claude => SettingsPage::Claude,
+            Provider::Antigravity => SettingsPage::Antigravity,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             SettingsPage::Geral => "Geral",
@@ -396,8 +404,13 @@ impl PrumoApp {
     }
 
     fn page_claude(&mut self, ui: &mut Ui) {
-        page_title(ui, "Claude", "Padrões das conversas novas do Claude.");
+        page_title(
+            ui,
+            "Claude",
+            "Conta e padrões das conversas novas. O login usa o `claude auth login` oficial; o Prumo não lê o token.",
+        );
         ui.add_space(16.0);
+        self.claude_account_group(ui);
         group(ui, Some("Conversas novas"), |ui| {
             let model = self.config.model.clone();
             let models: Vec<(Option<String>, String)> = MODELS
@@ -439,13 +452,116 @@ impl PrumoApp {
         });
     }
 
+    /// Conta do Claude: quem está conectado e os botões Entrar/Sair (`claude auth`). Se as cotas
+    /// acusaram falta de login, oferece Entrar mesmo com o status dizendo conectado: o status lê
+    /// o login guardado e não sabe se a renovação da sessão falhou.
+    fn claude_account_group(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        self.account.ensure_loaded(&ctx);
+        let usage_needs_login = self
+            .usage
+            .get(&Provider::Claude)
+            .and_then(|s| s.result.as_ref())
+            .is_some_and(|r| r.as_ref().is_err_and(|e| e.needs_login));
+        let busy = self.account.busy.is_some();
+        let mut login = false;
+        let mut logout = false;
+        group(ui, Some("Conta"), |ui| {
+            match &self.account.status {
+                None => row(ui, "Verificando a conta...", None, |ui| {
+                    ui.add(egui::Spinner::new().size(14.0));
+                }),
+                Some(Ok(s)) if s.logged_in => {
+                    let mut parts: Vec<String> = Vec::new();
+                    if let Some(email) = &s.email {
+                        parts.push(email.clone());
+                    }
+                    if let Some(plan) = s.plan_label() {
+                        parts.push(format!("Plano {plan}"));
+                    }
+                    if usage_needs_login {
+                        parts.push("as cotas indicam que a sessão expirou; entre de novo".into());
+                    }
+                    let desc = parts.join(" · ");
+                    let title = if usage_needs_login {
+                        "Sessão expirada"
+                    } else {
+                        "Conectado"
+                    };
+                    row(ui, title, Some(&desc), |ui| {
+                        if usage_needs_login {
+                            login = style::primary_button(ui, "Entrar de novo", !busy).clicked();
+                        }
+                        logout = ui
+                            .add_enabled_ui(!busy, |ui| style::secondary_button(ui, "Sair"))
+                            .inner
+                            .clicked();
+                    });
+                }
+                Some(Ok(_)) => row(
+                    ui,
+                    "Desconectado",
+                    Some("Entre para usar o chat e ver as cotas do Claude."),
+                    |ui| login = style::primary_button(ui, "Entrar", !busy).clicked(),
+                ),
+                Some(Err(e)) => {
+                    let desc = e.message.clone();
+                    row(ui, "Não deu para ler a conta", Some(&desc), |ui| {
+                        login = style::primary_button(ui, "Entrar", !busy).clicked();
+                    });
+                }
+            }
+            if let Some(text) = self.account.busy {
+                divider(ui);
+                ui.horizontal(|ui| {
+                    ui.set_min_height(36.0);
+                    ui.add(egui::Spinner::new().size(12.0));
+                    ui.label(RichText::new(text).size(12.0).color(style::TEXT_SECONDARY));
+                });
+            } else if let Some((text, is_err)) = &self.account.feedback {
+                divider(ui);
+                ui.horizontal(|ui| {
+                    ui.set_min_height(36.0);
+                    let color = if *is_err { style::RED } else { style::GREEN };
+                    ui.label(RichText::new(text).size(12.0).color(color));
+                });
+            }
+        });
+        if login {
+            self.account.login(&ctx);
+        }
+        if logout {
+            self.account.logout(&ctx);
+        }
+    }
+
     fn page_agy(&mut self, ui: &mut Ui) {
         page_title(
             ui,
             "Antigravity",
-            "Padrões das conversas novas do Antigravity.",
+            "Conta e padrões das conversas novas do Antigravity.",
         );
         ui.add_space(16.0);
+        let usage_needs_login = self
+            .usage
+            .get(&Provider::Antigravity)
+            .and_then(|s| s.result.as_ref())
+            .is_some_and(|r| r.as_ref().is_err_and(|e| e.needs_login));
+        group(ui, Some("Conta"), |ui| {
+            let title = if usage_needs_login {
+                "Sem login"
+            } else {
+                "Login pelo Antigravity"
+            };
+            row(
+                ui,
+                title,
+                Some(
+                    "O `agy` usa a conta do app Antigravity. Para entrar ou trocar de conta, abra o Antigravity e faça login por lá.",
+                ),
+                |_| {},
+            );
+        });
         group(ui, Some("Conversas novas"), |ui| {
             let model = self.config.agy_model.clone();
             let mut models: Vec<(Option<String>, String)> =

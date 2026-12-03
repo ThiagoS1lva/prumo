@@ -10,7 +10,7 @@ use chrono::{DateTime, Datelike, Utc};
 use serde::Deserialize;
 
 use super::{SourceError, probe};
-use crate::model::{ProviderUsage, UsageGroup, UsageWindow, WindowKind};
+use crate::model::{Provider, ProviderUsage, UsageGroup, UsageWindow, WindowKind};
 
 pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
     let out = probe::run(
@@ -18,8 +18,9 @@ pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
         &["-p", "/usage", "--output-format", "json"],
         probe_dir,
         Duration::from_secs(60),
-    )?;
-    parse(&out)
+    )
+    .map_err(|e| e.check_login(Provider::Antigravity))?;
+    parse(&out).map_err(|e| e.check_login(Provider::Antigravity))
 }
 
 #[derive(Deserialize)]

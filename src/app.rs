@@ -260,6 +260,8 @@ pub struct PrumoApp {
     pub md_viewer: crate::ui::md_viewer::MdViewerState,
     /// Estado do gerenciador de MCPs (seção em Cotas + modal completo).
     pub mcp: crate::ui::mcp_page::McpUiState,
+    /// Conta do Claude na página de configurações (`claude auth`).
+    pub account: crate::ui::account::AccountState,
     /// Painel lateral "Alterações" (arquivos alterados e diffs do Git).
     pub changes: crate::ui::changes_panel::ChangesState,
     /// Cache de comandos `/` recebidos ao vivo dos harnesses ou do probe, por `(provider, cwd)`.
@@ -295,6 +297,7 @@ impl PrumoApp {
         let config = Config::load();
         let probe_dir = crate::config::probe_dir();
         let ignored_dirs = vec![probe_dir.clone(), std::env::temp_dir()];
+        let account = crate::ui::account::AccountState::new(probe_dir.clone());
         let workers = Workers::start(
             cc.egui_ctx.clone(),
             config.refresh_minutes,
@@ -363,6 +366,7 @@ impl PrumoApp {
             file_index_rx,
             md_viewer: Default::default(),
             mcp: Default::default(),
+            account,
             changes: Default::default(),
             command_cache: HashMap::new(),
             local_command_cache: HashMap::new(),
@@ -1710,6 +1714,7 @@ impl PrumoApp {
                 }
                 Action::OpenSettings(page) => {
                     self.settings_open = true;
+                    self.account.invalidate();
                     if let Some(page) = page {
                         self.settings_page = page;
                     }
@@ -1790,6 +1795,9 @@ impl eframe::App for PrumoApp {
         self.poll_gh_bridge(&ctx);
         self.poll_file_index(&ctx);
         self.mcp.poll(&ctx);
+        if self.account.poll(&ctx) {
+            self.workers.refresh_usage();
+        }
         crate::ui::style::set_active_provider(
             ui,
             crate::ui::style::active_provider(

@@ -106,9 +106,21 @@ impl PrumoApp {
                             }
                         }
                         Err(err) => {
-                            let resp = ui.colored_label(style::RED, &err.message);
+                            let resp = ui.add(
+                                egui::Label::new(RichText::new(&err.message).color(style::RED))
+                                    .wrap(),
+                            );
                             if let Some(raw) = &err.raw {
                                 resp.on_hover_text(raw);
+                            }
+                            if err.needs_login {
+                                ui.add_space(4.0);
+                                let label = format!("Entrar no {}", provider.label());
+                                if style::secondary_button(ui, label.as_str()).clicked() {
+                                    self.actions.push(Action::OpenSettings(Some(
+                                        crate::ui::settings::SettingsPage::for_provider(provider),
+                                    )));
+                                }
                             }
                         }
                     }
