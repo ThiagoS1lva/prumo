@@ -21,7 +21,7 @@ use crate::ui::{md_viewer, style, widgets};
 /// Mensagens mostradas antes de "Mostrar anteriores", para conversas longas não pesarem.
 const RECENT_ITEMS: usize = 150;
 /// Largura máxima da coluna de leitura.
-const COLUMN_WIDTH: f32 = 860.0;
+const COLUMN_WIDTH: f32 = 740.0;
 const MAX_DIFF_LINES: usize = 400;
 /// Folga acima e abaixo da área visível em que os itens ainda são desenhados de verdade.
 const OVERSCAN: f32 = 600.0;
@@ -516,104 +516,172 @@ fn live_ui(
         ui.add_space(10.0);
         ui.push_id(("aprovacao", index), |ui| {
             egui::Frame::new()
-                .fill(style::BG_SURFACE)
+                .fill(style::accent_soft(ui))
                 .stroke(egui::Stroke::new(1.0, style::accent_line(ui)))
-                .corner_radius(10)
+                .corner_radius(12)
                 .inner_margin(14)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(
-                        RichText::new(format!("O {} pede aprovação", chat.provider.label()))
-                            .color(style::AMBER)
-                            .size(12.0)
-                            .strong(),
-                    );
-                    ui.add_space(2.0);
-                    ui.label(RichText::new(approval.summary.replace('`', "")).strong());
-                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                        widgets::paint_logo(ui, chat.provider, rect);
+                        ui.label(
+                            RichText::new(format!("O {} pede permissão", chat.provider.label()))
+                                .color(style::accent(ui))
+                                .strong(),
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.label(summary_job(ui, &approval.summary, style::TEXT_PRIMARY));
+                    ui.add_space(8.0);
                     match &approval.diff {
                         Some(diff) => diff_ui(ui, diff),
                         None => code_block(ui, "pedido", &approval.detail),
                     }
-                    ui.add_space(8.0);
+                    ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        if style::primary_button(ui, "Permitir", true).clicked() {
-                            actions.push(Action::AnswerApproval(id.into(), index, Answer::Allow));
-                        }
-                        if approval.can_allow_always
-                            && style::secondary_button(ui, "Permitir sempre nesta conversa")
-                                .on_hover_text(
-                                    "Aplica a regra sugerida pelo Claude Code só nesta conversa",
-                                )
-                                .clicked()
-                        {
-                            actions.push(Action::AnswerApproval(
-                                id.into(),
-                                index,
-                                Answer::AllowAlways,
-                            ));
-                        }
-                        if style::danger_ghost_button(ui, "Negar").clicked() {
-                            actions.push(Action::AnswerApproval(id.into(), index, Answer::Deny));
-                        }
                         if approval.supports_reason {
                             ui.add(
                                 egui::TextEdit::singleline(&mut approval.reason)
                                     .hint_text("Motivo (opcional, ao negar)")
-                                    .desired_width(f32::INFINITY),
+                                    .desired_width((ui.available_width() - 330.0).max(120.0)),
                             );
                         }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if style::primary_button(ui, "Permitir", true).clicked() {
+                                actions.push(Action::AnswerApproval(
+                                    id.into(),
+                                    index,
+                                    Answer::Allow,
+                                ));
+                            }
+                            if approval.can_allow_always
+                                && style::secondary_button(ui, "Permitir sempre")
+                                    .on_hover_text(
+                                        "Aplica a regra sugerida pelo agente só nesta conversa",
+                                    )
+                                    .clicked()
+                            {
+                                actions.push(Action::AnswerApproval(
+                                    id.into(),
+                                    index,
+                                    Answer::AllowAlways,
+                                ));
+                            }
+                            if style::danger_ghost_button(ui, "Negar").clicked() {
+                                actions.push(Action::AnswerApproval(
+                                    id.into(),
+                                    index,
+                                    Answer::Deny,
+                                ));
+                            }
+                        });
                     });
                 });
         });
     }
 
     if chat.running && chat.approvals.is_empty() {
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(RichText::new("Trabalhando…").weak());
-        });
+        ui.add_space(10.0);
+        working_indicator(ui);
     }
 
     for (index, msg) in chat.queue.iter().enumerate() {
-        ui.add_space(6.0);
-        egui::Frame::new()
-            .stroke(egui::Stroke::new(
-                1.0,
-                ui.visuals().widgets.inactive.bg_stroke.color,
-            ))
-            .corner_radius(8)
-            .inner_margin(egui::Margin::symmetric(12, 8))
+        ui.add_space(8.0);
+        let resp = egui::Frame::new()
+            .corner_radius(12)
+            .inner_margin(egui::Margin::symmetric(14, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("na fila").weak().small());
+                    style::pill(ui, "Na fila", style::TEXT_SECONDARY);
+                    match msg.images.len() {
+                        0 => {}
+                        1 => {
+                            ui.label(RichText::new("+1 imagem").color(style::TEXT_MUTED).small());
+                        }
+                        n => {
+                            ui.label(
+                                RichText::new(format!("+{n} imagens"))
+                                    .color(style::TEXT_MUTED)
+                                    .small(),
+                            );
+                        }
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Cancelar").clicked() {
+                        if style::ghost_button_small(ui, "Cancelar").clicked() {
                             actions.push(Action::CancelQueued(id.into(), index));
                         }
                     });
                 });
                 if !msg.text.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(&msg.text).weak()).wrap());
-                }
-                match msg.images.len() {
-                    0 => {}
-                    1 => {
-                        ui.label(RichText::new("+1 imagem").weak().small());
-                    }
-                    n => {
-                        ui.label(RichText::new(format!("+{n} imagens")).weak().small());
-                    }
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(RichText::new(&msg.text).color(style::TEXT_SECONDARY))
+                            .wrap(),
+                    );
                 }
             });
+        dashed_rect(ui, resp.response.rect, style::BORDER_STRONG);
     }
 
     if let Some(error) = &chat.error {
         ui.add_space(8.0);
         ui.colored_label(style::RED, error);
     }
+}
+
+/// "Trabalhando…" com um ponto pulsante na cor de assinatura e um brilho que corre pelo texto.
+/// Só é desenhado com o turno rodando, então o repaint contínuo para junto.
+fn working_indicator(ui: &mut egui::Ui) {
+    let t = ui.input(|i| i.time) as f32;
+    let accent = style::accent(ui);
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
+        let pulse = 0.5 + 0.5 * (t * 4.0).sin();
+        ui.painter().circle_filled(
+            rect.center(),
+            3.0 + pulse,
+            style::with_alpha(accent, 0.55 + 0.45 * pulse),
+        );
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let text = "Trabalhando…";
+        let n = text.chars().count() as f32;
+        // O brilho atravessa o texto a cada 1,6 s, com uma folga antes de recomeçar.
+        let head = (t / 1.6).fract() * (n + 6.0) - 3.0;
+        let mut job = egui::text::LayoutJob::default();
+        for (i, ch) in text.chars().enumerate() {
+            let d = ((i as f32 - head).abs() / 3.0).min(1.0);
+            let color = style::lerp_color(style::TEXT_PRIMARY, style::TEXT_MUTED, d);
+            job.append(
+                &ch.to_string(),
+                0.0,
+                egui::TextFormat::simple(font.clone(), color),
+            );
+        }
+        ui.label(job);
+    });
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(50));
+}
+
+/// Borda tracejada (mensagem na fila).
+fn dashed_rect(ui: &egui::Ui, rect: egui::Rect, color: Color32) {
+    let r = rect.shrink(0.5);
+    let points = [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+        r.left_top(),
+    ];
+    ui.painter().extend(egui::Shape::dashed_line(
+        &points,
+        egui::Stroke::new(1.0, color),
+        5.0,
+        4.0,
+    ));
 }
 
 /// Estado vazio de uma conversa nova: monograma do projeto e seletor segmentado para alternar
@@ -1132,12 +1200,25 @@ fn item_ui(
 ) {
     match item {
         Item::User { text, images } => {
+            // Cartão à direita, com até 88% da coluna e a largura do texto quando é curto.
+            let area = ui.available_rect_before_wrap();
+            let width = user_bubble_width(ui, text, !images.is_empty(), area.width());
+            let rect = egui::Rect::from_min_size(
+                egui::pos2(area.right() - width, area.top()),
+                egui::vec2(width, area.height()),
+            );
+            let mut bubble = ui.new_child(
+                egui::UiBuilder::new()
+                    .scope_id(ui.scope_id().with("bolha"))
+                    .max_rect(rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
             egui::Frame::new()
                 .fill(style::BG_SURFACE)
                 .stroke(egui::Stroke::new(1.0, style::BORDER))
-                .corner_radius(10)
+                .corner_radius(12)
                 .inner_margin(egui::Margin::symmetric(14, 10))
-                .show(ui, |ui| {
+                .show(&mut bubble, |ui| {
                     ui.set_width(ui.available_width());
                     // Imagens antes do texto, na ordem em que foram enviadas.
                     if !images.is_empty() {
@@ -1151,6 +1232,7 @@ fn item_ui(
                         style::markdown_viewer().show(ui, cache, &formatted);
                     }
                 });
+            ui.advance_cursor_after_rect(bubble.min_rect());
         }
         Item::Assistant { text } => {
             // Resposta do modelo um tom acima do texto normal da interface, para ler melhor.
@@ -1187,17 +1269,75 @@ fn item_ui(
     }
 }
 
+/// Largura da bolha do usuário: a do texto quando cabe numa linha curta, senão 88% da coluna.
+fn user_bubble_width(ui: &egui::Ui, text: &str, has_images: bool, column: f32) -> f32 {
+    let max = (column * 0.88).floor();
+    // Markdown com bloco, tabela ou imagem ocupa a largura toda.
+    if has_images || text.contains("```") || text.contains('|') || text.lines().count() > 1 {
+        return max;
+    }
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout(text.to_string(), font, style::TEXT_PRIMARY, max - 28.0);
+    (galley.size().x + 28.0 + 12.0).clamp(80.0, max)
+}
+
+/// Resumo de uma ação ("Leu `src/app.rs`") com os trechos entre crases em mono.
+fn summary_job(ui: &egui::Ui, summary: &str, color: Color32) -> egui::text::LayoutJob {
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let mono = egui::FontId::monospace(body.size - 1.0);
+    let mut job = egui::text::LayoutJob::default();
+    for (i, part) in summary.split('`').enumerate() {
+        if part.is_empty() {
+            continue;
+        }
+        let font = if i % 2 == 1 {
+            mono.clone()
+        } else {
+            body.clone()
+        };
+        job.append(part, 0.0, egui::TextFormat::simple(font, color));
+    }
+    job
+}
+
 fn tool_ui(ui: &mut egui::Ui, tool: &Tool) {
     let failed = tool.result.as_ref().is_some_and(|r| r.is_error);
     let ok = tool.result.as_ref().is_some_and(|r| !r.is_error);
-    let mut title = RichText::new(tool.summary.replace('`', ""));
-    title = if failed {
-        title.color(style::RED)
+    let color = if failed {
+        style::RED
     } else if ok {
-        title.color(style::TEXT_SECONDARY)
+        style::TEXT_SECONDARY
     } else {
-        title.color(style::TEXT_MUTED)
+        style::TEXT_MUTED
     };
+    let mut title = summary_job(ui, &tool.summary, color);
+    if let Some(diff) = &tool.diff {
+        let added = diff.iter().filter(|l| l.kind == DiffKind::Added).count();
+        let removed = diff.iter().filter(|l| l.kind == DiffKind::Removed).count();
+        let font = egui::FontId::monospace(11.5);
+        let fmt = |c: Color32| egui::TextFormat::simple(font.clone(), c);
+        title.append(&format!("  +{added}"), 0.0, fmt(style::GREEN));
+        title.append(&format!(" −{removed}"), 0.0, fmt(style::RED));
+    }
+    // Edição vira um cartão: cabeçalho com o caminho e `+N −N`, e o diff ao abrir.
+    if tool.diff.is_some() {
+        egui::Frame::new()
+            .fill(style::BG_CODE)
+            .stroke(egui::Stroke::new(1.0, style::BORDER_STRONG))
+            .corner_radius(8)
+            .inner_margin(egui::Margin::symmetric(8, 3))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                tool_row(ui, tool, title, failed, ok);
+            });
+    } else {
+        tool_row(ui, tool, title, failed, ok);
+    }
+}
+
+fn tool_row(ui: &mut egui::Ui, tool: &Tool, title: egui::text::LayoutJob, failed: bool, ok: bool) {
     ui.horizontal(|ui| {
         let icon_color = if failed {
             style::RED
@@ -1602,7 +1742,11 @@ mod tests {
         for _ in 0..4 {
             frame(vec![], &mut area);
         }
-        let start = egui::pos2(area.left() + 30.0, area.center().y);
+        // Começa dentro da coluna, que fica centralizada.
+        let start = egui::pos2(
+            area.center().x - COLUMN_WIDTH.min(area.width()) / 2.0 + 30.0,
+            area.center().y,
+        );
         let btn = |pos, pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
