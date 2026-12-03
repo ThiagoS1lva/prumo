@@ -227,6 +227,8 @@ pub struct AcpBackend {
     prompt_id: Option<u64>,
     items: Vec<Item>,
     tools: HashMap<String, usize>,
+    /// Quando cada ferramenta apareceu, para medir a duração até o resultado.
+    tool_started: HashMap<String, std::time::Instant>,
     /// Acumulador do bloco de chunks atual (usuário, pensamento ou texto do agente).
     chunk_kind: Option<ChunkKind>,
     chunk_buf: String,
@@ -291,6 +293,7 @@ impl AcpBackend {
             prompt_id: None,
             items: Vec::new(),
             tools: HashMap::new(),
+            tool_started: HashMap::new(),
             chunk_kind: None,
             chunk_buf: String::new(),
             chunk_images: Vec::new(),
@@ -469,6 +472,9 @@ impl AcpBackend {
                 existing.input = input;
             }
             if result.is_some() {
+                if existing.result.is_none() {
+                    existing.duration = self.tool_started.remove(&tc.id).map(|s| s.elapsed());
+                }
                 existing.result = result;
             }
             return;
@@ -480,6 +486,10 @@ impl AcpBackend {
 
         let idx = self.items.len();
         self.tools.insert(tc.id.clone(), idx);
+        if result.is_none() {
+            self.tool_started
+                .insert(tc.id.clone(), std::time::Instant::now());
+        }
         self.items.push(Item::Tool(Box::new(Tool {
             id: tc.id,
             name: tc.name,
@@ -487,6 +497,7 @@ impl AcpBackend {
             input,
             diff,
             result,
+            duration: None,
         })));
     }
 

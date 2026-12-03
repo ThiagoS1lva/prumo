@@ -1415,6 +1415,7 @@ fn tool_ui(ui: &mut egui::Ui, tool: &Tool) {
 }
 
 fn tool_row(ui: &mut egui::Ui, tool: &Tool, title: egui::text::LayoutJob, failed: bool, ok: bool) {
+    let right = ui.max_rect().right();
     ui.horizontal(|ui| {
         let icon_color = if failed {
             style::RED
@@ -1425,7 +1426,7 @@ fn tool_row(ui: &mut egui::Ui, tool: &Tool, title: egui::text::LayoutJob, failed
         };
         let icon = widgets::ToolIcon::for_tool(&tool.name, &tool.summary);
         widgets::paint_tool_icon(ui, icon, icon_color);
-        egui::CollapsingHeader::new(title)
+        let header = egui::CollapsingHeader::new(title)
             .id_salt("ferramenta")
             .show(ui, |ui| {
                 match &tool.diff {
@@ -1451,7 +1452,34 @@ fn tool_row(ui: &mut egui::Ui, tool: &Tool, title: egui::text::LayoutJob, failed
             .header_response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(&tool.name);
+        // Duração à direita da linha, na altura do cabeçalho.
+        if let Some(d) = tool.duration {
+            ui.painter().text(
+                egui::pos2(right, header.rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                format_duration(d),
+                egui::FontId::proportional(11.5),
+                style::TEXT_MUTED,
+            );
+        }
     });
+}
+
+/// "< 0,1 s", "0,4 s", "12 s", "3 min", "1 h 5 min".
+fn format_duration(d: std::time::Duration) -> String {
+    let secs = d.as_secs_f32();
+    if secs < 0.1 {
+        "< 0,1 s".into()
+    } else if secs < 10.0 {
+        format!("{secs:.1} s").replace('.', ",")
+    } else if secs < 60.0 {
+        format!("{} s", secs.round() as u32)
+    } else if secs < 3600.0 {
+        format!("{} min", (secs / 60.0).round() as u32)
+    } else {
+        let mins = (secs / 60.0).round() as u32;
+        format!("{} h {} min", mins / 60, mins % 60)
+    }
 }
 
 /// Texto monoespaçado num quadro com rolagem própria.
@@ -1625,6 +1653,7 @@ mod tests {
             summary: summary.into(),
             input: "entrada".into(),
             diff: None,
+            duration: None,
             result: is_error.map(|is_error| ToolResult {
                 text: "saída".into(),
                 is_error,
@@ -1702,6 +1731,16 @@ mod tests {
         let only_thinking = [thinking(), thinking()];
         let visible: Vec<&Item> = only_thinking.iter().collect();
         assert_eq!(actions_summary(&visible), "Raciocínio");
+    }
+
+    #[test]
+    fn formata_duracao() {
+        use std::time::Duration;
+        assert_eq!(format_duration(Duration::from_millis(20)), "< 0,1 s");
+        assert_eq!(format_duration(Duration::from_millis(400)), "0,4 s");
+        assert_eq!(format_duration(Duration::from_millis(12_200)), "12 s");
+        assert_eq!(format_duration(Duration::from_secs(185)), "3 min");
+        assert_eq!(format_duration(Duration::from_secs(3900)), "1 h 5 min");
     }
 
     #[test]
