@@ -1,13 +1,13 @@
 # Prumo
 
-ADE minimalista em Rust (`eframe`/`egui`) para Windows. Reúne as conversas do **Claude Code** e do **Antigravity** por projeto, com chat integrado e acompanhamento do ritmo (*pace*) das cotas de 5h e semanais.
+ADE minimalista em Rust (`eframe`/`egui`) para Windows. Reúne as conversas do **Claude Code**, **Antigravity** e **Codex** por projeto, com chat integrado e acompanhamento do ritmo (*pace*) das cotas de 5h e semanais.
 
-Versão atual: **v0.7.0**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura e decisões.
+Versão atual: **v0.8.0**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura e decisões.
 
 ## Recursos
 
 - **Sidebar por projeto:** busca (`Ctrl+F`), conversas fixadas, arquivamento, seleção múltipla (`Shift+Click` / `Ctrl+Click`) com exclusão em massa, ordem manual ou por atividade e indicadores de estado ao vivo (rodando, aguardando aprovação, concluído não lido).
-- **Chat integrado (Claude e Antigravity):** usa os binários oficiais (`claude` via `stream-json` e `agy acp`), suportando múltiplos chats em paralelo, fila de mensagens, interrupção (`Esc`), aprovações inline com diff colorido, barra de contexto e aviso de alteração externa.
+- **Chat integrado (Claude, Antigravity e Codex):** usa os binários oficiais (`claude` via `stream-json`, `agy acp` e `codex app-server`), com múltiplos chats em paralelo, fila de mensagens, interrupção (`Esc`), aprovações inline, barra de contexto e aviso de alteração externa.
 - **Imagens no chat:** cole com `Ctrl+V`, arraste arquivos sobre a conversa ou escolha pelo botão de clipe (PNG, JPEG, GIF e WebP), com miniaturas na transcrição e visualizador em tela cheia.
 - **Comandos `/` e skills:** autocomplete dinâmico por provider, combinando comandos nativos, skills locais e a lista ao vivo do processo (incluindo `/artifact`).
 - **Menções `@arquivo`:** autocomplete de arquivos do projeto (`git ls-files` com fallback recursivo), com busca fuzzy, destaque no compositor e suporte a caminhos com espaços.
@@ -18,17 +18,17 @@ Versão atual: **v0.7.0**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura 
 
 ## Instalar
 
-Baixe o `Prumo-win-Setup.exe` (ou o `Prumo-win-Portable.zip`) da [última release](https://github.com/ThiagoS1lva/prumo/releases/latest). O app se atualiza sozinho via Velopack. Na máquina precisam estar instalados e logados o `claude` e/ou o `agy`.
+Baixe o `Prumo-win-Setup.exe` (ou o `Prumo-win-Portable.zip`) da [última release](https://github.com/ThiagoS1lva/prumo/releases/latest). O app se atualiza sozinho via Velopack. Instale e faça login no provider que quiser usar (`claude`, `agy` e/ou `codex`).
 
 ## Rodar a partir do código
 
-Requer Rust (toolchain MSVC) e, na máquina, o `claude` e/ou o `agy` instalados e logados.
+Requer Rust (toolchain MSVC) e, na máquina, os CLIs dos providers que quiser usar instalados e logados.
 
 ```
 cargo run --release
 ```
 
-Os projetos e preferências ficam em `%APPDATA%\prumo\config.toml`. O Prumo nunca lê tokens OAuth: as cotas vêm de `claude -p /usage` e `agy -p /usage --output-format json`, e os chats falam diretamente com `claude` e `agy acp`.
+Os projetos e preferências ficam em `%APPDATA%\prumo\config.toml`. O Prumo nunca lê tokens OAuth: cota, conta e conversas do Codex vêm do `codex app-server`; os chats usam os binários oficiais de cada provider.
 
 ## Documentação
 
