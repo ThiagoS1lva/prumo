@@ -30,6 +30,7 @@ pub struct CodexRpc {
     rx: Receiver<Incoming>,
     next_id: u64,
     responses: HashMap<String, Value>,
+    discard_responses: std::collections::HashSet<String>,
     notifications: VecDeque<Value>,
     server_requests: VecDeque<Value>,
     errors: VecDeque<String>,
@@ -130,6 +131,7 @@ impl CodexRpc {
             rx,
             next_id: 0,
             responses: HashMap::new(),
+            discard_responses: std::collections::HashSet::new(),
             notifications: VecDeque::new(),
             server_requests: VecDeque::new(),
             errors: VecDeque::new(),
@@ -228,6 +230,14 @@ impl CodexRpc {
         self.send_value(codex_protocol::error_response(id, code, message))
     }
 
+    /// Emite um pedido sem bloquear a interface; a resposta correspondente é descartada.
+    pub fn send_request(&mut self, method: &str, params: Value) -> anyhow::Result<()> {
+        self.next_id += 1;
+        let id = Value::from(self.next_id);
+        self.discard_responses.insert(id_key(&id));
+        self.send_value(codex_protocol::request(id, method, params))
+    }
+
     /// Move mensagens recebidas para as filas públicas sem bloquear.
     pub fn poll(&mut self) {
         while let Ok(incoming) = self.rx.try_recv() {
@@ -296,7 +306,10 @@ impl CodexRpc {
                 self.notifications.push_back(message);
             }
         } else if let Some(id) = message.get("id") {
-            self.responses.insert(id_key(id), message);
+            let key = id_key(id);
+            if !self.discard_responses.remove(&key) {
+                self.responses.insert(key, message);
+            }
         }
     }
 }

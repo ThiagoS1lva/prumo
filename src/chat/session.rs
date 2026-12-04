@@ -302,6 +302,12 @@ impl ChatSession {
         self.last_activity = Instant::now();
     }
 
+    pub fn setup_sandbox(&mut self) {
+        if let Err(error) = self.backend.setup_sandbox() {
+            self.error = Some(format!("{error:#}"));
+        }
+    }
+
     pub fn set_mode(&mut self, mode: &str) {
         self.mode = mode.to_string();
         self.backend.set_mode(mode, self.running);

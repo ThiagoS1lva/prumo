@@ -94,6 +94,7 @@ pub enum Action {
     PickImages(String),
     Interrupt(String),
     AnswerApproval(String, usize, crate::chat::session::Answer),
+    SetupCodexSandbox(String),
     CancelQueued(String, usize),
     SetChatMode(String, String),
     SetChatModelEffort(String, Option<String>, Option<String>),
@@ -1672,6 +1673,11 @@ impl PrumoApp {
                 Action::AnswerApproval(id, index, answer) => {
                     if let Some(c) = self.chats.get_mut(&id) {
                         c.answer(index, answer);
+                    }
+                }
+                Action::SetupCodexSandbox(id) => {
+                    if let Some(chat) = self.chats.get_mut(&id) {
+                        chat.setup_sandbox();
                     }
                 }
                 Action::CancelQueued(id, index) => {

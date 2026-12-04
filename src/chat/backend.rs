@@ -129,6 +129,11 @@ pub trait ChatBackend {
 
     fn answer_approval(&mut self, approval_id: &str, answer: Answer, reason: &str);
 
+    /// Inicia configuração do sandbox do Windows quando o provider oferece suporte.
+    fn setup_sandbox(&mut self) -> anyhow::Result<()> {
+        anyhow::bail!("Este provider não oferece configuração de sandbox")
+    }
+
     /// Aplica um modo canônico do Prumo (`default`, `acceptEdits`, `plan`, `bypassPermissions`).
     fn set_mode(&mut self, mode: &str, running: bool);
 

@@ -626,6 +626,12 @@ fn live_ui(
     if let Some(error) = &chat.error {
         ui.add_space(8.0);
         ui.colored_label(style::RED, error);
+        if chat.provider == Provider::Codex
+            && error.contains("sandbox do Windows")
+            && style::secondary_button(ui, "Configurar sandbox do Windows").clicked()
+        {
+            actions.push(Action::SetupCodexSandbox(id.into()));
+        }
         if crate::sources::account::looks_like_auth_error(error) {
             ui.add_space(4.0);
             let label = format!("Entrar no {}", chat.provider.label());

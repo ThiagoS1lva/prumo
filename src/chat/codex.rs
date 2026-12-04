@@ -1,5 +1,6 @@
 //! Backend de chat Codex: um app-server exclusivo por conversa.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -21,6 +22,7 @@ pub struct CodexBackend {
     turn_started: bool,
     turn_id: Option<String>,
     report_id: bool,
+    pending_approvals: HashMap<String, Value>,
 }
 
 impl CodexBackend {
@@ -41,6 +43,7 @@ impl CodexBackend {
             turn_started: false,
             turn_id: None,
             report_id: false,
+            pending_approvals: HashMap::new(),
         }
     }
 
@@ -56,9 +59,27 @@ impl CodexBackend {
             env!("CARGO_PKG_VERSION"),
             Duration::from_secs(10),
         )?;
+        let (approval_policy, sandbox) = permission_policy(&cfg.mode);
+        if sandbox == "workspace-write" {
+            let readiness = rpc.request(
+                "windowsSandbox/readiness",
+                json!({}),
+                Duration::from_secs(5),
+            )?;
+            let ready = readiness.get("ready").and_then(Value::as_bool) == Some(true)
+                || readiness
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|status| status.eq_ignore_ascii_case("ready"));
+            if !ready {
+                anyhow::bail!(
+                    "O sandbox do Windows não está pronto para escrita. Configure-o para usar este modo."
+                );
+            }
+        }
         if cfg.is_new || self.is_new {
             let mut params =
-                json!({ "cwd": cfg.cwd, "approvalPolicy": "on-request", "sandbox": "read-only" });
+                json!({ "cwd": cfg.cwd, "approvalPolicy": approval_policy, "sandbox": sandbox });
             if let Some(model) = &cfg.model {
                 params["model"] = json!(model);
             }
@@ -72,7 +93,7 @@ impl CodexBackend {
             self.is_new = false;
             self.report_id = true;
         } else {
-            rpc.request("thread/resume", json!({ "threadId": self.id, "cwd": cfg.cwd, "approvalPolicy": "on-request", "sandbox": "read-only" }), Duration::from_secs(20))?;
+            rpc.request("thread/resume", json!({ "threadId": self.id, "cwd": cfg.cwd, "approvalPolicy": approval_policy, "sandbox": sandbox }), Duration::from_secs(20))?;
         }
         self.cwd = cfg.cwd.clone();
         self.rpc = Some(rpc);
@@ -106,7 +127,8 @@ impl ChatBackend for CodexBackend {
         }
         self.open(cfg, ctx)?;
         let rpc = self.rpc.as_mut().expect("app-server iniciado");
-        let mut params = json!({ "threadId": self.id, "input": [{ "type": "text", "text": text }], "approvalPolicy": "on-request", "sandboxPolicy": "read-only" });
+        let (approval_policy, sandbox) = permission_policy(&cfg.mode);
+        let mut params = json!({ "threadId": self.id, "input": [{ "type": "text", "text": text }], "approvalPolicy": approval_policy, "sandboxPolicy": sandbox });
         if let Some(model) = &cfg.model {
             params["model"] = json!(model);
         }
@@ -122,14 +144,45 @@ impl ChatBackend for CodexBackend {
 
     fn interrupt(&mut self) {
         if let (Some(rpc), Some(turn_id)) = (&mut self.rpc, &self.turn_id) {
-            let _ = rpc.request(
+            let _ = rpc.send_request(
                 "turn/interrupt",
                 json!({"threadId": self.id, "turnId": turn_id}),
-                Duration::from_secs(3),
             );
         }
     }
-    fn answer_approval(&mut self, _approval_id: &str, _answer: Answer, _reason: &str) {}
+    fn answer_approval(&mut self, approval_id: &str, answer: Answer, _reason: &str) {
+        let Some(id) = self.pending_approvals.remove(approval_id) else {
+            return;
+        };
+        let decision = approval_decision(answer);
+        if let Some(rpc) = &self.rpc {
+            let _ = rpc.respond(id, json!({"decision": decision}));
+        }
+    }
+    fn setup_sandbox(&mut self) -> anyhow::Result<()> {
+        if self.rpc.is_none() {
+            let ctx = egui::Context::default();
+            let mut rpc = crate::sources::codex_rpc::CodexRpc::spawn(
+                self.binary.as_deref(),
+                &self.cwd,
+                &ctx,
+            )?;
+            rpc.initialize(
+                "prumo",
+                "Prumo",
+                env!("CARGO_PKG_VERSION"),
+                Duration::from_secs(10),
+            )?;
+            self.rpc = Some(rpc);
+        }
+        let rpc = self.rpc.as_mut().expect("app-server Codex iniciado");
+        rpc.request(
+            "windowsSandbox/setupStart",
+            json!({}),
+            Duration::from_secs(10),
+        )?;
+        Ok(())
+    }
     fn set_mode(&mut self, _mode: &str, _running: bool) {}
     fn set_model_effort(&mut self, _model: Option<&str>, _effort: Option<&str>, _running: bool) {}
     fn shutdown(&mut self) {
@@ -169,12 +222,33 @@ impl ChatBackend for CodexBackend {
                         out.push(BackendEvent::StreamingDelta(delta.to_owned()));
                     }
                 }
+                "item/started" => {
+                    if let Some(item) =
+                        crate::sources::codex_transcript::parse_item(&params["item"])
+                        && let Item::Tool(tool) = &item
+                        && !tool.id.is_empty()
+                        && !self.items.iter().any(
+                            |existing| matches!(existing, Item::Tool(old) if old.id == tool.id),
+                        )
+                    {
+                        self.items.push(item);
+                    }
+                }
                 "item/completed" => {
                     if let Some(item) =
                         crate::sources::codex_transcript::parse_item(&params["item"])
                         && !matches!(item, Item::User { .. })
                     {
-                        self.items.push(item);
+                        if let Item::Tool(tool) = &item
+                            && !tool.id.is_empty()
+                            && let Some(index) = self.items.iter().position(
+                                |existing| matches!(existing, Item::Tool(old) if old.id == tool.id),
+                            )
+                        {
+                            self.items[index] = item;
+                        } else {
+                            self.items.push(item);
+                        }
                     }
                     out.push(BackendEvent::StreamingClear);
                 }
@@ -227,11 +301,61 @@ impl ChatBackend for CodexBackend {
                     .get("method")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                let _ = rpc.respond_error(
-                    id,
-                    -32601,
-                    &format!("Pedido {method} ainda não suportado pelo Prumo"),
-                );
+                let params = &request["params"];
+                match method {
+                    "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
+                        let item_id = params
+                            .get("itemId")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        let is_command = method.contains("commandExecution");
+                        let tool = self.items.iter().find_map(|item| match item {
+                            Item::Tool(tool) if tool.id == item_id => Some(tool.as_ref()),
+                            _ => None,
+                        });
+                        let (summary, detail, diff) = if let Some(tool) = tool {
+                            (tool.summary.clone(), tool.input.clone(), tool.diff.clone())
+                        } else if is_command {
+                            let command = params
+                                .get("command")
+                                .and_then(Value::as_str)
+                                .unwrap_or("comando");
+                            (
+                                format!("Rodar `{}`", command.trim()),
+                                command.to_owned(),
+                                None,
+                            )
+                        } else {
+                            (
+                                "Editar arquivos".into(),
+                                params
+                                    .get("reason")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                None,
+                            )
+                        };
+                        let key = approval_key(&id);
+                        self.pending_approvals.insert(key.clone(), id);
+                        out.push(BackendEvent::Approval(crate::chat::backend::Approval {
+                            id: key,
+                            summary,
+                            detail,
+                            diff,
+                            reason: String::new(),
+                            can_allow_always: true,
+                            supports_reason: false,
+                        }));
+                    }
+                    _ => {
+                        self.items.push(Item::Notice {
+                            text: "Pedido do Codex não suportado".into(),
+                            detail: Some(format!("{method}: o Prumo recusou este pedido.")),
+                        });
+                        let _ = rpc.respond(id, json!({"decision":"decline", "message":"Este tipo de pedido ainda não é suportado pelo Prumo."}));
+                    }
+                }
             }
         }
         out
@@ -250,5 +374,69 @@ impl ChatBackend for CodexBackend {
     }
     fn supports_images(&self) -> bool {
         false
+    }
+}
+
+pub fn permission_policy(mode: &str) -> (&'static str, &'static str) {
+    match mode {
+        "default" => ("untrusted", "workspace-write"),
+        "acceptEdits" => ("on-request", "workspace-write"),
+        "bypassPermissions" => ("never", "danger-full-access"),
+        _ => ("on-request", "read-only"),
+    }
+}
+
+fn approval_key(id: &Value) -> String {
+    serde_json::to_string(id).unwrap_or_default()
+}
+
+fn approval_decision(answer: Answer) -> &'static str {
+    match answer {
+        Answer::Allow => "accept",
+        Answer::AllowAlways => "acceptForSession",
+        Answer::Deny => "decline",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::permission_policy;
+
+    #[test]
+    fn modos_do_prumo_mapeiam_para_politica_e_sandbox_codex() {
+        assert_eq!(permission_policy("plan"), ("on-request", "read-only"));
+        assert_eq!(
+            permission_policy("default"),
+            ("untrusted", "workspace-write")
+        );
+        assert_eq!(
+            permission_policy("acceptEdits"),
+            ("on-request", "workspace-write")
+        );
+        assert_eq!(
+            permission_policy("bypassPermissions"),
+            ("never", "danger-full-access")
+        );
+    }
+
+    #[test]
+    fn respostas_de_aprovacao_preservam_id_jsonrpc_e_decisao() {
+        let original = serde_json::json!(42);
+        let key = super::approval_key(&original);
+        let mut pending = std::collections::HashMap::new();
+        pending.insert(key.clone(), original.clone());
+        assert_eq!(pending.remove(&key), Some(original));
+        assert_eq!(
+            super::approval_decision(crate::chat::backend::Answer::Allow),
+            "accept"
+        );
+        assert_eq!(
+            super::approval_decision(crate::chat::backend::Answer::AllowAlways),
+            "acceptForSession"
+        );
+        assert_eq!(
+            super::approval_decision(crate::chat::backend::Answer::Deny),
+            "decline"
+        );
     }
 }
