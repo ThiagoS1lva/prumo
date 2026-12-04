@@ -1064,6 +1064,7 @@ pub fn add_server(
             run_cli("agy", &args, cwd, CLI_TIMEOUT)?;
             Ok(())
         }
+        Provider::Codex => Err(SourceError::new("MCP do Codex ainda não está disponível")),
     }
 }
 
@@ -1084,6 +1085,7 @@ pub fn remove_server(
             run_cli("agy", &args, cwd, CLI_TIMEOUT)?;
             Ok(())
         }
+        Provider::Codex => Err(SourceError::new("MCP do Codex ainda não está disponível")),
     }
 }
 

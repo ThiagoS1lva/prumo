@@ -950,6 +950,14 @@ impl PrumoApp {
                 self.config.agy_effort.clone(),
                 self.config.agy_permission_mode.clone(),
             ),
+            Provider::Codex => ChatSession::new_unsupported(
+                provider,
+                id.clone(),
+                cwd,
+                self.config.codex_model.clone(),
+                self.config.codex_effort.clone(),
+                self.config.codex_permission_mode.clone(),
+            ),
         };
         self.apply_project_mcp(&mut session);
         self.chats.insert(id.clone(), session);
@@ -1493,6 +1501,14 @@ impl PrumoApp {
                             self.config.agy_effort.clone(),
                             self.config.agy_permission_mode.clone(),
                         ),
+                        Provider::Codex => ChatSession::new_unsupported(
+                            provider,
+                            id.clone(),
+                            old.cwd,
+                            self.config.codex_model.clone(),
+                            self.config.codex_effort.clone(),
+                            self.config.codex_permission_mode.clone(),
+                        ),
                     };
                     session.draft = old.draft;
                     session.quotes = old.quotes;
@@ -1539,6 +1555,14 @@ impl PrumoApp {
                                     self.config.agy_effort.clone(),
                                     self.config.agy_permission_mode.clone(),
                                 ),
+                                Provider::Codex => ChatSession::new_unsupported(
+                                    provider,
+                                    id.clone(),
+                                    old.cwd,
+                                    model.clone(),
+                                    self.config.codex_effort.clone(),
+                                    self.config.codex_permission_mode.clone(),
+                                ),
                             };
                             session.draft = old.draft;
                             session.quotes = old.quotes;
@@ -1555,6 +1579,7 @@ impl PrumoApp {
                     match provider {
                         Provider::Claude => self.config.model = model,
                         Provider::Antigravity => self.config.agy_model = model,
+                        Provider::Codex => self.config.codex_model = model,
                     }
                     self.save_config();
                 }
@@ -1624,6 +1649,7 @@ impl PrumoApp {
                     match provider {
                         Provider::Claude => self.config.permission_mode = mode,
                         Provider::Antigravity => self.config.agy_permission_mode = mode,
+                        Provider::Codex => self.config.codex_permission_mode = mode,
                     }
                     self.save_config();
                 }
@@ -1644,6 +1670,10 @@ impl PrumoApp {
                         Provider::Antigravity => {
                             self.config.agy_model = model;
                             self.config.agy_effort = effort;
+                        }
+                        Provider::Codex => {
+                            self.config.codex_model = model;
+                            self.config.codex_effort = effort;
                         }
                     }
                     self.save_config();

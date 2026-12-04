@@ -44,6 +44,7 @@ impl SettingsPage {
         match provider {
             Provider::Claude => SettingsPage::Claude,
             Provider::Antigravity => SettingsPage::Antigravity,
+            Provider::Codex => SettingsPage::Claude,
         }
     }
 

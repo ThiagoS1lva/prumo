@@ -208,6 +208,7 @@ impl PrumoApp {
                             self.config.is_agy_mcp_enabled_for_project(cwd, &s.name)
                         })
                 }
+                Provider::Codex => false,
             })
             .count();
 
@@ -281,6 +282,7 @@ impl PrumoApp {
                                     self.config.is_agy_mcp_enabled_for_project(cwd, &s.name)
                                 })
                         }
+                        Provider::Codex => false,
                     };
                     let project_only_agy = s.provider == Provider::Antigravity
                         && !s.enabled
@@ -355,6 +357,7 @@ impl PrumoApp {
                                         ));
                                     }
                                 }
+                                Provider::Codex => {}
                             }
                         }
 

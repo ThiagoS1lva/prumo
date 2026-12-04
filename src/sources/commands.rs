@@ -224,6 +224,7 @@ pub fn local_commands(provider: Provider, cwd: Option<&Path>) -> Vec<SlashComman
                 );
             }
         }
+        Provider::Codex => {}
     }
     dedupe_commands(cmds)
 }
@@ -247,6 +248,7 @@ pub fn merge_project_skills(
             scan_skills_dir(&dir.join(".gemini").join("skills"), &mut project);
             scan_skills_dir(&dir.join(".agent").join("skills"), &mut project);
         }
+        Provider::Codex => {}
     }
     if project.is_empty() {
         return base.to_vec();

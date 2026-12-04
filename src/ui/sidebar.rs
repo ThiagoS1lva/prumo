@@ -139,6 +139,7 @@ impl PrumoApp {
         let other_view = match active {
             Provider::Claude => agy,
             Provider::Antigravity => claude,
+            Provider::Codex => claude,
         };
         let updated = self.usage.values().filter_map(|s| s.at).max();
         let now = Utc::now();

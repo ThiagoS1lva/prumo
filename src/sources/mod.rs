@@ -9,6 +9,7 @@ pub mod claude_cost;
 pub mod claude_sessions;
 pub mod claude_transcript;
 pub mod claude_usage;
+pub mod codex_bin;
 pub mod commands;
 pub mod files;
 pub mod git;

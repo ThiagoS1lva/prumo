@@ -9,6 +9,17 @@ use chrono::{DateTime, Utc};
 pub enum Provider {
     Claude,
     Antigravity,
+    Codex,
+}
+
+impl Provider {
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Antigravity, Self::Codex];
+
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|provider| provider.slug() == slug)
+    }
 }
 
 impl Provider {
@@ -16,6 +27,7 @@ impl Provider {
         match self {
             Provider::Claude => "Claude",
             Provider::Antigravity => "Antigravity",
+            Provider::Codex => "Codex",
         }
     }
 
@@ -24,6 +36,7 @@ impl Provider {
         match self {
             Provider::Claude => "claude",
             Provider::Antigravity => "agy",
+            Provider::Codex => "codex",
         }
     }
 
@@ -32,6 +45,7 @@ impl Provider {
         match self {
             Provider::Claude => "claude",
             Provider::Antigravity => "antigravity",
+            Provider::Codex => "codex",
         }
     }
 }
