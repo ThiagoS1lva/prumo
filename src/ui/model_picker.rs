@@ -93,6 +93,18 @@ impl PrumoApp {
             live_efforts,
             can_switch_provider,
         } = ctx;
+        let has_live_codex_models =
+            provider == Provider::Codex && live_models.iter().any(|option| option.value.is_some());
+        let preloaded_models;
+        let preloaded_efforts;
+        let (live_models, live_efforts) = if provider == Provider::Codex && !has_live_codex_models {
+            preloaded_models = crate::chat::codex::model_options(&self.codex_models);
+            preloaded_efforts =
+                crate::chat::codex::effort_options(&self.codex_models, model.as_deref());
+            (preloaded_models.as_slice(), preloaded_efforts.as_slice())
+        } else {
+            (live_models, live_efforts)
+        };
         let model_label = live_models
             .iter()
             .find(|o| o.value == model)
@@ -132,13 +144,10 @@ impl PrumoApp {
         } else {
             agy_default_models()
         };
-        let codex_models = if provider == Provider::Codex && !live_models.is_empty() {
+        let codex_models = if provider == Provider::Codex {
             live_models.to_vec()
         } else {
-            vec![SelectOption {
-                value: None,
-                label: "Padrão do Codex".into(),
-            }]
+            crate::chat::codex::model_options(&self.codex_models)
         };
         let efforts = if !live_efforts.is_empty() {
             live_efforts.to_vec()

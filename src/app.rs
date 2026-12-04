@@ -190,6 +190,7 @@ pub struct PrumoApp {
     pub claude_costs: Vec<CostEvent>,
     pub antigravity_error: Option<SourceError>,
     pub codex_error: Option<SourceError>,
+    pub(crate) codex_models: Vec<crate::chat::codex_protocol::ModelInfo>,
     pub threads_loaded: bool,
     pub views: Vec<ProjectView>,
     pub suggestions: Vec<Suggestion>,
@@ -325,6 +326,7 @@ impl PrumoApp {
             claude_costs: Vec::new(),
             antigravity_error: None,
             codex_error: None,
+            codex_models: Vec::new(),
             threads_loaded: false,
             views: Vec::new(),
             suggestions: Vec::new(),
@@ -436,6 +438,11 @@ impl PrumoApp {
                     }
                     self.threads_loaded = true;
                     regroup = true;
+                }
+                Update::CodexModels { binary, models } => {
+                    if binary == self.config.codex_binary {
+                        self.codex_models = models;
+                    }
                 }
                 Update::AppUpdateReady { version, info } => {
                     self.update_ready = Some((version, info));
@@ -1782,9 +1789,13 @@ impl PrumoApp {
                     self.save_config();
                 }
                 Action::SetCodexBinary(binary) => {
-                    self.config.codex_binary = binary;
-                    self.codex_account.invalidate();
-                    self.save_config();
+                    if binary != self.config.codex_binary {
+                        self.workers.set_codex_binary(binary.clone());
+                        self.config.codex_binary = binary;
+                        self.codex_models.clear();
+                        self.codex_account.invalidate();
+                        self.save_config();
+                    }
                 }
                 Action::SetCodexDefaultModel(model) => {
                     self.config.codex_model = model;

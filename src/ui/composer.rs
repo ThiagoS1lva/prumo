@@ -87,27 +87,44 @@ impl PrumoApp {
                     .threads
                     .iter()
                     .find(|t| t.id == id)
-                    .map(|t| (t.provider, t.cwd.clone()));
-                let (prov, dir) = match thread_info {
-                    Some((p, d)) => (p, Some(d)),
-                    None => (Provider::Claude, None::<PathBuf>),
-                };
+                    .map(|t| (t.provider, t.cwd.clone(), t.model.clone()));
+                let (prov, dir, thread_model) = thread_info
+                    .map(|(p, d, m)| (p, Some(d), m))
+                    .unwrap_or((Provider::Claude, None::<PathBuf>, None));
+                let (model, effort, mode, model_options, effort_options) =
+                    if prov == Provider::Codex {
+                        (
+                            thread_model.or_else(|| self.config.codex_model.clone()),
+                            self.config.codex_effort.clone(),
+                            self.config.codex_permission_mode.clone(),
+                            &[][..],
+                            &[][..],
+                        )
+                    } else {
+                        (
+                            self.config.model.clone(),
+                            self.config.effort.clone(),
+                            self.config.permission_mode.clone(),
+                            &MODELS[..],
+                            &EFFORTS[..],
+                        )
+                    };
                 (
                     prov,
                     dir,
-                    self.config.model.clone(),
-                    self.config.effort.clone(),
-                    self.config.permission_mode.clone(),
+                    model,
+                    effort,
+                    mode,
                     false,
                     false,
-                    MODELS
+                    model_options
                         .iter()
                         .map(|(v, l)| SelectOption {
                             value: v.map(str::to_string),
                             label: (*l).to_string(),
                         })
                         .collect(),
-                    EFFORTS
+                    effort_options
                         .iter()
                         .map(|(v, l)| SelectOption {
                             value: v.map(str::to_string),

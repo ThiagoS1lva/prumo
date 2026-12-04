@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::attachment::Attachment;
 use super::backend::{Answer, BackendEvent, ChatBackend, SelectOption, SessionConfig};
+use super::codex_protocol::ModelInfo;
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
 
@@ -23,7 +24,7 @@ pub struct CodexBackend {
     turn_id: Option<String>,
     report_id: bool,
     pending_approvals: HashMap<String, Value>,
-    models: Vec<super::codex_protocol::ModelInfo>,
+    models: Vec<ModelInfo>,
     selected_model: Option<String>,
     selected_effort: Option<String>,
     temp_image_dirs: Vec<PathBuf>,
@@ -69,10 +70,8 @@ impl CodexBackend {
             env!("CARGO_PKG_VERSION"),
             Duration::from_secs(10),
         )?;
-        if let Ok(value) = rpc.request("model/list", json!({}), Duration::from_secs(10))
-            && let Ok(models) = super::codex_protocol::parse_model_list(value)
-        {
-            self.models = models.into_iter().filter(|model| !model.hidden).collect();
+        if let Ok(models) = rpc.list_models() {
+            self.models = models;
         }
         if self.needs_images
             && self
@@ -440,37 +439,10 @@ impl ChatBackend for CodexBackend {
         false
     }
     fn available_models(&self) -> Vec<SelectOption> {
-        let mut out = vec![SelectOption {
-            value: None,
-            label: "Padrão do Codex".into(),
-        }];
-        out.extend(self.models.iter().map(|model| SelectOption {
-            value: Some(model.id.clone()),
-            label: if model.display_name.is_empty() {
-                model.id.clone()
-            } else {
-                model.display_name.clone()
-            },
-        }));
-        out
+        model_options(&self.models)
     }
     fn available_efforts(&self) -> Vec<SelectOption> {
-        let Some(model) = self
-            .models
-            .iter()
-            .find(|model| Some(model.id.as_str()) == self.selected_model.as_deref())
-            .or_else(|| self.models.iter().find(|model| model.is_default))
-        else {
-            return Vec::new();
-        };
-        model
-            .supported_reasoning_efforts
-            .iter()
-            .map(|effort| SelectOption {
-                value: Some(effort.reasoning_effort.clone()),
-                label: effort.reasoning_effort.clone(),
-            })
-            .collect()
+        effort_options(&self.models, self.selected_model.as_deref())
     }
     fn supports_images(&self) -> bool {
         self.models
@@ -484,6 +456,40 @@ impl ChatBackend for CodexBackend {
                     .any(|modality| modality == "image")
             })
     }
+}
+
+pub fn model_options(models: &[ModelInfo]) -> Vec<SelectOption> {
+    let mut options = vec![SelectOption {
+        value: None,
+        label: "Padrão do Codex".into(),
+    }];
+    options.extend(models.iter().map(|model| SelectOption {
+        value: Some(model.id.clone()),
+        label: if model.display_name.is_empty() {
+            model.id.clone()
+        } else {
+            model.display_name.clone()
+        },
+    }));
+    options
+}
+
+pub fn effort_options(models: &[ModelInfo], selected_model: Option<&str>) -> Vec<SelectOption> {
+    let Some(model) = models
+        .iter()
+        .find(|model| Some(model.id.as_str()) == selected_model)
+        .or_else(|| models.iter().find(|model| model.is_default))
+    else {
+        return Vec::new();
+    };
+    model
+        .supported_reasoning_efforts
+        .iter()
+        .map(|effort| SelectOption {
+            value: Some(effort.reasoning_effort.clone()),
+            label: effort.reasoning_effort.clone(),
+        })
+        .collect()
 }
 
 fn user_inputs(

@@ -38,6 +38,13 @@ pub struct CodexRpc {
 }
 
 impl CodexRpc {
+    pub fn list_models(&mut self) -> anyhow::Result<Vec<codex_protocol::ModelInfo>> {
+        let response = self.request("model/list", json!({}), Duration::from_secs(10))?;
+        let mut models = codex_protocol::parse_model_list(response)?;
+        models.retain(|model| !model.hidden);
+        Ok(models)
+    }
+
     /// Abre o app-server usando o caminho configurado, o PATH ou a instalação do app desktop.
     pub fn spawn(
         configured_binary: Option<&Path>,
@@ -384,6 +391,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   }
   if ($request.method -eq 'initialize') {
     $result = @{ userAgent = 'fake-codex'; codexHome = 'C:/fake/.codex'; platformFamily = 'windows'; platformOs = 'windows' }
+  } elseif ($request.method -eq 'model/list') {
+    $result = @{ data = @(@{ id = 'visible'; hidden = $false }, @{ id = 'hidden'; hidden = $true }) }
   } else {
     $result = @{ method = $request.method }
   }
@@ -409,6 +418,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             .initialize("prumo-test", "Prumo Test", "0.7.0", Duration::from_secs(5))
             .unwrap();
         assert_eq!(initialized.user_agent, "fake-codex");
+        let models = rpc.list_models().unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "visible");
         assert_eq!(
             rpc.request("roundtrip", json!({}), Duration::from_secs(5))
                 .unwrap()["method"],
@@ -454,10 +466,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
                 Duration::from_secs(10),
             )
             .unwrap();
-        let model_list = rpc
-            .request("model/list", json!({}), Duration::from_secs(10))
-            .unwrap();
-        let models = codex_protocol::parse_model_list(model_list).unwrap();
+        let models = rpc.list_models().unwrap();
         let account = rpc
             .request("account/read", json!({}), Duration::from_secs(10))
             .unwrap();
