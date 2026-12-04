@@ -4,13 +4,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-// Será usado pelo spawn do app-server na etapa 2.
-#[allow(dead_code)]
 static DEFAULT_BINARY: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 /// Busca o binário na ordem configurada, PATH e instalação do app desktop.
-// Será usado pelo spawn do app-server na etapa 2.
-#[allow(dead_code)]
 pub fn find(configured: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = configured.filter(|path| path.is_file()) {
         return Some(path.to_path_buf());
