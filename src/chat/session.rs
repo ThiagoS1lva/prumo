@@ -12,6 +12,7 @@ use super::attachment::{Attachment, PendingAttachment};
 pub use super::backend::{Answer, Approval, SelectOption, SlashCommand};
 use super::backend::{BackendEvent, ChatBackend, SessionConfig};
 use super::claude::ClaudeBackend;
+use super::codex::CodexBackend;
 use super::protocol::RateLimit;
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
@@ -180,25 +181,23 @@ impl ChatSession {
         Self::new(id, cwd, is_new, backend, model, effort, mode)
     }
 
-    /// Placeholder até a etapa de chat do Codex. Mantém o provider serializável e explica a
-    /// indisponibilidade se uma configuração antiga/manualmente alterada tentar abrir um turno.
-    pub fn new_unsupported(
-        provider: Provider,
+    pub fn new_codex(
         id: String,
         cwd: PathBuf,
+        is_new: bool,
+        history: Vec<Item>,
         model: Option<String>,
-        effort: Option<String>,
         mode: String,
+        binary: Option<PathBuf>,
     ) -> Self {
-        Self::new(
-            id,
-            cwd,
-            true,
-            Box::new(UnsupportedBackend { provider }),
-            model,
-            effort,
-            mode,
-        )
+        let backend = Box::new(CodexBackend::new(
+            id.clone(),
+            cwd.clone(),
+            is_new,
+            history,
+            binary,
+        ));
+        Self::new(id, cwd, is_new, backend, model, None, mode)
     }
 
     pub fn start_load(&mut self, ctx: &egui::Context) {
@@ -424,52 +423,6 @@ impl ChatSession {
                 }
             }
         }
-    }
-}
-
-struct UnsupportedBackend {
-    provider: Provider,
-}
-
-impl ChatBackend for UnsupportedBackend {
-    fn provider(&self) -> Provider {
-        self.provider
-    }
-    fn is_alive(&self) -> bool {
-        false
-    }
-    fn items(&self) -> &[Item] {
-        &[]
-    }
-    fn push_user_message(&mut self, _text: String, _images: Vec<Attachment>) {}
-    fn send_turn(
-        &mut self,
-        _text: &str,
-        _images: &[Attachment],
-        _cfg: &SessionConfig,
-        _ctx: &egui::Context,
-    ) -> anyhow::Result<()> {
-        anyhow::bail!("O chat do Codex ainda não está disponível nesta versão")
-    }
-    fn interrupt(&mut self) {}
-    fn answer_approval(&mut self, _approval_id: &str, _answer: Answer, _reason: &str) {}
-    fn set_mode(&mut self, _mode: &str, _running: bool) {}
-    fn set_model_effort(&mut self, _model: Option<&str>, _effort: Option<&str>, _running: bool) {}
-    fn shutdown(&mut self) {}
-    fn poll(&mut self) -> Vec<BackendEvent> {
-        Vec::new()
-    }
-    fn check_outside(&mut self, _busy: bool) -> bool {
-        false
-    }
-    fn available_models(&self) -> Vec<SelectOption> {
-        Vec::new()
-    }
-    fn available_efforts(&self) -> Vec<SelectOption> {
-        Vec::new()
-    }
-    fn available_commands(&self) -> &[SlashCommand] {
-        &[]
     }
 }
 

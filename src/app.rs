@@ -931,15 +931,34 @@ impl PrumoApp {
                 .and_then(|r| r.as_ref().ok())
                 .map(|items| items.as_ref().clone())
                 .unwrap_or_default();
-            let mut session = ChatSession::new_claude(
-                id.to_string(),
-                thread.cwd.clone(),
-                false,
-                history,
-                self.config.model.clone(),
-                self.config.effort.clone(),
-                self.config.permission_mode.clone(),
-            );
+            let mut session = match thread.provider {
+                Provider::Claude => ChatSession::new_claude(
+                    id.to_string(),
+                    thread.cwd.clone(),
+                    false,
+                    history,
+                    self.config.model.clone(),
+                    self.config.effort.clone(),
+                    self.config.permission_mode.clone(),
+                ),
+                Provider::Codex => ChatSession::new_codex(
+                    id.to_string(),
+                    thread.cwd.clone(),
+                    false,
+                    history,
+                    thread.model.clone().or(self.config.codex_model.clone()),
+                    "plan".into(),
+                    self.config.codex_binary.clone(),
+                ),
+                Provider::Antigravity => ChatSession::new_antigravity(
+                    id.to_string(),
+                    thread.cwd.clone(),
+                    false,
+                    self.config.agy_model.clone(),
+                    self.config.agy_effort.clone(),
+                    self.config.agy_permission_mode.clone(),
+                ),
+            };
             self.apply_project_mcp(&mut session);
             session.draft = std::mem::take(&mut self.draft);
             session.quotes = std::mem::take(&mut self.quotes);
@@ -970,13 +989,14 @@ impl PrumoApp {
                 self.config.agy_effort.clone(),
                 self.config.agy_permission_mode.clone(),
             ),
-            Provider::Codex => ChatSession::new_unsupported(
-                provider,
+            Provider::Codex => ChatSession::new_codex(
                 id.clone(),
                 cwd,
+                true,
+                Vec::new(),
                 self.config.codex_model.clone(),
-                self.config.codex_effort.clone(),
-                self.config.codex_permission_mode.clone(),
+                "plan".into(),
+                self.config.codex_binary.clone(),
             ),
         };
         self.apply_project_mcp(&mut session);
@@ -1521,13 +1541,14 @@ impl PrumoApp {
                             self.config.agy_effort.clone(),
                             self.config.agy_permission_mode.clone(),
                         ),
-                        Provider::Codex => ChatSession::new_unsupported(
-                            provider,
+                        Provider::Codex => ChatSession::new_codex(
                             id.clone(),
                             old.cwd,
+                            true,
+                            Vec::new(),
                             self.config.codex_model.clone(),
-                            self.config.codex_effort.clone(),
-                            self.config.codex_permission_mode.clone(),
+                            "plan".into(),
+                            self.config.codex_binary.clone(),
                         ),
                     };
                     session.draft = old.draft;
@@ -1575,13 +1596,14 @@ impl PrumoApp {
                                     self.config.agy_effort.clone(),
                                     self.config.agy_permission_mode.clone(),
                                 ),
-                                Provider::Codex => ChatSession::new_unsupported(
-                                    provider,
+                                Provider::Codex => ChatSession::new_codex(
                                     id.clone(),
                                     old.cwd,
+                                    true,
+                                    Vec::new(),
                                     model.clone(),
-                                    self.config.codex_effort.clone(),
-                                    self.config.codex_permission_mode.clone(),
+                                    "plan".into(),
+                                    self.config.codex_binary.clone(),
                                 ),
                             };
                             session.draft = old.draft;
