@@ -1,4 +1,5 @@
-//! Cota do Claude via `claude -p /usage --output-format json --no-session-persistence`.
+//! Cota do Claude via `claude -p /usage --output-format json --no-session-persistence
+//! --strict-mcp-config`.
 //!
 //! O campo `result` é texto para humanos, por exemplo:
 //! `Current session: 10% used · resets Dec 2, 1:10am (America/Sao_Paulo)`.
@@ -20,12 +21,15 @@ pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
     let out = probe::run(
         "claude",
         // Sem `--no-session-persistence`, cada sondagem grava uma sessão em ~/.claude/projects.
+        // Sem `--strict-mcp-config`, cada sondagem sobe os servidores MCP do usuário (`cmd /c npx`)
+        // e o `taskkill` que os encerra, que piscam consoles no Windows.
         &[
             "-p",
             "/usage",
             "--output-format",
             "json",
             "--no-session-persistence",
+            "--strict-mcp-config",
         ],
         probe_dir,
         Duration::from_secs(60),
