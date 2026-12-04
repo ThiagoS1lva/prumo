@@ -105,6 +105,10 @@ pub enum Action {
     SetAgyDefaultModel(Option<String>),
     SetAgyDefaultEffort(Option<String>),
     SetAgyDefaultMode(String),
+    SetCodexBinary(Option<PathBuf>),
+    SetCodexDefaultModel(Option<String>),
+    SetCodexDefaultEffort(Option<String>),
+    SetCodexDefaultMode(String),
     ConfirmClose,
     CancelClose,
     /// Descarta o chat e relê a conversa do arquivo (mudou fora do Prumo).
@@ -264,6 +268,7 @@ pub struct PrumoApp {
     pub mcp: crate::ui::mcp_page::McpUiState,
     /// Conta do Claude na página de configurações (`claude auth`).
     pub account: crate::ui::account::AccountState,
+    pub codex_account: crate::ui::codex_account::CodexAccountState,
     /// Painel lateral "Alterações" (arquivos alterados e diffs do Git).
     pub changes: crate::ui::changes_panel::ChangesState,
     /// Cache de comandos `/` recebidos ao vivo dos harnesses ou do probe, por `(provider, cwd)`.
@@ -371,6 +376,7 @@ impl PrumoApp {
             md_viewer: Default::default(),
             mcp: Default::default(),
             account,
+            codex_account: Default::default(),
             changes: Default::default(),
             command_cache: HashMap::new(),
             local_command_cache: HashMap::new(),
@@ -1775,6 +1781,23 @@ impl PrumoApp {
                     self.config.agy_permission_mode = m;
                     self.save_config();
                 }
+                Action::SetCodexBinary(binary) => {
+                    self.config.codex_binary = binary;
+                    self.codex_account.invalidate();
+                    self.save_config();
+                }
+                Action::SetCodexDefaultModel(model) => {
+                    self.config.codex_model = model;
+                    self.save_config();
+                }
+                Action::SetCodexDefaultEffort(effort) => {
+                    self.config.codex_effort = effort;
+                    self.save_config();
+                }
+                Action::SetCodexDefaultMode(mode) => {
+                    self.config.codex_permission_mode = mode;
+                    self.save_config();
+                }
                 Action::ConfirmClose => {
                     self.confirm_close = false;
                     self.allow_close = true;
@@ -1815,6 +1838,7 @@ impl PrumoApp {
                 Action::OpenSettings(page) => {
                     self.settings_open = true;
                     self.account.invalidate();
+                    self.codex_account.invalidate();
                     if let Some(page) = page {
                         self.settings_page = page;
                     }
@@ -1896,6 +1920,9 @@ impl eframe::App for PrumoApp {
         self.poll_file_index(&ctx);
         self.mcp.poll(&ctx);
         if self.account.poll(&ctx) {
+            self.workers.refresh_usage();
+        }
+        if self.codex_account.poll(&ctx) {
             self.workers.refresh_usage();
         }
         crate::ui::style::set_active_provider(

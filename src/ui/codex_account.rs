@@ -1,0 +1,132 @@
+//! Conta Codex nas configurações: status pelo app-server e login/logout pelo CLI oficial.
+
+use std::path::{Path, PathBuf};
+
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use eframe::egui;
+
+use crate::sources::SourceError;
+use crate::sources::account::{self, CodexAuthStatus};
+
+enum Message {
+    Status(Result<CodexAuthStatus, SourceError>),
+    Login(Result<(), SourceError>),
+    Logout(Result<(), SourceError>),
+}
+
+pub struct CodexAccountState {
+    pub status: Option<Result<CodexAuthStatus, SourceError>>,
+    pub busy: Option<&'static str>,
+    pub feedback: Option<(String, bool)>,
+    pub binary_draft: String,
+    loaded_binary: Option<PathBuf>,
+    loading: bool,
+    cwd: PathBuf,
+    tx: Sender<Message>,
+    rx: Receiver<Message>,
+}
+
+impl Default for CodexAccountState {
+    fn default() -> Self {
+        let (tx, rx) = unbounded();
+        Self {
+            status: None,
+            busy: None,
+            feedback: None,
+            binary_draft: String::new(),
+            loaded_binary: None,
+            loading: false,
+            cwd: std::env::current_dir().unwrap_or_default(),
+            tx,
+            rx,
+        }
+    }
+}
+
+impl CodexAccountState {
+    pub fn ensure_loaded(&mut self, ctx: &egui::Context, binary: Option<&Path>) {
+        let binary = binary.map(Path::to_path_buf);
+        if self.loaded_binary != binary {
+            self.loaded_binary = binary.clone();
+            self.status = None;
+        }
+        if self.status.is_some() || self.loading {
+            return;
+        }
+        self.loading = true;
+        self.spawn(ctx, "codex-account-status", move |cwd| {
+            Message::Status(account::codex_status(binary.as_deref(), &cwd))
+        });
+    }
+
+    pub fn invalidate(&mut self) {
+        if !self.loading {
+            self.status = None;
+        }
+    }
+
+    pub fn login(&mut self, ctx: &egui::Context, binary: Option<PathBuf>) {
+        self.busy = Some("Conclua o login na janela do terminal e no navegador...");
+        self.feedback = None;
+        self.spawn(ctx, "codex-account-login", move |cwd| {
+            Message::Login(account::codex_login(binary.as_deref(), &cwd))
+        });
+    }
+
+    pub fn logout(&mut self, ctx: &egui::Context, binary: Option<PathBuf>) {
+        self.busy = Some("Saindo da conta Codex...");
+        self.feedback = None;
+        self.spawn(ctx, "codex-account-logout", move |cwd| {
+            Message::Logout(account::codex_logout(binary.as_deref(), &cwd))
+        });
+    }
+
+    fn spawn(
+        &self,
+        ctx: &egui::Context,
+        name: &str,
+        job: impl FnOnce(PathBuf) -> Message + Send + 'static,
+    ) {
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let cwd = self.cwd.clone();
+        let _ = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                let _ = tx.send(job(cwd));
+                ctx.request_repaint();
+            });
+    }
+
+    pub fn poll(&mut self, ctx: &egui::Context) -> bool {
+        let mut changed = false;
+        while let Ok(message) = self.rx.try_recv() {
+            match message {
+                Message::Status(result) => {
+                    self.loading = false;
+                    self.status = Some(result);
+                }
+                Message::Login(result) => {
+                    changed |= self.finish(result, "Login do Codex concluído.", ctx)
+                }
+                Message::Logout(result) => {
+                    changed |= self.finish(result, "Você saiu da conta do Codex.", ctx)
+                }
+            }
+        }
+        changed
+    }
+
+    fn finish(&mut self, result: Result<(), SourceError>, ok: &str, ctx: &egui::Context) -> bool {
+        self.busy = None;
+        let changed = result.is_ok();
+        self.feedback = Some(match result {
+            Ok(()) => (ok.into(), false),
+            Err(error) => (error.message, true),
+        });
+        self.status = None;
+        // Usa o binário atual; a próxima leitura é iniciada pela página de configurações.
+        let _ = ctx;
+        changed
+    }
+}

@@ -1,6 +1,8 @@
 //! Modal de configurações: navegação à esquerda e uma página por assunto (docs/DESIGN.md,
 //! seção 6.6). Tamanho fixo, proporcional à janela; cada mudança é salva na hora.
 
+use std::path::PathBuf;
+
 use eframe::egui::{
     self, Color32, CornerRadius, CursorIcon, FontId, Margin, Rect, RichText, Sense, Stroke, Ui,
     UiBuilder, Vec2, pos2,
@@ -27,6 +29,7 @@ pub enum SettingsPage {
     Cotas,
     Claude,
     Antigravity,
+    Codex,
     Mcp,
     Github,
     Sobre,
@@ -44,7 +47,7 @@ impl SettingsPage {
         match provider {
             Provider::Claude => SettingsPage::Claude,
             Provider::Antigravity => SettingsPage::Antigravity,
-            Provider::Codex => SettingsPage::Claude,
+            Provider::Codex => SettingsPage::Codex,
         }
     }
 
@@ -55,6 +58,7 @@ impl SettingsPage {
             SettingsPage::Cotas => "Cotas",
             SettingsPage::Claude => "Claude",
             SettingsPage::Antigravity => "Antigravity",
+            SettingsPage::Codex => "Codex",
             SettingsPage::Mcp => "Servidores MCP",
             SettingsPage::Github => "GitHub",
             SettingsPage::Sobre => "Sobre o Prumo",
@@ -68,6 +72,7 @@ impl SettingsPage {
             SettingsPage::Cotas => NavIcon::Solar(SolarIcon::Gauge),
             SettingsPage::Claude => NavIcon::Logo(Provider::Claude),
             SettingsPage::Antigravity => NavIcon::Logo(Provider::Antigravity),
+            SettingsPage::Codex => NavIcon::Logo(Provider::Codex),
             SettingsPage::Mcp => NavIcon::Solar(SolarIcon::Plug),
             SettingsPage::Github => NavIcon::Solar(SolarIcon::Github),
             SettingsPage::Sobre => NavIcon::Solar(SolarIcon::Info),
@@ -90,6 +95,7 @@ const NAV: [(&str, &[SettingsPage]); 4] = [
         &[
             SettingsPage::Claude,
             SettingsPage::Antigravity,
+            SettingsPage::Codex,
             SettingsPage::Mcp,
         ],
     ),
@@ -160,6 +166,14 @@ fn row(ui: &mut Ui, title: &str, desc: Option<&str>, control: impl FnOnce(&mut U
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
     });
+}
+
+fn row_text(ui: &mut Ui, title: &str, desc: Option<&str>, value: &mut String) -> egui::Response {
+    let mut response = None;
+    row(ui, title, desc, |ui| {
+        response = Some(ui.add(egui::TextEdit::singleline(value).desired_width(230.0)))
+    });
+    response.expect("row text field")
 }
 
 fn divider(ui: &mut Ui) {
@@ -297,6 +311,7 @@ impl PrumoApp {
             SettingsPage::Cotas => self.page_usage(ui),
             SettingsPage::Claude => self.page_claude(ui),
             SettingsPage::Antigravity => self.page_agy(ui),
+            SettingsPage::Codex => self.page_codex(ui),
             SettingsPage::Github => self.page_github(ui),
             SettingsPage::Sobre => self.page_about(ui),
             // A página de MCP tem rolagem própria (veja `settings`).
@@ -619,6 +634,155 @@ impl PrumoApp {
         });
     }
 
+    fn page_codex(&mut self, ui: &mut Ui) {
+        page_title(
+            ui,
+            "Codex",
+            "Conta e padrão das conversas novas. O Prumo consulta o app-server e usa o CLI oficial para entrar ou sair; credenciais não são lidas.",
+        );
+        ui.add_space(16.0);
+        let ctx = ui.ctx().clone();
+        let binary = self.config.codex_binary.clone();
+        self.codex_account.ensure_loaded(&ctx, binary.as_deref());
+        let usage_needs_login = self
+            .usage
+            .get(&Provider::Codex)
+            .and_then(|state| state.result.as_ref())
+            .is_some_and(|result| result.as_ref().is_err_and(|error| error.needs_login));
+        let busy = self.codex_account.busy.is_some();
+        let mut login = false;
+        let mut logout = false;
+        group(ui, Some("Conta"), |ui| {
+            match &self.codex_account.status {
+                None => row(ui, "Verificando a conta...", None, |ui| {
+                    ui.add(egui::Spinner::new().size(14.0));
+                }),
+                Some(Ok(status)) if status.logged_in => {
+                    let mut parts = Vec::new();
+                    if let Some(email) = &status.email {
+                        parts.push(email.clone());
+                    }
+                    if let Some(plan) = &status.plan_type {
+                        parts.push(format!("Plano {plan}"));
+                    }
+                    if let Some(workspace) = &status.workspace_name {
+                        parts.push(workspace.clone());
+                    }
+                    if usage_needs_login {
+                        parts.push("a sessão das cotas precisa entrar de novo".into());
+                    }
+                    let title = if usage_needs_login {
+                        "Sessão expirada"
+                    } else {
+                        "Conectado"
+                    };
+                    row(ui, title, Some(&parts.join(" · ")), |ui| {
+                        if usage_needs_login {
+                            login = style::primary_button(ui, "Entrar de novo", !busy).clicked();
+                        }
+                        logout = ui
+                            .add_enabled_ui(!busy, |ui| style::secondary_button(ui, "Sair"))
+                            .inner
+                            .clicked();
+                    });
+                }
+                Some(Ok(_)) => row(
+                    ui,
+                    "Desconectado",
+                    Some("Entre para usar o chat e consultar as cotas do Codex."),
+                    |ui| login = style::primary_button(ui, "Entrar", !busy).clicked(),
+                ),
+                Some(Err(error)) => {
+                    let message = error.message.clone();
+                    row(ui, "Não deu para ler a conta", Some(&message), |ui| {
+                        login = style::primary_button(ui, "Entrar", !busy).clicked()
+                    });
+                }
+            }
+            if let Some(message) = self.codex_account.busy {
+                divider(ui);
+                ui.horizontal(|ui| {
+                    ui.set_min_height(36.0);
+                    ui.add(egui::Spinner::new().size(12.0));
+                    ui.label(
+                        RichText::new(message)
+                            .size(12.0)
+                            .color(style::TEXT_SECONDARY),
+                    );
+                });
+            } else if let Some((message, failed)) = &self.codex_account.feedback {
+                divider(ui);
+                ui.label(RichText::new(message).size(12.0).color(if *failed {
+                    style::RED
+                } else {
+                    style::GREEN
+                }));
+            }
+        });
+        if login {
+            self.codex_account.login(&ctx, binary.clone());
+        }
+        if logout {
+            self.codex_account.logout(&ctx, binary);
+        }
+        group(ui, Some("Executável"), |ui| {
+            if self.codex_account.binary_draft.is_empty()
+                && let Some(path) = &self.config.codex_binary
+            {
+                self.codex_account.binary_draft = path.display().to_string();
+            }
+            let response = row_text(
+                ui,
+                "Caminho do codex",
+                Some("Deixe vazio para localizar a instalação automaticamente."),
+                &mut self.codex_account.binary_draft,
+            );
+            if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                let value = self.codex_account.binary_draft.trim();
+                self.actions.push(Action::SetCodexBinary(
+                    (!value.is_empty()).then(|| PathBuf::from(value)),
+                ));
+            }
+        });
+        group(ui, Some("Conversas novas"), |ui| {
+            let model = self.config.codex_model.clone();
+            row(ui, "Modelo", None, |ui| {
+                let options = vec![(None, "Padrão do Codex".to_string())];
+                if let Some(value) = select(ui, "codex_model_default", &model, &options) {
+                    self.actions.push(Action::SetCodexDefaultModel(value));
+                }
+            });
+            divider(ui);
+            let effort = self.config.codex_effort.clone();
+            let efforts: Vec<(Option<String>, String)> =
+                ["low", "medium", "high", "xhigh", "max", "ultra"]
+                    .into_iter()
+                    .map(|v| (Some(v.into()), v.into()))
+                    .collect();
+            row(ui, "Esforço", None, |ui| {
+                if let Some(value) = select(ui, "codex_effort_default", &effort, &efforts) {
+                    self.actions.push(Action::SetCodexDefaultEffort(value));
+                }
+            });
+            divider(ui);
+            let mode = self.config.codex_permission_mode.clone();
+            let modes: Vec<(String, String)> = MODES
+                .iter()
+                .map(|(value, label)| (value.to_string(), label.to_string()))
+                .collect();
+            row(
+                ui,
+                "Permissões",
+                Some("Modo padrão dos chats Codex."),
+                |ui| {
+                    if let Some(value) = select(ui, "codex_mode_default", &mode, &modes) {
+                        self.actions.push(Action::SetCodexDefaultMode(value));
+                    }
+                },
+            );
+        });
+    }
+
     fn page_github(&mut self, ui: &mut Ui) {
         page_title(
             ui,
@@ -825,6 +989,7 @@ mod tests {
             SettingsPage::Cotas,
             SettingsPage::Claude,
             SettingsPage::Antigravity,
+            SettingsPage::Codex,
             SettingsPage::Mcp,
             SettingsPage::Github,
             SettingsPage::Sobre,

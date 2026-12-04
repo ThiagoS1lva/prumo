@@ -2,6 +2,7 @@
 
 pub mod account;
 pub mod changes_panel;
+pub mod codex_account;
 pub mod composer;
 mod detail;
 pub mod github_panel;
