@@ -63,6 +63,7 @@ pub enum Notice {
     TurnDone { failed: bool },
     NeedsApproval,
     RateLimit(RateLimit),
+    Usage(Provider, crate::model::ProviderUsage),
     Commands(Vec<SlashCommand>),
     McpStatus(Vec<LiveMcpStatus>),
 }
@@ -181,12 +182,14 @@ impl ChatSession {
         Self::new(id, cwd, is_new, backend, model, effort, mode)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new_codex(
         id: String,
         cwd: PathBuf,
         is_new: bool,
         history: Vec<Item>,
         model: Option<String>,
+        effort: Option<String>,
         mode: String,
         binary: Option<PathBuf>,
     ) -> Self {
@@ -197,7 +200,7 @@ impl ChatSession {
             history,
             binary,
         ));
-        Self::new(id, cwd, is_new, backend, model, None, mode)
+        Self::new(id, cwd, is_new, backend, model, effort, mode)
     }
 
     pub fn start_load(&mut self, ctx: &egui::Context) {
@@ -392,6 +395,7 @@ impl ChatSession {
             BackendEvent::Context(used, max) => self.context = Some((used, max)),
             BackendEvent::Title(title) => self.title = Some(title),
             BackendEvent::RateLimit(rl) => notices.push(Notice::RateLimit(rl)),
+            BackendEvent::Usage(usage) => notices.push(Notice::Usage(self.provider, usage)),
             BackendEvent::Commands(cmds) => notices.push(Notice::Commands(cmds)),
             BackendEvent::McpStatus(list) => notices.push(Notice::McpStatus(list)),
             BackendEvent::HistoryLoaded { error } => {

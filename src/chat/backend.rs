@@ -79,6 +79,7 @@ pub enum BackendEvent {
     Title(String),
     /// Janelas de cota informadas ao vivo pelo chat (Claude `rate_limit_event`).
     RateLimit(RateLimit),
+    Usage(crate::model::ProviderUsage),
     /// Lista viva de comandos `/` e skills informada pelo harness.
     Commands(Vec<SlashCommand>),
     /// Status ao vivo dos servidores MCP na sessão (Claude `mcp_status`).
