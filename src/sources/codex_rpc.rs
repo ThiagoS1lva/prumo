@@ -45,11 +45,10 @@ impl CodexRpc {
             Duration::from_secs(10),
         )?;
         let list: codex_protocol::SkillsList = serde_json::from_value(response)?;
-        let project = list
-            .data
-            .into_iter()
-            .find(|project| project.cwd == cwd)
-            .context("O Codex não retornou o catálogo do projeto solicitado")?;
+        // Pedimos uma pasta. O servidor pode devolver o caminho com outra grafia no Windows.
+        let [project]: [_; 1] = list.data.try_into().map_err(|_| {
+            anyhow::anyhow!("O Codex não retornou um catálogo para o projeto solicitado")
+        })?;
         if project.skills.is_empty()
             && let Some(error) = project.errors.first()
         {
@@ -406,6 +405,8 @@ mod tests {
         std::fs::write(
             &script,
             r#"
+param([Parameter(Mandatory = $true)][string]$ExpectedCwd)
+
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   $request = ConvertFrom-Json $line
   if ($null -eq $request.id) { continue }
@@ -418,16 +419,19 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   } elseif ($request.method -eq 'model/list') {
     $result = @{ data = @(@{ id = 'visible'; hidden = $false }, @{ id = 'hidden'; hidden = $true }) }
   } elseif ($request.method -eq 'skills/list') {
-    $project = (Get-Location).Path
-    if ($request.params.cwds.Count -ne 1 -or $request.params.cwds[0] -ne $project) { exit 13 }
-    $result = @{ data = @(@{ cwd = $project; skills = @(
-      @{ name = 'revisar'; description = 'Revisar'; path = (Join-Path $project 'projeto/SKILL.md'); enabled = $true },
-      @{ name = 'revisar'; description = 'Revisar'; path = (Join-Path $project 'usuario/SKILL.md'); enabled = $true },
-      @{ name = 'desabilitada'; description = 'Oculta'; path = (Join-Path $project 'oculta/SKILL.md'); enabled = $false }
+    $cwds = @($request.params.cwds)
+    if ($cwds.Count -ne 1 -or $cwds[0] -cne $ExpectedCwd) {
+      @{ jsonrpc = '2.0'; id = $request.id; error = @{ code = -32602; message = 'skills/list recebeu outra pasta' } } | ConvertTo-Json -Compress -Depth 10
+      continue
+    }
+    $result = @{ data = @(@{ cwd = (Get-Location).Path; skills = @(
+      @{ name = 'revisar'; description = 'Revisar'; path = (Join-Path $ExpectedCwd 'projeto/SKILL.md'); enabled = $true },
+      @{ name = 'revisar'; description = 'Revisar'; path = (Join-Path $ExpectedCwd 'usuario/SKILL.md'); enabled = $true },
+      @{ name = 'desabilitada'; description = 'Oculta'; path = (Join-Path $ExpectedCwd 'oculta/SKILL.md'); enabled = $false }
     ) }) }
   } elseif ($request.method -eq 'turn/start') {
     $skill = $request.params.input | Where-Object type -eq 'skill'
-    if ($skill.name -ne 'revisar' -or $skill.path -ne (Join-Path (Get-Location).Path 'usuario/SKILL.md')) { exit 14 }
+    if ($skill.name -ne 'revisar' -or $skill.path -ne (Join-Path $ExpectedCwd 'usuario/SKILL.md')) { exit 14 }
     if ($request.params.input[0].text -ne '$revisar confira os testes') { exit 15 }
     $result = @{ turn = @{ id = 'turn-skill' } }
     @{ jsonrpc = '2.0'; method = 'turn/completed'; params = @{ threadId = 't1'; turn = @{ id = 'turn-skill'; status = 'completed' } } } | ConvertTo-Json -Compress -Depth 10
@@ -463,6 +467,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
                 "-NonInteractive",
                 "-File",
                 script.to_str().unwrap(),
+                "-ExpectedCwd",
+                temp.0.to_str().unwrap(),
             ],
             &temp.0,
             &egui::Context::default(),

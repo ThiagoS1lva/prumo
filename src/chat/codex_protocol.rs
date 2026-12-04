@@ -90,7 +90,6 @@ pub struct SkillsList {
 
 #[derive(Deserialize)]
 pub struct ProjectSkills {
-    pub cwd: std::path::PathBuf,
     pub skills: Vec<SkillInfo>,
     #[serde(default)]
     pub errors: Vec<SkillLoadError>,
