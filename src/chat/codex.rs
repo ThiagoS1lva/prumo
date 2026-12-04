@@ -90,7 +90,7 @@ impl CodexBackend {
             anyhow::bail!("O modelo selecionado não aceita imagens");
         }
         let (approval_policy, sandbox) = permission_policy(&cfg.mode);
-        if sandbox == "workspace-write" {
+        if sandbox == SandboxPolicy::WorkspaceWrite {
             let readiness = rpc.request(
                 "windowsSandbox/readiness",
                 json!({}),
@@ -107,6 +107,7 @@ impl CodexBackend {
                 );
             }
         }
+        let sandbox = sandbox.thread_mode();
         if cfg.is_new || self.is_new {
             let mut params =
                 json!({ "cwd": cfg.cwd, "approvalPolicy": approval_policy, "sandbox": sandbox });
@@ -159,7 +160,8 @@ impl ChatBackend for CodexBackend {
         if !images.is_empty() && !self.supports_images() {
             anyhow::bail!("O modelo selecionado não aceita imagens");
         }
-        if permission_policy(&cfg.mode).1 == "workspace-write" {
+        let (approval_policy, sandbox) = permission_policy(&cfg.mode);
+        if sandbox == SandboxPolicy::WorkspaceWrite {
             let readiness = self.rpc.as_mut().expect("app-server iniciado").request(
                 "windowsSandbox/readiness",
                 json!({}),
@@ -177,7 +179,6 @@ impl ChatBackend for CodexBackend {
             }
         }
         let rpc = self.rpc.as_mut().expect("app-server iniciado");
-        let (approval_policy, sandbox) = permission_policy(&cfg.mode);
         let input = user_inputs(text, images, &cfg.cwd, &mut self.temp_image_dirs)?;
         let mut params = json!({ "threadId": self.id, "input": input, "approvalPolicy": approval_policy, "sandboxPolicy": sandbox });
         if let Some(model) = &cfg.model {
@@ -575,12 +576,31 @@ fn user_inputs(
     Ok(inputs)
 }
 
-pub fn permission_policy(mode: &str) -> (&'static str, &'static str) {
+// thread/start e thread/resume usam o nome do modo; turn/start usa a política com tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum SandboxPolicy {
+    ReadOnly,
+    WorkspaceWrite,
+    DangerFullAccess,
+}
+
+impl SandboxPolicy {
+    fn thread_mode(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read-only",
+            Self::WorkspaceWrite => "workspace-write",
+            Self::DangerFullAccess => "danger-full-access",
+        }
+    }
+}
+
+fn permission_policy(mode: &str) -> (&'static str, SandboxPolicy) {
     match mode {
-        "default" => ("untrusted", "workspace-write"),
-        "acceptEdits" => ("on-request", "workspace-write"),
-        "bypassPermissions" => ("never", "danger-full-access"),
-        _ => ("on-request", "read-only"),
+        "default" => ("untrusted", SandboxPolicy::WorkspaceWrite),
+        "acceptEdits" => ("on-request", SandboxPolicy::WorkspaceWrite),
+        "bypassPermissions" => ("never", SandboxPolicy::DangerFullAccess),
+        _ => ("on-request", SandboxPolicy::ReadOnly),
     }
 }
 
@@ -603,19 +623,30 @@ mod tests {
 
     #[test]
     fn modos_do_prumo_mapeiam_para_politica_e_sandbox_codex() {
-        assert_eq!(permission_policy("plan"), ("on-request", "read-only"));
-        assert_eq!(
-            permission_policy("default"),
-            ("untrusted", "workspace-write")
-        );
-        assert_eq!(
-            permission_policy("acceptEdits"),
-            ("on-request", "workspace-write")
-        );
-        assert_eq!(
-            permission_policy("bypassPermissions"),
-            ("never", "danger-full-access")
-        );
+        for (mode, approval, thread_mode, turn_type) in [
+            ("plan", "on-request", "read-only", "readOnly"),
+            ("default", "untrusted", "workspace-write", "workspaceWrite"),
+            (
+                "acceptEdits",
+                "on-request",
+                "workspace-write",
+                "workspaceWrite",
+            ),
+            (
+                "bypassPermissions",
+                "never",
+                "danger-full-access",
+                "dangerFullAccess",
+            ),
+        ] {
+            let (approval_policy, sandbox) = permission_policy(mode);
+            assert_eq!(approval_policy, approval);
+            assert_eq!(sandbox.thread_mode(), thread_mode);
+            assert_eq!(
+                serde_json::json!(sandbox),
+                serde_json::json!({ "type": turn_type })
+            );
+        }
     }
 
     #[test]
