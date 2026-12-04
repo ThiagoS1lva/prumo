@@ -39,7 +39,7 @@ pub fn parse(value: Value) -> Result<Vec<Item>, SourceError> {
     Ok(items)
 }
 
-fn parse_item(value: &Value) -> Option<Item> {
+pub fn parse_item(value: &Value) -> Option<Item> {
     let kind = value.get("type")?.as_str()?;
     let text = || {
         value

@@ -28,9 +28,6 @@ pub fn favorite_key(provider: Provider, model: Option<&str>) -> String {
 pub fn parse_favorite_key(key: &str) -> Option<(Provider, Option<String>)> {
     let (p, m) = key.split_once(':')?;
     let provider = Provider::from_slug(p)?;
-    if provider == Provider::Codex {
-        return None;
-    }
     let model = if m.is_empty() {
         None
     } else {
@@ -135,6 +132,14 @@ impl PrumoApp {
         } else {
             agy_default_models()
         };
+        let codex_models = if provider == Provider::Codex && !live_models.is_empty() {
+            live_models.to_vec()
+        } else {
+            vec![SelectOption {
+                value: None,
+                label: "Padrão do Codex".into(),
+            }]
+        };
         let efforts = if !live_efforts.is_empty() {
             live_efforts.to_vec()
         } else {
@@ -172,6 +177,7 @@ impl PrumoApp {
                             can_switch_provider,
                             claude_models: &claude_models,
                             agy_models: &agy_models,
+                            codex_models: &codex_models,
                             efforts: &efforts,
                         },
                     );
@@ -232,6 +238,7 @@ impl PrumoApp {
                     &[],
                     b.claude_models,
                     b.agy_models,
+                    b.codex_models,
                 ),
             ));
         } else {
@@ -245,10 +252,11 @@ impl PrumoApp {
                         &self.config.favorite_models,
                         b.claude_models,
                         b.agy_models,
+                        b.codex_models,
                     ),
                 ));
             }
-            for p in [Provider::Claude, Provider::Antigravity] {
+            for p in [Provider::Claude, Provider::Antigravity, Provider::Codex] {
                 if b.can_switch_provider || p == b.provider {
                     sections.push((
                         Some(p),
@@ -259,6 +267,7 @@ impl PrumoApp {
                             &[],
                             b.claude_models,
                             b.agy_models,
+                            b.codex_models,
                         ),
                     ));
                 }
@@ -363,6 +372,7 @@ struct PickerBody<'a> {
     can_switch_provider: bool,
     claude_models: &'a [SelectOption],
     agy_models: &'a [SelectOption],
+    codex_models: &'a [SelectOption],
     efforts: &'a [SelectOption],
 }
 
@@ -390,6 +400,7 @@ fn build_entries(
     favorites: &[String],
     claude_models: &[SelectOption],
     agy_models: &[SelectOption],
+    codex_models: &[SelectOption],
 ) -> Vec<PickerEntry> {
     let mut all: Vec<PickerEntry> = Vec::new();
     let push_list = |list: &[SelectOption], provider: Provider, dst: &mut Vec<PickerEntry>| {
@@ -406,6 +417,7 @@ fn build_entries(
     if !query.is_empty() {
         push_list(claude_models, Provider::Claude, &mut all);
         push_list(agy_models, Provider::Antigravity, &mut all);
+        push_list(codex_models, Provider::Codex, &mut all);
         all.retain(|e| {
             e.label.to_lowercase().contains(query)
                 || e.provider.label().to_lowercase().contains(query)
@@ -422,7 +434,7 @@ fn build_entries(
                 let list = match p {
                     Provider::Claude => claude_models,
                     Provider::Antigravity => agy_models,
-                    Provider::Codex => &[],
+                    Provider::Codex => codex_models,
                 };
                 let label = list
                     .iter()
@@ -446,7 +458,10 @@ fn build_entries(
             push_list(agy_models, Provider::Antigravity, &mut all);
             all
         }
-        PickerTab::Provider(Provider::Codex) => all,
+        PickerTab::Provider(Provider::Codex) => {
+            push_list(codex_models, Provider::Codex, &mut all);
+            all
+        }
     }
 }
 
