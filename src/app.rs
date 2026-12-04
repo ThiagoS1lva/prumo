@@ -1990,7 +1990,10 @@ impl PrumoApp {
                 if let Some(thread) = &thread
                     && self.transcript.as_ref().is_none_or(|t| t.id != thread.id)
                 {
-                    self.transcript = Some(crate::transcript::Transcript::new(thread));
+                    self.transcript = Some(crate::transcript::Transcript::new(
+                        thread,
+                        self.config.codex_binary.clone(),
+                    ));
                 }
                 self.conversation(ui, &id, thread.as_ref());
             }
@@ -2011,6 +2014,17 @@ impl PrumoApp {
                     self.apply_project_mcp(&mut session);
                     session.start_load(ctx);
                     self.chats.insert(id.clone(), session);
+                }
+                self.conversation(ui, &id, thread.as_ref());
+            }
+            Some((Provider::Codex, id)) if thread.is_some() || self.chats.contains_key(&id) => {
+                if let Some(thread) = &thread
+                    && self.transcript.as_ref().is_none_or(|t| t.id != thread.id)
+                {
+                    self.transcript = Some(crate::transcript::Transcript::new(
+                        thread,
+                        self.config.codex_binary.clone(),
+                    ));
                 }
                 self.conversation(ui, &id, thread.as_ref());
             }

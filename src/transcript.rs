@@ -18,6 +18,7 @@ pub struct Transcript {
     /// ID da conversa mostrada.
     pub id: String,
     path: Option<PathBuf>,
+    codex_binary: Option<PathBuf>,
     stamp: Option<Stamp>,
     pub items: Option<Result<Arc<Vec<Item>>, String>>,
     pub loading: bool,
@@ -27,19 +28,24 @@ pub struct Transcript {
 }
 
 impl Transcript {
-    pub fn new(thread: &Thread) -> Self {
-        let path = claude_dir()
-            .and_then(|d| claude_transcript::find_session_file(&d.join("projects"), &thread.id));
+    pub fn new(thread: &Thread, codex_binary: Option<PathBuf>) -> Self {
+        let path = if thread.provider == crate::model::Provider::Claude {
+            claude_dir()
+                .and_then(|d| claude_transcript::find_session_file(&d.join("projects"), &thread.id))
+        } else {
+            None
+        };
         let mut t = Self {
             id: thread.id.clone(),
             path,
+            codex_binary,
             stamp: None,
             items: None,
             loading: false,
             show_all: false,
             rx: None,
         };
-        if t.path.is_none() {
+        if t.path.is_none() && thread.provider == crate::model::Provider::Claude {
             t.items = Some(Err("Arquivo da conversa não encontrado.".into()));
         }
         t
@@ -59,28 +65,65 @@ impl Transcript {
         if self.rx.is_some() {
             return;
         }
-        let Some(path) = &self.path else {
+        let stamp = if let Some(path) = &self.path {
+            let Ok(meta) = std::fs::metadata(path) else {
+                return;
+            };
+            (
+                meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                meta.len(),
+            )
+        } else if thread.provider == crate::model::Provider::Codex {
+            (
+                SystemTime::UNIX_EPOCH
+                    + std::time::Duration::from_secs(thread.last_activity.timestamp().max(0) as u64),
+                0,
+            )
+        } else {
             return;
         };
-        let Ok(meta) = std::fs::metadata(path) else {
-            return;
-        };
-        let stamp = (
-            meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-            meta.len(),
-        );
         if self.stamp == Some(stamp) {
             return;
         }
         let (tx, rx) = channel();
-        let path = path.clone();
         let cwd = thread.cwd.clone();
+        let thread_id = thread.id.clone();
+        let provider = thread.provider;
+        let binary = self.codex_binary.clone();
+        let path = self.path.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send((stamp, claude_transcript::load(&path, &cwd)));
+            let result = match provider {
+                crate::model::Provider::Claude => path
+                    .as_deref()
+                    .map(|p| claude_transcript::load(p, &cwd))
+                    .unwrap_or_else(|| Err(anyhow::anyhow!("Arquivo da conversa não encontrado"))),
+                crate::model::Provider::Codex => {
+                    load_codex_transcript(binary.as_deref(), &cwd, &thread_id, &ctx)
+                }
+                crate::model::Provider::Antigravity => Ok(Vec::new()),
+            };
+            let _ = tx.send((stamp, result));
             ctx.request_repaint();
         });
         self.rx = Some(rx);
         self.loading = true;
     }
+}
+
+fn load_codex_transcript(
+    binary: Option<&std::path::Path>,
+    cwd: &std::path::Path,
+    id: &str,
+    ctx: &egui::Context,
+) -> anyhow::Result<Vec<Item>> {
+    let mut rpc = crate::sources::codex_rpc::CodexRpc::spawn(binary, cwd, ctx)?;
+    rpc.initialize(
+        "prumo",
+        "Prumo",
+        env!("CARGO_PKG_VERSION"),
+        std::time::Duration::from_secs(10),
+    )?;
+    crate::sources::codex_transcript::load(&mut rpc, id)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))
 }
