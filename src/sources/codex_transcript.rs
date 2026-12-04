@@ -59,6 +59,12 @@ pub fn parse_item(value: &Value) -> Option<Item> {
             images: Vec::new(),
         }),
         "agentMessage" => Some(Item::Assistant { text: text() }),
+        "exitedReviewMode" => value["review"]
+            .as_str()
+            .filter(|review| !review.trim().is_empty())
+            .map(|review| Item::Assistant {
+                text: review.into(),
+            }),
         "reasoning" => {
             let summary = value
                 .get("summary")

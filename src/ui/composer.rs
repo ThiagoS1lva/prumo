@@ -11,7 +11,7 @@ use eframe::egui::{
     text::{CCursor, CCursorRange, LayoutJob, TextWrapping},
 };
 
-use crate::app::{Action, PrumoApp};
+use crate::app::{Action, CodexSkillCatalog, PrumoApp};
 use crate::chat::session::{SelectOption, SlashCommand};
 use crate::chat::{self, EFFORTS, MODELS, MODES};
 use crate::model::Provider;
@@ -22,6 +22,7 @@ use crate::ui::{images, style, widgets};
 /// Estado transitório do menu flutuante de autocomplete `/`.
 #[derive(Default)]
 pub struct SlashMenuState {
+    skills_only: Option<String>,
     pub selected: usize,
     /// Token dispensado pelo usuário com `Esc` `(start_byte, query)`.
     pub dismissed: Option<(usize, String)>,
@@ -56,6 +57,37 @@ struct MentionTrigger {
 }
 
 impl PrumoApp {
+    fn complete_slash(
+        &mut self,
+        ui: &egui::Ui,
+        id: &str,
+        edit_id: egui::Id,
+        trigger: &SlashTrigger,
+        command: &SlashCommand,
+    ) {
+        let skill = command.codex_skill().cloned();
+        let sigil = if skill.is_some() { '$' } else { '/' };
+        let draft = if let Some(chat) = self.chats.get_mut(id) {
+            chat.draft_skill = skill;
+            &mut chat.draft
+        } else {
+            self.draft_skill = skill.map(|skill| (id.into(), skill));
+            &mut self.draft
+        };
+        let token = format!("{sigil}{}", command.name);
+        let cursor = apply_slash_completion(draft, trigger.start_byte, trigger.end_byte, &token);
+        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), edit_id) {
+            state
+                .cursor
+                .set_char_range(Some(CCursorRange::one(CCursor::new(cursor))));
+            state.store(ui.ctx(), edit_id);
+        }
+        ui.memory_mut(|m| m.request_focus(edit_id));
+        self.slash_menu.selected = 0;
+        self.slash_menu.dismissed = None;
+        self.slash_menu.skills_only = None;
+    }
+
     pub(crate) fn composer(&mut self, ui: &mut egui::Ui, id: &str) {
         self.handle_favorite_shortcuts(ui, id);
         let (
@@ -170,6 +202,20 @@ impl PrumoApp {
         }
 
         let edit_id = ui.make_persistent_id(("compositor", id));
+        if self.open_codex_skills.as_deref() == Some(id) {
+            self.open_codex_skills = None;
+            self.slash_menu = SlashMenuState {
+                skills_only: Some(id.into()),
+                ..Default::default()
+            };
+            if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), edit_id) {
+                state
+                    .cursor
+                    .set_char_range(Some(CCursorRange::one(CCursor::new(1))));
+                state.store(ui.ctx(), edit_id);
+            }
+            ui.memory_mut(|m| m.request_focus(edit_id));
+        }
         let focused = ui.memory(|m| m.has_focus(edit_id));
         let focus_t = ui.ctx().animate_bool_with_time(
             ui.make_persistent_id(("focus_border", id)),
@@ -212,7 +258,12 @@ impl PrumoApp {
         let mut has_text = false;
 
         // Comandos e skills disponíveis para o provider e projeto atuais.
-        let all_commands = self.commands_for(id, provider, cwd.as_deref());
+        let mut all_commands = self.commands_for(id, provider, cwd.as_deref());
+        let skills_only =
+            provider == Provider::Codex && self.slash_menu.skills_only.as_deref() == Some(id);
+        if skills_only {
+            all_commands.retain(|command| command.codex_skill().is_some());
+        }
         let pointer_in_popup = self.slash_menu.last_popup_rect.is_some_and(|r| {
             ui.input(|i| {
                 i.pointer
@@ -275,7 +326,13 @@ impl PrumoApp {
             && let Some(trig) = &pre_trigger
         {
             let matches = filter_commands(&all_commands, &trig.query);
-            if !matches.is_empty() {
+            let dismiss_esc = (!matches.is_empty() || self.slash_menu.last_popup_rect.is_some())
+                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+            if dismiss_esc {
+                self.slash_menu.dismissed = Some((trig.start_byte, trig.query.clone()));
+                self.slash_menu.skills_only = None;
+                slash_handled_esc = true;
+            } else if !matches.is_empty() {
                 slash_open_before = true;
                 if self.slash_menu.selected >= matches.len() {
                     self.slash_menu.selected = 0;
@@ -290,7 +347,6 @@ impl PrumoApp {
                         false
                     }
                 });
-                let dismiss_esc = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
 
                 if down {
                     self.slash_menu.selected = (self.slash_menu.selected + 1) % matches.len();
@@ -304,27 +360,25 @@ impl PrumoApp {
                     };
                     keyboard_nav = true;
                 }
-                if dismiss_esc {
-                    self.slash_menu.dismissed = Some((trig.start_byte, trig.query.clone()));
-                    slash_handled_esc = true;
-                } else if tab || accept_enter {
+                if tab || accept_enter {
                     slash_handled_enter = true;
-                    let chosen_name = matches[self.slash_menu.selected].name.clone();
-                    let draft = match self.chats.get_mut(id) {
-                        Some(c) => &mut c.draft,
-                        None => &mut self.draft,
-                    };
-                    let new_cursor =
-                        apply_slash_completion(draft, trig.start_byte, trig.end_byte, &chosen_name);
-                    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), edit_id) {
-                        state
-                            .cursor
-                            .set_char_range(Some(CCursorRange::one(CCursor::new(new_cursor))));
-                        state.store(ui.ctx(), edit_id);
+                    let chosen = matches[self.slash_menu.selected];
+                    if accept_enter
+                        && provider == Provider::Codex
+                        && !outside
+                        && chosen.kind == CommandKind::Builtin
+                        && trig.query == chosen.name
+                        && self
+                            .chats
+                            .get(id)
+                            .map_or(self.draft.as_str(), |chat| chat.draft.as_str())
+                            .trim()
+                            == format!("/{}", chosen.name)
+                    {
+                        self.actions.push(Action::SendChat(id.into()));
+                    } else {
+                        self.complete_slash(ui, id, edit_id, trig, chosen);
                     }
-                    ui.memory_mut(|m| m.request_focus(edit_id));
-                    self.slash_menu.selected = 0;
-                    self.slash_menu.dismissed = None;
                 }
             }
         }
@@ -666,6 +720,25 @@ impl PrumoApp {
             };
             detect_slash_trigger(draft_ref, post_cursor)
         };
+        if post_trigger.is_none() && skills_only {
+            self.slash_menu.skills_only = None;
+        }
+        if let Some(chat) = self.chats.get_mut(id) {
+            if chat
+                .draft_skill
+                .as_ref()
+                .is_some_and(|skill| !skill.matches_draft(&chat.draft))
+            {
+                chat.draft_skill = None;
+            }
+        } else if self
+            .draft_skill
+            .as_ref()
+            .is_some_and(|(key, skill)| key != id || !skill.matches_draft(&self.draft))
+        {
+            self.draft_skill = None;
+        }
+
         let is_dismissed = post_trigger.as_ref().is_some_and(|t| {
             self.slash_menu
                 .dismissed
@@ -673,13 +746,39 @@ impl PrumoApp {
                 .is_some_and(|(pos, q)| *pos == t.start_byte && q == &t.query)
         });
         let show_popup = (focused || pointer_in_popup) && !is_dismissed;
-        let mut clicked_command: Option<(SlashTrigger, String)> = None;
+        let mut clicked_command = None;
         let mut slash_popup_shown = false;
-        self.slash_menu.last_popup_rect = None;
+        let was_open = self.slash_menu.last_popup_rect.take().is_some();
 
         if show_popup && let Some(trig) = post_trigger {
             let matches = filter_commands(&all_commands, &trig.query);
-            if !matches.is_empty() {
+            let mut catalog_status = None;
+            if provider == Provider::Codex
+                && let Some(dir) = cwd.as_deref()
+            {
+                if !was_open {
+                    self.request_codex_skills(dir, true);
+                }
+                catalog_status = match self.codex_skills.get(dir) {
+                    Some(CodexSkillCatalog::Loading(_)) => Some(("Carregando skills…", None)),
+                    Some(CodexSkillCatalog::Failed(error)) => Some((
+                        "Falha ao carregar skills. Reabra o menu para tentar novamente.",
+                        Some(error.as_str()),
+                    )),
+                    Some(CodexSkillCatalog::Ready(_)) if skills_only && matches.is_empty() => {
+                        Some(("Nenhuma skill encontrada.", None))
+                    }
+                    _ => None,
+                };
+            }
+            if !matches.is_empty() || catalog_status.is_some() {
+                let mut seen = std::collections::HashSet::new();
+                let duplicate_skills: std::collections::HashSet<_> = matches
+                    .iter()
+                    .filter(|command| command.codex_skill().is_some())
+                    .map(|command| command.name.as_str())
+                    .filter(|name| !seen.insert(*name))
+                    .collect();
                 slash_popup_shown = true;
                 // Trava Tab/setas/Esc já neste quadro para que `Tab` no quadro seguinte
                 // não tire o foco do editor antes de o menu interceptar a tecla.
@@ -718,10 +817,11 @@ impl PrumoApp {
                                             .fit_to_exact_size(egui::Vec2::splat(13.0)),
                                     );
                                     ui.label(
-                                        RichText::new(format!(
-                                            "Comandos e skills do {}",
-                                            provider.label()
-                                        ))
+                                        RichText::new(if skills_only {
+                                            "Skills do Codex".to_owned()
+                                        } else {
+                                            format!("Comandos e skills do {}", provider.label())
+                                        })
                                         .size(11.5)
                                         .color(style::TEXT_SECONDARY),
                                     );
@@ -745,6 +845,19 @@ impl PrumoApp {
                                 );
                                 ui.add_space(4.0);
 
+                                if let Some((status, detail)) = catalog_status {
+                                    let label = ui.label(
+                                        RichText::new(status)
+                                            .size(11.5)
+                                            .color(style::TEXT_SECONDARY),
+                                    );
+                                    if let Some(detail) = detail {
+                                        label.on_hover_text(detail);
+                                    }
+                                }
+                                if matches.is_empty() {
+                                    return;
+                                }
                                 let list_height = (matches.len() as f32 * 44.0).clamp(88.0, 280.0);
                                 egui::ScrollArea::vertical()
                                     .id_salt(("slash_scroll", id))
@@ -754,7 +867,10 @@ impl PrumoApp {
                                     .show(ui, |ui| {
                                         for (idx, cmd) in matches.iter().enumerate() {
                                             let selected = idx == self.slash_menu.selected;
-                                            let row_resp = slash_command_row(ui, id, cmd, selected);
+                                            let duplicate = cmd.codex_skill().is_some()
+                                                && duplicate_skills.contains(cmd.name.as_str());
+                                            let row_resp =
+                                                slash_command_row(ui, id, cmd, selected, duplicate);
                                             if selected && keyboard_nav {
                                                 row_resp.scroll_to_me(Some(Align::Center));
                                             }
@@ -762,8 +878,7 @@ impl PrumoApp {
                                                 self.slash_menu.selected = idx;
                                             }
                                             if row_resp.clicked() {
-                                                clicked_command =
-                                                    Some((trig.clone(), cmd.name.clone()));
+                                                clicked_command = Some((trig.clone(), *cmd));
                                             }
                                         }
                                     });
@@ -773,22 +888,8 @@ impl PrumoApp {
             }
         }
 
-        if let Some((trig, chosen_name)) = clicked_command {
-            let draft = match self.chats.get_mut(id) {
-                Some(c) => &mut c.draft,
-                None => &mut self.draft,
-            };
-            let new_cursor =
-                apply_slash_completion(draft, trig.start_byte, trig.end_byte, &chosen_name);
-            if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), edit_id) {
-                state
-                    .cursor
-                    .set_char_range(Some(CCursorRange::one(CCursor::new(new_cursor))));
-                state.store(ui.ctx(), edit_id);
-            }
-            ui.memory_mut(|m| m.request_focus(edit_id));
-            self.slash_menu.selected = 0;
-            self.slash_menu.dismissed = None;
+        if let Some((trig, chosen)) = clicked_command {
+            self.complete_slash(ui, id, edit_id, &trig, chosen);
         }
 
         // Popup flutuante de menções `@caminho` (apenas se `/` não estiver aberto).
@@ -1235,18 +1336,18 @@ fn filter_commands<'a>(commands: &'a [SlashCommand], query: &str) -> Vec<&'a Sla
     ranked.into_iter().map(|(_, _, c)| c).collect()
 }
 
-/// Substitui `/query` por `/nome ` (com espaço) e devolve o novo índice do cursor em caracteres.
+/// Substitui a consulta pelo token completo e devolve o novo índice do cursor em caracteres.
 fn apply_slash_completion(
     text: &mut String,
     start_byte: usize,
     end_byte: usize,
-    command_name: &str,
+    token: &str,
 ) -> usize {
     let has_trailing_space = text[end_byte..].starts_with(' ');
     let replacement = if has_trailing_space {
-        format!("/{command_name}")
+        token.to_owned()
     } else {
-        format!("/{command_name} ")
+        format!("{token} ")
     };
     text.replace_range(start_byte..end_byte, &replacement);
     let after_byte = start_byte + replacement.len() + usize::from(has_trailing_space);
@@ -1312,9 +1413,19 @@ fn slash_command_row(
     chat_id: &str,
     cmd: &SlashCommand,
     selected: bool,
+    duplicate: bool,
 ) -> egui::Response {
-    let first_line = cmd
-        .description
+    let skill = cmd.codex_skill();
+    let description = if duplicate {
+        skill
+            .and_then(|skill| skill.path.parent().and_then(std::path::Path::parent))
+            .map(|origin| origin.display().to_string())
+    } else {
+        None
+    };
+    let first_line = description
+        .as_deref()
+        .unwrap_or(&cmd.description)
         .lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
@@ -1323,8 +1434,13 @@ fn slash_command_row(
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    let resp = if let Some(skill) = skill {
+        resp.on_hover_text(skill.path.display().to_string())
+    } else {
+        resp
+    };
     let hover_t = ui.ctx().animate_bool_with_time(
-        ui.make_persistent_id(("slash_row", chat_id, &cmd.name)),
+        ui.make_persistent_id(("slash_row", chat_id, &cmd.name, skill.map(|s| &s.path))),
         resp.hovered(),
         0.10,
     );
@@ -1368,7 +1484,7 @@ fn slash_command_row(
 
         // Badge "Skill" à direita quando for skill/comando customizado.
         let mut right_limit = rect.right() - 10.0;
-        if cmd.kind == CommandKind::Skill {
+        if cmd.kind != CommandKind::Builtin {
             let badge_galley = ui.painter().layout_no_wrap(
                 "Skill".into(),
                 FontId::proportional(10.5),
@@ -2092,7 +2208,7 @@ mod tests {
 
         // Aplica substituição preservando cursor em caracteres.
         let mut draft = "  /pl".to_string();
-        let cur = apply_slash_completion(&mut draft, 2, 5, "plan");
+        let cur = apply_slash_completion(&mut draft, 2, 5, "/plan");
         assert_eq!(draft, "  /plan ");
         assert_eq!(cur, 8);
     }

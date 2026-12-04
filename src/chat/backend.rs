@@ -27,6 +27,12 @@ pub struct Approval {
     pub supports_reason: bool,
 }
 
+#[derive(Clone, Copy)]
+pub enum CodexAction {
+    Compact,
+    Review,
+}
+
 pub enum Answer {
     Allow,
     AllowAlways,
@@ -55,6 +61,7 @@ pub struct SessionConfig {
     pub mcp_disabled: Vec<String>,
     /// Servidores MCP do Antigravity (desabilitados globalmente) injetados neste projeto (ACP `mcpServers`).
     pub mcp_enabled: Vec<String>,
+    pub skill: Option<super::codex_protocol::SkillInvocation>,
 }
 
 /// Eventos comuns devolvidos pelo adaptador a cada `poll`.
@@ -125,6 +132,15 @@ pub trait ChatBackend {
         cfg: &SessionConfig,
         ctx: &egui::Context,
     ) -> anyhow::Result<()>;
+
+    fn run_codex_action(
+        &mut self,
+        _action: CodexAction,
+        _cfg: &SessionConfig,
+        _ctx: &egui::Context,
+    ) -> anyhow::Result<()> {
+        anyhow::bail!("Ação disponível apenas no Codex")
+    }
 
     fn interrupt(&mut self);
 
