@@ -11,6 +11,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use eframe::egui;
 use notify::Watcher;
 
+use crate::chat::codex_protocol::ModelInfo;
 use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
 use crate::sources::commands::{self, SlashCommand};
 use crate::sources::git::{self, GitChanges, GitStatus};
@@ -24,6 +25,10 @@ pub enum Update {
         claude_costs: Vec<CostEvent>,
         antigravity: Result<Vec<Thread>, SourceError>,
         codex: Result<Vec<Thread>, SourceError>,
+    },
+    CodexModels {
+        binary: Option<PathBuf>,
+        models: Vec<ModelInfo>,
     },
     UsageStarted(Provider),
     /// Uma versão nova do Prumo foi baixada e está pronta para aplicar.
@@ -68,6 +73,7 @@ pub enum Update {
 enum UsageCmd {
     /// Sondar agora (botão "Atualizar").
     Now,
+    CodexBinary(Option<PathBuf>),
     /// Sondar só o Antigravity após um turno (no máximo uma vez por minuto).
     AntigravityTurnDone,
     /// Novo intervalo entre sondagens, em minutos.
@@ -120,6 +126,7 @@ pub struct Workers {
 
 #[derive(Default)]
 struct CodexService {
+    binary: Option<PathBuf>,
     rpc: Option<crate::sources::codex_rpc::CodexRpc>,
     home: Option<PathBuf>,
 }
@@ -139,13 +146,11 @@ impl Workers {
         let (usage_cmds, refresh_rx) = unbounded();
         let (git_cmds, git_rx) = unbounded();
         let (github_cmds, github_rx) = unbounded();
-        let codex_service = Arc::new(Mutex::new(CodexService::default()));
-        spawn_sessions(
-            ctx.clone(),
-            tx.clone(),
-            codex_service.clone(),
-            codex_binary.clone(),
-        );
+        let codex_service = Arc::new(Mutex::new(CodexService {
+            binary: codex_binary,
+            ..Default::default()
+        }));
+        spawn_sessions(ctx.clone(), tx.clone(), codex_service.clone());
         spawn_git(ctx.clone(), tx.clone(), git_rx);
         spawn_github(
             ctx.clone(),
@@ -162,7 +167,6 @@ impl Workers {
             refresh_rx,
             refresh_minutes,
             probe_dir,
-            codex_binary,
             codex_service,
         );
         Self {
@@ -191,6 +195,10 @@ impl Workers {
     /// Pede uma nova sondagem das cotas agora (botão "Atualizar").
     pub fn refresh_usage(&self) {
         let _ = self.usage_cmds.send(UsageCmd::Now);
+    }
+
+    pub fn set_codex_binary(&self, binary: Option<PathBuf>) {
+        let _ = self.usage_cmds.send(UsageCmd::CodexBinary(binary));
     }
 
     /// Avisa que um turno do Antigravity terminou: dispara `/usage` no máximo uma vez por minuto.
@@ -239,12 +247,7 @@ impl Workers {
 const SESSIONS_POLL: Duration = Duration::from_secs(30);
 const DEBOUNCE: Duration = Duration::from_millis(800);
 
-fn spawn_sessions(
-    ctx: egui::Context,
-    tx: Sender<Update>,
-    codex_service: CodexServiceHandle,
-    codex_binary: Option<PathBuf>,
-) {
+fn spawn_sessions(ctx: egui::Context, tx: Sender<Update>, codex_service: CodexServiceHandle) {
     std::thread::Builder::new()
         .name("sessoes".into())
         .spawn(move || {
@@ -273,7 +276,6 @@ fn spawn_sessions(
                 let antigravity = agy_sessions::read_all(&agy_sessions::db_paths());
                 let codex = list_codex_threads(
                     &codex_service,
-                    codex_binary.as_deref(),
                     &std::env::current_dir().unwrap_or_default(),
                     &ctx,
                 );
@@ -342,7 +344,6 @@ fn spawn_usage(
     refresh_rx: Receiver<UsageCmd>,
     refresh_minutes: u64,
     probe_dir: PathBuf,
-    codex_binary: Option<PathBuf>,
     codex_service: CodexServiceHandle,
 ) {
     let minutes = |m: u64| Duration::from_secs(m.max(1) * 60);
@@ -378,8 +379,11 @@ fn spawn_usage(
                     .collect();
                 let _ = tx.send(Update::UsageStarted(Provider::Codex));
                 ctx.request_repaint();
-                let codex_result =
-                    poll_codex_usage(&codex_service, codex_binary.as_deref(), &probe_dir, &ctx);
+                if let Some(update) = read_codex_models(&codex_service, &probe_dir, &ctx) {
+                    let _ = tx.send(update);
+                    ctx.request_repaint();
+                }
+                let codex_result = poll_codex_usage(&codex_service, &probe_dir, &ctx);
                 let _ = tx.send(Update::Usage {
                     provider: Provider::Codex,
                     result: codex_result,
@@ -391,14 +395,23 @@ fn spawn_usage(
                 }
 
                 // Espera o intervalo ou um "Atualizar"; trocar o intervalo recomeça a espera.
-                let mut deadline = std::time::Instant::now() + interval;
+                let mut deadline = Instant::now() + interval;
+                let mut refresh_now = false;
                 loop {
-                    let wait = deadline.saturating_duration_since(std::time::Instant::now());
+                    let wait = if refresh_now {
+                        Duration::ZERO
+                    } else {
+                        deadline.saturating_duration_since(Instant::now())
+                    };
                     match refresh_rx.recv_timeout(wait) {
-                        Ok(UsageCmd::Now) => {
-                            // Cliques repetidos em "Atualizar" viram uma sondagem só.
-                            while refresh_rx.try_recv().is_ok() {}
-                            break;
+                        Ok(UsageCmd::Now) => refresh_now = true,
+                        Ok(UsageCmd::CodexBinary(binary)) => {
+                            let mut service = codex_service.lock().unwrap();
+                            if service.binary != binary {
+                                reset_codex_service(&mut service);
+                                service.binary = binary;
+                                refresh_now = true;
+                            }
                         }
                         Ok(UsageCmd::AntigravityTurnDone) => {
                             if last_agy.elapsed() >= agy_cooldown {
@@ -424,14 +437,29 @@ fn spawn_usage(
         .expect("thread de cotas");
 }
 
+fn read_codex_models(
+    service: &CodexServiceHandle,
+    cwd: &std::path::Path,
+    ctx: &egui::Context,
+) -> Option<Update> {
+    let mut service = service.lock().unwrap();
+    let models = ensure_codex_service(&mut service, cwd, ctx)
+        .ok()?
+        .list_models()
+        .ok()?;
+    Some(Update::CodexModels {
+        binary: service.binary.clone(),
+        models,
+    })
+}
+
 fn poll_codex_usage(
     service: &CodexServiceHandle,
-    configured_binary: Option<&std::path::Path>,
     cwd: &std::path::Path,
     ctx: &egui::Context,
 ) -> Result<ProviderUsage, SourceError> {
     let mut service = service.lock().unwrap();
-    let rpc = ensure_codex_service(&mut service, configured_binary, cwd, ctx)?;
+    let rpc = ensure_codex_service(&mut service, cwd, ctx)?;
     let result = crate::sources::codex_usage::read(rpc);
     if result.is_err() {
         reset_codex_service(&mut service);
@@ -441,12 +469,11 @@ fn poll_codex_usage(
 
 fn list_codex_threads(
     service: &CodexServiceHandle,
-    configured_binary: Option<&std::path::Path>,
     cwd: &std::path::Path,
     ctx: &egui::Context,
 ) -> Result<Vec<Thread>, SourceError> {
     let mut service = service.lock().unwrap();
-    let rpc = ensure_codex_service(&mut service, configured_binary, cwd, ctx)?;
+    let rpc = ensure_codex_service(&mut service, cwd, ctx)?;
     let result = crate::sources::codex_sessions::list(rpc);
     if result.is_err() {
         reset_codex_service(&mut service);
@@ -456,13 +483,13 @@ fn list_codex_threads(
 
 fn ensure_codex_service<'a>(
     service: &'a mut CodexService,
-    configured_binary: Option<&std::path::Path>,
     cwd: &std::path::Path,
     ctx: &egui::Context,
 ) -> Result<&'a mut crate::sources::codex_rpc::CodexRpc, SourceError> {
     if service.rpc.is_none() {
-        let mut rpc = crate::sources::codex_rpc::CodexRpc::spawn(configured_binary, cwd, ctx)
-            .map_err(|error| SourceError::new(error.to_string()))?;
+        let mut rpc =
+            crate::sources::codex_rpc::CodexRpc::spawn(service.binary.as_deref(), cwd, ctx)
+                .map_err(|error| SourceError::new(error.to_string()))?;
         let init = rpc
             .initialize(
                 "prumo",
