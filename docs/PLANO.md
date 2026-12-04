@@ -283,6 +283,7 @@ Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atuali
 - **Codex (v0.8.0):** o que ficou fora da integração (MCP, comandos `/`, `turn/steer`, revisão, subagentes) está na seção "Depois" de [`codex.md`](codex.md).
 - **Arrastar e soltar para reordenar projetos** (hoje: "Mover para cima/baixo" no menu do projeto).
 - **Extras de configuração vistos na maquete da v0.5** ([`DESIGN.md`](DESIGN.md), seção 10): heatmap de uso por dia no painel de cotas, ordem manual da sidebar, aviso de turno concluído com o app em segundo plano, abrir a pasta de dados em "Sobre", ligar o GitHub em todos os projetos, excluir conversas arquivadas em lote e busca dentro das configurações.
+- **Defeitos de tela vistos na v0.9.4:** o botão de copiar dos blocos de código aparece como um quadrado (ícone sem glifo na fonte); no pé da sidebar na largura padrão, "Claude, Antigravity e Codex conectados" passa por cima da versão; e, com a conversa estreita, a dica "Enter envia…" passa por cima do nome da branch.
 
 ## 10. v0.2: chat do Claude
 
