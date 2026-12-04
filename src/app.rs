@@ -160,6 +160,8 @@ pub enum Action {
     ToggleProjectAgyMcp(PathBuf, String),
     ToggleGlobalAgyMcp(String, bool),
     TestNotification,
+    CheckAppUpdate,
+    DownloadAppUpdate,
     ApplyUpdate,
 }
 
@@ -220,8 +222,7 @@ pub struct PrumoApp {
     pub search: String,
     pub status: Option<String>,
     pub actions: Vec<Action>,
-    /// Versão nova já baixada, esperando o usuário reiniciar.
-    pub update_ready: Option<(String, Box<velopack::UpdateInfo>)>,
+    pub app_update: crate::updater::State,
     /// Transcrição da conversa do Claude selecionada.
     pub transcript: Option<crate::transcript::Transcript>,
     pub markdown: egui_commonmark::CommonMarkCache,
@@ -363,7 +364,7 @@ impl PrumoApp {
             search: String::new(),
             status: None,
             actions: Vec::new(),
-            update_ready: None,
+            app_update: crate::updater::State::Checking,
             transcript: None,
             markdown: crate::ui::style::markdown_cache(),
             transcript_layout: Default::default(),
@@ -504,9 +505,7 @@ impl PrumoApp {
                     self.codex_skills
                         .retain(|_, catalog| matches!(catalog, CodexSkillCatalog::Loading(_)));
                 }
-                Update::AppUpdateReady { version, info } => {
-                    self.update_ready = Some((version, info));
-                }
+                Update::AppUpdateState(state) => self.app_update = state,
                 Update::UsageStarted(provider) => {
                     self.usage.entry(provider).or_default().loading = true;
                 }
@@ -2074,10 +2073,36 @@ impl PrumoApp {
                         body: "Assim aparecem os avisos de ritmo e de cota no fim.".into(),
                     },
                 ),
+                Action::CheckAppUpdate => {
+                    use crate::updater::{Command, State};
+                    if matches!(self.app_update, State::UpToDate | State::CheckFailed(_)) {
+                        self.app_update = if self.workers.request_app_update(Command::Check) {
+                            State::Checking
+                        } else {
+                            State::Unavailable
+                        };
+                        ctx.request_repaint();
+                    }
+                }
+                Action::DownloadAppUpdate => {
+                    use crate::updater::{Command, State};
+                    if let State::Available { info, .. } = &self.app_update {
+                        let version = info.TargetFullRelease.Version.clone();
+                        self.app_update = if self
+                            .workers
+                            .request_app_update(Command::Download(info.clone()))
+                        {
+                            State::Downloading(version)
+                        } else {
+                            State::Unavailable
+                        };
+                        ctx.request_repaint();
+                    }
+                }
                 Action::ApplyUpdate => {
-                    if let Some((_, info)) = &self.update_ready {
+                    if let crate::updater::State::Ready(package) = &self.app_update {
                         // Em caso de sucesso o processo termina aqui e o Velopack reabre o app.
-                        self.status = crate::updater::apply_and_restart(info).err();
+                        self.status = crate::updater::apply_and_restart(package).err();
                     }
                 }
             }

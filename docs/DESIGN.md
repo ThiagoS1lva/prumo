@@ -205,6 +205,7 @@ Regras:
 - **Página:** título Display, frase de apoio em `TEXT_MUTED` e grupos.
   - Cada grupo é um cartão `BG_SURFACE` com linhas: título e descrição à esquerda, controle à direita.
   - Mudanças são salvas na hora, sem botão Salvar.
+- **Sobre o Prumo:** mostra a versão em uso e o estado da busca. O indicador âmbar na engrenagem sinaliza uma versão disponível e abre Sobre. "Procurar atualizações" verifica, "Baixar atualização" inicia o download e "Reiniciar para atualizar" aplica o pacote. Uma cópia sem atualizador oferece "Ver versões no GitHub".
 - **Conta** (primeiro grupo das páginas Claude e Antigravity):
   - **Claude:** uma linha com o estado (`claude auth status`): "Conectado" com e-mail e plano e o botão Sair (secundário), ou "Desconectado" com Entrar (primário). Se as cotas acusarem falta de login, o título vira "Sessão expirada" e aparece "Entrar de novo" (primário). Entrar abre o `claude auth login` num console próprio; enquanto espera, uma linha com spinner; no fim, o resultado em `GREEN`/`RED`.
   - **Antigravity:** só a orientação de entrar pelo app Antigravity (o `agy` não tem `auth`).
@@ -275,7 +276,7 @@ Itens que aparecem na maquete só como ilustração e **não** fazem parte da v0
 - heatmap de uso por dia;
 - "Ordem da sidebar" (Atividade/Manual) nas configurações;
 - aviso de "turno terminou com o app em segundo plano";
-- "Procurar atualizações" e "Abrir pasta de dados" em Sobre;
+- "Abrir pasta de dados" em Sobre;
 - "Ligar o GitHub em todos os projetos";
 - "Excluir conversas arquivadas" em lote;
 - busca dentro das configurações;

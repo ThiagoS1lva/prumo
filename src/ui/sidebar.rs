@@ -32,8 +32,11 @@ impl PrumoApp {
                 }
             });
         });
-        if let Some((version, _)) = &self.update_ready {
-            let text = format!("Versão {version} pronta · Reiniciar para atualizar");
+        if let crate::updater::State::Ready(package) = &self.app_update {
+            let text = format!(
+                "Versão v{} pronta · Reiniciar para atualizar",
+                package.Version
+            );
             if style::secondary_button(ui, text).clicked() {
                 self.actions.push(Action::ApplyUpdate);
             }

@@ -119,16 +119,27 @@ impl PrumoApp {
             ui.add_space(8.0);
             avatar(ui);
             ui.add_space(4.0);
+            let has_update = self.app_update.has_update();
             if rail_button(
                 ui,
                 SolarIcon::Settings,
                 self.settings_open,
-                "Configurações (Ctrl+,)",
-                Badge::None,
+                if has_update {
+                    "Atualização disponível · Sobre o Prumo"
+                } else {
+                    "Configurações (Ctrl+,)"
+                },
+                if has_update {
+                    Badge::Dot(style::AMBER)
+                } else {
+                    Badge::None
+                },
             )
             .clicked()
             {
-                self.actions.push(Action::OpenSettings(None));
+                self.actions.push(Action::OpenSettings(
+                    has_update.then_some(crate::ui::settings::SettingsPage::Sobre),
+                ));
             }
         });
     }
