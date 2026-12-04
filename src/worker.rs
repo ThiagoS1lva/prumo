@@ -37,11 +37,7 @@ pub enum Update {
     },
     CodexSkillsChanged,
     UsageStarted(Provider),
-    /// Uma versão nova do Prumo foi baixada e está pronta para aplicar.
-    AppUpdateReady {
-        version: String,
-        info: Box<velopack::UpdateInfo>,
-    },
+    AppUpdateState(crate::updater::State),
     Usage {
         provider: Provider,
         result: Result<ProviderUsage, SourceError>,
@@ -133,6 +129,7 @@ pub struct Workers {
     codex_catalog_cmds: Sender<CodexCatalogCmd>,
     git_cmds: Sender<GitCmd>,
     github_cmds: Sender<GithubCmd>,
+    update_cmds: Sender<crate::updater::Command>,
 }
 
 #[derive(Default)]
@@ -154,6 +151,7 @@ impl Workers {
             codex_catalog_cmds: unbounded().0,
             git_cmds: unbounded().0,
             github_cmds: unbounded().0,
+            update_cmds: unbounded().0,
         };
         (workers, tx)
     }
@@ -191,7 +189,7 @@ impl Workers {
             github_enabled,
             github_refresh_minutes,
         );
-        crate::updater::spawn(ctx.clone(), tx.clone());
+        let update_cmds = crate::updater::spawn(ctx.clone(), tx.clone());
         spawn_command_probe(ctx.clone(), tx.clone(), probe_dir.clone());
         spawn_usage(
             ctx,
@@ -207,7 +205,12 @@ impl Workers {
             codex_catalog_cmds,
             git_cmds,
             github_cmds,
+            update_cmds,
         }
+    }
+
+    pub fn request_app_update(&self, command: crate::updater::Command) -> bool {
+        self.update_cmds.send(command).is_ok()
     }
 
     /// Informa as pastas dos projetos ao worker do Git (lista igual à anterior não faz nada).

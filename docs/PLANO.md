@@ -208,7 +208,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 ## 6. Distribuição
 
-- **Velopack:** instalador `.exe` por usuário (sem admin), atalho no menu Iniciar, auto-update. Também gera `Prumo-win-Portable.zip`. O app checa as Releases ao abrir (e a cada 6 h), baixa a versão nova em segundo plano e mostra "Versão X pronta · Reiniciar para atualizar" no topo da sidebar.
+- **Velopack:** instalador `.exe` por usuário (sem admin), atalho no menu Iniciar e `Prumo-win-Portable.zip`. O app checa as Releases ao abrir, a cada 6 h e pelo botão "Procurar atualizações" em Sobre. A engrenagem indica uma nova versão. O usuário escolhe quando baixar e quando reiniciar para aplicar.
 - **GitHub Actions:**
   - `ci.yml`: `cargo fmt --check`, `cargo clippy -D warnings` e `cargo test` em `windows-latest`, a cada push.
   - `release.yml`: a cada tag `v*` (igual à versão do `Cargo.toml`), `cargo test`, `cargo build --release`, `vpk download` (para gerar o delta), `vpk pack` e `vpk upload github --publish`.
@@ -282,7 +282,7 @@ Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atuali
 - **Tema claro.**
 - **Codex (v0.8.0):** o que ficou fora da integração (MCP, comandos `/`, `turn/steer`, revisão, subagentes) está na seção "Depois" de [`codex.md`](codex.md).
 - **Arrastar e soltar para reordenar projetos** (hoje: "Mover para cima/baixo" no menu do projeto).
-- **Extras de configuração vistos na maquete da v0.5** ([`DESIGN.md`](DESIGN.md), seção 10): heatmap de uso por dia no painel de cotas, ordem manual da sidebar, aviso de turno concluído com o app em segundo plano, procurar atualizações e abrir a pasta de dados em "Sobre", ligar o GitHub em todos os projetos, excluir conversas arquivadas em lote e busca dentro das configurações.
+- **Extras de configuração vistos na maquete da v0.5** ([`DESIGN.md`](DESIGN.md), seção 10): heatmap de uso por dia no painel de cotas, ordem manual da sidebar, aviso de turno concluído com o app em segundo plano, abrir a pasta de dados em "Sobre", ligar o GitHub em todos os projetos, excluir conversas arquivadas em lote e busca dentro das configurações.
 
 ## 10. v0.2: chat do Claude
 

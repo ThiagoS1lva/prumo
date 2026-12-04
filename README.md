@@ -2,7 +2,7 @@
 
 ADE minimalista em Rust (`eframe`/`egui`) para Windows. Reúne as conversas do **Claude Code**, **Antigravity** e **Codex** por projeto, com chat integrado e acompanhamento do ritmo (*pace*) das cotas de 5h e semanais.
 
-Versão atual: **v0.9.2**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura e decisões.
+Versão atual: **v0.9.3**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura e decisões.
 
 ## Recursos
 
@@ -18,7 +18,7 @@ Versão atual: **v0.9.2**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura 
 
 ## Instalar
 
-Baixe o `Prumo-win-Setup.exe` (ou o `Prumo-win-Portable.zip`) da [última release](https://github.com/ThiagoS1lva/prumo/releases/latest). O app se atualiza sozinho via Velopack. Instale e faça login no provider que quiser usar (`claude`, `agy` e/ou `codex`).
+Baixe o `Prumo-win-Setup.exe` (ou o `Prumo-win-Portable.zip`) da [última release](https://github.com/ThiagoS1lva/prumo/releases/latest). O Prumo avisa quando há uma nova versão. Abra **Configurações → Sobre o Prumo** para procurar, baixar ou aplicar uma atualização. Instale e faça login no provider que quiser usar (`claude`, `agy` e/ou `codex`).
 
 ## Rodar a partir do código
 

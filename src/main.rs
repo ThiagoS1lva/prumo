@@ -22,7 +22,9 @@ use eframe::egui;
 fn main() -> eframe::Result {
     // Precisa ser a primeira coisa: na instalação/atualização o Velopack roda hooks e pode encerrar
     // o processo aqui.
-    velopack::VelopackApp::build().run();
+    velopack::VelopackApp::build()
+        .set_auto_apply_on_startup(false)
+        .run();
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

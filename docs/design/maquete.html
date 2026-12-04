@@ -87,6 +87,7 @@ svg{display:block;flex:none}
 .rail .r.on .ico{color:var(--text)}
 .rail .r.on::before{content:"";position:absolute;left:-7px;top:9px;bottom:9px;width:2px;border-radius:2px;background:var(--accent)}
 .rail .badge{position:absolute;top:5px;right:5px;min-width:7px;height:7px;border-radius:4px;box-shadow:0 0 0 2px var(--bg-base)}
+.rail .r[data-rail="settings"]::after{content:"";position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 2px var(--bg-base)}
 .rail .count{position:absolute;top:3px;right:2px;font-size:9.5px;font-weight:600;background:var(--bg-active);color:var(--text-2);border-radius:6px;padding:0 4px;line-height:13px;box-shadow:0 0 0 2px var(--bg-base)}
 .rail .sp{flex:1}
 .rail .avatar{width:26px;height:26px;border-radius:50%;background:linear-gradient(135deg,#3a3a3f,#232326);display:grid;place-items:center;font-size:11px;color:var(--text-2);margin:6px 0 8px}
@@ -968,9 +969,10 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
         </div>
 
         <div class="set-col hide" data-page="sobre">
-          <h1>Sobre o Prumo</h1><p class="lead">Versão 0.5.0 · atualiza sozinho pelo Velopack.</p>
+          <h1>Sobre o Prumo</h1><p class="lead">Conversas do Claude, Antigravity e Codex organizadas por projeto.</p>
           <div class="group">
-            <div class="srow"><div class="tx"><div class="a">Atualizações</div><div class="b">Você está na versão mais recente.</div></div><button class="btn secondary">Procurar agora</button></div>
+            <div class="srow"><div class="tx"><div class="a">Versão</div></div><span class="mono">v0.9.2</span></div>
+            <div class="srow"><div class="tx"><div class="a">Atualizações</div><div class="b">Versão v0.9.3 disponível.</div></div><button class="btn primary">Baixar atualização</button></div>
             <div class="srow"><div class="tx"><div class="a">Pasta de dados</div><div class="b mono">%LOCALAPPDATA%\prumo</div></div><button class="btn ghost">Abrir pasta</button></div>
           </div>
         </div>
@@ -1014,7 +1016,7 @@ $$('.rail .r').forEach(r=>r.onclick=()=>{
   const k=r.dataset.rail;
   if(k==='chat'){st.screen='chat'}
   else if(k==='new'){st.screen='empty'}
-  else if(k==='settings'){st.settings=true}
+  else if(k==='settings'){st.settings=true;st.set='sobre'}
   else{ if(st.screen!=='chat'&&st.screen!=='empty')st.screen='chat'; st.panel = st.panel===k?'none':k; }
   render();
 });

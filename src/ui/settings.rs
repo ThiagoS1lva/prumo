@@ -819,33 +819,94 @@ impl PrumoApp {
     }
 
     fn page_about(&mut self, ui: &mut Ui) {
+        use crate::updater::State;
+
         page_title(
             ui,
             "Sobre o Prumo",
-            "ADE minimalista para o Claude e o Antigravity.",
+            "Conversas do Claude, Antigravity e Codex organizadas por projeto.",
         );
         ui.add_space(16.0);
         group(ui, None, |ui| {
-            row(
-                ui,
-                "Versão",
-                Some("As atualizações chegam sozinhas pelo GitHub Releases."),
-                |ui| {
-                    if let Some((version, _)) = &self.update_ready {
-                        if style::primary_button(ui, &format!("Reiniciar para a {version}"), true)
-                            .clicked()
-                        {
-                            self.actions.push(Action::ApplyUpdate);
-                        }
+            row(ui, "Versão", None, |ui| {
+                ui.label(
+                    RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
+                        .font(FontId::monospace(12.5))
+                        .color(style::TEXT_SECONDARY),
+                );
+            });
+            divider(ui);
+
+            let status = match &self.app_update {
+                State::Checking => "Procurando atualizações…".into(),
+                State::UpToDate => "Você está na versão mais recente.".into(),
+                State::Available { info, error } => {
+                    let version = &info.TargetFullRelease.Version;
+                    if error.is_some() {
+                        format!("Não foi possível baixar a versão v{version}.")
                     } else {
-                        ui.label(
-                            RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
-                                .font(FontId::monospace(12.5))
-                                .color(style::TEXT_SECONDARY),
-                        );
+                        format!("Versão v{version} disponível.")
                     }
-                },
-            );
+                }
+                State::Downloading(version) => format!("Baixando a versão v{version}…"),
+                State::Ready(package) => {
+                    format!("Versão v{} pronta para aplicar.", package.Version)
+                }
+                State::CheckFailed(_) => "Não foi possível procurar atualizações.".into(),
+                State::Unavailable => "O atualizador está indisponível nesta cópia.".into(),
+            };
+
+            let mut control = |ui: &mut Ui| match &self.app_update {
+                State::Checking | State::Downloading(_) => {
+                    ui.add(egui::Spinner::new().size(14.0));
+                }
+                State::UpToDate | State::CheckFailed(_) => {
+                    let button = style::secondary_button(ui, "Procurar atualizações");
+                    let button = match &self.app_update {
+                        State::CheckFailed(error) => button.on_hover_text(error),
+                        _ => button,
+                    };
+                    if button.clicked() {
+                        self.actions.push(Action::CheckAppUpdate);
+                    }
+                }
+                State::Available { error, .. } => {
+                    let button = style::primary_button(ui, "Baixar atualização", true);
+                    let button = if let Some(error) = error {
+                        button.on_hover_text(error)
+                    } else {
+                        button
+                    };
+                    if button.clicked() {
+                        self.actions.push(Action::DownloadAppUpdate);
+                    }
+                }
+                State::Ready(_) => {
+                    if style::primary_button(ui, "Reiniciar para atualizar", true).clicked() {
+                        self.actions.push(Action::ApplyUpdate);
+                    }
+                }
+                State::Unavailable => {
+                    if style::secondary_button(ui, "Ver versões no GitHub").clicked() {
+                        ui.ctx()
+                            .open_url(egui::OpenUrl::new_tab(crate::updater::RELEASES_URL));
+                    }
+                }
+            };
+            if ui.available_width() >= 350.0 {
+                row(ui, "Atualizações", Some(&status), control);
+            } else {
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("Atualizações")
+                        .size(13.5)
+                        .color(style::TEXT_PRIMARY),
+                );
+                ui.label(RichText::new(status).size(12.0).color(style::TEXT_MUTED));
+                ui.add_space(4.0);
+                control(ui);
+                ui.add_space(8.0);
+            }
         });
     }
 }
