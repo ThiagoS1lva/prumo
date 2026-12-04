@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -22,6 +23,7 @@ pub enum Update {
         /// Gasto de cada resposta do Claude (com subagentes), para somar por janela.
         claude_costs: Vec<CostEvent>,
         antigravity: Result<Vec<Thread>, SourceError>,
+        codex: Result<Vec<Thread>, SourceError>,
     },
     UsageStarted(Provider),
     /// Uma versão nova do Prumo foi baixada e está pronta para aplicar.
@@ -116,6 +118,14 @@ pub struct Workers {
     github_cmds: Sender<GithubCmd>,
 }
 
+#[derive(Default)]
+struct CodexService {
+    rpc: Option<crate::sources::codex_rpc::CodexRpc>,
+    home: Option<PathBuf>,
+}
+
+type CodexServiceHandle = Arc<Mutex<CodexService>>;
+
 impl Workers {
     pub fn start(
         ctx: egui::Context,
@@ -129,7 +139,13 @@ impl Workers {
         let (usage_cmds, refresh_rx) = unbounded();
         let (git_cmds, git_rx) = unbounded();
         let (github_cmds, github_rx) = unbounded();
-        spawn_sessions(ctx.clone(), tx.clone());
+        let codex_service = Arc::new(Mutex::new(CodexService::default()));
+        spawn_sessions(
+            ctx.clone(),
+            tx.clone(),
+            codex_service.clone(),
+            codex_binary.clone(),
+        );
         spawn_git(ctx.clone(), tx.clone(), git_rx);
         spawn_github(
             ctx.clone(),
@@ -147,6 +163,7 @@ impl Workers {
             refresh_minutes,
             probe_dir,
             codex_binary,
+            codex_service,
         );
         Self {
             updates,
@@ -222,18 +239,30 @@ impl Workers {
 const SESSIONS_POLL: Duration = Duration::from_secs(30);
 const DEBOUNCE: Duration = Duration::from_millis(800);
 
-fn spawn_sessions(ctx: egui::Context, tx: Sender<Update>) {
+fn spawn_sessions(
+    ctx: egui::Context,
+    tx: Sender<Update>,
+    codex_service: CodexServiceHandle,
+    codex_binary: Option<PathBuf>,
+) {
     std::thread::Builder::new()
         .name("sessoes".into())
         .spawn(move || {
             let projects_dir = claude_sessions::claude_dir().map(|d| d.join("projects"));
-            let (fs_tx, fs_rx) = std::sync::mpsc::channel::<notify::Result<notify::Event>>();
+            let (fs_tx, fs_rx) = unbounded::<notify::Result<notify::Event>>();
+            let (codex_fs_tx, codex_fs_rx) = unbounded::<notify::Result<notify::Event>>();
             // Sem o watcher (pasta inexistente, erro do SO), a releitura a cada 30 s cobre.
             let _watcher = projects_dir.as_ref().and_then(|dir| {
-                let mut w = notify::recommended_watcher(fs_tx).ok()?;
+                let callback_tx = fs_tx.clone();
+                let mut w = notify::recommended_watcher(move |event| {
+                    let _ = callback_tx.send(event);
+                })
+                .ok()?;
                 w.watch(dir, notify::RecursiveMode::Recursive).ok()?;
                 Some(w)
             });
+            let mut codex_watcher: Option<notify::RecommendedWatcher> = None;
+            let mut codex_watch_path = None;
 
             let mut cache = claude_sessions::ClaudeSessionCache::default();
             loop {
@@ -242,11 +271,43 @@ fn spawn_sessions(ctx: egui::Context, tx: Sender<Update>) {
                     .map(|d| cache.scan(d))
                     .unwrap_or_default();
                 let antigravity = agy_sessions::read_all(&agy_sessions::db_paths());
+                let codex = list_codex_threads(
+                    &codex_service,
+                    codex_binary.as_deref(),
+                    &std::env::current_dir().unwrap_or_default(),
+                    &ctx,
+                );
+                let desired_watch = codex_home(&codex_service).map(|home| {
+                    let sessions = home.join("sessions");
+                    if sessions.is_dir() {
+                        (sessions, notify::RecursiveMode::Recursive)
+                    } else {
+                        (home, notify::RecursiveMode::NonRecursive)
+                    }
+                });
+                if desired_watch.as_ref().map(|(path, _)| path) != codex_watch_path.as_ref() {
+                    let old_watcher = codex_watcher.take();
+                    drop(old_watcher);
+                    codex_watch_path = None;
+                    if let Some((path, mode)) = desired_watch
+                        && path.is_dir()
+                    {
+                        let callback_tx = codex_fs_tx.clone();
+                        if let Ok(mut watcher) = notify::recommended_watcher(move |event| {
+                            let _ = callback_tx.send(event);
+                        }) && watcher.watch(&path, mode).is_ok()
+                        {
+                            codex_watcher = Some(watcher);
+                            codex_watch_path = Some(path);
+                        }
+                    }
+                }
                 if tx
                     .send(Update::Threads {
                         claude: claude.threads,
                         claude_costs: claude.costs,
                         antigravity,
+                        codex,
                     })
                     .is_err()
                 {
@@ -256,8 +317,19 @@ fn spawn_sessions(ctx: egui::Context, tx: Sender<Update>) {
 
                 // Espera uma mudança em disco (ou o tempo de releitura) e junta a rajada de
                 // eventos que o Claude gera ao escrever.
-                if fs_rx.recv_timeout(SESSIONS_POLL).is_ok() {
-                    while fs_rx.recv_timeout(DEBOUNCE).is_ok() {}
+                let changed = crossbeam_channel::select! {
+                    recv(fs_rx) -> event => event.is_ok(),
+                    recv(codex_fs_rx) -> event => event.is_ok(),
+                    default(SESSIONS_POLL) => false,
+                };
+                if changed {
+                    loop {
+                        crossbeam_channel::select! {
+                            recv(fs_rx) -> _ => {},
+                            recv(codex_fs_rx) -> _ => {},
+                            default(DEBOUNCE) => break,
+                        }
+                    }
                 }
             }
         })
@@ -271,6 +343,7 @@ fn spawn_usage(
     refresh_minutes: u64,
     probe_dir: PathBuf,
     codex_binary: Option<PathBuf>,
+    codex_service: CodexServiceHandle,
 ) {
     let minutes = |m: u64| Duration::from_secs(m.max(1) * 60);
     let mut interval = minutes(refresh_minutes);
@@ -297,7 +370,6 @@ fn spawn_usage(
     std::thread::Builder::new()
         .name("cotas".into())
         .spawn(move || {
-            let mut codex_rpc = None;
             loop {
                 let mut last_agy = std::time::Instant::now();
                 let handles: Vec<_> = [Provider::Claude, Provider::Antigravity]
@@ -307,7 +379,7 @@ fn spawn_usage(
                 let _ = tx.send(Update::UsageStarted(Provider::Codex));
                 ctx.request_repaint();
                 let codex_result =
-                    poll_codex_usage(&mut codex_rpc, codex_binary.as_deref(), &probe_dir, &ctx);
+                    poll_codex_usage(&codex_service, codex_binary.as_deref(), &probe_dir, &ctx);
                 let _ = tx.send(Update::Usage {
                     provider: Provider::Codex,
                     result: codex_result,
@@ -353,15 +425,45 @@ fn spawn_usage(
 }
 
 fn poll_codex_usage(
-    rpc: &mut Option<crate::sources::codex_rpc::CodexRpc>,
+    service: &CodexServiceHandle,
     configured_binary: Option<&std::path::Path>,
     cwd: &std::path::Path,
     ctx: &egui::Context,
 ) -> Result<ProviderUsage, SourceError> {
-    if rpc.is_none() {
-        let mut service = crate::sources::codex_rpc::CodexRpc::spawn(configured_binary, cwd, ctx)
+    let mut service = service.lock().unwrap();
+    let rpc = ensure_codex_service(&mut service, configured_binary, cwd, ctx)?;
+    let result = crate::sources::codex_usage::read(rpc);
+    if result.is_err() {
+        reset_codex_service(&mut service);
+    }
+    result
+}
+
+fn list_codex_threads(
+    service: &CodexServiceHandle,
+    configured_binary: Option<&std::path::Path>,
+    cwd: &std::path::Path,
+    ctx: &egui::Context,
+) -> Result<Vec<Thread>, SourceError> {
+    let mut service = service.lock().unwrap();
+    let rpc = ensure_codex_service(&mut service, configured_binary, cwd, ctx)?;
+    let result = crate::sources::codex_sessions::list(rpc);
+    if result.is_err() {
+        reset_codex_service(&mut service);
+    }
+    result
+}
+
+fn ensure_codex_service<'a>(
+    service: &'a mut CodexService,
+    configured_binary: Option<&std::path::Path>,
+    cwd: &std::path::Path,
+    ctx: &egui::Context,
+) -> Result<&'a mut crate::sources::codex_rpc::CodexRpc, SourceError> {
+    if service.rpc.is_none() {
+        let mut rpc = crate::sources::codex_rpc::CodexRpc::spawn(configured_binary, cwd, ctx)
             .map_err(|error| SourceError::new(error.to_string()))?;
-        service
+        let init = rpc
             .initialize(
                 "prumo",
                 "Prumo",
@@ -369,15 +471,23 @@ fn poll_codex_usage(
                 Duration::from_secs(10),
             )
             .map_err(|error| SourceError::new(error.to_string()).check_login(Provider::Codex))?;
-        *rpc = Some(service);
+        if !init.codex_home.is_empty() {
+            service.home = Some(PathBuf::from(init.codex_home));
+        }
+        service.rpc = Some(rpc);
     }
-    let result = crate::sources::codex_usage::read(rpc.as_mut().unwrap());
-    if result.is_err()
-        && let Some(mut service) = rpc.take()
-    {
-        service.shutdown();
+    Ok(service.rpc.as_mut().unwrap())
+}
+
+fn reset_codex_service(service: &mut CodexService) {
+    if let Some(mut rpc) = service.rpc.take() {
+        rpc.shutdown();
     }
-    result
+    service.home = None;
+}
+
+fn codex_home(service: &CodexServiceHandle) -> Option<PathBuf> {
+    service.lock().ok()?.home.clone()
 }
 
 /// Releitura de todos os repositórios, para pegar edições feitas fora do Git (editor, agente).
