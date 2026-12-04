@@ -129,6 +129,11 @@ impl PrumoApp {
             open = !open;
             self.picker_search.clear();
         }
+        if self.open_chat_model_picker.as_deref() == Some(id) {
+            self.open_chat_model_picker = None;
+            open = true;
+            self.picker_search.clear();
+        }
         if !open {
             ui.data_mut(|d| d.insert_temp(open_id, false));
             return;

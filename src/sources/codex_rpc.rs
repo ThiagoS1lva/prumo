@@ -38,6 +38,30 @@ pub struct CodexRpc {
 }
 
 impl CodexRpc {
+    pub fn list_skills(&mut self, cwd: &Path) -> anyhow::Result<Vec<codex_protocol::SkillInfo>> {
+        let response = self.request(
+            "skills/list",
+            json!({"cwds": [cwd], "forceReload": true}),
+            Duration::from_secs(10),
+        )?;
+        let list: codex_protocol::SkillsList = serde_json::from_value(response)?;
+        let project = list
+            .data
+            .into_iter()
+            .find(|project| project.cwd == cwd)
+            .context("O Codex não retornou o catálogo do projeto solicitado")?;
+        if project.skills.is_empty()
+            && let Some(error) = project.errors.first()
+        {
+            bail!("{}", error.message);
+        }
+        Ok(project
+            .skills
+            .into_iter()
+            .filter(|skill| skill.enabled)
+            .collect())
+    }
+
     pub fn list_models(&mut self) -> anyhow::Result<Vec<codex_protocol::ModelInfo>> {
         let response = self.request("model/list", json!({}), Duration::from_secs(10))?;
         let mut models = codex_protocol::parse_model_list(response)?;
@@ -393,6 +417,36 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $result = @{ userAgent = 'fake-codex'; codexHome = 'C:/fake/.codex'; platformFamily = 'windows'; platformOs = 'windows' }
   } elseif ($request.method -eq 'model/list') {
     $result = @{ data = @(@{ id = 'visible'; hidden = $false }, @{ id = 'hidden'; hidden = $true }) }
+  } elseif ($request.method -eq 'skills/list') {
+    $project = (Get-Location).Path
+    if ($request.params.cwds.Count -ne 1 -or $request.params.cwds[0] -ne $project) { exit 13 }
+    $result = @{ data = @(@{ cwd = $project; skills = @(
+      @{ name = 'revisar'; description = 'Revisar'; path = (Join-Path $project 'projeto/SKILL.md'); enabled = $true },
+      @{ name = 'revisar'; description = 'Revisar'; path = (Join-Path $project 'usuario/SKILL.md'); enabled = $true },
+      @{ name = 'desabilitada'; description = 'Oculta'; path = (Join-Path $project 'oculta/SKILL.md'); enabled = $false }
+    ) }) }
+  } elseif ($request.method -eq 'turn/start') {
+    $skill = $request.params.input | Where-Object type -eq 'skill'
+    if ($skill.name -ne 'revisar' -or $skill.path -ne (Join-Path (Get-Location).Path 'usuario/SKILL.md')) { exit 14 }
+    if ($request.params.input[0].text -ne '$revisar confira os testes') { exit 15 }
+    $result = @{ turn = @{ id = 'turn-skill' } }
+    @{ jsonrpc = '2.0'; method = 'turn/completed'; params = @{ threadId = 't1'; turn = @{ id = 'turn-skill'; status = 'completed' } } } | ConvertTo-Json -Compress -Depth 10
+  } elseif ($request.method -in @('thread/compact/start', 'review/start')) {
+    if ($request.params.threadId -ne 't1') { exit 16 }
+    if ($request.method -eq 'review/start') {
+      if ($request.params.target.type -ne 'uncommittedChanges' -or $request.params.delivery -ne 'inline') { exit 17 }
+      if ($reviewed) {
+        @{ jsonrpc = '2.0'; id = $request.id; error = @{ code = -32602; message = 'Revisao indisponivel' } } | ConvertTo-Json -Compress -Depth 10
+        continue
+      }
+      $reviewed = $true
+      @{ jsonrpc = '2.0'; method = 'item/completed'; params = @{ threadId = 't1'; item = @{ type = 'exitedReviewMode'; review = 'Resultado da revisao' } } } | ConvertTo-Json -Compress -Depth 10
+    }
+    $turn = @{ id = $request.method; status = 'inProgress' }
+    @{ jsonrpc = '2.0'; method = 'turn/started'; params = @{ threadId = 't1'; turn = $turn } } | ConvertTo-Json -Compress -Depth 10
+    $turn.status = 'completed'
+    @{ jsonrpc = '2.0'; method = 'turn/completed'; params = @{ threadId = 't1'; turn = $turn } } | ConvertTo-Json -Compress -Depth 10
+    $result = @{}
   } else {
     $result = @{ method = $request.method }
   }
@@ -433,6 +487,75 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         assert_eq!(requests[0]["method"], "item/permissions/requestApproval");
         rpc.respond(requests[0]["id"].clone(), json!({ "decision": "decline" }))
             .unwrap();
+
+        use crate::chat::backend::CodexAction;
+        use crate::chat::codex::CodexBackend;
+        use crate::chat::codex_protocol::SkillInvocation;
+        use crate::chat::session::{ChatSession, Notice, Outgoing};
+
+        let skills = rpc.list_skills(&temp.0).unwrap();
+        assert_eq!(skills.len(), 2);
+        assert_eq!(skills[0].name, skills[1].name);
+        assert_ne!(skills[0].path, skills[1].path);
+
+        let ctx = egui::Context::default();
+        let backend = CodexBackend::with_test_connection("t1".into(), temp.0.clone(), rpc);
+        let mut session = ChatSession::new(
+            "t1".into(),
+            temp.0.clone(),
+            false,
+            Box::new(backend),
+            None,
+            None,
+            "plan".into(),
+        );
+        let wait_for_turn = |session: &mut ChatSession| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                for notice in session.poll(&ctx) {
+                    if let Notice::TurnDone { failed } = notice {
+                        return failed;
+                    }
+                }
+                assert!(Instant::now() < deadline, "o turno não concluiu");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        assert!(session.run_codex_action(CodexAction::Compact, &ctx));
+        assert!(!session.run_codex_action(CodexAction::Review, &ctx));
+        session.send(
+            Outgoing {
+                text: "$revisar confira os testes".into(),
+                skill: Some(SkillInvocation {
+                    name: skills[1].name.clone(),
+                    path: skills[1].path.clone(),
+                }),
+                ..Default::default()
+            },
+            &ctx,
+        );
+        assert_eq!(session.queue.len(), 1);
+        assert!(!wait_for_turn(&mut session));
+        assert!(session.queue.is_empty());
+        assert_eq!(session.items().len(), 1);
+        assert!(session.running);
+        assert!(!wait_for_turn(&mut session));
+        assert!(!session.running);
+
+        assert!(session.run_codex_action(CodexAction::Review, &ctx));
+        assert!(!wait_for_turn(&mut session));
+        assert!(!session.running);
+        assert!(session.items().iter().any(|item| matches!(item, crate::sources::claude_transcript::Item::Assistant { text } if text == "Resultado da revisao")));
+        assert!(session.run_codex_action(CodexAction::Review, &ctx));
+        assert!(wait_for_turn(&mut session));
+        assert!(!session.running);
+        assert!(
+            session
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("Revisao indisponivel")
+        );
     }
 
     #[test]
@@ -467,6 +590,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             )
             .unwrap();
         let models = rpc.list_models().unwrap();
+        let skills = rpc.list_skills(&cwd).unwrap();
         let account = rpc
             .request("account/read", json!({}), Duration::from_secs(10))
             .unwrap();
@@ -496,6 +620,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             models.iter().map(|m| &m.id).collect::<Vec<_>>()
         );
         println!("conta conectada: {}", account.logged_in);
+        println!("skills habilitadas no projeto: {}", skills.len());
         if let Some(threads) = threads {
             println!("conversas listadas: {}", threads.len());
         }

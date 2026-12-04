@@ -138,12 +138,48 @@ As etapas 1 a 5 não gastam cota. A partir da 6, os testes manuais seguem a arma
 - **Conversas do app desktop:** `thread/list` mostra também as conversas abertas no app do Codex; retomar uma delas no Prumo enquanto o app a usa pode gerar conflito de escrita (`thread-writer-locks`). Mitigação: tratar o erro do `thread/resume` com uma mensagem clara ("aberta em outro app").
 - **Custo dos testes:** chat real gasta a cota do plano Plus, que é pequena. Mitigação: as etapas 1 a 5 sem cota; depois, o modelo mais barato e capturas curtas.
 
+## Menu de comandos do Codex
+
+Digite `/` no início do rascunho para ver os comandos do Prumo e as skills habilitadas na pasta da conversa. Escolha uma skill com Tab, Enter ou clique para inserir `$nome-da-skill` e depois envie sua solicitação. Digite `/skills` e pressione Enter para abrir apenas a lista de skills. [Protocolo do app-server](https://learn.chatgpt.com/docs/app-server#skills)
+
+### 1. Carregar as skills do projeto
+
+- Adicionar os tipos de `skills/list` em `src/chat/codex_protocol.rs` e a chamada em `src/sources/codex_rpc.rs`. Ler `data[]` por `cwd` e usar o nome, a descrição, o caminho e o estado `enabled` de cada skill. Mostrar apenas as habilitadas.
+- Reusar o app-server de serviço em `src/worker.rs`. Ao abrir uma conversa Codex ou mudar de projeto, carregar o catálogo em segundo plano e entregar o resultado ao cache em `src/app.rs`. Deduplicar consultas pendentes por pasta e descartar respostas do executável anterior após uma troca nas configurações.
+- Usar `skills/changed` para invalidar o catálogo. Se a consulta falhar, oferecer nova tentativa ao reabrir o menu. Exibir os comandos locais durante a consulta e mostrar o estado de carregamento ou erro junto à lista de skills.
+
+### 2. Invocar uma skill pelo compositor
+
+- Alimentar o menu existente em `src/ui/composer.rs` com o catálogo do projeto. Fazer busca por nome e descrição. Tab, Enter e clique completam o rascunho com `$nome-da-skill` e guardam o caminho do item escolhido. O envio continua sendo uma ação separada.
+- No envio, carregar a seleção junto com o rascunho e mantê-la se a mensagem entrar na fila. Emitir o marcador no texto e uma entrada `skill {name, path}` em `turn/start`, junto de texto, anexos e menções existentes. Se o usuário apagar ou alterar o marcador, descartar a seleção associada. Quando duas skills tiverem o mesmo nome, usar o caminho da opção escolhida e mostrar a pasta de origem no menu para distinguir as duas.
+
+### 3. Executar os primeiros comandos
+
+Adicionar ao menu apenas comandos com ação implementada. Resolver o comando no envio do rascunho, em `src/app.rs`, antes de montar uma mensagem para o modelo.
+
+| Comando | Ação no Prumo |
+| --- | --- |
+| `/skills` | Abrir a lista de skills do projeto no menu de autocomplete. |
+| `/model` | Abrir o seletor de modelo e esforço da conversa. |
+| `/artifact [filtro]` | Chamar a ação existente do leitor de Markdown e mostrar o comando no menu do Codex. |
+| `/compact` | Retomar a conversa existente quando necessário e chamar `thread/compact/start`. Se a conversa ainda for um rascunho, explicar que é preciso ter histórico para compactar. |
+| `/review` | Chamar `review/start` com as alterações locais (`uncommittedChanges`) e exibir o resultado na conversa atual. Se for o primeiro envio, criar a conversa quando o usuário executar o comando. |
+
+Para compactação e revisão, enviar a chamada pelo processo da conversa, aproveitar os eventos de turno para atualizar o estado e mostrar erros no chat. Enquanto houver um turno ativo, informar que o comando estará disponível ao terminar e manter o rascunho. `/plan` fica para a integração do modo de colaboração do Codex, que precisa de estado próprio além da política de permissões do Prumo. [Compactação](https://learn.chatgpt.com/docs/app-server#trigger-thread-compaction) · [Revisão](https://learn.chatgpt.com/docs/app-server#review)
+
+### Critérios de aceite
+
+- Em um rascunho Codex, digitar `/` mostra comandos e skills do projeto antes da primeira mensagem. Trocar de projeto consulta o catálogo da nova pasta e abrir o menu por si só não cria uma conversa.
+- Escolher uma skill pelo teclado ou pelo mouse produz o mesmo `UserInput::Skill`, com o caminho da opção escolhida. Cobrir nome duplicado, skill desabilitada, parâmetro após o marcador, marcador editado e envio pela fila.
+- Um app-server falso confirma a requisição por `cwd`, o payload de `turn/start` com skill, as chamadas de compactação e revisão e o retorno ao estado disponível após sucesso ou erro. Usar o instalado para conferir `skills/list` em modo de leitura.
+- Conferir no projeto descartável o fluxo completo de `/`, incluindo cache frio, troca de pasta, falha de catálogo e comandos durante um turno. Rodar os cenários existentes de `/` em Claude e Antigravity e validar com `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` e `cargo test`.
+
 ## Depois
 
 - MCP do Codex (`~/.codex/config.toml [mcp_servers]`, `codex mcp`, `mcpServerStatus/list`) na página de MCPs.
-- Comandos `/` e skills do Codex (`skills/list`) no autocomplete.
+- `/plan` com o modo de colaboração do Codex.
 - `turn/steer` para mandar mensagem com o turno rodando (hoje a mensagem fica na fila, como nos outros providers).
-- `review/start` (revisão de código) e `thread/fork` como ações da conversa.
+- `thread/fork` como ação da conversa e escopos adicionais para `/review` (branch ou commit).
 - Arquivar e renomear no próprio Codex (`thread/archive`, `thread/name/set`) em vez de só no Prumo.
 - Plano do turno (`turn/plan/updated`) e diff agregado (`turn/diff/updated`) no painel de mudanças.
 - Subagentes (`subAgentActivity`, `collabAgentToolCall`) como blocos próprios.

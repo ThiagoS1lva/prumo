@@ -10,9 +10,10 @@ use eframe::egui;
 use super::acp::AcpBackend;
 use super::attachment::{Attachment, PendingAttachment};
 pub use super::backend::{Answer, Approval, SelectOption, SlashCommand};
-use super::backend::{BackendEvent, ChatBackend, SessionConfig};
+use super::backend::{BackendEvent, ChatBackend, CodexAction, SessionConfig};
 use super::claude::ClaudeBackend;
 use super::codex::CodexBackend;
+use super::codex_protocol::SkillInvocation;
 use super::protocol::RateLimit;
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
@@ -56,6 +57,7 @@ impl Quote {
 pub struct Outgoing {
     pub text: String,
     pub images: Vec<Attachment>,
+    pub skill: Option<SkillInvocation>,
 }
 
 /// O que a sessão avisa ao app depois de ler os eventos.
@@ -96,6 +98,7 @@ pub struct ChatSession {
     /// Terminou um turno que o usuário ainda não viu.
     pub unseen: bool,
     pub draft: String,
+    pub draft_skill: Option<SkillInvocation>,
     /// Trechos citados anexados à próxima mensagem.
     pub quotes: Vec<Quote>,
     /// Imagens anexadas à próxima mensagem (em preparo ou prontas).
@@ -142,6 +145,7 @@ impl ChatSession {
             last_activity: Instant::now(),
             unseen: false,
             draft: String::new(),
+            draft_skill: None,
             quotes: Vec::new(),
             attachments: Vec::new(),
             changed_outside: false,
@@ -207,14 +211,8 @@ impl ChatSession {
         self.error = None;
         self.loading = true;
         let cfg = SessionConfig {
-            cwd: self.cwd.clone(),
-            session_id: self.id.clone(),
             is_new: false,
-            model: self.model.clone(),
-            effort: self.effort.clone(),
-            mode: self.mode.clone(),
-            mcp_disabled: self.mcp_disabled.clone(),
-            mcp_enabled: self.mcp_enabled.clone(),
+            ..self.config()
         };
         if let Err(e) = self.backend.start_load(&cfg, ctx) {
             self.fail(format!("{e:#}"));
@@ -255,6 +253,7 @@ impl ChatSession {
         let msg = Outgoing {
             text: msg.text.trim().to_string(),
             images: msg.images,
+            skill: msg.skill,
         };
         if msg.text.is_empty() && msg.images.is_empty() {
             return;
@@ -266,9 +265,8 @@ impl ChatSession {
         self.start_turn(msg, ctx);
     }
 
-    fn start_turn(&mut self, msg: Outgoing, ctx: &egui::Context) {
-        self.error = None;
-        let cfg = SessionConfig {
+    fn config(&self) -> SessionConfig {
+        SessionConfig {
             cwd: self.cwd.clone(),
             session_id: self.id.clone(),
             is_new: self.is_new,
@@ -277,6 +275,36 @@ impl ChatSession {
             mode: self.mode.clone(),
             mcp_disabled: self.mcp_disabled.clone(),
             mcp_enabled: self.mcp_enabled.clone(),
+            skill: None,
+        }
+    }
+
+    pub fn run_codex_action(&mut self, action: CodexAction, ctx: &egui::Context) -> bool {
+        if self.running {
+            self.error = Some("Aguarde o fim do turno para executar este comando.".into());
+            return false;
+        }
+        if matches!(action, CodexAction::Compact) && self.is_new {
+            self.error = Some("Envie uma mensagem antes de compactar a conversa.".into());
+            return false;
+        }
+
+        let cfg = self.config();
+        if let Err(error) = self.backend.run_codex_action(action, &cfg, ctx) {
+            self.error = Some(format!("{error:#}"));
+            return false;
+        }
+        self.error = None;
+        self.running = true;
+        self.last_activity = Instant::now();
+        true
+    }
+
+    fn start_turn(&mut self, msg: Outgoing, ctx: &egui::Context) {
+        self.error = None;
+        let cfg = SessionConfig {
+            skill: msg.skill,
+            ..self.config()
         };
         if let Err(e) = self.backend.send_turn(&msg.text, &msg.images, &cfg, ctx) {
             self.fail(format!("{e:#}"));
@@ -585,7 +613,7 @@ mod tests {
         );
         let msg = |text: &str| Outgoing {
             text: text.into(),
-            images: Vec::new(),
+            ..Default::default()
         };
         session.send(msg("primeira"), &ctx);
         session.send(msg("segunda"), &ctx);

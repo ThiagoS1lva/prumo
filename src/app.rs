@@ -183,6 +183,12 @@ pub struct FileIndexEntry {
 
 const FILE_INDEX_TTL: Duration = Duration::from_secs(30);
 
+pub(crate) enum CodexSkillCatalog {
+    Loading(u64),
+    Ready(Vec<SlashCommand>),
+    Failed(String),
+}
+
 pub struct PrumoApp {
     pub config: Config,
     workers: Workers,
@@ -228,6 +234,7 @@ pub struct PrumoApp {
     files_open_before: (bool, bool),
     /// Rascunho do compositor de uma conversa sem chat aberto.
     pub draft: String,
+    pub(crate) draft_skill: Option<(String, crate::chat::codex_protocol::SkillInvocation)>,
     /// Citações anexadas quando a conversa ainda não tem `ChatSession`.
     pub quotes: Vec<Quote>,
     /// Imagens anexadas quando a conversa ainda não tem `ChatSession`.
@@ -257,6 +264,10 @@ pub struct PrumoApp {
     pub picker_search: String,
     /// Estado do popup de autocomplete `/` no compositor.
     pub slash_menu: crate::ui::composer::SlashMenuState,
+    pub(crate) open_codex_skills: Option<String>,
+    pub(crate) open_chat_model_picker: Option<String>,
+    pub(crate) codex_skills: HashMap<PathBuf, CodexSkillCatalog>,
+    codex_skills_request_id: u64,
     /// Estado do popup de autocomplete `@` no compositor.
     pub mention_menu: crate::ui::composer::MentionMenuState,
     /// Cache em memória de arquivos por pasta do projeto (para menções `@`).
@@ -291,29 +302,37 @@ pub struct PrumoApp {
 
 impl PrumoApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        cc.egui_ctx.set_theme(egui::Theme::Dark);
-        egui_extras::install_image_loaders(&cc.egui_ctx);
-        crate::ui::style::apply(&cc.egui_ctx);
-
-        // Registra um plugin próprio via `add_plugin` (após os built-ins como
-        // `LabelSelectionState`), pois `ctx.on_end_pass` usa `CallbackPlugin` que roda ANTES
-        // do `LabelSelectionState` e não enxergava `OutputCommand::TextSelectionSettled`.
-        let settled_selection: SelectionSink = std::sync::Arc::new(std::sync::Mutex::new(None));
-        cc.egui_ctx
-            .add_plugin(QuoteSelectionPlugin::new(settled_selection.clone()));
-
         let config = Config::load();
         let probe_dir = crate::config::probe_dir();
-        let ignored_dirs = vec![probe_dir.clone(), std::env::temp_dir()];
-        let account = crate::ui::account::AccountState::new(probe_dir.clone());
         let workers = Workers::start(
             cc.egui_ctx.clone(),
             config.refresh_minutes,
             config.codex_binary.clone(),
             config.github_enabled,
             config.github_refresh_minutes,
-            probe_dir,
+            probe_dir.clone(),
         );
+        Self::with_workers(&cc.egui_ctx, config, probe_dir, workers)
+    }
+
+    fn with_workers(
+        ctx: &egui::Context,
+        config: Config,
+        probe_dir: PathBuf,
+        workers: Workers,
+    ) -> Self {
+        ctx.set_theme(egui::Theme::Dark);
+        egui_extras::install_image_loaders(ctx);
+        crate::ui::style::apply(ctx);
+
+        // Registra um plugin próprio via `add_plugin` (após os built-ins como
+        // `LabelSelectionState`), pois `ctx.on_end_pass` usa `CallbackPlugin` que roda ANTES
+        // do `LabelSelectionState` e não enxergava `OutputCommand::TextSelectionSettled`.
+        let settled_selection: SelectionSink = std::sync::Arc::new(std::sync::Mutex::new(None));
+        ctx.add_plugin(QuoteSelectionPlugin::new(settled_selection.clone()));
+
+        let ignored_dirs = vec![probe_dir.clone(), std::env::temp_dir()];
+        let account = crate::ui::account::AccountState::new(probe_dir);
         let (attach_tx, attach_rx) = crossbeam_channel::unbounded();
         let (picked_tx, picked_rx) = crossbeam_channel::unbounded();
         let (gh_log_tx, gh_log_rx) = crossbeam_channel::unbounded();
@@ -352,6 +371,7 @@ impl PrumoApp {
             side_pane: None,
             files_open_before: (false, false),
             draft: String::new(),
+            draft_skill: None,
             quotes: Vec::new(),
             attachments: Vec::new(),
             images: Default::default(),
@@ -371,6 +391,10 @@ impl PrumoApp {
             settled_selection,
             picker_search: String::new(),
             slash_menu: Default::default(),
+            open_codex_skills: None,
+            open_chat_model_picker: None,
+            codex_skills: HashMap::new(),
+            codex_skills_request_id: 0,
             mention_menu: Default::default(),
             file_index: HashMap::new(),
             file_index_tx,
@@ -443,6 +467,40 @@ impl PrumoApp {
                     if binary == self.config.codex_binary {
                         self.codex_models = models;
                     }
+                }
+                Update::CodexSkills {
+                    cwd,
+                    request_id,
+                    result,
+                } => {
+                    if matches!(self.codex_skills.get(&cwd), Some(CodexSkillCatalog::Loading(id)) if *id == request_id)
+                    {
+                        let catalog = match result {
+                            Ok(skills) => CodexSkillCatalog::Ready(
+                                skills
+                                    .into_iter()
+                                    .map(|skill| SlashCommand {
+                                        description: skill.description,
+                                        name: skill.name.clone(),
+                                        argument_hint: None,
+                                        aliases: Vec::new(),
+                                        kind: commands::CommandKind::CodexSkill(
+                                            crate::chat::codex_protocol::SkillInvocation {
+                                                name: skill.name,
+                                                path: skill.path,
+                                            },
+                                        ),
+                                    })
+                                    .collect(),
+                            ),
+                            Err(error) => CodexSkillCatalog::Failed(error),
+                        };
+                        self.codex_skills.insert(cwd, catalog);
+                    }
+                }
+                Update::CodexSkillsChanged => {
+                    self.codex_skills
+                        .retain(|_, catalog| matches!(catalog, CodexSkillCatalog::Loading(_)));
                 }
                 Update::AppUpdateReady { version, info } => {
                     self.update_ready = Some((version, info));
@@ -570,17 +628,22 @@ impl PrumoApp {
             None => self.draft.clone(),
         };
         let trimmed = draft_raw.trim();
-        if trimmed == "/artifact" || trimmed.starts_with("/artifact ") {
-            let filter = trimmed.strip_prefix("/artifact").map(str::trim);
+        let (command, arguments) = trimmed
+            .split_once(char::is_whitespace)
+            .unwrap_or((trimmed, ""));
+        if command == "/artifact" {
+            let filter = Some(arguments.trim()).filter(|arg| !arg.is_empty());
             if let Some(c) = self.chats.get_mut(id) {
                 c.draft.clear();
+                c.draft_skill = None;
             } else {
                 self.draft.clear();
+                self.draft_skill = None;
             }
             let artifacts = crate::ui::md_viewer::conversation_artifacts(id);
             if !artifacts.is_empty() {
                 self.md_viewer.open_artifacts(artifacts, filter);
-            } else if let Some(q) = filter.filter(|s| !s.is_empty())
+            } else if let Some(q) = filter
                 && let Some(path) = crate::ui::md_viewer::resolve_markdown_url(
                     q,
                     self.active_cwd(id).as_deref(),
@@ -596,6 +659,47 @@ impl PrumoApp {
 
         self.ensure_chat(id);
         if let Some(chat) = self.chats.get_mut(id) {
+            if chat.provider == Provider::Codex {
+                use crate::chat::backend::CodexAction;
+                if matches!(command, "/skills" | "/model" | "/compact" | "/review")
+                    && !arguments.trim().is_empty()
+                {
+                    chat.error = Some(format!("Use {command} sem argumentos."));
+                    return;
+                }
+                let consumed = match command {
+                    "/skills" => {
+                        self.open_codex_skills = Some(id.into());
+                        chat.draft = "/".into();
+                        chat.draft_skill = None;
+                        ctx.request_repaint();
+                        return;
+                    }
+                    "/model" => {
+                        self.open_chat_model_picker = Some(id.into());
+                        ctx.request_repaint();
+                        true
+                    }
+                    "/compact" | "/review" => {
+                        let action = if command == "/compact" {
+                            CodexAction::Compact
+                        } else {
+                            CodexAction::Review
+                        };
+                        if !chat.run_codex_action(action, ctx) {
+                            return;
+                        }
+                        true
+                    }
+                    _ => false,
+                };
+                if consumed {
+                    chat.draft.clear();
+                    chat.draft_skill = None;
+                    return;
+                }
+            }
+
             // Imagem ainda em preparo: o botão já fica desligado, mas o Enter chega aqui.
             if chat.attachments.iter().any(|a| a.ready.is_none()) {
                 return;
@@ -608,8 +712,19 @@ impl PrumoApp {
                 .into_iter()
                 .filter_map(|a| a.ready)
                 .collect();
+            let skill = chat
+                .draft_skill
+                .take()
+                .filter(|skill| skill.matches_draft(&draft));
             let text = Quote::compose(&quotes, &draft);
-            chat.send(Outgoing { text, images }, ctx);
+            chat.send(
+                Outgoing {
+                    text,
+                    images,
+                    skill,
+                },
+                ctx,
+            );
         }
     }
 
@@ -976,6 +1091,12 @@ impl PrumoApp {
             };
             self.apply_project_mcp(&mut session);
             session.draft = std::mem::take(&mut self.draft);
+            if let Some((key, skill)) = self.draft_skill.take()
+                && key == id
+                && session.provider == Provider::Codex
+            {
+                session.draft_skill = Some(skill);
+            }
             session.quotes = std::mem::take(&mut self.quotes);
             session.attachments = std::mem::take(&mut self.attachments);
             self.chats.insert(id.to_string(), session);
@@ -1246,6 +1367,19 @@ impl PrumoApp {
         }
     }
 
+    pub(crate) fn request_codex_skills(&mut self, cwd: &std::path::Path, retry: bool) {
+        match self.codex_skills.get(cwd) {
+            None => {}
+            Some(CodexSkillCatalog::Failed(_)) if retry => {}
+            _ => return,
+        }
+        self.codex_skills_request_id += 1;
+        let id = self.codex_skills_request_id;
+        self.codex_skills
+            .insert(cwd.to_owned(), CodexSkillCatalog::Loading(id));
+        self.workers.load_codex_skills(cwd.to_owned(), id);
+    }
+
     /// Comandos `/` e skills disponíveis para a conversa atual: prioriza a lista viva da sessão,
     /// depois o cache do harness/probe (mesclado com skills do projeto) e, por fim, o scan local.
     pub(crate) fn commands_for(
@@ -1254,6 +1388,17 @@ impl PrumoApp {
         provider: Provider,
         cwd: Option<&std::path::Path>,
     ) -> Vec<SlashCommand> {
+        if provider == Provider::Codex {
+            let mut commands = commands::local_commands(provider, None);
+            if let Some(cwd) = cwd {
+                self.request_codex_skills(cwd, false);
+                if let Some(CodexSkillCatalog::Ready(skills)) = self.codex_skills.get(cwd) {
+                    commands.extend_from_slice(skills);
+                }
+            }
+            return commands;
+        }
+
         if let Some(chat) = self.chats.get(id) {
             let live = chat.available_commands();
             if !live.is_empty() {
@@ -1586,6 +1731,9 @@ impl PrumoApp {
                         ),
                     };
                     session.draft = old.draft;
+                    if session.provider == Provider::Codex && old.provider == Provider::Codex {
+                        session.draft_skill = old.draft_skill;
+                    }
                     session.quotes = old.quotes;
                     session.attachments = old.attachments;
                     self.apply_project_mcp(&mut session);
@@ -1793,6 +1941,7 @@ impl PrumoApp {
                         self.workers.set_codex_binary(binary.clone());
                         self.config.codex_binary = binary;
                         self.codex_models.clear();
+                        self.codex_skills.clear();
                         self.codex_account.invalidate();
                         self.save_config();
                     }
@@ -1934,6 +2083,7 @@ impl eframe::App for PrumoApp {
             self.workers.refresh_usage();
         }
         if self.codex_account.poll(&ctx) {
+            self.codex_skills.clear();
             self.workers.refresh_usage();
         }
         crate::ui::style::set_active_provider(
@@ -2255,6 +2405,121 @@ fn select_range(ordered: &[String], anchor: Option<&str>, target: &str) -> Vec<S
 mod tests {
     use super::{QuoteSelectionPlugin, select_range};
     use eframe::egui;
+
+    #[test]
+    fn menu_codex_recarrega_apos_falha_e_completa_skill_antes_do_primeiro_turno() {
+        use super::{CodexSkillCatalog, Config, PathBuf, Provider, PrumoApp, Update, Workers};
+        use crate::chat::codex_protocol::SkillInfo;
+
+        let ctx = egui::Context::default();
+        let (workers, updates) = Workers::with_test_updates();
+        let mut app = PrumoApp::with_workers(
+            &ctx,
+            Config {
+                last_provider: Provider::Codex,
+                ..Default::default()
+            },
+            std::env::temp_dir(),
+            workers,
+        );
+        let cwd = PathBuf::from("C:/projeto-a");
+        let id = app.new_chat(Provider::Codex, cwd.clone());
+        let render = |app: &mut PrumoApp, id: &str, key: Option<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 700.0),
+                )),
+                events: key.into_iter().collect(),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.add_space(400.0);
+                    app.composer(ui, id);
+                });
+            });
+            out.textures_delta.clear();
+        };
+        let open_skills = |app: &mut PrumoApp| {
+            app.chats.get_mut(&id).unwrap().draft = "/skills".into();
+            app.send_chat(&id, &ctx);
+            render(app, &id, None);
+        };
+
+        open_skills(&mut app);
+        assert!(app.slash_menu.last_popup_rect.is_some());
+        let Some(CodexSkillCatalog::Loading(first)) = app.codex_skills.get(&cwd) else {
+            panic!("o menu não solicitou skills");
+        };
+        let first = *first;
+        updates
+            .send(Update::CodexSkills {
+                cwd: cwd.clone(),
+                request_id: first,
+                result: Err("Tempo esgotado".into()),
+            })
+            .unwrap();
+        app.drain_updates();
+        render(&mut app, &id, None);
+        assert!(matches!(
+            app.codex_skills.get(&cwd),
+            Some(CodexSkillCatalog::Failed(_))
+        ));
+        assert!(app.slash_menu.last_popup_rect.is_some());
+
+        open_skills(&mut app);
+        let Some(CodexSkillCatalog::Loading(retry)) = app.codex_skills.get(&cwd) else {
+            panic!("reabrir o menu não repetiu a consulta");
+        };
+        assert_ne!(*retry, first);
+        let path = cwd.join(".agents/skills/validar/SKILL.md");
+        updates
+            .send(Update::CodexSkills {
+                cwd: cwd.clone(),
+                request_id: *retry,
+                result: Ok(vec![SkillInfo {
+                    name: "validar".into(),
+                    description: "Validar alterações".into(),
+                    path: path.clone(),
+                    enabled: true,
+                }]),
+            })
+            .unwrap();
+        app.drain_updates();
+        render(&mut app, &id, None);
+        render(
+            &mut app,
+            &id,
+            Some(egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: Some(egui::Key::Tab),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }),
+        );
+        let chat = app.chats.get(&id).unwrap();
+        assert!(chat.is_new);
+        assert_eq!(chat.draft, "$validar ");
+        assert_eq!(chat.draft_skill.as_ref().unwrap().path, path);
+
+        app.chats.get_mut(&id).unwrap().draft = "$diferente argumento".into();
+        render(&mut app, &id, None);
+        assert!(app.chats.get(&id).unwrap().draft_skill.is_none());
+        let other = PathBuf::from("C:/projeto-b");
+        let other_id = app.new_chat(Provider::Codex, other.clone());
+        render(&mut app, &other_id, None);
+        assert!(matches!(
+            app.codex_skills.get(&other),
+            Some(CodexSkillCatalog::Loading(_))
+        ));
+        assert!(
+            app.commands_for(&other_id, Provider::Codex, Some(&other))
+                .iter()
+                .all(|cmd| cmd.codex_skill().is_none())
+        );
+    }
 
     #[test]
     fn shift_click_seleciona_intervalo_nos_dois_sentidos() {

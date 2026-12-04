@@ -8,10 +8,18 @@ use eframe::egui;
 use serde_json::{Value, json};
 
 use super::attachment::Attachment;
-use super::backend::{Answer, BackendEvent, ChatBackend, SelectOption, SessionConfig};
-use super::codex_protocol::ModelInfo;
+use super::backend::{Answer, BackendEvent, ChatBackend, CodexAction, SelectOption, SessionConfig};
+use super::codex_protocol::{ModelInfo, SkillInvocation};
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
+
+struct ActionConnection {
+    rpc: Option<crate::sources::codex_rpc::CodexRpc>,
+    id: String,
+    report_id: bool,
+    models: Vec<ModelInfo>,
+    result: anyhow::Result<Option<String>>,
+}
 
 pub struct CodexBackend {
     id: String,
@@ -20,7 +28,8 @@ pub struct CodexBackend {
     rpc: Option<crate::sources::codex_rpc::CodexRpc>,
     items: Vec<Item>,
     is_new: bool,
-    turn_started: bool,
+    action_connection: Option<crossbeam_channel::Receiver<ActionConnection>>,
+    interrupt_pending: bool,
     turn_id: Option<String>,
     report_id: bool,
     pending_approvals: HashMap<String, Value>,
@@ -32,6 +41,17 @@ pub struct CodexBackend {
 }
 
 impl CodexBackend {
+    #[cfg(all(test, windows))]
+    pub(crate) fn with_test_connection(
+        id: String,
+        cwd: PathBuf,
+        rpc: crate::sources::codex_rpc::CodexRpc,
+    ) -> Self {
+        let mut backend = Self::new(id, cwd, false, Vec::new(), None);
+        backend.rpc = Some(rpc);
+        backend
+    }
+
     pub fn new(
         id: String,
         cwd: PathBuf,
@@ -46,7 +66,8 @@ impl CodexBackend {
             rpc: None,
             items: history,
             is_new,
-            turn_started: false,
+            action_connection: None,
+            interrupt_pending: false,
             turn_id: None,
             report_id: false,
             pending_approvals: HashMap::new(),
@@ -136,7 +157,7 @@ impl ChatBackend for CodexBackend {
         Provider::Codex
     }
     fn is_alive(&self) -> bool {
-        self.rpc.is_some()
+        self.rpc.is_some() || self.action_connection.is_some()
     }
     fn items(&self) -> &[Item] {
         &self.items
@@ -178,7 +199,13 @@ impl ChatBackend for CodexBackend {
             }
         }
         let rpc = self.rpc.as_mut().expect("app-server iniciado");
-        let input = user_inputs(text, images, &cfg.cwd, &mut self.temp_image_dirs)?;
+        let input = user_inputs(
+            text,
+            images,
+            &cfg.cwd,
+            &mut self.temp_image_dirs,
+            cfg.skill.as_ref(),
+        )?;
         let mut params = json!({ "threadId": self.id, "input": input, "approvalPolicy": approval_policy, "sandboxPolicy": sandbox });
         if let Some(model) = &cfg.model {
             params["model"] = json!(model);
@@ -192,11 +219,59 @@ impl ChatBackend for CodexBackend {
             .and_then(|v| v.get("id"))
             .and_then(Value::as_str)
             .map(str::to_owned);
-        self.turn_started = self.turn_id.is_some();
+        Ok(())
+    }
+
+    fn run_codex_action(
+        &mut self,
+        action: CodexAction,
+        cfg: &SessionConfig,
+        ctx: &egui::Context,
+    ) -> anyhow::Result<()> {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let mut connection = CodexBackend::new(
+            self.id.clone(),
+            cfg.cwd.clone(),
+            self.is_new,
+            Vec::new(),
+            self.binary.clone(),
+        );
+        connection.rpc = self.rpc.take();
+        let cfg = cfg.clone();
+        let ctx = ctx.clone();
+        std::thread::Builder::new()
+            .name("codex-acao".into())
+            .spawn(move || {
+                let result = connection.open(&cfg, &ctx).and_then(|()| {
+                    let (method, params) = action_request(action, &connection.id);
+                    connection
+                        .rpc
+                        .as_mut()
+                        .expect("app-server iniciado")
+                        .request(method, params, Duration::from_secs(20))
+                        .map(|response| response["turn"]["id"].as_str().map(str::to_owned))
+                });
+                if result.is_err() {
+                    // A resposta pode ter se perdido depois que o servidor iniciou a ação.
+                    connection.shutdown();
+                }
+                let _ = tx.send(ActionConnection {
+                    rpc: connection.rpc.take(),
+                    id: connection.id,
+                    report_id: connection.report_id,
+                    models: connection.models,
+                    result,
+                });
+                ctx.request_repaint();
+            })?;
+        self.action_connection = Some(rx);
         Ok(())
     }
 
     fn interrupt(&mut self) {
+        if self.turn_id.is_none() {
+            self.interrupt_pending = true;
+        }
         if let (Some(rpc), Some(turn_id)) = (&mut self.rpc, &self.turn_id) {
             let _ = rpc.send_request(
                 "turn/interrupt",
@@ -246,30 +321,81 @@ impl ChatBackend for CodexBackend {
         if let Some(mut rpc) = self.rpc.take() {
             rpc.shutdown();
         }
-        self.turn_started = false;
+        self.action_connection = None;
+        self.interrupt_pending = false;
+        self.turn_id = None;
         for dir in self.temp_image_dirs.drain(..) {
             let _ = std::fs::remove_dir_all(dir);
         }
     }
 
     fn poll(&mut self) -> Vec<BackendEvent> {
-        let Some(rpc) = &mut self.rpc else {
-            return Vec::new();
-        };
         let mut out = Vec::new();
+        if let Some(pending) = &self.action_connection {
+            let result = pending.try_recv();
+            if matches!(result, Err(crossbeam_channel::TryRecvError::Empty)) {
+                return out;
+            }
+            self.action_connection = None;
+            match result {
+                Ok(connection) => {
+                    self.rpc = connection.rpc;
+                    self.id = connection.id;
+                    if connection.report_id {
+                        self.is_new = false;
+                        self.report_id = true;
+                    }
+                    if !connection.models.is_empty() {
+                        self.models = connection.models;
+                    }
+                    match connection.result {
+                        Ok(turn_id) => self.turn_id = turn_id,
+                        Err(error) => {
+                            self.interrupt_pending = false;
+                            out.push(BackendEvent::TurnDone {
+                                failed: true,
+                                error: Some(format!("{error:#}")),
+                            });
+                        }
+                    }
+                }
+                Err(_) => {
+                    self.interrupt_pending = false;
+                    out.push(BackendEvent::TurnDone {
+                        failed: true,
+                        error: Some("O comando do Codex foi encerrado antes de responder.".into()),
+                    });
+                }
+            }
+        }
         if self.report_id {
-            out.push(BackendEvent::SessionId(self.id.clone()));
+            out.insert(0, BackendEvent::SessionId(self.id.clone()));
             self.report_id = false;
         }
+        let Some(rpc) = &mut self.rpc else {
+            return out;
+        };
         for notification in rpc.take_notifications() {
             let method = notification
                 .get("method")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let params = &notification["params"];
+            if params["threadId"].as_str().is_some_and(|id| id != self.id) {
+                continue;
+            }
             match method {
                 "turn/started" => {
-                    self.turn_started = true;
+                    self.turn_id = params["turn"]["id"].as_str().map(str::to_owned);
+                    if self.interrupt_pending
+                        && let Some(turn_id) = &self.turn_id
+                    {
+                        self.interrupt_pending = false;
+                        let _ = rpc.send_request(
+                            "turn/interrupt",
+                            json!({"threadId": self.id, "turnId": turn_id}),
+                        );
+                    }
                     out.push(BackendEvent::StreamingReset);
                 }
                 "item/agentMessage/delta" => {
@@ -319,6 +445,9 @@ impl ChatBackend for CodexBackend {
                 }
                 "turn/completed" => {
                     let turn = &params["turn"];
+                    if self.turn_id.is_none() || self.turn_id.as_deref() != turn["id"].as_str() {
+                        continue;
+                    }
                     let status = turn
                         .get("status")
                         .and_then(Value::as_str)
@@ -328,7 +457,7 @@ impl ChatBackend for CodexBackend {
                         .and_then(|e| e.get("message"))
                         .and_then(Value::as_str)
                         .map(str::to_owned);
-                    self.turn_started = false;
+                    self.interrupt_pending = false;
                     self.turn_id = None;
                     for dir in self.temp_image_dirs.drain(..) {
                         let _ = std::fs::remove_dir_all(dir);
@@ -348,11 +477,7 @@ impl ChatBackend for CodexBackend {
                         .to_owned();
                     self.items.push(Item::Notice {
                         text: "Erro no Codex".into(),
-                        detail: Some(message.clone()),
-                    });
-                    out.push(BackendEvent::TurnDone {
-                        failed: true,
-                        error: Some(message),
+                        detail: Some(message),
                     });
                 }
                 "thread/tokenUsage/updated" => {
@@ -433,6 +558,9 @@ impl ChatBackend for CodexBackend {
                 }
             }
         }
+        if !rpc.is_alive() {
+            out.push(BackendEvent::Exited(rpc.take_errors().join("\n")));
+        }
         out
     }
     fn check_outside(&mut self, _busy: bool) -> bool {
@@ -492,11 +620,26 @@ pub fn effort_options(models: &[ModelInfo], selected_model: Option<&str>) -> Vec
         .collect()
 }
 
+fn action_request(action: CodexAction, thread_id: &str) -> (&'static str, Value) {
+    match action {
+        CodexAction::Compact => ("thread/compact/start", json!({"threadId": thread_id})),
+        CodexAction::Review => (
+            "review/start",
+            json!({
+                "threadId": thread_id,
+                "target": {"type": "uncommittedChanges"},
+                "delivery": "inline",
+            }),
+        ),
+    }
+}
+
 fn user_inputs(
     text: &str,
     images: &[Attachment],
     cwd: &Path,
     temp_dirs: &mut Vec<PathBuf>,
+    skill: Option<&SkillInvocation>,
 ) -> anyhow::Result<Vec<Value>> {
     let mut inputs = Vec::new();
     let mut text_start = 0;
@@ -553,6 +696,9 @@ fn user_inputs(
     }
     if text_start < text.len() || inputs.is_empty() {
         inputs.push(json!({"type":"text", "text": &text[text_start..]}));
+    }
+    if let Some(skill) = skill {
+        inputs.push(json!({"type":"skill", "name": skill.name, "path": skill.path}));
     }
     if !images.is_empty() {
         let dir = std::env::temp_dir()
@@ -679,7 +825,14 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("arquivo.rs"), "fn main() {}").unwrap();
-        let inputs = user_inputs("Veja @arquivo.rs por favor", &[], &dir, &mut Vec::new()).unwrap();
+        let inputs = user_inputs(
+            "Veja @arquivo.rs por favor",
+            &[],
+            &dir,
+            &mut Vec::new(),
+            None,
+        )
+        .unwrap();
         assert_eq!(inputs[0]["text"], "Veja ");
         assert_eq!(inputs[1]["type"], "mention");
         assert_eq!(inputs[1]["name"], "arquivo.rs");

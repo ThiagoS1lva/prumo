@@ -59,6 +59,48 @@ pub fn parse_model_list(value: Value) -> Result<Vec<ModelInfo>, serde_json::Erro
     serde_json::from_value(models)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillInvocation {
+    pub name: String,
+    pub path: std::path::PathBuf,
+}
+
+impl SkillInvocation {
+    pub fn matches_draft(&self, draft: &str) -> bool {
+        draft
+            .trim_start()
+            .strip_prefix('$')
+            .and_then(|text| text.split_whitespace().next())
+            == Some(self.name.as_str())
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SkillInfo {
+    pub name: String,
+    pub description: String,
+    pub path: std::path::PathBuf,
+    pub enabled: bool,
+}
+
+#[derive(Deserialize)]
+pub struct SkillsList {
+    pub data: Vec<ProjectSkills>,
+}
+
+#[derive(Deserialize)]
+pub struct ProjectSkills {
+    pub cwd: std::path::PathBuf,
+    pub skills: Vec<SkillInfo>,
+    #[serde(default)]
+    pub errors: Vec<SkillLoadError>,
+}
+
+#[derive(Deserialize)]
+pub struct SkillLoadError {
+    pub message: String,
+}
+
 pub fn parse_context_usage(params: &Value) -> Option<(u64, u64)> {
     let usage = params.get("tokenUsage")?;
     let used = usage.get("last")?.get("totalTokens")?.as_u64()?;

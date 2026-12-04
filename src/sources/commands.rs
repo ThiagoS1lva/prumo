@@ -1,4 +1,4 @@
-//! Descoberta de comandos `/` e skills por provider (Claude Code e Antigravity).
+//! Descoberta de comandos `/` e skills por provider.
 //!
 //! Combina duas fontes:
 //! 1. **Leitura local (somente leitura)** de pastas de skills/comandos do usuário e do projeto,
@@ -13,18 +13,20 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
+use crate::chat::codex_protocol::SkillInvocation;
 use crate::model::Provider;
 use crate::sources::claude_sessions::claude_dir;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Categoria visual do comando no popup de autocomplete.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandKind {
     /// Comando nativo do harness (ex.: `/plan`, `/compact`).
     Builtin,
     /// Skill ou comando customizado (usuário ou projeto).
     Skill,
+    CodexSkill(SkillInvocation),
 }
 
 /// Comando ou skill invocável com `/` no compositor.
@@ -40,6 +42,27 @@ pub struct SlashCommand {
     pub aliases: Vec<String>,
     pub kind: CommandKind,
 }
+
+impl SlashCommand {
+    pub fn codex_skill(&self) -> Option<&SkillInvocation> {
+        match &self.kind {
+            CommandKind::CodexSkill(skill) => Some(skill),
+            _ => None,
+        }
+    }
+}
+
+pub const CODEX_BUILTINS: [(&str, &str, Option<&str>); 5] = [
+    ("skills", "Listar as skills deste projeto", None),
+    ("model", "Escolher o modelo e o esforço da conversa", None),
+    (
+        "artifact",
+        "Abrir os artefatos Markdown da conversa",
+        Some("[filtro]"),
+    ),
+    ("compact", "Compactar o histórico da conversa", None),
+    ("review", "Revisar as alterações locais do Git", None),
+];
 
 /// Built-ins base do Claude Code usados enquanto o probe `initialize` ainda não respondeu.
 const CLAUDE_BUILTINS: [(&str, &str, &str); 11] = [
@@ -224,7 +247,17 @@ pub fn local_commands(provider: Provider, cwd: Option<&Path>) -> Vec<SlashComman
                 );
             }
         }
-        Provider::Codex => {}
+        Provider::Codex => {
+            cmds.extend(
+                CODEX_BUILTINS.map(|(name, description, hint)| SlashCommand {
+                    name: name.into(),
+                    description: description.into(),
+                    argument_hint: hint.map(str::to_owned),
+                    aliases: Vec::new(),
+                    kind: CommandKind::Builtin,
+                }),
+            );
+        }
     }
     dedupe_commands(cmds)
 }

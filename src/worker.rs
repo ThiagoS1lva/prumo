@@ -11,7 +11,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use eframe::egui;
 use notify::Watcher;
 
-use crate::chat::codex_protocol::ModelInfo;
+use crate::chat::codex_protocol::{ModelInfo, SkillInfo};
 use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
 use crate::sources::commands::{self, SlashCommand};
 use crate::sources::git::{self, GitChanges, GitStatus};
@@ -30,6 +30,12 @@ pub enum Update {
         binary: Option<PathBuf>,
         models: Vec<ModelInfo>,
     },
+    CodexSkills {
+        cwd: PathBuf,
+        request_id: u64,
+        result: Result<Vec<SkillInfo>, String>,
+    },
+    CodexSkillsChanged,
     UsageStarted(Provider),
     /// Uma versão nova do Prumo foi baixada e está pronta para aplicar.
     AppUpdateReady {
@@ -73,11 +79,15 @@ pub enum Update {
 enum UsageCmd {
     /// Sondar agora (botão "Atualizar").
     Now,
-    CodexBinary(Option<PathBuf>),
     /// Sondar só o Antigravity após um turno (no máximo uma vez por minuto).
     AntigravityTurnDone,
     /// Novo intervalo entre sondagens, em minutos.
     Interval(u64),
+}
+
+enum CodexCatalogCmd {
+    Load { cwd: PathBuf, request_id: u64 },
+    SetBinary(Option<PathBuf>),
 }
 
 /// Pedidos para a thread do Git.
@@ -120,6 +130,7 @@ enum GithubCmd {
 pub struct Workers {
     pub updates: Receiver<Update>,
     usage_cmds: Sender<UsageCmd>,
+    codex_catalog_cmds: Sender<CodexCatalogCmd>,
     git_cmds: Sender<GitCmd>,
     github_cmds: Sender<GithubCmd>,
 }
@@ -134,6 +145,19 @@ struct CodexService {
 type CodexServiceHandle = Arc<Mutex<CodexService>>;
 
 impl Workers {
+    #[cfg(test)]
+    pub(crate) fn with_test_updates() -> (Self, Sender<Update>) {
+        let (tx, updates) = unbounded();
+        let workers = Self {
+            updates,
+            usage_cmds: unbounded().0,
+            codex_catalog_cmds: unbounded().0,
+            git_cmds: unbounded().0,
+            github_cmds: unbounded().0,
+        };
+        (workers, tx)
+    }
+
     pub fn start(
         ctx: egui::Context,
         refresh_minutes: u64,
@@ -144,6 +168,7 @@ impl Workers {
     ) -> Self {
         let (tx, updates) = unbounded();
         let (usage_cmds, refresh_rx) = unbounded();
+        let (codex_catalog_cmds, codex_catalog_rx) = unbounded();
         let (git_cmds, git_rx) = unbounded();
         let (github_cmds, github_rx) = unbounded();
         let codex_service = Arc::new(Mutex::new(CodexService {
@@ -151,6 +176,13 @@ impl Workers {
             ..Default::default()
         }));
         spawn_sessions(ctx.clone(), tx.clone(), codex_service.clone());
+        spawn_codex_catalog(
+            ctx.clone(),
+            tx.clone(),
+            codex_catalog_rx,
+            codex_service.clone(),
+            usage_cmds.clone(),
+        );
         spawn_git(ctx.clone(), tx.clone(), git_rx);
         spawn_github(
             ctx.clone(),
@@ -172,6 +204,7 @@ impl Workers {
         Self {
             updates,
             usage_cmds,
+            codex_catalog_cmds,
             git_cmds,
             github_cmds,
         }
@@ -198,7 +231,15 @@ impl Workers {
     }
 
     pub fn set_codex_binary(&self, binary: Option<PathBuf>) {
-        let _ = self.usage_cmds.send(UsageCmd::CodexBinary(binary));
+        let _ = self
+            .codex_catalog_cmds
+            .send(CodexCatalogCmd::SetBinary(binary));
+    }
+
+    pub fn load_codex_skills(&self, cwd: PathBuf, request_id: u64) {
+        let _ = self
+            .codex_catalog_cmds
+            .send(CodexCatalogCmd::Load { cwd, request_id });
     }
 
     /// Avisa que um turno do Antigravity terminou: dispara `/usage` no máximo uma vez por minuto.
@@ -405,14 +446,6 @@ fn spawn_usage(
                     };
                     match refresh_rx.recv_timeout(wait) {
                         Ok(UsageCmd::Now) => refresh_now = true,
-                        Ok(UsageCmd::CodexBinary(binary)) => {
-                            let mut service = codex_service.lock().unwrap();
-                            if service.binary != binary {
-                                reset_codex_service(&mut service);
-                                service.binary = binary;
-                                refresh_now = true;
-                            }
-                        }
                         Ok(UsageCmd::AntigravityTurnDone) => {
                             if last_agy.elapsed() >= agy_cooldown {
                                 last_agy = std::time::Instant::now();
@@ -435,6 +468,53 @@ fn spawn_usage(
             }
         })
         .expect("thread de cotas");
+}
+
+fn spawn_codex_catalog(
+    ctx: egui::Context,
+    tx: Sender<Update>,
+    commands: Receiver<CodexCatalogCmd>,
+    service: CodexServiceHandle,
+    usage_cmds: Sender<UsageCmd>,
+) {
+    std::thread::Builder::new()
+        .name("codex-skills".into())
+        .spawn(move || {
+            let tick = crossbeam_channel::tick(Duration::from_millis(500));
+            loop {
+                crossbeam_channel::select! {
+                    recv(commands) -> command => match command {
+                        Ok(CodexCatalogCmd::Load { cwd, request_id }) => {
+                            let mut service = service.lock().unwrap();
+                            let result = ensure_codex_service(&mut service, &cwd, &ctx)
+                                .map_err(|error| error.message)
+                                .and_then(|rpc| rpc.list_skills(&cwd).map_err(|error| format!("{error:#}")));
+                            let _ = tx.send(Update::CodexSkills { cwd, request_id, result });
+                            ctx.request_repaint();
+                        }
+                        Ok(CodexCatalogCmd::SetBinary(binary)) => {
+                            let mut service = service.lock().unwrap();
+                            if service.binary != binary {
+                                reset_codex_service(&mut service);
+                                service.binary = binary;
+                                let _ = usage_cmds.send(UsageCmd::Now);
+                            }
+                        }
+                        Err(_) => break,
+                    },
+                    recv(tick) -> _ => {
+                        if let Ok(mut service) = service.try_lock()
+                            && let Some(rpc) = &mut service.rpc
+                            && rpc.take_notifications().iter().any(|event| event["method"] == "skills/changed")
+                        {
+                            let _ = tx.send(Update::CodexSkillsChanged);
+                            ctx.request_repaint();
+                        }
+                    }
+                }
+            }
+        })
+        .expect("thread de skills do Codex");
 }
 
 fn read_codex_models(
@@ -486,6 +566,9 @@ fn ensure_codex_service<'a>(
     cwd: &std::path::Path,
     ctx: &egui::Context,
 ) -> Result<&'a mut crate::sources::codex_rpc::CodexRpc, SourceError> {
+    if service.rpc.as_mut().is_some_and(|rpc| !rpc.is_alive()) {
+        reset_codex_service(service);
+    }
     if service.rpc.is_none() {
         let mut rpc =
             crate::sources::codex_rpc::CodexRpc::spawn(service.binary.as_deref(), cwd, ctx)
