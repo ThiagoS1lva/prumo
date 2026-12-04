@@ -32,6 +32,7 @@ pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x6B, 0x6B, 0x70);
 // Assinatura por agente: nos widgets use `accent(ui)`, nunca as constantes direto.
 pub const ACCENT_CLAUDE: Color32 = Color32::from_rgb(0xCF, 0x6B, 0x47);
 pub const ACCENT_ANTIGRAVITY: Color32 = Color32::from_rgb(0x3F, 0x88, 0xFC);
+pub const ACCENT_CODEX: Color32 = Color32::from_rgb(0x9B, 0x87, 0xF5);
 
 // Botão primário e enviar
 pub const PRIMARY_BG: Color32 = Color32::from_rgb(0xED, 0xED, 0xED);
@@ -54,6 +55,7 @@ pub fn accent_of(provider: Provider) -> Color32 {
     match provider {
         Provider::Claude => ACCENT_CLAUDE,
         Provider::Antigravity => ACCENT_ANTIGRAVITY,
+        Provider::Codex => ACCENT_CODEX,
     }
 }
 
@@ -587,6 +589,7 @@ mod tests {
     fn assinatura_por_provider() {
         assert_eq!(accent_of(Provider::Claude), ACCENT_CLAUDE);
         assert_eq!(accent_of(Provider::Antigravity), ACCENT_ANTIGRAVITY);
+        assert_eq!(accent_of(Provider::Codex), ACCENT_CODEX);
         assert_eq!(accent_line_of(Provider::Claude).a(), 115);
         assert_eq!(accent_soft_of(Provider::Antigravity).a(), 36);
     }
@@ -610,7 +613,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut cor = Color32::TRANSPARENT;
         let mut selecao = Color32::TRANSPARENT;
-        for provider in [Provider::Claude, Provider::Antigravity] {
+        for provider in Provider::ALL {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 set_active_provider(ui, provider);
                 cor = accent(ui);

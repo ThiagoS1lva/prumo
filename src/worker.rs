@@ -273,6 +273,9 @@ fn spawn_usage(
             let result = match provider {
                 Provider::Claude => claude_usage::fetch(&dir),
                 Provider::Antigravity => agy_usage::fetch(&dir),
+                Provider::Codex => Err(crate::sources::SourceError::new(
+                    "A cota do Codex será disponibilizada em uma próxima etapa",
+                )),
             };
             let _ = tx.send(Update::Usage {
                 provider,

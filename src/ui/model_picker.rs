@@ -27,11 +27,10 @@ pub fn favorite_key(provider: Provider, model: Option<&str>) -> String {
 
 pub fn parse_favorite_key(key: &str) -> Option<(Provider, Option<String>)> {
     let (p, m) = key.split_once(':')?;
-    let provider = match p {
-        "claude" => Provider::Claude,
-        "antigravity" => Provider::Antigravity,
-        _ => return None,
-    };
+    let provider = Provider::from_slug(p)?;
+    if provider == Provider::Codex {
+        return None;
+    }
     let model = if m.is_empty() {
         None
     } else {
@@ -423,6 +422,7 @@ fn build_entries(
                 let list = match p {
                     Provider::Claude => claude_models,
                     Provider::Antigravity => agy_models,
+                    Provider::Codex => &[],
                 };
                 let label = list
                     .iter()
@@ -446,6 +446,7 @@ fn build_entries(
             push_list(agy_models, Provider::Antigravity, &mut all);
             all
         }
+        PickerTab::Provider(Provider::Codex) => all,
     }
 }
 
@@ -656,6 +657,7 @@ fn default_efforts(provider: Provider) -> Vec<SelectOption> {
             }));
             out
         }
+        Provider::Codex => Vec::new(),
     }
 }
 
@@ -671,6 +673,7 @@ fn default_model_label(provider: Provider, model: Option<&str>) -> String {
             })
             .or_else(|| model.map(str::to_string))
             .unwrap_or_else(|| "Padrão do Antigravity".into()),
+        Provider::Codex => model.unwrap_or("Padrão do Codex").to_string(),
     }
 }
 
@@ -686,5 +689,6 @@ fn default_effort_label(provider: Provider, effort: Option<&str>) -> String {
             })
             .or_else(|| effort.map(str::to_string))
             .unwrap_or_else(|| "Padrão".into()),
+        Provider::Codex => effort.unwrap_or("Padrão").to_string(),
     }
 }

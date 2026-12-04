@@ -7,6 +7,9 @@ use std::process::Command;
 use crate::model::Thread;
 
 pub fn resume(thread: &Thread) -> Result<(), String> {
+    if thread.provider == crate::model::Provider::Codex {
+        return Err("Continuar conversas do Codex no terminal ainda não está disponível".into());
+    }
     if !thread.cwd.is_dir() {
         return Err(format!("A pasta não existe mais: {}", thread.cwd.display()));
     }

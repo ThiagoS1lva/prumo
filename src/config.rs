@@ -38,6 +38,18 @@ pub struct Config {
     /// Esforço (`thought_level`) padrão do Antigravity; vazio usa o padrão do `agy`.
     #[serde(default)]
     pub agy_effort: Option<String>,
+    /// Caminho opcional do executável Codex; vazio usa a busca padrão.
+    #[serde(default)]
+    pub codex_binary: Option<PathBuf>,
+    /// Modo de permissão de uma conversa nova do Codex.
+    #[serde(default = "default_permission_mode")]
+    pub codex_permission_mode: String,
+    /// Modelo padrão do Codex.
+    #[serde(default)]
+    pub codex_model: Option<String>,
+    /// Esforço padrão do Codex.
+    #[serde(default)]
+    pub codex_effort: Option<String>,
     /// Mostrar os blocos de raciocínio (thinking) na transcrição.
     #[serde(default = "default_true")]
     pub show_thinking: bool,
@@ -122,6 +134,10 @@ impl Default for Config {
             agy_permission_mode: default_permission_mode(),
             agy_model: None,
             agy_effort: None,
+            codex_binary: None,
+            codex_permission_mode: default_permission_mode(),
+            codex_model: None,
+            codex_effort: None,
             show_thinking: true,
             manual_project_order: false,
             ignored_suggestions: Vec::new(),
@@ -325,6 +341,10 @@ mod tests {
         Config::toggle(&mut cfg.pinned, "claude:a");
         Config::toggle(&mut cfg.archived, "antigravity:b");
         Config::toggle(&mut cfg.archived, "antigravity:c");
+        cfg.codex_binary = Some(PathBuf::from(r"C:\Codex\codex.exe"));
+        cfg.codex_permission_mode = "plan".into();
+        cfg.codex_model = Some("gpt-6.2-sol".into());
+        cfg.codex_effort = Some("low".into());
         Config::toggle(&mut cfg.archived, "antigravity:b");
         assert_eq!(cfg.archived, ["antigravity:c"]);
         let texto = toml::to_string_pretty(&cfg).unwrap();

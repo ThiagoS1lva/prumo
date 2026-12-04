@@ -90,6 +90,7 @@ impl McpEditorState {
         let target = match default_provider {
             Some(Provider::Claude) => EditorTarget::Claude,
             Some(Provider::Antigravity) => EditorTarget::Antigravity,
+            Some(Provider::Codex) => EditorTarget::Both,
             None => EditorTarget::Both,
         };
         Self {
@@ -141,6 +142,7 @@ impl McpEditorState {
         let target = match s.provider {
             Provider::Claude => EditorTarget::Claude,
             Provider::Antigravity => EditorTarget::Antigravity,
+            Provider::Codex => EditorTarget::Claude,
         };
         Self {
             editing: Some((s.provider, s.scope, s.name.clone())),
@@ -767,6 +769,7 @@ impl PrumoApp {
                 let target = match other {
                     Provider::Claude => EditorTarget::Claude,
                     Provider::Antigravity => EditorTarget::Antigravity,
+                    Provider::Codex => EditorTarget::Claude,
                 };
                 self.mcp.spawn_save(
                     vec![(s.name, s.transport)],
@@ -808,6 +811,7 @@ impl PrumoApp {
         let other = match s.provider {
             Provider::Claude => Provider::Antigravity,
             Provider::Antigravity => Provider::Claude,
+            Provider::Codex => Provider::Claude,
         };
         let in_other = self
             .mcp

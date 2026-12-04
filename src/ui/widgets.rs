@@ -23,6 +23,7 @@ pub fn logo(provider: Provider) -> egui::ImageSource<'static> {
     match provider {
         Provider::Claude => egui::include_image!("../../assets/icons/claude.svg"),
         Provider::Antigravity => egui::include_image!("../../assets/icons/antigravity.svg"),
+        Provider::Codex => egui::include_image!("../../assets/icons/codex.svg"),
     }
 }
 

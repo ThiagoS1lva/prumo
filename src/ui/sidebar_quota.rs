@@ -114,6 +114,12 @@ pub fn sidebar_quota_rows<'a>(
     let (main, main_view, other, other_view) = match active {
         Provider::Claude => (Provider::Claude, claude, Provider::Antigravity, agy),
         Provider::Antigravity => (Provider::Antigravity, agy, Provider::Claude, claude),
+        Provider::Codex => (
+            Provider::Codex,
+            UsageView::Loading,
+            Provider::Claude,
+            claude,
+        ),
     };
     let mut rows = Vec::with_capacity(3);
     match main_view {
@@ -136,6 +142,7 @@ pub fn sidebar_quota_rows<'a>(
                 Provider::Antigravity => agy_group(usage, agy_model)
                     .map(|g| g.windows.iter().collect())
                     .unwrap_or_default(),
+                Provider::Codex => Vec::new(),
             };
             if windows.is_empty() {
                 rows.push(placeholder_row(main, UsageView::Failed, false));
