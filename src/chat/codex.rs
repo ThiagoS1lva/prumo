@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use anyhow::Context as _;
 use eframe::egui;
 use serde_json::{Value, json};
 
@@ -13,12 +14,29 @@ use super::codex_protocol::{ModelInfo, SkillInvocation};
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
 
-struct ActionConnection {
+struct ConnectionResult {
     rpc: Option<crate::sources::codex_rpc::CodexRpc>,
     id: String,
     report_id: bool,
     models: Vec<ModelInfo>,
+    temp_image_dirs: TempImageDirs,
     result: anyhow::Result<Option<String>>,
+}
+
+struct PendingConnection {
+    receiver: crossbeam_channel::Receiver<ConnectionResult>,
+    sending_message: bool,
+}
+
+#[derive(Default)]
+struct TempImageDirs(Vec<PathBuf>);
+
+impl Drop for TempImageDirs {
+    fn drop(&mut self) {
+        for dir in self.0.drain(..) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
 }
 
 pub struct CodexBackend {
@@ -28,7 +46,7 @@ pub struct CodexBackend {
     rpc: Option<crate::sources::codex_rpc::CodexRpc>,
     items: Vec<Item>,
     is_new: bool,
-    action_connection: Option<crossbeam_channel::Receiver<ActionConnection>>,
+    pending_connection: Option<PendingConnection>,
     interrupt_pending: bool,
     turn_id: Option<String>,
     report_id: bool,
@@ -36,7 +54,7 @@ pub struct CodexBackend {
     models: Vec<ModelInfo>,
     selected_model: Option<String>,
     selected_effort: Option<String>,
-    temp_image_dirs: Vec<PathBuf>,
+    temp_image_dirs: TempImageDirs,
     needs_images: bool,
 }
 
@@ -66,7 +84,7 @@ impl CodexBackend {
             rpc: None,
             items: history,
             is_new,
-            action_connection: None,
+            pending_connection: None,
             interrupt_pending: false,
             turn_id: None,
             report_id: false,
@@ -74,7 +92,7 @@ impl CodexBackend {
             models: Vec::new(),
             selected_model: None,
             selected_effort: None,
-            temp_image_dirs: Vec::new(),
+            temp_image_dirs: TempImageDirs::default(),
             needs_images: false,
         }
     }
@@ -150,38 +168,22 @@ impl CodexBackend {
         self.rpc = Some(rpc);
         Ok(())
     }
-}
-
-impl ChatBackend for CodexBackend {
-    fn provider(&self) -> Provider {
-        Provider::Codex
-    }
-    fn is_alive(&self) -> bool {
-        self.rpc.is_some() || self.action_connection.is_some()
-    }
-    fn items(&self) -> &[Item] {
-        &self.items
-    }
-    fn push_user_message(&mut self, text: String, images: Vec<Attachment>) {
-        self.items.push(Item::User { text, images });
-    }
-
-    fn send_turn(
+    fn start_message(
         &mut self,
         text: &str,
         images: &[Attachment],
         cfg: &SessionConfig,
         ctx: &egui::Context,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<String>> {
         self.needs_images = !images.is_empty();
         self.selected_model = cfg.model.clone();
-        self.selected_effort = cfg.effort.clone();
+        let opening = self.rpc.is_none();
         self.open(cfg, ctx)?;
         if !images.is_empty() && !self.supports_images() {
             anyhow::bail!("O modelo selecionado não aceita imagens");
         }
         let (approval_policy, sandbox) = permission_policy(&cfg.mode);
-        if sandbox == SandboxPolicy::WorkspaceWrite {
+        if !opening && sandbox == SandboxPolicy::WorkspaceWrite {
             let readiness = self.rpc.as_mut().expect("app-server iniciado").request(
                 "windowsSandbox/readiness",
                 json!({}),
@@ -203,7 +205,7 @@ impl ChatBackend for CodexBackend {
             text,
             images,
             &cfg.cwd,
-            &mut self.temp_image_dirs,
+            &mut self.temp_image_dirs.0,
             cfg.skill.as_ref(),
         )?;
         let mut params = json!({ "threadId": self.id, "input": input, "approvalPolicy": approval_policy, "sandboxPolicy": sandbox });
@@ -213,20 +215,24 @@ impl ChatBackend for CodexBackend {
         if let Some(effort) = &cfg.effort {
             params["effort"] = json!(effort);
         }
-        let turn = rpc.request("turn/start", params, Duration::from_secs(20))?;
-        self.turn_id = turn
-            .get("turn")
-            .and_then(|v| v.get("id"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        Ok(())
+        let turn = rpc
+            .request("turn/start", params, Duration::from_secs(20))
+            .context("Falha ao confirmar o envio. Confira a conversa antes de reenviar")?;
+        Ok(turn["turn"]["id"].as_str().map(str::to_owned))
     }
 
-    fn run_codex_action(
+    fn connect_in_background(
         &mut self,
-        action: CodexAction,
+        sending_message: bool,
         cfg: &SessionConfig,
         ctx: &egui::Context,
+        request: impl FnOnce(
+            &mut Self,
+            &SessionConfig,
+            &egui::Context,
+        ) -> anyhow::Result<Option<String>>
+        + Send
+        + 'static,
     ) -> anyhow::Result<()> {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let mut connection = CodexBackend::new(
@@ -237,39 +243,85 @@ impl ChatBackend for CodexBackend {
             self.binary.clone(),
         );
         connection.rpc = self.rpc.take();
+        connection.models.clone_from(&self.models);
         let cfg = cfg.clone();
         let ctx = ctx.clone();
         std::thread::Builder::new()
-            .name("codex-acao".into())
+            .name("codex-chat".into())
             .spawn(move || {
-                let result = connection.open(&cfg, &ctx).and_then(|()| {
-                    let (method, params) = action_request(action, &connection.id);
-                    connection
-                        .rpc
-                        .as_mut()
-                        .expect("app-server iniciado")
-                        .request(method, params, Duration::from_secs(20))
-                        .map(|response| response["turn"]["id"].as_str().map(str::to_owned))
-                });
+                let result = request(&mut connection, &cfg, &ctx);
                 if result.is_err() {
-                    // A resposta pode ter se perdido depois que o servidor iniciou a ação.
+                    // A resposta pode ter se perdido depois que o servidor iniciou o turno.
                     connection.shutdown();
                 }
-                let _ = tx.send(ActionConnection {
+                let _ = tx.send(ConnectionResult {
                     rpc: connection.rpc.take(),
                     id: connection.id,
                     report_id: connection.report_id,
                     models: connection.models,
+                    temp_image_dirs: connection.temp_image_dirs,
                     result,
                 });
                 ctx.request_repaint();
             })?;
-        self.action_connection = Some(rx);
+        self.pending_connection = Some(PendingConnection {
+            receiver: rx,
+            sending_message,
+        });
         Ok(())
+    }
+}
+
+impl ChatBackend for CodexBackend {
+    fn provider(&self) -> Provider {
+        Provider::Codex
+    }
+    fn is_alive(&self) -> bool {
+        self.rpc.is_some() || self.pending_connection.is_some()
+    }
+    fn items(&self) -> &[Item] {
+        &self.items
+    }
+    fn push_user_message(&mut self, text: String, images: Vec<Attachment>) {
+        self.items.push(Item::User { text, images });
+    }
+
+    fn send_turn(
+        &mut self,
+        text: &str,
+        images: &[Attachment],
+        cfg: &SessionConfig,
+        ctx: &egui::Context,
+    ) -> anyhow::Result<()> {
+        self.selected_model = cfg.model.clone();
+        self.selected_effort = cfg.effort.clone();
+        let text = text.to_owned();
+        let images = images.to_vec();
+        self.connect_in_background(true, cfg, ctx, move |connection, cfg, ctx| {
+            connection.start_message(&text, &images, cfg, ctx)
+        })
+    }
+
+    fn run_codex_action(
+        &mut self,
+        action: CodexAction,
+        cfg: &SessionConfig,
+        ctx: &egui::Context,
+    ) -> anyhow::Result<()> {
+        self.connect_in_background(false, cfg, ctx, move |connection, cfg, ctx| {
+            connection.open(cfg, ctx)?;
+            let (method, params) = action_request(action, &connection.id);
+            connection
+                .rpc
+                .as_mut()
+                .expect("app-server iniciado")
+                .request(method, params, Duration::from_secs(20))
+                .map(|response| response["turn"]["id"].as_str().map(str::to_owned))
+        })
     }
 
     fn interrupt(&mut self) {
-        if self.turn_id.is_none() {
+        if self.pending_connection.is_some() || self.turn_id.is_none() {
             self.interrupt_pending = true;
         }
         if let (Some(rpc), Some(turn_id)) = (&mut self.rpc, &self.turn_id) {
@@ -321,26 +373,28 @@ impl ChatBackend for CodexBackend {
         if let Some(mut rpc) = self.rpc.take() {
             rpc.shutdown();
         }
-        self.action_connection = None;
+        self.pending_connection = None;
         self.interrupt_pending = false;
         self.turn_id = None;
-        for dir in self.temp_image_dirs.drain(..) {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+        self.temp_image_dirs = TempImageDirs::default();
     }
 
     fn poll(&mut self) -> Vec<BackendEvent> {
         let mut out = Vec::new();
-        if let Some(pending) = &self.action_connection {
-            let result = pending.try_recv();
+        if let Some(pending) = &self.pending_connection {
+            let result = pending.receiver.try_recv();
+            let sending_message = pending.sending_message;
             if matches!(result, Err(crossbeam_channel::TryRecvError::Empty)) {
                 return out;
             }
-            self.action_connection = None;
-            match result {
-                Ok(connection) => {
+            self.pending_connection = None;
+            let result = match result {
+                Ok(mut connection) => {
                     self.rpc = connection.rpc;
                     self.id = connection.id;
+                    self.temp_image_dirs
+                        .0
+                        .append(&mut connection.temp_image_dirs.0);
                     if connection.report_id {
                         self.is_new = false;
                         self.report_id = true;
@@ -348,29 +402,46 @@ impl ChatBackend for CodexBackend {
                     if !connection.models.is_empty() {
                         self.models = connection.models;
                     }
-                    match connection.result {
-                        Ok(turn_id) => self.turn_id = turn_id,
-                        Err(error) => {
-                            self.interrupt_pending = false;
-                            out.push(BackendEvent::TurnDone {
-                                failed: true,
-                                error: Some(format!("{error:#}")),
-                            });
-                        }
+                    connection.result
+                }
+                Err(_) => Err(anyhow::anyhow!(
+                    "O app-server do Codex encerrou antes de responder."
+                )),
+            };
+            match result {
+                Ok(turn_id) => {
+                    self.turn_id = turn_id;
+                    if self.interrupt_pending && self.turn_id.is_some() {
+                        self.interrupt_pending = false;
+                        self.interrupt();
+                    }
+                    if sending_message {
+                        out.push(BackendEvent::SendFinished(Ok(())));
                     }
                 }
-                Err(_) => {
+                Err(error) => {
                     self.interrupt_pending = false;
-                    out.push(BackendEvent::TurnDone {
-                        failed: true,
-                        error: Some("O comando do Codex foi encerrado antes de responder.".into()),
-                    });
+                    if sending_message {
+                        out.push(BackendEvent::SendFinished(Err(error)));
+                    } else {
+                        out.push(BackendEvent::TurnDone {
+                            failed: true,
+                            error: Some(format!("{error:#}")),
+                        });
+                    }
                 }
             }
         }
         if self.report_id {
             out.insert(0, BackendEvent::SessionId(self.id.clone()));
             self.report_id = false;
+        }
+        // A sessão registra a mensagem do usuário antes de drenarmos a resposta do agente.
+        if out
+            .iter()
+            .any(|event| matches!(event, BackendEvent::SendFinished(Ok(()))))
+        {
+            return out;
         }
         let Some(rpc) = &mut self.rpc else {
             return out;
@@ -459,9 +530,7 @@ impl ChatBackend for CodexBackend {
                         .map(str::to_owned);
                     self.interrupt_pending = false;
                     self.turn_id = None;
-                    for dir in self.temp_image_dirs.drain(..) {
-                        let _ = std::fs::remove_dir_all(dir);
-                    }
+                    self.temp_image_dirs = TempImageDirs::default();
                     out.push(BackendEvent::StreamingClear);
                     out.push(BackendEvent::TurnDone {
                         failed: status == "failed",

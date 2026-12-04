@@ -433,7 +433,13 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $skill = $request.params.input | Where-Object type -eq 'skill'
     if ($skill.name -ne 'revisar' -or $skill.path -ne (Join-Path $ExpectedCwd 'usuario/SKILL.md')) { exit 14 }
     if ($request.params.input[0].text -ne '$revisar confira os testes') { exit 15 }
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    while (-not (Test-Path (Join-Path $ExpectedCwd 'confirmar-envio'))) {
+      if ([DateTime]::UtcNow -gt $deadline) { exit 18 }
+      Start-Sleep -Milliseconds 10
+    }
     $result = @{ turn = @{ id = 'turn-skill' } }
+    @{ jsonrpc = '2.0'; method = 'item/completed'; params = @{ threadId = 't1'; item = @{ type = 'agentMessage'; text = 'Resposta da skill' } } } | ConvertTo-Json -Compress -Depth 10
     @{ jsonrpc = '2.0'; method = 'turn/completed'; params = @{ threadId = 't1'; turn = @{ id = 'turn-skill'; status = 'completed' } } } | ConvertTo-Json -Compress -Depth 10
   } elseif ($request.method -in @('thread/compact/start', 'review/start')) {
     if ($request.params.threadId -ne 't1') { exit 16 }
@@ -543,10 +549,20 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         assert_eq!(session.queue.len(), 1);
         assert!(!wait_for_turn(&mut session));
         assert!(session.queue.is_empty());
-        assert_eq!(session.items().len(), 1);
+        assert!(session.items().is_empty());
+        assert_eq!(
+            session.pending_send.as_ref().unwrap().text,
+            "$revisar confira os testes"
+        );
         assert!(session.running);
+        std::fs::write(temp.0.join("confirmar-envio"), "").unwrap();
         assert!(!wait_for_turn(&mut session));
         assert!(!session.running);
+        assert!(session.pending_send.is_none());
+        assert!(matches!(session.items(), [
+            crate::sources::claude_transcript::Item::User { text: user, .. },
+            crate::sources::claude_transcript::Item::Assistant { text: assistant },
+        ] if user == "$revisar confira os testes" && assistant == "Resposta da skill"));
 
         assert!(session.run_codex_action(CodexAction::Review, &ctx));
         assert!(!wait_for_turn(&mut session));

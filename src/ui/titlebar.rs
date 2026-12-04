@@ -55,6 +55,7 @@ impl PrumoApp {
                     }),
             )
             .show(ui, |ui| {
+                ui.style_mut().interaction.selectable_labels = false;
                 // Interação de arraste registrada ANTES dos botões para que os botões desenhados
                 // depois sempre vençam o hit-test do egui.
                 let full_rect = ui.max_rect();

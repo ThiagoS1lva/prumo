@@ -6,7 +6,11 @@
       "id": "thread_example",
       "turns": [
         { "items": [
-          { "type": "userMessage", "id": "u1", "text": "Olá" },
+          { "type": "userMessage", "id": "u1", "content": [
+            { "type": "text", "text": "Olá!\n" },
+            { "type": "text", "text": "Confira os testes." },
+            { "type": "skill", "name": "validar", "path": "C:/projeto/SKILL.md" }
+          ] },
           { "type": "reasoning", "id": "r1", "summary": "Vou verificar", "content": [] },
           { "type": "commandExecution", "id": "c1", "command": "cargo test", "aggregatedOutput": "test ok", "exitCode": 0, "status": "completed" },
           { "type": "agentMessage", "id": "a1", "text": "Pronto." },

@@ -96,6 +96,8 @@ pub enum BackendEvent {
     HistoryLoaded {
         error: Option<String>,
     },
+    /// O app-server aceitou (ou recusou) a mensagem que estava sendo enviada.
+    SendFinished(anyhow::Result<()>),
     /// Fim de turno.
     TurnDone {
         failed: bool,

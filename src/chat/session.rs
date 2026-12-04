@@ -84,6 +84,8 @@ pub struct ChatSession {
     pub streaming: Option<String>,
     pub approvals: Vec<Approval>,
     pub queue: VecDeque<Outgoing>,
+    /// Mensagem do Codex aguardando confirmação de envio ou uma nova tentativa.
+    pub pending_send: Option<Outgoing>,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mode: String,
@@ -135,6 +137,7 @@ impl ChatSession {
             streaming: None,
             approvals: Vec::new(),
             queue: VecDeque::new(),
+            pending_send: None,
             model,
             effort,
             mode,
@@ -258,7 +261,7 @@ impl ChatSession {
         if msg.text.is_empty() && msg.images.is_empty() {
             return;
         }
-        if self.running {
+        if self.running || self.pending_send.is_some() {
             self.queue.push_back(msg);
             return;
         }
@@ -280,7 +283,7 @@ impl ChatSession {
     }
 
     pub fn run_codex_action(&mut self, action: CodexAction, ctx: &egui::Context) -> bool {
-        if self.running {
+        if self.running || self.pending_send.is_some() {
             self.error = Some("Aguarde o fim do turno para executar este comando.".into());
             return false;
         }
@@ -303,18 +306,48 @@ impl ChatSession {
     fn start_turn(&mut self, msg: Outgoing, ctx: &egui::Context) {
         self.error = None;
         let cfg = SessionConfig {
-            skill: msg.skill,
+            skill: msg.skill.clone(),
             ..self.config()
         };
-        if let Err(e) = self.backend.send_turn(&msg.text, &msg.images, &cfg, ctx) {
-            self.fail(format!("{e:#}"));
-            return;
+        let result = self.backend.send_turn(&msg.text, &msg.images, &cfg, ctx);
+        if self.provider == Provider::Codex {
+            self.pending_send = Some(msg);
+            self.running = result.is_ok();
+            self.error = result.err().map(|error| format!("{error:#}"));
+            self.last_activity = Instant::now();
+            ctx.request_repaint();
+        } else {
+            if let Err(e) = result {
+                self.fail(format!("{e:#}"));
+                return;
+            }
+            self.accept_send(msg);
         }
+    }
+
+    fn accept_send(&mut self, msg: Outgoing) {
         // Daqui em diante a sessão já existe: reabrir retoma a conversa.
         self.is_new = false;
         self.backend.push_user_message(msg.text, msg.images);
         self.running = true;
         self.last_activity = Instant::now();
+    }
+
+    pub fn retry_send(&mut self, ctx: &egui::Context) {
+        if !self.running
+            && let Some(msg) = self.pending_send.take()
+        {
+            self.start_turn(msg, ctx);
+        }
+    }
+
+    pub fn discard_send(&mut self, ctx: &egui::Context) {
+        if !self.running && self.pending_send.take().is_some() {
+            self.error = None;
+            if let Some(next) = self.queue.pop_front() {
+                self.start_turn(next, ctx);
+            }
+        }
     }
 
     pub fn interrupt(&mut self) {
@@ -432,6 +465,19 @@ impl ChatSession {
                     self.error = Some(err);
                 }
             }
+            BackendEvent::SendFinished(result) => match result {
+                Ok(()) => {
+                    if let Some(msg) = self.pending_send.take() {
+                        self.accept_send(msg);
+                        ctx.request_repaint();
+                    }
+                }
+                Err(error) => {
+                    self.running = false;
+                    self.error = Some(format!("{error:#}"));
+                    notices.push(Notice::TurnDone { failed: true });
+                }
+            },
             BackendEvent::TurnDone { failed, error } => {
                 self.running = false;
                 self.streaming = None;
@@ -523,6 +569,7 @@ mod tests {
     }
 
     struct FakeBackend {
+        provider: Provider,
         items: Vec<Item>,
         sent: Vec<String>,
         answered: Vec<(String, String)>,
@@ -532,6 +579,7 @@ mod tests {
     impl FakeBackend {
         fn new() -> Self {
             Self {
+                provider: Provider::Antigravity,
                 items: Vec::new(),
                 sent: Vec::new(),
                 answered: Vec::new(),
@@ -542,7 +590,7 @@ mod tests {
 
     impl ChatBackend for FakeBackend {
         fn provider(&self) -> Provider {
-            Provider::Antigravity
+            self.provider
         }
         fn is_alive(&self) -> bool {
             !self.sent.is_empty()
@@ -588,6 +636,46 @@ mod tests {
         fn available_efforts(&self) -> Vec<SelectOption> {
             Vec::new()
         }
+    }
+
+    #[test]
+    fn falha_no_envio_do_codex_permite_repetir_sem_duplicar_a_mensagem() {
+        let ctx = egui::Context::default();
+        let mut fake = FakeBackend::new();
+        fake.provider = Provider::Codex;
+        let mut session = ChatSession::new(
+            "t1".into(),
+            PathBuf::from("."),
+            true,
+            Box::new(fake),
+            None,
+            None,
+            "default".into(),
+        );
+        session.send(
+            Outgoing {
+                text: "oi".into(),
+                ..Default::default()
+            },
+            &ctx,
+        );
+        let mut notices = Vec::new();
+        session.handle(
+            BackendEvent::SendFinished(Err(anyhow::anyhow!("Sem conexão"))),
+            &ctx,
+            &mut notices,
+        );
+        assert!(!session.running);
+        assert!(session.is_new);
+        assert!(session.items().is_empty());
+        assert_eq!(session.pending_send.as_ref().unwrap().text, "oi");
+
+        session.retry_send(&ctx);
+        assert!(session.running);
+        assert!(session.error.is_none());
+        session.handle(BackendEvent::SendFinished(Ok(())), &ctx, &mut notices);
+        assert!(session.pending_send.is_none());
+        assert!(matches!(session.items(), [Item::User { text, .. }] if text == "oi"));
     }
 
     #[test]
