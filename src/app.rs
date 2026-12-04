@@ -301,6 +301,7 @@ impl PrumoApp {
         let workers = Workers::start(
             cc.egui_ctx.clone(),
             config.refresh_minutes,
+            config.codex_binary.clone(),
             config.github_enabled,
             config.github_refresh_minutes,
             probe_dir,
