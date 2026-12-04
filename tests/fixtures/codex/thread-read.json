@@ -1,0 +1,19 @@
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "thread": {
+      "id": "thread_example",
+      "turns": [
+        { "items": [
+          { "type": "userMessage", "id": "u1", "text": "Olá" },
+          { "type": "reasoning", "id": "r1", "summary": "Vou verificar", "content": [] },
+          { "type": "commandExecution", "id": "c1", "command": "cargo test", "aggregatedOutput": "test ok", "exitCode": 0, "status": "completed" },
+          { "type": "agentMessage", "id": "a1", "text": "Pronto." },
+          { "type": "contextCompaction", "id": "x1", "summary": "Resumo genérico" },
+          { "type": "futureUnknownItem", "arbitrary": true }
+        ] }
+      ]
+    }
+  }
+}
