@@ -110,8 +110,7 @@ pub fn run_raw(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() > timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(&mut child);
                 return Err(SpawnError::Timeout(timeout));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
@@ -131,4 +130,49 @@ pub fn run_raw(
         stdout,
         stderr,
     })
+}
+
+/// Encerra o processo e o que ele abriu: `claude`/`agy` sobem servidores MCP (`cmd /c npx`), e
+/// `child.kill()` sozinho deixaria esses `node` órfãos a cada sondagem que estoura o tempo.
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let killed = Command::new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .is_ok_and(|s| s.success());
+        if killed {
+            let _ = child.wait();
+            return;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeout_encerra_a_arvore_de_processos() {
+        let started = Instant::now();
+        // `cmd` abre um `ping` neto que, sem /T, seguiria vivo segurando o pipe.
+        let result = run_raw(
+            "cmd",
+            &["/c", "ping -n 30 127.0.0.1"],
+            &std::env::temp_dir(),
+            Duration::from_millis(500),
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            SpawnError::Timeout(Duration::from_millis(500))
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
 }
