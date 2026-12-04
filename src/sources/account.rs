@@ -17,7 +17,7 @@ const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
 /// O texto de um erro indica falta de login (sessão expirada, sem conta, token recusado)?
 pub fn looks_like_auth_error(text: &str) -> bool {
-    const PATTERNS: [&str; 11] = [
+    const PATTERNS: [&str; 14] = [
         "login",
         "log in",
         "logged in",
@@ -29,6 +29,9 @@ pub fn looks_like_auth_error(text: &str) -> bool {
         "token expired",
         "invalid api key",
         "unauthorized",
+        "requiresopenai",
+        "account authentication required",
+        "not authenticated",
     ];
     let lower = text.to_lowercase();
     PATTERNS.iter().any(|p| lower.contains(p))
@@ -115,6 +118,114 @@ pub fn claude_logout(cwd: &Path) -> Result<(), SourceError> {
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexAuthStatus {
+    pub logged_in: bool,
+    pub email: Option<String>,
+    pub plan_type: Option<String>,
+    pub workspace_name: Option<String>,
+    pub requires_openai_auth: bool,
+}
+
+pub fn parse_codex_status(value: serde_json::Value) -> Result<CodexAuthStatus, SourceError> {
+    let account = value.get("account").filter(|account| !account.is_null());
+    let Some(account) = account else {
+        return Ok(CodexAuthStatus {
+            logged_in: false,
+            email: None,
+            plan_type: None,
+            workspace_name: None,
+            requires_openai_auth: value
+                .get("requiresOpenaiAuth")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        });
+    };
+    Ok(CodexAuthStatus {
+        logged_in: true,
+        email: account
+            .get("email")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        plan_type: account
+            .get("planType")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        workspace_name: account
+            .get("workspaceName")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+        requires_openai_auth: value
+            .get("requiresOpenaiAuth")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
+pub fn codex_status(binary: Option<&Path>, cwd: &Path) -> Result<CodexAuthStatus, SourceError> {
+    let mut rpc =
+        crate::sources::codex_rpc::CodexRpc::spawn(binary, cwd, &eframe::egui::Context::default())
+            .map_err(|error| SourceError::new(error.to_string()))?;
+    rpc.initialize(
+        "prumo",
+        "Prumo",
+        env!("CARGO_PKG_VERSION"),
+        Duration::from_secs(10),
+    )
+    .map_err(|error| {
+        SourceError::new(error.to_string()).check_login(crate::model::Provider::Codex)
+    })?;
+    let account = rpc
+        .request(
+            "account/read",
+            serde_json::json!({}),
+            Duration::from_secs(10),
+        )
+        .map_err(|error| {
+            SourceError::new(error.to_string()).check_login(crate::model::Provider::Codex)
+        })?;
+    parse_codex_status(account)
+}
+
+pub fn codex_login(binary: Option<&Path>, cwd: &Path) -> Result<(), SourceError> {
+    codex_cli_action(binary, cwd, "login")
+}
+
+pub fn codex_logout(binary: Option<&Path>, cwd: &Path) -> Result<(), SourceError> {
+    codex_cli_action(binary, cwd, "logout")
+}
+
+fn codex_cli_action(binary: Option<&Path>, cwd: &Path, action: &str) -> Result<(), SourceError> {
+    let binary = crate::sources::codex_bin::find(binary).ok_or_else(|| {
+        SourceError::new(
+            "`codex` não encontrado; informe o caminho do executável nas configurações",
+        )
+    })?;
+    let mut command = Command::new(binary);
+    command.arg(action).current_dir(cwd);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NEW_CONSOLE);
+    }
+    let mut child = command.spawn().map_err(|error| {
+        SourceError::new(format!(
+            "Não foi possível abrir o console do Codex: {error}"
+        ))
+    })?;
+    let status = child.wait().map_err(|error| {
+        SourceError::new(format!("Falha ao aguardar `codex {action}`: {error}"))
+    })?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(SourceError::new(format!(
+            "`codex {action}` não foi concluído"
+        )))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,5 +272,18 @@ mod tests {
         let off = parse_claude_status(r#"{"loggedIn": false}"#).unwrap();
         assert!(!off.logged_in);
         assert_eq!(off.plan_label(), None);
+    }
+
+    #[test]
+    fn le_status_de_conta_codex_sem_expor_credenciais() {
+        let logged_in = parse_codex_status(serde_json::json!({"account":{"type":"chatgpt","email":"pessoa@example.com","planType":"plus","workspaceName":"Personal"},"requiresOpenaiAuth":false})).unwrap();
+        assert!(logged_in.logged_in);
+        assert_eq!(logged_in.email.as_deref(), Some("pessoa@example.com"));
+        assert_eq!(logged_in.plan_type.as_deref(), Some("plus"));
+        let logged_out =
+            parse_codex_status(serde_json::json!({"account":null,"requiresOpenaiAuth":true}))
+                .unwrap();
+        assert!(!logged_out.logged_in);
+        assert!(logged_out.requires_openai_auth);
     }
 }

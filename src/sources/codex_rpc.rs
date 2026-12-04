@@ -458,6 +458,10 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             .request("model/list", json!({}), Duration::from_secs(10))
             .unwrap();
         let models = codex_protocol::parse_model_list(model_list).unwrap();
+        let account = rpc
+            .request("account/read", json!({}), Duration::from_secs(10))
+            .unwrap();
+        let account = crate::sources::account::parse_codex_status(account).unwrap();
         let threads = match crate::sources::codex_sessions::list(&mut rpc) {
             Ok(threads) => Some(threads),
             Err(error) if error.needs_login => {
@@ -482,6 +486,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             "modelos: {:?}",
             models.iter().map(|m| &m.id).collect::<Vec<_>>()
         );
+        println!("conta conectada: {}", account.logged_in);
         if let Some(threads) = threads {
             println!("conversas listadas: {}", threads.len());
         }
