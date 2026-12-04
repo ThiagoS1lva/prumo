@@ -5,6 +5,8 @@ pub mod acp_protocol;
 pub mod attachment;
 pub mod backend;
 pub mod claude;
+#[allow(dead_code)] // Consumido pelo adaptador de chat nas etapas seguintes.
+pub mod codex_protocol;
 pub mod process;
 pub mod protocol;
 pub mod session;
