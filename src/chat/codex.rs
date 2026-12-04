@@ -357,17 +357,9 @@ impl ChatBackend for CodexBackend {
                     });
                 }
                 "thread/tokenUsage/updated" => {
-                    let usage = &params["tokenUsage"];
-                    let total = usage
-                        .get("total")
-                        .and_then(|total| total.get("totalTokens"))
-                        .and_then(Value::as_u64)
-                        .or_else(|| usage.get("total").and_then(Value::as_u64));
-                    if let (Some(total), Some(max)) = (
-                        total,
-                        usage.get("modelContextWindow").and_then(Value::as_u64),
-                    ) {
-                        out.push(BackendEvent::Context(total, max));
+                    if let Some((used, window)) = super::codex_protocol::parse_context_usage(params)
+                    {
+                        out.push(BackendEvent::Context(used, window));
                     }
                 }
                 "account/rateLimits/updated" => {

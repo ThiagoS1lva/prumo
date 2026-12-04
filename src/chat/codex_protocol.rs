@@ -59,6 +59,13 @@ pub fn parse_model_list(value: Value) -> Result<Vec<ModelInfo>, serde_json::Erro
     serde_json::from_value(models)
 }
 
+pub fn parse_context_usage(params: &Value) -> Option<(u64, u64)> {
+    let usage = params.get("tokenUsage")?;
+    let used = usage.get("last")?.get("totalTokens")?.as_u64()?;
+    let window = usage.get("modelContextWindow")?.as_u64()?;
+    (window > 0).then_some((used, window))
+}
+
 pub fn request(id: Value, method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
 }
@@ -82,6 +89,18 @@ pub fn error_response(id: Value, code: i64, message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contexto_usa_a_ultima_amostra_e_ignora_o_total_acumulado() {
+        let mut params = json!({"tokenUsage": {
+            "total": {"totalTokens": 1_460_686},
+            "last": {"totalTokens": 80_767},
+            "modelContextWindow": 475_000
+        }});
+        assert_eq!(parse_context_usage(&params), Some((80_767, 475_000)));
+        params["tokenUsage"]["last"] = Value::Null;
+        assert_eq!(parse_context_usage(&params), None);
+    }
 
     #[test]
     fn initialize_fixture_e_model_list_sao_desserializados() {

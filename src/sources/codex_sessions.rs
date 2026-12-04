@@ -19,12 +19,12 @@ struct ThreadPage {
 struct CodexThread {
     id: String,
     cwd: String,
-    name: String,
+    name: Option<String>,
     preview: String,
     created_at: Option<i64>,
     updated_at: Option<i64>,
     model: Option<String>,
-    source: String,
+    source: Value,
     ephemeral: bool,
 }
 
@@ -36,7 +36,13 @@ pub fn parse_page(value: Value) -> Result<(Vec<Thread>, Option<String>), SourceE
         .data
         .into_iter()
         .filter_map(|thread| {
-            if thread.ephemeral || thread.source.starts_with("subAgent") || thread.id.is_empty() {
+            let is_subagent = thread
+                .source
+                .as_str()
+                .is_some_and(|source| source.to_ascii_lowercase().starts_with("subagent"))
+                || thread.source.get("subagent").is_some()
+                || thread.source.get("subAgent").is_some();
+            if thread.ephemeral || is_subagent || thread.id.is_empty() {
                 return None;
             }
             let cwd = std::path::PathBuf::from(thread.cwd);
@@ -51,11 +57,12 @@ pub fn parse_page(value: Value) -> Result<(Vec<Thread>, Option<String>), SourceE
                 .and_then(|timestamp| DateTime::from_timestamp(timestamp, 0))
                 .or(created_at)
                 .unwrap_or_else(Utc::now);
-            let title = if thread.name.trim().is_empty() {
-                thread.preview.trim()
-            } else {
-                thread.name.trim()
-            };
+            let title = thread
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| thread.preview.trim());
             Some(Thread {
                 provider: Provider::Codex,
                 id: thread.id,
@@ -127,5 +134,20 @@ mod tests {
         assert_eq!(threads[0].title, "Conversa de exemplo");
         assert_eq!(threads[0].key(), "codex:thread_example");
         assert_eq!(cursor.as_deref(), Some("cursor-2"));
+    }
+
+    #[test]
+    fn lista_conversas_sem_titulo_e_com_source_estruturado() {
+        let (threads, _) = parse_page(serde_json::json!({
+            "data": [
+                {"id": "nova", "cwd": "C:/prumo", "name": null, "preview": "Olá", "source": "vscode"},
+                {"id": "antiga", "cwd": "C:/prumo", "name": "Histórico", "source": {"custom": "appServer"}},
+                {"id": "agente", "cwd": "C:/prumo", "name": null, "source": {"subagent": "review"}}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(threads.len(), 2);
+        assert_eq!(threads[0].title, "Olá");
+        assert_eq!(threads[1].title, "Histórico");
     }
 }
