@@ -445,6 +445,14 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             .request("model/list", json!({}), Duration::from_secs(10))
             .unwrap();
         let models = codex_protocol::parse_model_list(model_list).unwrap();
+        let threads = match crate::sources::codex_sessions::list(&mut rpc) {
+            Ok(threads) => Some(threads),
+            Err(error) if error.needs_login => {
+                println!("conversas não lidas: conta Codex sem autenticação neste ambiente");
+                None
+            }
+            Err(error) => panic!("falha listando conversas: {error}"),
+        };
         let usage = match crate::sources::codex_usage::read(&mut rpc) {
             Ok(usage) => Some(usage),
             Err(error) if error.needs_login => {
@@ -461,6 +469,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             "modelos: {:?}",
             models.iter().map(|m| &m.id).collect::<Vec<_>>()
         );
+        if let Some(threads) = threads {
+            println!("conversas listadas: {}", threads.len());
+        }
         if let Some(usage) = usage {
             println!("cota: {usage:#?}");
         }

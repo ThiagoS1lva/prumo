@@ -268,11 +268,7 @@ impl PrumoApp {
                             .size(12.5)
                             .color(style::TEXT_SECONDARY),
                     )
-                    .on_hover_text(format!(
-                        "{} --resume {}",
-                        thread.provider.binary(),
-                        thread.id
-                    ))
+                    .on_hover_text(thread.provider.resume_command(&thread.id))
                     .clicked()
                     {
                         self.actions.push(Action::Resume(thread.clone()));

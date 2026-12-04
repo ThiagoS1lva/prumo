@@ -78,11 +78,7 @@ impl PrumoApp {
         let archived = self.config.archived.contains(&key);
         ui.horizontal(|ui| {
             if style::secondary_button(ui, "Continuar no terminal")
-                .on_hover_text(format!(
-                    "{} --resume {}",
-                    thread.provider.binary(),
-                    thread.id
-                ))
+                .on_hover_text(thread.provider.resume_command(&thread.id))
                 .clicked()
             {
                 self.actions.push(Action::Resume(thread.clone()));

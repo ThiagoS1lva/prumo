@@ -48,6 +48,14 @@ impl Provider {
             Provider::Codex => "codex",
         }
     }
+
+    /// Comando mostrado ao retomar a conversa num terminal.
+    pub fn resume_command(self, id: &str) -> String {
+        match self {
+            Provider::Codex => format!("codex resume {id}"),
+            _ => format!("{} --resume {id}", self.binary()),
+        }
+    }
 }
 
 /// Uma conversa (sessão do Claude ou conversa do Antigravity) lida do disco.

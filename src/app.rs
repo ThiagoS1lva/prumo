@@ -184,6 +184,7 @@ pub struct PrumoApp {
     pub threads: Vec<Thread>,
     pub claude_costs: Vec<CostEvent>,
     pub antigravity_error: Option<SourceError>,
+    pub codex_error: Option<SourceError>,
     pub threads_loaded: bool,
     pub views: Vec<ProjectView>,
     pub suggestions: Vec<Suggestion>,
@@ -317,6 +318,7 @@ impl PrumoApp {
             threads: Vec::new(),
             claude_costs: Vec::new(),
             antigravity_error: None,
+            codex_error: None,
             threads_loaded: false,
             views: Vec::new(),
             suggestions: Vec::new(),
@@ -398,7 +400,14 @@ impl PrumoApp {
                     claude,
                     claude_costs,
                     antigravity,
+                    codex,
                 } => {
+                    let previous_codex: Vec<_> = self
+                        .threads
+                        .iter()
+                        .filter(|thread| thread.provider == Provider::Codex)
+                        .cloned()
+                        .collect();
                     self.threads = claude;
                     self.claude_costs = claude_costs;
                     match antigravity {
@@ -407,6 +416,16 @@ impl PrumoApp {
                             self.antigravity_error = None;
                         }
                         Err(e) => self.antigravity_error = Some(e),
+                    }
+                    match codex {
+                        Ok(list) => {
+                            self.threads.extend(list);
+                            self.codex_error = None;
+                        }
+                        Err(error) => {
+                            self.threads.extend(previous_codex);
+                            self.codex_error = Some(error);
+                        }
                     }
                     self.threads_loaded = true;
                     regroup = true;
@@ -1727,7 +1746,8 @@ impl PrumoApp {
                     self.status = crate::terminal::open_folder(&path).err();
                 }
                 Action::Resume(thread) => {
-                    self.status = crate::terminal::resume(&thread).err();
+                    self.status =
+                        crate::terminal::resume(&thread, self.config.codex_binary.as_deref()).err();
                 }
                 Action::RefreshUsage => self.workers.refresh_usage(),
                 Action::ToggleNotifications => {

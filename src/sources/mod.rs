@@ -13,6 +13,7 @@ pub mod claude_usage;
 pub mod codex_bin;
 #[allow(dead_code)] // Integrado ao backend de chat na etapa 6.
 pub mod codex_rpc;
+pub mod codex_sessions;
 pub mod codex_usage;
 pub mod commands;
 pub mod files;
