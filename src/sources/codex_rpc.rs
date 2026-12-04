@@ -445,6 +445,14 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             .request("model/list", json!({}), Duration::from_secs(10))
             .unwrap();
         let models = codex_protocol::parse_model_list(model_list).unwrap();
+        let usage = match crate::sources::codex_usage::read(&mut rpc) {
+            Ok(usage) => Some(usage),
+            Err(error) if error.needs_login => {
+                println!("cota não lida: conta Codex sem autenticação neste ambiente");
+                None
+            }
+            Err(error) => panic!("falha lendo cota: {error}"),
+        };
         println!(
             "codex app-server: {} · {}",
             init.user_agent, init.platform_os
@@ -453,6 +461,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             "modelos: {:?}",
             models.iter().map(|m| &m.id).collect::<Vec<_>>()
         );
+        if let Some(usage) = usage {
+            println!("cota: {usage:#?}");
+        }
         assert!(!models.is_empty());
     }
 }

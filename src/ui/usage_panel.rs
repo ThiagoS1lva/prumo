@@ -55,7 +55,7 @@ impl PrumoApp {
                     }
                 });
 
-                for provider in [Provider::Claude, Provider::Antigravity] {
+                for provider in Provider::ALL {
                     ui.add_space(6.0);
                     let state = self.usage.get(&provider);
                     let header = ui.horizontal(|ui| {

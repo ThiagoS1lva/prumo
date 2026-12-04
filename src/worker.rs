@@ -120,6 +120,7 @@ impl Workers {
     pub fn start(
         ctx: egui::Context,
         refresh_minutes: u64,
+        codex_binary: Option<PathBuf>,
         github_enabled: bool,
         github_refresh_minutes: u64,
         probe_dir: PathBuf,
@@ -139,7 +140,14 @@ impl Workers {
         );
         crate::updater::spawn(ctx.clone(), tx.clone());
         spawn_command_probe(ctx.clone(), tx.clone(), probe_dir.clone());
-        spawn_usage(ctx, tx, refresh_rx, refresh_minutes, probe_dir);
+        spawn_usage(
+            ctx,
+            tx,
+            refresh_rx,
+            refresh_minutes,
+            probe_dir,
+            codex_binary,
+        );
         Self {
             updates,
             usage_cmds,
@@ -262,6 +270,7 @@ fn spawn_usage(
     refresh_rx: Receiver<UsageCmd>,
     refresh_minutes: u64,
     probe_dir: PathBuf,
+    codex_binary: Option<PathBuf>,
 ) {
     let minutes = |m: u64| Duration::from_secs(m.max(1) * 60);
     let mut interval = minutes(refresh_minutes);
@@ -274,7 +283,7 @@ fn spawn_usage(
                 Provider::Claude => claude_usage::fetch(&dir),
                 Provider::Antigravity => agy_usage::fetch(&dir),
                 Provider::Codex => Err(crate::sources::SourceError::new(
-                    "A cota do Codex será disponibilizada em uma próxima etapa",
+                    "Falha interna ao sondar a cota do Codex",
                 )),
             };
             let _ = tx.send(Update::Usage {
@@ -288,12 +297,23 @@ fn spawn_usage(
     std::thread::Builder::new()
         .name("cotas".into())
         .spawn(move || {
+            let mut codex_rpc = None;
             loop {
                 let mut last_agy = std::time::Instant::now();
                 let handles: Vec<_> = [Provider::Claude, Provider::Antigravity]
                     .into_iter()
                     .map(|provider| probe_one(provider, tx.clone(), ctx.clone(), probe_dir.clone()))
                     .collect();
+                let _ = tx.send(Update::UsageStarted(Provider::Codex));
+                ctx.request_repaint();
+                let codex_result =
+                    poll_codex_usage(&mut codex_rpc, codex_binary.as_deref(), &probe_dir, &ctx);
+                let _ = tx.send(Update::Usage {
+                    provider: Provider::Codex,
+                    result: codex_result,
+                    at: Utc::now(),
+                });
+                ctx.request_repaint();
                 for h in handles {
                     let _ = h.join();
                 }
@@ -330,6 +350,34 @@ fn spawn_usage(
             }
         })
         .expect("thread de cotas");
+}
+
+fn poll_codex_usage(
+    rpc: &mut Option<crate::sources::codex_rpc::CodexRpc>,
+    configured_binary: Option<&std::path::Path>,
+    cwd: &std::path::Path,
+    ctx: &egui::Context,
+) -> Result<ProviderUsage, SourceError> {
+    if rpc.is_none() {
+        let mut service = crate::sources::codex_rpc::CodexRpc::spawn(configured_binary, cwd, ctx)
+            .map_err(|error| SourceError::new(error.to_string()))?;
+        service
+            .initialize(
+                "prumo",
+                "Prumo",
+                env!("CARGO_PKG_VERSION"),
+                Duration::from_secs(10),
+            )
+            .map_err(|error| SourceError::new(error.to_string()).check_login(Provider::Codex))?;
+        *rpc = Some(service);
+    }
+    let result = crate::sources::codex_usage::read(rpc.as_mut().unwrap());
+    if result.is_err()
+        && let Some(mut service) = rpc.take()
+    {
+        service.shutdown();
+    }
+    result
 }
 
 /// Releitura de todos os repositórios, para pegar edições feitas fora do Git (editor, agente).

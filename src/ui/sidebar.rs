@@ -127,7 +127,11 @@ impl PrumoApp {
             Some(Err(_)) => UsageView::Failed,
             None => UsageView::Loading,
         };
-        let (claude, agy) = (view(Provider::Claude), view(Provider::Antigravity));
+        let (claude, agy, codex) = (
+            view(Provider::Claude),
+            view(Provider::Antigravity),
+            view(Provider::Codex),
+        );
         let selected = self.selected.as_ref();
         let active = style::active_provider(selected.map(|(p, _)| *p), self.config.last_provider);
         let agy_model = match selected {
@@ -135,12 +139,13 @@ impl PrumoApp {
             _ => None,
         }
         .or_else(|| self.config.agy_model.clone());
-        let rows = sidebar_quota::sidebar_quota_rows(active, agy_model.as_deref(), claude, agy);
-        let other_view = match active {
-            Provider::Claude => agy,
-            Provider::Antigravity => claude,
-            Provider::Codex => claude,
-        };
+        let rows =
+            sidebar_quota::sidebar_quota_rows(active, agy_model.as_deref(), claude, agy, codex);
+        let other_views = [
+            (Provider::Claude, claude),
+            (Provider::Antigravity, agy),
+            (Provider::Codex, codex),
+        ];
         let updated = self.usage.values().filter_map(|s| s.at).max();
         let now = Utc::now();
         let mut open_usage = false;
@@ -154,9 +159,9 @@ impl PrumoApp {
                 bottom: 0,
             }))
             .show(ui, |ui| {
-                open_usage = sidebar_quota::quota_block(ui, &rows, other_view, updated, now);
+                open_usage = sidebar_quota::quota_block(ui, &rows, &other_views, updated, now);
                 ui.add_space(6.0);
-                sidebar_quota::status_line(ui, claude, agy);
+                sidebar_quota::status_line(ui, claude, agy, codex);
             });
         if open_usage {
             self.side_pane = Some(crate::ui::side_pane::SidePane::Usage);

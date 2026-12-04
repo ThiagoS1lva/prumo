@@ -1,5 +1,4 @@
-//! Bloco de cotas no pé da sidebar: três linhas, as duas primeiras do agente da conversa aberta e
-//! a terceira com a janela mais cheia do outro agente (docs/DESIGN.md, seção 6.2).
+//! Bloco de cotas no pé da sidebar: duas linhas do agente ativo e a janela mais cheia dos outros.
 //!
 //! Os percentuais seguem o painel de Cotas: mostram o que **resta** da janela.
 
@@ -110,40 +109,24 @@ pub fn sidebar_quota_rows<'a>(
     agy_model: Option<&str>,
     claude: UsageView<'a>,
     agy: UsageView<'a>,
+    codex: UsageView<'a>,
 ) -> Vec<QuotaRow<'a>> {
-    let (main, main_view, other, other_view) = match active {
-        Provider::Claude => (Provider::Claude, claude, Provider::Antigravity, agy),
-        Provider::Antigravity => (Provider::Antigravity, agy, Provider::Claude, claude),
-        Provider::Codex => (
-            Provider::Codex,
-            UsageView::Loading,
-            Provider::Claude,
+    let (main_view, others) = match active {
+        Provider::Claude => (
             claude,
+            [(Provider::Antigravity, agy), (Provider::Codex, codex)],
+        ),
+        Provider::Antigravity => (agy, [(Provider::Claude, claude), (Provider::Codex, codex)]),
+        Provider::Codex => (
+            codex,
+            [(Provider::Claude, claude), (Provider::Antigravity, agy)],
         ),
     };
+    let main = active;
     let mut rows = Vec::with_capacity(3);
     match main_view {
         UsageView::Ready(usage) => {
-            let windows: Vec<&UsageWindow> = match main {
-                // No Claude, a sessão e a semanal geral (as semanais por modelo ficam no painel).
-                Provider::Claude => usage
-                    .groups
-                    .first()
-                    .map(|g| {
-                        let session = g.windows.iter().find(|w| w.kind == WindowKind::Session);
-                        let weekly = g
-                            .windows
-                            .iter()
-                            .find(|w| w.kind == WindowKind::Weekly && w.label == "Semanal")
-                            .or_else(|| g.windows.iter().find(|w| w.kind == WindowKind::Weekly));
-                        session.into_iter().chain(weekly).collect()
-                    })
-                    .unwrap_or_default(),
-                Provider::Antigravity => agy_group(usage, agy_model)
-                    .map(|g| g.windows.iter().collect())
-                    .unwrap_or_default(),
-                Provider::Codex => Vec::new(),
-            };
+            let windows = main_windows(main, usage, agy_model);
             if windows.is_empty() {
                 rows.push(placeholder_row(main, UsageView::Failed, false));
             }
@@ -157,6 +140,7 @@ pub fn sidebar_quota_rows<'a>(
         }
         view => rows.push(placeholder_row(main, view, false)),
     }
+    let (other, other_view) = choose_other(others);
     match other_view {
         UsageView::Ready(usage) => match fullest_window(usage) {
             Some(w) => rows.push(QuotaRow {
@@ -182,6 +166,55 @@ pub fn sidebar_quota_rows<'a>(
         view => rows.push(placeholder_row(other, view, true)),
     }
     rows
+}
+
+fn main_windows<'a>(
+    provider: Provider,
+    usage: &'a ProviderUsage,
+    agy_model: Option<&str>,
+) -> Vec<&'a UsageWindow> {
+    match provider {
+        Provider::Claude => usage
+            .groups
+            .first()
+            .map(|group| {
+                let session = group.windows.iter().find(|w| w.kind == WindowKind::Session);
+                let weekly = group
+                    .windows
+                    .iter()
+                    .find(|w| w.kind == WindowKind::Weekly && w.label == "Semanal")
+                    .or_else(|| group.windows.iter().find(|w| w.kind == WindowKind::Weekly));
+                session.into_iter().chain(weekly).collect()
+            })
+            .unwrap_or_default(),
+        Provider::Antigravity => agy_group(usage, agy_model)
+            .map(|group| group.windows.iter().collect())
+            .unwrap_or_default(),
+        Provider::Codex => usage
+            .groups
+            .iter()
+            .find(|group| group.name.is_none())
+            .or_else(|| usage.groups.first())
+            .map(|group| group.windows.iter().collect())
+            .unwrap_or_default(),
+    }
+}
+
+fn choose_other<'a>(candidates: [(Provider, UsageView<'a>); 2]) -> (Provider, UsageView<'a>) {
+    let mut selected = candidates[0];
+    let mut fullest = None;
+    for candidate in candidates {
+        if let UsageView::Ready(usage) = candidate.1
+            && let Some(window) = fullest_window(usage)
+            && fullest.is_none_or(|percent: f64| window.used_percent > percent)
+        {
+            selected = candidate;
+            fullest = Some(window.used_percent);
+        } else if fullest.is_none() && matches!(candidate.1, UsageView::Loading) {
+            selected = candidate;
+        }
+    }
+    selected
 }
 
 /// Tooltip da terceira linha: todas as janelas do outro agente.
@@ -210,7 +243,7 @@ fn other_tooltip(provider: Provider, view: UsageView<'_>) -> String {
 pub fn quota_block(
     ui: &mut Ui,
     rows: &[QuotaRow<'_>],
-    other_view: UsageView<'_>,
+    other_views: &[(Provider, UsageView<'_>)],
     updated: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> bool {
@@ -283,8 +316,13 @@ pub fn quota_block(
         let row_rect = Rect::from_min_size(pos2(inner.left(), y), Vec2::new(inner.width(), row_h));
         paint_row(ui, &painter, row_rect, row, now);
         if row.other {
+            let view = other_views
+                .iter()
+                .find(|(provider, _)| *provider == row.provider)
+                .map(|(_, view)| *view)
+                .unwrap_or(UsageView::Loading);
             ui.interact(row_rect, resp.id.with("outro"), Sense::hover())
-                .on_hover_text(other_tooltip(row.provider, other_view));
+                .on_hover_text(other_tooltip(row.provider, view));
         }
         y += row_h;
     }
@@ -371,15 +409,21 @@ fn paint_row(ui: &Ui, painter: &egui::Painter, rect: Rect, row: &QuotaRow<'_>, n
 }
 
 /// Linha de status no pé: ponto, quais agentes responderam à última sondagem e a versão.
-pub fn status_line(ui: &mut Ui, claude: UsageView<'_>, agy: UsageView<'_>) {
+pub fn status_line(ui: &mut Ui, claude: UsageView<'_>, agy: UsageView<'_>, codex: UsageView<'_>) {
     let ok = |v: UsageView<'_>| matches!(v, UsageView::Ready(_));
     let loading = |v: UsageView<'_>| matches!(v, UsageView::Loading);
-    let (color, text) = match (ok(claude), ok(agy)) {
-        (true, true) => (style::GREEN, "Claude e Antigravity conectados".to_string()),
-        _ if loading(claude) || loading(agy) => (style::TEXT_MUTED, "Conectando…".to_string()),
-        (true, false) => (style::AMBER, "Antigravity indisponível".to_string()),
-        (false, true) => (style::AMBER, "Claude indisponível".to_string()),
-        (false, false) => (style::RED, "Claude e Antigravity indisponíveis".to_string()),
+    let (color, text) = match (ok(claude), ok(agy), ok(codex)) {
+        (true, true, true) => (
+            style::GREEN,
+            "Claude, Antigravity e Codex conectados".to_string(),
+        ),
+        _ if loading(claude) || loading(agy) || loading(codex) => {
+            (style::TEXT_MUTED, "Conectando…".to_string())
+        }
+        (false, true, true) => (style::AMBER, "Claude indisponível".to_string()),
+        (true, false, true) => (style::AMBER, "Antigravity indisponível".to_string()),
+        (true, true, false) => (style::AMBER, "Codex indisponível".to_string()),
+        _ => (style::RED, "Um ou mais providers indisponíveis".to_string()),
     };
     ui.horizontal(|ui| {
         let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
@@ -463,6 +507,7 @@ mod tests {
             None,
             UsageView::Ready(&c),
             UsageView::Ready(&a),
+            UsageView::Failed,
         );
         assert_eq!(rows.len(), 3);
         assert_eq!(
@@ -487,6 +532,7 @@ mod tests {
             Some("claude-sonnet-5-5"),
             UsageView::Ready(&c),
             UsageView::Ready(&a),
+            UsageView::Failed,
         );
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].provider, Provider::Antigravity);
@@ -499,6 +545,27 @@ mod tests {
     }
 
     #[test]
+    fn linhas_com_codex_ativo() {
+        let (c, a) = (claude(), agy());
+        let codex = crate::sources::codex_usage::parse(include_str!(
+            "../../tests/fixtures/usage/codex-ratelimits.json"
+        ))
+        .unwrap();
+        let rows = sidebar_quota_rows(
+            Provider::Codex,
+            None,
+            UsageView::Ready(&c),
+            UsageView::Ready(&a),
+            UsageView::Ready(&codex),
+        );
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].provider, Provider::Codex);
+        assert_eq!(rows[0].label, "Sessão");
+        assert_eq!(rows[1].label, "Semana");
+        assert!(rows[2].other);
+    }
+
+    #[test]
     fn dados_ausentes_viram_linha_de_espera() {
         let c = claude();
         let rows = sidebar_quota_rows(
@@ -506,6 +573,7 @@ mod tests {
             None,
             UsageView::Ready(&c),
             UsageView::Loading,
+            UsageView::Failed,
         );
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].placeholder, Some("Lendo…"));
@@ -517,6 +585,7 @@ mod tests {
             None,
             UsageView::Failed,
             UsageView::Loading,
+            UsageView::Failed,
         );
         assert_eq!(rows[0].placeholder, Some("Indisponível"));
         assert_eq!(rows[1].placeholder, Some("Lendo…"));
