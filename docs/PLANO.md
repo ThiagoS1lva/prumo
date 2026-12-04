@@ -122,7 +122,7 @@ A geometria da janela (tamanho e posição) fica com a persistência do próprio
 - `agy conversations list` não mostra a pasta da conversa, então não serve para a sidebar.
 
 ### 3.3 Cota do Claude: `claude -p /usage`
-- Comando: `claude -p "/usage" --output-format json --no-session-persistence`, rodado com cwd em `%LOCALAPPDATA%\prumo\sonda`. Sem `--no-session-persistence`, cada sondagem gravaria uma sessão em `~/.claude/projects`.
+- Comando: `claude -p "/usage" --output-format json --no-session-persistence --strict-mcp-config`, rodado com cwd em `%LOCALAPPDATA%\prumo\sonda`. Sem `--no-session-persistence`, cada sondagem gravaria uma sessão em `~/.claude/projects`; sem `--strict-mcp-config`, subiria os servidores MCP do usuário, que piscavam consoles.
 - Custo: 0 turnos e 0 tokens (`num_turns: 0`, `local_command: "usage"`), cerca de 0,4 s.
 - O campo `result` é **texto para humanos**. Exemplo em `tests/fixtures/usage/claude-usage.json`:
   ```
@@ -276,6 +276,7 @@ Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atuali
 - **Botão de compactar a conversa** (`/compact`) ao lado da barra de contexto (hoje acessível via autocomplete `/compact`).
 - **Plano B da cota do Claude:** o pedido de controle "usage" via `stream-json`, o mesmo que o Agent SDK usa. Dá dados estruturados, mas a API é marcada como experimental.
 - **Estimativa local de tokens do Antigravity.**
+- **Sondagem do `agy` sem MCP:** `agy -p /usage` (e o subcomando `agy usage --json`, que dá o mesmo JSON) sobe todos os servidores MCP do usuário a cada sondagem. Eles herdam o console oculto do `agy` e não piscam, mas gastam processos e tempo. O `--settings` não tem chave para desligar MCP (`mcpEnabled`, `allowMcpServers`, `allowedMcpServers` e `mcpServers` dão "unknown setting"; testado em 04/12/2026). Retomar se uma versão nova do `agy` trouxer algo como o `--strict-mcp-config` do Claude.
 - **Assinatura de código**, só se o teste de bloqueio da fase 0 falhar: SignPath Foundation (gratuito para open source, sujeito a aprovação), Azure Trusted Signing (pago, conferir se atende pessoa física no Brasil) ou pedir liberação à TI.
 - **Login do Antigravity pelo Prumo:** o `agy` não tem subcomando `auth` (só o login do app). Hoje a página do Antigravity só orienta a entrar pelo app; se uma versão nova do `agy` trouxer `auth login`/`status`, ligar como no Claude (`src/ui/account.rs`).
 - **Tema claro.**
