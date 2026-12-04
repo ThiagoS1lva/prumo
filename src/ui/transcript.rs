@@ -751,7 +751,7 @@ impl PrumoApp {
 }
 
 /// Estado vazio de uma conversa nova: "O que vamos fazer em *projeto*?", branch e alterações,
-/// o segmentado Claude/Antigravity (troca a cor de assinatura na hora) e as issues abertas.
+/// o seletor de agentes (troca a cor de assinatura na hora) e as issues abertas.
 fn empty_new_chat(
     ui: &mut egui::Ui,
     id: &str,
@@ -778,20 +778,22 @@ fn empty_new_chat(
         ui.label(RichText::new(sub).size(12.5).color(style::TEXT_SECONDARY));
         ui.add_space(16.0);
 
-        // Seletor segmentado (pill) Claude | Antigravity, centralizado e com indicador deslizante.
-        let seg_w = 132.0;
+        let providers = Provider::ALL;
+        let count = providers.len() as f32;
         let seg_h = 34.0;
         let gap = 4.0;
-        let pill_w = seg_w * 2.0 + gap + 8.0;
+        let margins = 10.0;
+        let gaps = gap * (count - 1.0);
+        let seg_w = ((ui.available_width() - gaps - margins) / count).clamp(84.0, 132.0);
+        let pill_w = seg_w * count + gaps + margins;
         let pad_x = ((ui.available_width() - pill_w) / 2.0).max(0.0);
-        let target = if chat.provider == Provider::Antigravity {
-            1.0
-        } else {
-            0.0
-        };
+        let target = providers
+            .iter()
+            .position(|&provider| provider == chat.provider)
+            .unwrap_or(0);
         let slide = ui.ctx().animate_value_with_time(
             ui.make_persistent_id(("seg_pill_slide", id)),
-            target,
+            target as f32,
             0.16,
         );
         ui.horizontal(|ui| {
@@ -803,30 +805,9 @@ fn empty_new_chat(
                 .inner_margin(4)
                 .show(ui, |ui| {
                     let (total_rect, _) = ui.allocate_exact_size(
-                        egui::vec2(seg_w * 2.0 + gap, seg_h),
+                        egui::vec2(seg_w * count + gaps, seg_h),
                         egui::Sense::hover(),
                     );
-                    let left_rect =
-                        egui::Rect::from_min_size(total_rect.min, egui::vec2(seg_w, seg_h));
-                    let right_rect = egui::Rect::from_min_size(
-                        egui::pos2(total_rect.min.x + seg_w + gap, total_rect.min.y),
-                        egui::vec2(seg_w, seg_h),
-                    );
-                    let left_resp = ui
-                        .interact(
-                            left_rect,
-                            ui.scope_id().with(("seg_claude", id)),
-                            egui::Sense::click(),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    let right_resp = ui
-                        .interact(
-                            right_rect,
-                            ui.scope_id().with(("seg_agy", id)),
-                            egui::Sense::click(),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-
                     if ui.is_rect_visible(total_rect) {
                         let active_x = total_rect.min.x + (seg_w + gap) * slide;
                         let active_rect = egui::Rect::from_min_size(
@@ -840,46 +821,62 @@ fn empty_new_chat(
                             egui::Stroke::new(1.0, style::accent_line(ui)),
                             egui::StrokeKind::Inside,
                         );
+                    }
 
-                        for (provider, rect, resp) in [
-                            (Provider::Claude, left_rect, &left_resp),
-                            (Provider::Antigravity, right_rect, &right_resp),
-                        ] {
-                            let active = chat.provider == provider;
-                            if !active && resp.hovered() {
-                                ui.painter().rect_filled(
-                                    rect,
-                                    7.0,
-                                    Color32::from_rgba_unmultiplied(255, 255, 255, 10),
-                                );
-                            }
+                    for (index, provider) in providers.into_iter().enumerate() {
+                        let rect = egui::Rect::from_min_size(
+                            total_rect.min + egui::vec2(index as f32 * (seg_w + gap), 0.0),
+                            egui::vec2(seg_w, seg_h),
+                        );
+                        let resp = ui
+                            .interact(
+                                rect,
+                                ui.scope_id().with(("seg_provider", id, provider)),
+                                egui::Sense::click(),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let active = chat.provider == provider;
+                        if resp.clicked() && !active {
+                            actions.push(Action::SwitchNewChatProvider(id.into(), provider));
+                        }
+                        if !ui.is_rect_visible(rect) {
+                            continue;
+                        }
+                        if !active && resp.hovered() {
+                            ui.painter().rect_filled(
+                                rect,
+                                7.0,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+                            );
+                        }
+                        let color = if active {
+                            style::TEXT_PRIMARY
+                        } else {
+                            style::TEXT_SECONDARY
+                        };
+                        let label = ui.painter().layout_no_wrap(
+                            provider.label().into(),
+                            egui::FontId::proportional(13.5),
+                            color,
+                        );
+                        let show_icon = label.size().x + 32.0 <= seg_w;
+                        let icon_space = if show_icon { 24.0 } else { 0.0 };
+                        let content_x = rect.center().x - (label.size().x + icon_space) / 2.0;
+                        if show_icon {
                             let icon = egui::Rect::from_center_size(
-                                egui::pos2(rect.left() + 24.0, rect.center().y),
+                                egui::pos2(content_x + 8.0, rect.center().y),
                                 egui::Vec2::splat(16.0),
                             );
                             widgets::paint_logo(ui, provider, icon);
-                            ui.painter().text(
-                                egui::pos2(icon.right() + 8.0, rect.center().y),
-                                egui::Align2::LEFT_CENTER,
-                                provider.label(),
-                                egui::FontId::proportional(13.5),
-                                if active {
-                                    style::TEXT_PRIMARY
-                                } else {
-                                    style::TEXT_SECONDARY
-                                },
-                            );
                         }
-                    }
-
-                    if left_resp.clicked() && chat.provider != Provider::Claude {
-                        actions.push(Action::SwitchNewChatProvider(id.into(), Provider::Claude));
-                    }
-                    if right_resp.clicked() && chat.provider != Provider::Antigravity {
-                        actions.push(Action::SwitchNewChatProvider(
-                            id.into(),
-                            Provider::Antigravity,
-                        ));
+                        ui.painter().galley(
+                            egui::pos2(
+                                content_x + icon_space,
+                                rect.center().y - label.size().y / 2.0,
+                            ),
+                            label,
+                            color,
+                        );
                     }
                 });
         });
