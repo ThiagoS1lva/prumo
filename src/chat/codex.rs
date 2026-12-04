@@ -1,7 +1,7 @@
 //! Backend de chat Codex: um app-server exclusivo por conversa.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui;
@@ -23,6 +23,11 @@ pub struct CodexBackend {
     turn_id: Option<String>,
     report_id: bool,
     pending_approvals: HashMap<String, Value>,
+    models: Vec<super::codex_protocol::ModelInfo>,
+    selected_model: Option<String>,
+    selected_effort: Option<String>,
+    temp_image_dirs: Vec<PathBuf>,
+    needs_images: bool,
 }
 
 impl CodexBackend {
@@ -44,6 +49,11 @@ impl CodexBackend {
             turn_id: None,
             report_id: false,
             pending_approvals: HashMap::new(),
+            models: Vec::new(),
+            selected_model: None,
+            selected_effort: None,
+            temp_image_dirs: Vec::new(),
+            needs_images: false,
         }
     }
 
@@ -59,6 +69,26 @@ impl CodexBackend {
             env!("CARGO_PKG_VERSION"),
             Duration::from_secs(10),
         )?;
+        if let Ok(value) = rpc.request("model/list", json!({}), Duration::from_secs(10))
+            && let Ok(models) = super::codex_protocol::parse_model_list(value)
+        {
+            self.models = models.into_iter().filter(|model| !model.hidden).collect();
+        }
+        if self.needs_images
+            && self
+                .models
+                .iter()
+                .find(|model| Some(model.id.as_str()) == self.selected_model.as_deref())
+                .or_else(|| self.models.iter().find(|model| model.is_default))
+                .is_some_and(|model| {
+                    !model
+                        .input_modalities
+                        .iter()
+                        .any(|modality| modality == "image")
+                })
+        {
+            anyhow::bail!("O modelo selecionado não aceita imagens");
+        }
         let (approval_policy, sandbox) = permission_policy(&cfg.mode);
         if sandbox == "workspace-write" {
             let readiness = rpc.request(
@@ -122,15 +152,39 @@ impl ChatBackend for CodexBackend {
         cfg: &SessionConfig,
         ctx: &egui::Context,
     ) -> anyhow::Result<()> {
-        if !images.is_empty() {
-            anyhow::bail!("O envio de imagens pelo Codex estará disponível na próxima etapa");
-        }
+        self.needs_images = !images.is_empty();
+        self.selected_model = cfg.model.clone();
+        self.selected_effort = cfg.effort.clone();
         self.open(cfg, ctx)?;
+        if !images.is_empty() && !self.supports_images() {
+            anyhow::bail!("O modelo selecionado não aceita imagens");
+        }
+        if permission_policy(&cfg.mode).1 == "workspace-write" {
+            let readiness = self.rpc.as_mut().expect("app-server iniciado").request(
+                "windowsSandbox/readiness",
+                json!({}),
+                Duration::from_secs(5),
+            )?;
+            let ready = readiness.get("ready").and_then(Value::as_bool) == Some(true)
+                || readiness
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|status| status.eq_ignore_ascii_case("ready"));
+            if !ready {
+                anyhow::bail!(
+                    "O sandbox do Windows não está pronto para escrita. Configure-o para usar este modo."
+                );
+            }
+        }
         let rpc = self.rpc.as_mut().expect("app-server iniciado");
         let (approval_policy, sandbox) = permission_policy(&cfg.mode);
-        let mut params = json!({ "threadId": self.id, "input": [{ "type": "text", "text": text }], "approvalPolicy": approval_policy, "sandboxPolicy": sandbox });
+        let input = user_inputs(text, images, &cfg.cwd, &mut self.temp_image_dirs)?;
+        let mut params = json!({ "threadId": self.id, "input": input, "approvalPolicy": approval_policy, "sandboxPolicy": sandbox });
         if let Some(model) = &cfg.model {
             params["model"] = json!(model);
+        }
+        if let Some(effort) = &cfg.effort {
+            params["effort"] = json!(effort);
         }
         let turn = rpc.request("turn/start", params, Duration::from_secs(20))?;
         self.turn_id = turn
@@ -184,12 +238,18 @@ impl ChatBackend for CodexBackend {
         Ok(())
     }
     fn set_mode(&mut self, _mode: &str, _running: bool) {}
-    fn set_model_effort(&mut self, _model: Option<&str>, _effort: Option<&str>, _running: bool) {}
+    fn set_model_effort(&mut self, model: Option<&str>, effort: Option<&str>, _running: bool) {
+        self.selected_model = model.map(str::to_owned);
+        self.selected_effort = effort.map(str::to_owned);
+    }
     fn shutdown(&mut self) {
         if let Some(mut rpc) = self.rpc.take() {
             rpc.shutdown();
         }
         self.turn_started = false;
+        for dir in self.temp_image_dirs.drain(..) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     fn poll(&mut self) -> Vec<BackendEvent> {
@@ -270,6 +330,9 @@ impl ChatBackend for CodexBackend {
                         .map(str::to_owned);
                     self.turn_started = false;
                     self.turn_id = None;
+                    for dir in self.temp_image_dirs.drain(..) {
+                        let _ = std::fs::remove_dir_all(dir);
+                    }
                     out.push(BackendEvent::StreamingClear);
                     out.push(BackendEvent::TurnDone {
                         failed: status == "failed",
@@ -291,6 +354,26 @@ impl ChatBackend for CodexBackend {
                         failed: true,
                         error: Some(message),
                     });
+                }
+                "thread/tokenUsage/updated" => {
+                    let usage = &params["tokenUsage"];
+                    let total = usage
+                        .get("total")
+                        .and_then(|total| total.get("totalTokens"))
+                        .and_then(Value::as_u64)
+                        .or_else(|| usage.get("total").and_then(Value::as_u64));
+                    if let (Some(total), Some(max)) = (
+                        total,
+                        usage.get("modelContextWindow").and_then(Value::as_u64),
+                    ) {
+                        out.push(BackendEvent::Context(total, max));
+                    }
+                }
+                "account/rateLimits/updated" => {
+                    let raw = serde_json::to_string(params).unwrap_or_default();
+                    if let Ok(usage) = crate::sources::codex_usage::parse(&raw) {
+                        out.push(BackendEvent::Usage(usage));
+                    }
                 }
                 _ => {}
             }
@@ -364,17 +447,132 @@ impl ChatBackend for CodexBackend {
         false
     }
     fn available_models(&self) -> Vec<SelectOption> {
-        vec![SelectOption {
+        let mut out = vec![SelectOption {
             value: None,
             label: "Padrão do Codex".into(),
-        }]
+        }];
+        out.extend(self.models.iter().map(|model| SelectOption {
+            value: Some(model.id.clone()),
+            label: if model.display_name.is_empty() {
+                model.id.clone()
+            } else {
+                model.display_name.clone()
+            },
+        }));
+        out
     }
     fn available_efforts(&self) -> Vec<SelectOption> {
-        vec![]
+        let Some(model) = self
+            .models
+            .iter()
+            .find(|model| Some(model.id.as_str()) == self.selected_model.as_deref())
+            .or_else(|| self.models.iter().find(|model| model.is_default))
+        else {
+            return Vec::new();
+        };
+        model
+            .supported_reasoning_efforts
+            .iter()
+            .map(|effort| SelectOption {
+                value: Some(effort.reasoning_effort.clone()),
+                label: effort.reasoning_effort.clone(),
+            })
+            .collect()
     }
     fn supports_images(&self) -> bool {
-        false
+        self.models
+            .iter()
+            .find(|model| Some(model.id.as_str()) == self.selected_model.as_deref())
+            .or_else(|| self.models.iter().find(|model| model.is_default))
+            .is_none_or(|model| {
+                model
+                    .input_modalities
+                    .iter()
+                    .any(|modality| modality == "image")
+            })
     }
+}
+
+fn user_inputs(
+    text: &str,
+    images: &[Attachment],
+    cwd: &Path,
+    temp_dirs: &mut Vec<PathBuf>,
+) -> anyhow::Result<Vec<Value>> {
+    let mut inputs = Vec::new();
+    let mut text_start = 0;
+    let mut cursor = 0;
+    while cursor < text.len() {
+        if text[cursor..].starts_with('@')
+            && (cursor == 0
+                || text[..cursor]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_whitespace))
+        {
+            let start = cursor;
+            let (path_text, end) = if text[cursor..].starts_with("@\"") {
+                let from = cursor + 2;
+                if let Some(offset) = text[from..].find('"') {
+                    (&text[from..from + offset], from + offset + 1)
+                } else {
+                    cursor += 1;
+                    continue;
+                }
+            } else {
+                let from = cursor + 1;
+                let end = text[from..]
+                    .find(char::is_whitespace)
+                    .map_or(text.len(), |offset| from + offset);
+                (&text[from..end], end)
+            };
+            let path = PathBuf::from(path_text);
+            let path = if path.is_absolute() {
+                path
+            } else {
+                cwd.join(path)
+            };
+            if path.exists() {
+                if start > text_start {
+                    inputs.push(json!({"type":"text", "text": &text[text_start..start]}));
+                }
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path_text.to_owned());
+                inputs.push(json!({"type":"mention", "name": name, "path": path}));
+                cursor = end;
+                text_start = end;
+                continue;
+            }
+        }
+        cursor += text[cursor..]
+            .chars()
+            .next()
+            .expect("índice válido")
+            .len_utf8();
+    }
+    if text_start < text.len() || inputs.is_empty() {
+        inputs.push(json!({"type":"text", "text": &text[text_start..]}));
+    }
+    if !images.is_empty() {
+        let dir = std::env::temp_dir()
+            .join("prumo-codex-images")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&dir)?;
+        temp_dirs.push(dir.clone());
+        for (index, image) in images.iter().enumerate() {
+            let extension = if image.mime == "image/jpeg" {
+                "jpg"
+            } else {
+                "png"
+            };
+            let path = dir.join(format!("image-{index}.{extension}"));
+            std::fs::write(&path, &image.data)?;
+            inputs.push(json!({"type":"localImage", "path": path}));
+        }
+    }
+    Ok(inputs)
 }
 
 pub fn permission_policy(mode: &str) -> (&'static str, &'static str) {
@@ -400,7 +598,8 @@ fn approval_decision(answer: Answer) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::permission_policy;
+    use super::{permission_policy, user_inputs};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn modos_do_prumo_mapeiam_para_politica_e_sandbox_codex() {
@@ -438,5 +637,24 @@ mod tests {
             super::approval_decision(crate::chat::backend::Answer::Deny),
             "decline"
         );
+    }
+
+    #[test]
+    fn menção_existente_vira_user_input_mention_e_mantem_texto() {
+        let dir = std::env::temp_dir().join(format!(
+            "prumo-codex-mention-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("arquivo.rs"), "fn main() {}").unwrap();
+        let inputs = user_inputs("Veja @arquivo.rs por favor", &[], &dir, &mut Vec::new()).unwrap();
+        assert_eq!(inputs[0]["text"], "Veja ");
+        assert_eq!(inputs[1]["type"], "mention");
+        assert_eq!(inputs[1]["name"], "arquivo.rs");
+        assert_eq!(inputs[2]["text"], " por favor");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

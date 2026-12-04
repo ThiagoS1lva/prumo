@@ -948,7 +948,8 @@ impl PrumoApp {
                     false,
                     history,
                     thread.model.clone().or(self.config.codex_model.clone()),
-                    "plan".into(),
+                    self.config.codex_effort.clone(),
+                    self.config.codex_permission_mode.clone(),
                     self.config.codex_binary.clone(),
                 ),
                 Provider::Antigravity => ChatSession::new_antigravity(
@@ -996,7 +997,8 @@ impl PrumoApp {
                 true,
                 Vec::new(),
                 self.config.codex_model.clone(),
-                "plan".into(),
+                self.config.codex_effort.clone(),
+                self.config.codex_permission_mode.clone(),
                 self.config.codex_binary.clone(),
             ),
         };
@@ -1084,6 +1086,7 @@ impl PrumoApp {
         let selected = self.selected.as_ref().map(|(_, id)| id.clone());
         let mut toasts: Vec<(String, String)> = Vec::new();
         let mut rate_limits = Vec::new();
+        let mut live_usage = Vec::new();
         let mut live_commands: Vec<(Provider, PathBuf, Vec<SlashCommand>)> = Vec::new();
         let mut live_mcp_status = Vec::new();
         let mut agy_turn_done = false;
@@ -1116,6 +1119,7 @@ impl PrumoApp {
                         }
                     }
                     Notice::RateLimit(rl) => rate_limits.push(rl),
+                    Notice::Usage(provider, usage) => live_usage.push((provider, usage)),
                     Notice::Commands(cmds) => {
                         live_commands.push((chat.provider, chat.cwd.clone(), cmds));
                     }
@@ -1160,6 +1164,9 @@ impl PrumoApp {
         for rl in rate_limits {
             self.apply_rate_limit(rl);
         }
+        for (provider, usage) in live_usage {
+            self.apply_live_usage(provider, usage);
+        }
         for (provider, cwd, cmds) in live_commands {
             self.cache_commands(provider, Some(cwd), cmds);
         }
@@ -1186,6 +1193,18 @@ impl PrumoApp {
         state.at = Some(now);
         let usage = usage.clone();
         for alert in self.alerts.observe(Provider::Claude, &usage, now) {
+            if self.config.notifications {
+                crate::alerts::show(&self.toast_app_id, alert);
+            }
+        }
+    }
+
+    fn apply_live_usage(&mut self, provider: Provider, usage: ProviderUsage) {
+        let now = Utc::now();
+        let state = self.usage.entry(provider).or_default();
+        state.result = Some(Ok(usage.clone()));
+        state.at = Some(now);
+        for alert in self.alerts.observe(provider, &usage, now) {
             if self.config.notifications {
                 crate::alerts::show(&self.toast_app_id, alert);
             }
@@ -1548,7 +1567,8 @@ impl PrumoApp {
                             true,
                             Vec::new(),
                             self.config.codex_model.clone(),
-                            "plan".into(),
+                            self.config.codex_effort.clone(),
+                            self.config.codex_permission_mode.clone(),
                             self.config.codex_binary.clone(),
                         ),
                     };
@@ -1603,7 +1623,8 @@ impl PrumoApp {
                                     true,
                                     Vec::new(),
                                     model.clone(),
-                                    "plan".into(),
+                                    self.config.codex_effort.clone(),
+                                    self.config.codex_permission_mode.clone(),
                                     self.config.codex_binary.clone(),
                                 ),
                             };
