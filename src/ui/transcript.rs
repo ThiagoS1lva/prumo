@@ -167,7 +167,11 @@ impl PrumoApp {
                     };
 
                     ui.add_space(8.0);
-                    if visible.is_empty() && chat.as_ref().is_none_or(|c| !c.running) {
+                    if visible.is_empty()
+                        && chat
+                            .as_ref()
+                            .is_none_or(|c| !c.running && c.pending_send.is_none())
+                    {
                         if let Some(chat) = chat.as_deref()
                             && chat.is_new
                         {
@@ -579,12 +583,23 @@ fn live_ui(
         });
     }
 
-    if chat.running && chat.approvals.is_empty() {
+    if chat.running && chat.pending_send.is_none() && chat.approvals.is_empty() {
         ui.add_space(10.0);
         working_indicator(ui);
     }
 
-    for (index, msg) in chat.queue.iter().enumerate() {
+    let pending = chat.pending_send.iter().map(|msg| (None, msg));
+    let queued = chat
+        .queue
+        .iter()
+        .enumerate()
+        .map(|(index, msg)| (Some(index), msg));
+    for (index, msg) in pending.chain(queued) {
+        let (status, color) = match index {
+            Some(_) => ("Na fila", style::TEXT_SECONDARY),
+            None if chat.running => ("Enviando…", style::TEXT_SECONDARY),
+            None => ("Falha no envio", style::RED),
+        };
         ui.add_space(8.0);
         let resp = egui::Frame::new()
             .corner_radius(12)
@@ -592,7 +607,7 @@ fn live_ui(
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    style::pill(ui, "Na fila", style::TEXT_SECONDARY);
+                    style::pill(ui, status, color);
                     match msg.images.len() {
                         0 => {}
                         1 => {
@@ -607,8 +622,17 @@ fn live_ui(
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if style::ghost_button_small(ui, "Cancelar").clicked() {
-                            actions.push(Action::CancelQueued(id.into(), index));
+                        if let Some(index) = index {
+                            if style::ghost_button_small(ui, "Cancelar").clicked() {
+                                actions.push(Action::CancelQueued(id.into(), index));
+                            }
+                        } else if !chat.running {
+                            if style::ghost_button_small(ui, "Tentar novamente").clicked() {
+                                actions.push(Action::RetrySend(id.into()));
+                            }
+                            if style::ghost_button_small(ui, "Descartar").clicked() {
+                                actions.push(Action::DiscardSend(id.into()));
+                            }
                         }
                     });
                 });

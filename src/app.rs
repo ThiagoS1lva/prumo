@@ -96,6 +96,8 @@ pub enum Action {
     AnswerApproval(String, usize, crate::chat::session::Answer),
     SetupCodexSandbox(String),
     CancelQueued(String, usize),
+    RetrySend(String),
+    DiscardSend(String),
     SetChatMode(String, String),
     SetChatModelEffort(String, Option<String>, Option<String>),
     SetIdleMinutes(u64),
@@ -1698,6 +1700,13 @@ impl PrumoApp {
                     self.prefill_chat(project, text, quote);
                 }
                 Action::SwitchNewChatProvider(id, provider) => {
+                    if self
+                        .chats
+                        .get(&id)
+                        .is_some_and(|chat| chat.pending_send.is_some())
+                    {
+                        continue;
+                    }
                     let Some(old) = self.chats.remove(&id) else {
                         continue;
                     };
@@ -1750,10 +1759,9 @@ impl PrumoApp {
                 }
                 Action::PickChatModel(id, provider, model) => {
                     self.ensure_chat(&id);
-                    let can_switch = self
-                        .chats
-                        .get(&id)
-                        .is_some_and(|c| c.is_new && c.items().is_empty() && !c.running);
+                    let can_switch = self.chats.get(&id).is_some_and(|c| {
+                        c.is_new && c.items().is_empty() && !c.running && c.pending_send.is_none()
+                    });
                     let current_provider = self.chats.get(&id).map(|c| c.provider);
                     if current_provider != Some(provider) {
                         if !can_switch {
@@ -1867,6 +1875,16 @@ impl PrumoApp {
                         c.cancel_queued(index);
                     }
                 }
+                Action::RetrySend(id) => {
+                    if let Some(chat) = self.chats.get_mut(&id) {
+                        chat.retry_send(ctx);
+                    }
+                }
+                Action::DiscardSend(id) => {
+                    if let Some(chat) = self.chats.get_mut(&id) {
+                        chat.discard_send(ctx);
+                    }
+                }
                 Action::SetChatMode(id, mode) => {
                     self.ensure_chat(&id);
                     let provider = if let Some(c) = self.chats.get_mut(&id) {
@@ -1891,7 +1909,7 @@ impl PrumoApp {
                     } else {
                         Provider::Claude
                     };
-                    // Conversa nova herda o último modelo e esforço usados naquele provider.
+                    // No Codex, só escolher um modelo muda o padrão dos próximos chats.
                     match provider {
                         Provider::Claude => {
                             self.config.model = model;
@@ -1902,7 +1920,6 @@ impl PrumoApp {
                             self.config.agy_effort = effort;
                         }
                         Provider::Codex => {
-                            self.config.codex_model = model;
                             self.config.codex_effort = effort;
                         }
                     }
@@ -2405,6 +2422,69 @@ fn select_range(ordered: &[String], anchor: Option<&str>, target: &str) -> Vec<S
 mod tests {
     use super::{QuoteSelectionPlugin, select_range};
     use eframe::egui;
+
+    #[test]
+    fn arrastar_o_titulo_da_conversa_move_a_janela() {
+        use super::{Config, PathBuf, Provider, PrumoApp, Workers};
+
+        let ctx = egui::Context::default();
+        let (workers, _updates) = Workers::with_test_updates();
+        let mut app = PrumoApp::with_workers(
+            &ctx,
+            Config {
+                last_provider: Provider::Codex,
+                ..Default::default()
+            },
+            std::env::temp_dir(),
+            workers,
+        );
+        let id = app.new_chat(Provider::Codex, PathBuf::from("C:/projeto"));
+        let title = "Uma conversa aberta na barra superior";
+        app.chats.get_mut(&id).unwrap().title = Some(title.into());
+
+        let mut render = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 400.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.titlebar(ui));
+            out.textures_delta.clear();
+            out
+        };
+        let first = render(vec![]);
+        let start = first
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == title => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("o título da conversa foi desenhado na barra");
+        render(vec![
+            egui::Event::PointerMoved(start),
+            egui::Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        let drag = render(vec![egui::Event::PointerMoved(
+            start + egui::vec2(24.0, 0.0),
+        )]);
+        assert!(
+            drag.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|command| matches!(command, egui::ViewportCommand::StartDrag))
+        );
+    }
 
     #[test]
     fn menu_codex_recarrega_apos_falha_e_completa_skill_antes_do_primeiro_turno() {

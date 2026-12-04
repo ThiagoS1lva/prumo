@@ -54,10 +54,19 @@ pub fn parse_item(value: &Value) -> Option<Item> {
         .unwrap_or_default()
         .to_owned();
     match kind {
-        "userMessage" => Some(Item::User {
-            text: text(),
-            images: Vec::new(),
-        }),
+        "userMessage" => {
+            let content: String = value["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|part| part["type"] == "text")
+                .filter_map(|part| part["text"].as_str())
+                .collect();
+            Some(Item::User {
+                text: if content.is_empty() { text() } else { content },
+                images: Vec::new(),
+            })
+        }
         "agentMessage" => Some(Item::Assistant { text: text() }),
         "exitedReviewMode" => value["review"]
             .as_str()
@@ -230,10 +239,16 @@ mod tests {
                 .unwrap();
         let items = parse(fixture["result"].clone()).unwrap();
         assert_eq!(items.len(), 5);
-        assert!(matches!(&items[0], Item::User { text, .. } if text == "Olá"));
+        assert!(matches!(&items[0], Item::User { text, .. } if text == "Olá!\nConfira os testes."));
         assert!(matches!(&items[1], Item::Thinking { text } if text == "Vou verificar"));
         assert!(matches!(&items[2], Item::Tool(tool) if tool.summary == "Rodou `cargo test`"));
         assert!(matches!(&items[3], Item::Assistant { text } if text == "Pronto."));
         assert!(matches!(&items[4], Item::Notice { text, .. } if text == "Conversa compactada"));
+    }
+
+    #[test]
+    fn mensagem_antiga_com_texto_na_raiz_ainda_aparece() {
+        let item = parse_item(&json!({ "type": "userMessage", "text": "Olá" }));
+        assert!(matches!(item, Some(Item::User { text, .. }) if text == "Olá"));
     }
 }

@@ -112,7 +112,7 @@ impl PrumoApp {
                 c.changed_outside,
                 c.available_models(),
                 c.available_efforts(),
-                c.is_new && c.items().is_empty() && !c.running,
+                c.is_new && c.items().is_empty() && !c.running && c.pending_send.is_none(),
             ),
             None => {
                 let thread_info = self
@@ -167,6 +167,11 @@ impl PrumoApp {
                 )
             }
         };
+        let queues_messages = running
+            || self
+                .chats
+                .get(id)
+                .is_some_and(|chat| chat.pending_send.is_some());
         if outside {
             egui::Frame::new()
                 .fill(style::status_bg(style::AMBER))
@@ -587,8 +592,8 @@ impl PrumoApp {
                     Some(c) => &mut c.draft,
                     None => &mut self.draft,
                 };
-                let hint = if running {
-                    "Mensagem para depois deste turno (vai para a fila)".to_string()
+                let hint = if queues_messages {
+                    "Escreva a próxima mensagem (vai para a fila)".to_string()
                 } else {
                     format!("Escreva para o {}…", provider.label())
                 };
@@ -678,7 +683,11 @@ impl PrumoApp {
                     mode_picker(ui, id, &mode, &mut self.actions);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let label = if running { "Pôr na fila" } else { "Enviar" };
+                        let label = if queues_messages {
+                            "Pôr na fila"
+                        } else {
+                            "Enviar"
+                        };
                         let send = style::primary_button(ui, label, has_text);
                         let send = if preparing {
                             send.on_disabled_hover_text("Aguardando as imagens ficarem prontas")
