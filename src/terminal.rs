@@ -6,6 +6,8 @@ use std::process::Command;
 
 use crate::model::Thread;
 
+pub(crate) mod embedded;
+
 pub fn resume(thread: &Thread, codex_binary: Option<&Path>) -> Result<(), String> {
     if !thread.cwd.is_dir() {
         return Err(format!("A pasta não existe mais: {}", thread.cwd.display()));

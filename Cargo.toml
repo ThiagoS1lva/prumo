@@ -25,6 +25,7 @@ epaint = { version = "0.38.0", default-features = false, features = ["color_font
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 memchr = "2.8.3"
 notify = "9.0.0"
+portable-pty = "0.9"
 regex = "1.13.2"
 rfd = "0.18.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
@@ -35,6 +36,7 @@ tauri-winrt-notification = "0.8.1"
 toml = "1.2.3"
 uuid = { version = "1", features = ["v4"] }
 velopack = "1.2.161"
+vt100 = "0.18.1"
 
 [profile.release]
 codegen-units = 1
