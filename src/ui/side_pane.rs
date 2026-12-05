@@ -2,7 +2,7 @@
 //!
 //! `Files` junta Alterações e o leitor de `.md`, que continuam com os próprios estados
 //! (`changes.open` e `md_viewer.open`) e viram abas quando os dois estão abertos. Abrir GitHub ou
-//! Cotas esconde `Files` sem fechá-los, e o botão de Alterações da faixa traz de volta.
+//! Cotas ou Terminal esconde `Files` sem fechá-los. O cabeçalho traz Alterações de volta.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidePane {
@@ -10,9 +10,10 @@ pub enum SidePane {
     Files,
     Github,
     Usage,
+    Terminal,
 }
 
-/// Alternar um painel pela faixa: o mesmo fecha, outro troca.
+/// Alternar um painel pelo cabeçalho: o mesmo recolhe, outro troca.
 pub fn toggle(current: Option<SidePane>, target: SidePane) -> Option<SidePane> {
     if current == Some(target) {
         None
