@@ -221,7 +221,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 - [x] Instalar o Rust (`winget install Rustlang.Rustup`, toolchain `stable-x86_64-pc-windows-msvc`) e o Visual Studio Build Tools (workload C++).
 - [x] `cargo init`, `.gitignore`, `rustfmt.toml`, CI básico.
 - [x] `.cargo/config.toml` com `rustflags = ["-C", "target-feature=+crt-static"]` para `x86_64-pc-windows-msvc`: o runtime do C vai dentro do `.exe`, que deixa de depender do `vcruntime140.dll` (Visual C++ Redistributable) na máquina.
-- [ ] **Teste de bloqueio no PC do trabalho** (adiado a pedido; fazer antes da primeira release): levar uma janela eframe vazia, compilada em release, para o PC do trabalho e rodar a partir de `%LOCALAPPDATA%`. Descobre logo se SmartScreen, AppLocker ou o antivírus corporativo bloqueiam executáveis não assinados, antes de investir no resto.
+- [x] **Teste de bloqueio no PC do trabalho:** teste do executável sem assinatura concluído, conforme confirmado pelo usuário.
 
 ### Fase 1: esqueleto
 - [x] Janela eframe com tema escuro, layout sidebar + painel principal, geometria persistida.
@@ -280,10 +280,9 @@ Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atuali
 - **Assinatura de código**, só se o teste de bloqueio da fase 0 falhar: SignPath Foundation (gratuito para open source, sujeito a aprovação), Azure Trusted Signing (pago, conferir se atende pessoa física no Brasil) ou pedir liberação à TI.
 - **Login do Antigravity pelo Prumo:** o `agy` não tem subcomando `auth` (só o login do app). Hoje a página do Antigravity só orienta a entrar pelo app; se uma versão nova do `agy` trouxer `auth login`/`status`, ligar como no Claude (`src/ui/account.rs`).
 - **Tema claro.**
-- **Codex (v0.8.0):** o que ficou fora da integração (MCP, comandos `/`, `turn/steer`, revisão, subagentes) está na seção "Depois" de [`codex.md`](codex.md).
+- **Codex:** gerenciamento de MCPs, `/plan` com modo de colaboração, `turn/steer`, outros escopos de `/review` e blocos de subagentes seguem na seção "Depois" de [`codex.md`](codex.md). A v0.9.0 adicionou comandos `/` e skills, incluindo `/compact` e `/review` das alterações locais.
 - **Arrastar e soltar para reordenar projetos** (hoje: "Mover para cima/baixo" no menu do projeto).
 - **Extras de configuração vistos na maquete da v0.5** ([`DESIGN.md`](DESIGN.md), seção 10): heatmap de uso por dia no painel de cotas, ordem manual da sidebar, aviso de turno concluído com o app em segundo plano, abrir a pasta de dados em "Sobre", ligar o GitHub em todos os projetos, excluir conversas arquivadas em lote e busca dentro das configurações.
-- **Defeitos de tela vistos na v0.9.4:** o botão de copiar dos blocos de código aparece como um quadrado (ícone sem glifo na fonte); no pé da sidebar na largura padrão, "Claude, Antigravity e Codex conectados" passa por cima da versão; e, com a conversa estreita, a dica "Enter envia…" passa por cima do nome da branch.
 
 ## 10. v0.2: chat do Claude
 

@@ -425,18 +425,24 @@ pub fn status_line(ui: &mut Ui, claude: UsageView<'_>, agy: UsageView<'_>, codex
         (true, true, false) => (style::AMBER, "Codex indisponível".to_string()),
         _ => (style::RED, "Um ou mais providers indisponíveis".to_string()),
     };
-    ui.horizontal(|ui| {
-        let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-        ui.painter().circle_filled(dot.center(), 3.0, color);
-        ui.label(RichText::new(text).size(11.5).color(style::TEXT_MUTED));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
-                    .font(FontId::monospace(10.5))
-                    .color(style::TEXT_MUTED),
-            );
-        });
-    });
+    egui::containers::Sides::new()
+        .shrink_left()
+        .truncate()
+        .show(
+            ui,
+            |ui| {
+                let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.0, color);
+                ui.label(RichText::new(text).size(11.5).color(style::TEXT_MUTED));
+            },
+            |ui| {
+                ui.label(
+                    RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
+                        .font(FontId::monospace(10.5))
+                        .color(style::TEXT_MUTED),
+                );
+            },
+        );
 }
 
 #[cfg(test)]
