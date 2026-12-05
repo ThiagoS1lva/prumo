@@ -245,7 +245,7 @@ impl PrumoApp {
                     .fit_to_exact_size(egui::Vec2::splat(18.0)),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(thread) = thread {
+                if thread.is_some() {
                     if style::ghost_button(
                         ui,
                         RichText::new(if archived { "Desarquivar" } else { "Arquivar" })
@@ -265,17 +265,6 @@ impl PrumoApp {
                     .clicked()
                     {
                         self.actions.push(Action::TogglePin(key.clone()));
-                    }
-                    if style::ghost_button(
-                        ui,
-                        RichText::new("Continuar no terminal")
-                            .size(12.5)
-                            .color(style::TEXT_SECONDARY),
-                    )
-                    .on_hover_text(thread.provider.resume_command(&thread.id))
-                    .clicked()
-                    {
-                        self.actions.push(Action::Resume(thread.clone()));
                     }
                 }
                 // O título ocupa o que sobra, alinhado à esquerda.

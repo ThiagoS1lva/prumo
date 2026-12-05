@@ -18,8 +18,15 @@ const SCROLLBACK: usize = 2_000;
 pub(crate) enum Status {
     Starting,
     Running,
+    Stopping,
     Exited,
     Failed(String),
+}
+
+impl Status {
+    pub fn is_open(&self) -> bool {
+        matches!(self, Self::Starting | Self::Running | Self::Stopping)
+    }
 }
 
 struct State {
@@ -109,6 +116,18 @@ impl Session {
         }
     }
 
+    #[cfg(all(test, windows))]
+    pub(crate) fn test_shell(ctx: egui::Context) -> Self {
+        let mut command = CommandBuilder::new("powershell.exe");
+        command.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-Command",
+            "Start-Sleep -Seconds 60",
+        ]);
+        Self::spawn(std::env::temp_dir(), command, PtySize::default(), ctx)
+    }
+
     pub fn resize(&mut self, size: PtySize) {
         if self.size != size {
             self.size = size;
@@ -129,7 +148,17 @@ impl Session {
     }
 
     pub fn stop(&mut self) {
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.status.is_open() {
+                state.status = Status::Stopping;
+            }
+        }
         self.resize.take();
+    }
+
+    pub fn status(&self) -> Status {
+        self.state.lock().unwrap().status.clone()
     }
 
     pub fn wait(&mut self) {
@@ -180,6 +209,9 @@ fn run(
     input: Receiver<Vec<u8>>,
     resize: Receiver<PtySize>,
 ) -> Result<()> {
+    if matches!(state.lock().unwrap().status, Status::Stopping) {
+        return Ok(());
+    }
     ensure!(
         cwd.is_dir(),
         "A pasta do projeto não está disponível: {}",
@@ -226,7 +258,12 @@ fn run(
             }
         }
     });
-    state.lock().unwrap().status = Status::Running;
+    {
+        let mut state = state.lock().unwrap();
+        if matches!(state.status, Status::Starting) {
+            state.status = Status::Running;
+        }
+    }
     ctx.request_repaint();
 
     let result = (|| -> Result<()> {
@@ -253,12 +290,12 @@ fn run(
         }
     })();
 
-    // Fecha a pseudoconsole enquanto o leitor ainda drena a saída final.
-    drop(stop_writer);
+    // O leitor drena a saída final e o escritor ainda pode responder à consulta do cursor.
     if child.try_wait().ok().flatten().is_none() {
         let _ = child.kill();
     }
     drop(pty.master);
+    drop(stop_writer);
     let _ = output_worker.join();
     let _ = input_worker.join();
     let _ = child.wait();

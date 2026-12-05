@@ -661,10 +661,6 @@ fn thread_entry(
             ui.close();
         }
         ui.separator();
-        if ui.button("Continuar no terminal").clicked() {
-            actions.push(Action::Resume(thread.clone()));
-            ui.close();
-        }
         if ui.button("Abrir pasta").clicked() {
             actions.push(Action::OpenFolder(thread.cwd.clone()));
             ui.close();

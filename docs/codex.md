@@ -107,7 +107,7 @@ A troca de modo com o chat rodando vale a partir do próximo turno (`turn/start`
 3. **Cota do Codex no pace.** `codex_usage.rs` + a fixture `tests/fixtures/usage/codex-ratelimits.json` (`accountId` genérico). O worker de cotas passa a sondar os três providers pelo app-server de serviço, e as Cotas e a sidebar mostram o Codex com pace e avisos do Windows. O `dados_reais` passa a incluir a sondagem do Codex.
    *`feat: cota do Codex no pace`*
 
-4. **Conversas na sidebar.** `codex_sessions.rs` com `thread/list` paginado (`sortKey: updated_at`), ignorando `ephemeral` e `source: subAgent*`. O worker de sessões ganha o serviço do Codex (notify em `~/.codex/sessions` + releitura a cada 30 s). As conversas entram no projeto pelo `cwd`, com fixar, arquivar e busca pela `Thread::key` (`codex:<id>`), e "Continuar no terminal" abre `codex resume <id>`.
+4. **Conversas na sidebar.** `codex_sessions.rs` com `thread/list` paginado (`sortKey: updated_at`), ignorando `ephemeral` e `source: subAgent*`. O worker de sessões ganha o serviço do Codex (notify em `~/.codex/sessions` + releitura a cada 30 s). As conversas entram no projeto pelo `cwd`, com fixar, arquivar e busca pela `Thread::key` (`codex:<id>`).
    *`feat: conversas do Codex na sidebar`*
 
 5. **Transcrição somente leitura.** `codex_transcript.rs`: `thread/read` → `Item` (usuário, assistente, raciocínio, `commandExecution`/`fileChange`/`mcpToolCall`/`webSearch` como `Tool` com diff, compactação e erros como `Notice`), lido numa thread. Para detectar mudança de fora, compara o `updatedAt` (ou o mtime do `path`). Testes com uma fixture de `thread/read` capturada.

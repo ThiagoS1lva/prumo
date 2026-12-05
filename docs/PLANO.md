@@ -37,7 +37,7 @@ src/
   model.rs           Thread, Provider, UsageWindow, UsageGroup, ProviderUsage
   pace.rs            cálculo do ritmo (funções puras, bem testadas)
   projects.rs        agrupa threads por projeto
-  terminal.rs        "Continuar no terminal" e "Abrir pasta"
+  terminal.rs        terminal PowerShell integrado e "Abrir pasta"
   time_fmt.rs        "agora" / 26m / 21h / 2d, "reseta em 2d 17h", datas locais
   transcript.rs      carregamento em background e cache das transcrições
   updater.rs         checagem e aplicação de atualizações via Velopack
@@ -185,7 +185,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 ### Busca, fixar, arquivar e ícone
 - Busca no topo da sidebar (`Ctrl+F` foca, `Esc` limpa), sem diferenciar maiúsculas nem acentos.
-- Menu da conversa: "Fixar no topo", "Arquivar", "Excluir", "Continuar no terminal", "Abrir pasta". As fixadas saem da lista do projeto e vão para a seção "Fixadas", no topo da sidebar (o tooltip mostra o projeto). Fixadas, arquivadas e excluídas ficam no `config.toml` pela chave `provider:id`.
+- Menu da conversa: "Fixar no topo", "Arquivar", "Excluir", "Abrir pasta". As fixadas saem da lista do projeto e vão para a seção "Fixadas", no topo da sidebar (o tooltip mostra o projeto). Fixadas, arquivadas e excluídas ficam no `config.toml` pela chave `provider:id`.
 - Ícone do app (prumo de pedreiro) gerado por `assets/make_icon.py`, embutido no `.exe` pelo `build.rs` (`winresource`), na janela e no instalador (`vpk --icon`). Ícones da interface em SVG (Solar Icons em `assets/icons/solar/`).
 
 ### Painel de pace, contexto e MCPs
@@ -201,7 +201,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 - AppUserModelID `velopack.Prumo` quando instalado; fora da instalação, o do PowerShell.
 
 ### Painel principal (conversa e leitor `.md`)
-- Cabeçalho compacto com título, provider, modelo, gasto estimado, "Continuar no terminal" (`wt -d <pasta> claude --resume <id>` ou `agy --resume <id>`, com fallback `cmd /c start`), fixar e arquivar.
+- Cabeçalho compacto com título e ações de fixar e arquivar. O painel direito tem uma aba Terminal com uma sessão de PowerShell por projeto. Encerrar uma sessão pela aba ou fechar o Prumo com terminais abertos pede confirmação.
 - Transcrição com rolagem virtualizada fluida (`TranscriptLayout` + cache de Markdown), suporte a **Citar** (arrastar para selecionar texto abre o popover de citação com comentário opcional), ferramentas/raciocínio recolhíveis e aprovações inline.
 - Compositor com destaque de Markdown ao vivo, seletor unificado de provider/modelo/esforço/favoritos (`Ctrl+1..9`), autocomplete dinâmico de comandos `/` e skills (incluindo `/artifact`), menções de arquivos com `@caminho`, anexar imagens (`Ctrl+V`, arrastar e soltar, botão de clipe) e fila de mensagens.
 - **Leitor lateral de Markdown (`.md`):** abre à direita ao clicar em caminhos `.md` no chat ou via `/artifact`, com abas recentes, recarga automática se o arquivo mudar e alternância Estilizado/Puro. Fecha automaticamente ao trocar de conversa.
@@ -280,7 +280,6 @@ Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atuali
 - **Assinatura de código**, só se o teste de bloqueio da fase 0 falhar: SignPath Foundation (gratuito para open source, sujeito a aprovação), Azure Trusted Signing (pago, conferir se atende pessoa física no Brasil) ou pedir liberação à TI.
 - **Login do Antigravity pelo Prumo:** o `agy` não tem subcomando `auth` (só o login do app). Hoje a página do Antigravity só orienta a entrar pelo app; se uma versão nova do `agy` trouxer `auth login`/`status`, ligar como no Claude (`src/ui/account.rs`).
 - **Tema claro.**
-- **Terminal integrado:** a aba Terminal abre PowerShell via ConPTY na raiz do projeto e mantém uma sessão por projeto. Faltam a ação de encerrar uma sessão com confirmação, o aviso ao fechar o Prumo com terminais abertos e a remoção de "Continuar no terminal".
 - **Codex:** gerenciamento de MCPs, `/plan` com modo de colaboração, `turn/steer`, outros escopos de `/review` e blocos de subagentes seguem na seção "Depois" de [`codex.md`](codex.md). A v0.9.0 adicionou comandos `/` e skills, incluindo `/compact` e `/review` das alterações locais.
 - **Arrastar e soltar para reordenar projetos** (hoje: "Mover para cima/baixo" no menu do projeto).
 - **Extras de configuração vistos na maquete da v0.5** ([`DESIGN.md`](DESIGN.md), seção 10): heatmap de uso por dia no painel de cotas, ordem manual da sidebar, aviso de turno concluído com o app em segundo plano, abrir a pasta de dados em "Sobre", ligar o GitHub em todos os projetos, excluir conversas arquivadas em lote e busca dentro das configurações.

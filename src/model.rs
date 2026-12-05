@@ -31,29 +31,12 @@ impl Provider {
         }
     }
 
-    /// Executável oficial do provider, usado para sondar a cota e para "Continuar no terminal".
-    pub fn binary(self) -> &'static str {
-        match self {
-            Provider::Claude => "claude",
-            Provider::Antigravity => "agy",
-            Provider::Codex => "codex",
-        }
-    }
-
     /// Identificador estável usado nas chaves guardadas no `config.toml`.
     pub fn slug(self) -> &'static str {
         match self {
             Provider::Claude => "claude",
             Provider::Antigravity => "antigravity",
             Provider::Codex => "codex",
-        }
-    }
-
-    /// Comando mostrado ao retomar a conversa num terminal.
-    pub fn resume_command(self, id: &str) -> String {
-        match self {
-            Provider::Codex => format!("codex resume {id}"),
-            _ => format!("{} --resume {id}", self.binary()),
         }
     }
 }

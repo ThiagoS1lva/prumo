@@ -1,4 +1,4 @@
-//! Painel principal: detalhes da thread selecionada e "Continuar no terminal".
+//! Painel principal: detalhes da thread selecionada.
 
 use eframe::egui::{self, RichText};
 
@@ -77,12 +77,6 @@ impl PrumoApp {
         let pinned = self.config.pinned.contains(&key);
         let archived = self.config.archived.contains(&key);
         ui.horizontal(|ui| {
-            if style::secondary_button(ui, "Continuar no terminal")
-                .on_hover_text(thread.provider.resume_command(&thread.id))
-                .clicked()
-            {
-                self.actions.push(Action::Resume(thread.clone()));
-            }
             if style::ghost_button(
                 ui,
                 RichText::new(if pinned { "Desafixar" } else { "Fixar no topo" })
