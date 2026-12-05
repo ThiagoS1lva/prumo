@@ -2126,7 +2126,7 @@ mod tests {
 
     #[test]
     fn markdown_layouter_preserva_texto_exato() {
-        let input = "# Título\n• item com `codigo`, **negrito**, *italico*, @src/app.rs, @\"pasta com espaco/x.rs\" e email a@b.com\n```rust\nfn a() {}\n```\n";
+        let input = "# Título 😀\n• item com `codigo 🤔`, **negrito 🚀**, *italico*, @src/app.rs, @\"pasta com espaco/x.rs\" e email a@b.com\n```rust\nfn a() {}\n```\n";
         let job = markdown_layout_job(input, 400.0, style::ACCENT_CLAUDE);
         assert_eq!(job.text, input);
         assert!(job.sections.len() >= 6);
