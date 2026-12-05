@@ -1105,11 +1105,16 @@ impl PrumoApp {
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new("Enter envia · Shift+Enter quebra linha · / comandos")
-                        .size(11.0)
-                        .color(style::TEXT_MUTED),
-                );
+                if ui.available_width() > 0.0 {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("Enter envia · Shift+Enter quebra linha · / comandos")
+                                .size(11.0)
+                                .color(style::TEXT_MUTED),
+                        )
+                        .truncate(),
+                    );
+                }
             });
         });
     }

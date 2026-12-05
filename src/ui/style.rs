@@ -324,6 +324,29 @@ fn install_windows_fonts(ctx: &egui::Context) {
         changed = true;
     }
 
+    // O CommonMark usa 🗐 e ✔ no botão de copiar dos blocos de código.
+    if let Some(bytes) = first_font(&fonts_dir, &["seguisym.ttf"]) {
+        defs.font_data.insert(
+            "segoe_ui_symbol".into(),
+            Arc::new(FontData::from_owned(bytes)),
+        );
+        defs.families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .push("segoe_ui_symbol".into());
+        changed = true;
+    }
+
+    if let Some(bytes) = first_font(&fonts_dir, &["seguiemj.ttf"]) {
+        let name = "segoe_ui_emoji".to_owned();
+        defs.font_data
+            .insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
+        for chain in defs.families.values_mut() {
+            chain.push(name.clone());
+        }
+        changed = true;
+    }
+
     if changed {
         ctx.set_fonts(defs);
     }
@@ -655,5 +678,44 @@ mod tests {
                 )
                 .is_ok()
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fonte_do_botao_de_copiar_codigo_tem_os_dois_simbolos() {
+        let ctx = egui::Context::default();
+        install_windows_fonts(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            assert!(ui.fonts_mut(|fonts| fonts.has_glyphs(&FontId::proportional(12.0), "🗐✔")));
+        });
+        out.textures_delta.clear();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn emojis_tem_glifos_no_texto_normal_no_negrito_e_no_codigo() {
+        let ctx = egui::Context::default();
+        install_windows_fonts(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.fonts_mut(|fonts| {
+                for family in [
+                    FontFamily::Proportional,
+                    bold_family(),
+                    FontFamily::Monospace,
+                ] {
+                    let font = FontId::new(14.0, family);
+                    for emoji in ['😀', '🚀', '🤔'] {
+                        assert!(fonts.has_glyph(&font, emoji), "{emoji} ausente em {font:?}");
+                        let galley =
+                            fonts.layout_no_wrap(emoji.to_string(), font.clone(), Color32::WHITE);
+                        assert!(
+                            galley.mesh_bounds.is_positive(),
+                            "{emoji} vazio em {font:?}"
+                        );
+                    }
+                }
+            });
+        });
+        out.textures_delta.clear();
     }
 }
