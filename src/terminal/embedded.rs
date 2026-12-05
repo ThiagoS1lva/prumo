@@ -341,6 +341,7 @@ mod tests {
     #[test]
     fn powershell_recebe_texto_e_redimensiona_no_projeto() {
         let cwd = std::env::temp_dir();
+        let expected_cwd = std::fs::canonicalize(&cwd).unwrap();
         let mut command = CommandBuilder::new("powershell.exe");
         command.args([
             "-NoLogo",
@@ -348,6 +349,8 @@ mod tests {
             "-Command",
             "Write-Host ('DIR=' + (Get-Location).Path); \
              $answer = Read-Host 'PRUMO_INPUT'; \
+             $deadline = [DateTime]::UtcNow.AddSeconds(3); \
+             while ([Console]::WindowWidth -eq 80 -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 20 }; \
              1..45 | ForEach-Object { Write-Host ('LINHA=' + $_) }; \
              Write-Host ('PRUMO_RESULT=' + $answer + ':' + [Console]::WindowWidth) -ForegroundColor Green",
         ]);
@@ -358,9 +361,13 @@ mod tests {
         };
         let mut session = Session::spawn(cwd.clone(), command, size, egui::Context::default());
         wait_until(&session, "inicialização", |screen, _| {
-            let text = screen.contents().to_lowercase();
-            text.contains(&format!("dir={}", crate::projects::norm(&cwd)))
-                && text.contains("prumo_input")
+            let text = screen.contents();
+            let reported_cwd = text.lines().find_map(|line| line.strip_prefix("DIR="));
+            // O Windows pode fornecer TEMP com um alias curto e o PowerShell mostrar o caminho longo.
+            text.contains("PRUMO_INPUT")
+                && reported_cwd
+                    .and_then(|path| std::fs::canonicalize(path).ok())
+                    .is_some_and(|path| path == expected_cwd)
         });
         session.resize(PtySize { cols: 100, ..size });
         wait_until(&session, "redimensionamento", |screen, _| {
