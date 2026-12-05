@@ -4,6 +4,7 @@ version = "0.10.3"
 edition = "2024"
 description = "ADE minimalista: conversas do Claude, Antigravity e Codex por projeto e o ritmo (pace) das cotas."
 publish = false
+license = "MIT"
 
 [dependencies]
 anyhow = "1.0.105"

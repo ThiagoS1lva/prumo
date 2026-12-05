@@ -38,3 +38,11 @@ Os projetos e preferências ficam em `%APPDATA%\prumo\config.toml`. O Prumo nunc
 - [docs/v0.4.md](docs/v0.4.md) — refinamento visual e evoluções de UI/UX (v0.3.1–v0.3.8).
 - [docs/imagens.md](docs/imagens.md) — suporte a imagens no chat (Claude e Antigravity).
 - [docs/mcp.md](docs/mcp.md) — gerenciamento completo de servidores MCP (Claude e Antigravity).
+
+## Contribuir
+
+Veja [CONTRIBUTING.md](CONTRIBUTING.md) ([English](CONTRIBUTING.en.md)), o [Código de Conduta](CODE_OF_CONDUCT.md) e a [política de segurança](SECURITY.md).
+
+## Licença
+
+[MIT](LICENSE).
