@@ -76,18 +76,17 @@ impl CodexRpc {
     ) -> anyhow::Result<Self> {
         let binary = crate::sources::codex_bin::find(configured_binary)
             .context("`codex` não encontrado; configure codex_binary no config.toml")?;
-        Self::spawn_command(&binary, &["app-server"], cwd, ctx)
+        let mut command = Command::new(binary);
+        command.arg("app-server");
+        Self::spawn_command(command, cwd, ctx)
     }
 
     fn spawn_command(
-        binary: &Path,
-        args: &[&str],
+        mut command: Command,
         cwd: &Path,
         ctx: &egui::Context,
     ) -> anyhow::Result<Self> {
-        let mut command = Command::new(binary);
         command
-            .args(args)
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -97,9 +96,12 @@ impl CodexRpc {
             use std::os::windows::process::CommandExt;
             command.creation_flags(CREATE_NO_WINDOW);
         }
-        let mut child = command
-            .spawn()
-            .with_context(|| format!("abrir o app-server do Codex ({})", binary.display()))?;
+        let mut child = command.spawn().with_context(|| {
+            format!(
+                "abrir o app-server do Codex ({})",
+                Path::new(command.get_program()).display()
+            )
+        })?;
         let stdin = child.stdin.take().context("stdin do app-server do Codex")?;
         let stdout = child
             .stdout
@@ -377,6 +379,8 @@ mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    mod fake_app_server;
+
     struct TempDir(std::path::PathBuf);
 
     impl TempDir {
@@ -397,93 +401,18 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
     #[test]
     fn app_server_falso_faz_handshake_e_encaminha_notificacoes_e_pedidos() {
         let temp = TempDir::new();
-        let script = temp.0.join("fake-app-server.ps1");
-        std::fs::write(
-            &script,
-            r#"
-param([Parameter(Mandatory = $true)][string]$ExpectedCwd)
-
-while ($null -ne ($line = [Console]::In.ReadLine())) {
-  $request = ConvertFrom-Json $line
-  if ($null -eq $request.id) { continue }
-  if ($request.method -eq 'roundtrip') {
-    [Console]::Out.WriteLine('{"jsonrpc":"2.0","method":"server/notice","params":{"ok":true}}')
-    [Console]::Out.WriteLine('{"jsonrpc":"2.0","id":"server-1","method":"item/permissions/requestApproval","params":{"itemId":"item-1"}}')
-  }
-  if ($request.method -eq 'initialize') {
-    $result = @{ userAgent = 'fake-codex'; codexHome = 'C:/fake/.codex'; platformFamily = 'windows'; platformOs = 'windows' }
-  } elseif ($request.method -eq 'model/list') {
-    $result = @{ data = @(@{ id = 'visible'; hidden = $false }, @{ id = 'hidden'; hidden = $true }) }
-  } elseif ($request.method -eq 'skills/list') {
-    $cwds = @($request.params.cwds)
-    if ($cwds.Count -ne 1 -or $cwds[0] -cne $ExpectedCwd) {
-      @{ jsonrpc = '2.0'; id = $request.id; error = @{ code = -32602; message = 'skills/list recebeu outra pasta' } } | ConvertTo-Json -Compress -Depth 10
-      continue
-    }
-    $result = @{ data = @(@{ cwd = (Get-Location).Path; skills = @(
-      @{ name = 'revisar'; description = 'Revisar'; path = (Join-Path $ExpectedCwd 'projeto/SKILL.md'); enabled = $true },
-      @{ name = 'revisar'; description = 'Revisar'; path = (Join-Path $ExpectedCwd 'usuario/SKILL.md'); enabled = $true },
-      @{ name = 'desabilitada'; description = 'Oculta'; path = (Join-Path $ExpectedCwd 'oculta/SKILL.md'); enabled = $false }
-    ) }) }
-  } elseif ($request.method -eq 'turn/start') {
-    $skill = $request.params.input | Where-Object type -eq 'skill'
-    if ($skill.name -ne 'revisar' -or $skill.path -ne (Join-Path $ExpectedCwd 'usuario/SKILL.md')) { exit 14 }
-    if ($request.params.input[0].text -ne '$revisar confira os testes') { exit 15 }
-    $deadline = [DateTime]::UtcNow.AddSeconds(5)
-    while (-not (Test-Path (Join-Path $ExpectedCwd 'confirmar-envio'))) {
-      if ([DateTime]::UtcNow -gt $deadline) { exit 18 }
-      Start-Sleep -Milliseconds 10
-    }
-    $result = @{ turn = @{ id = 'turn-skill' } }
-    @{ jsonrpc = '2.0'; method = 'item/completed'; params = @{ threadId = 't1'; item = @{ type = 'agentMessage'; text = 'Resposta da skill' } } } | ConvertTo-Json -Compress -Depth 10
-    @{ jsonrpc = '2.0'; method = 'turn/completed'; params = @{ threadId = 't1'; turn = @{ id = 'turn-skill'; status = 'completed' } } } | ConvertTo-Json -Compress -Depth 10
-  } elseif ($request.method -in @('thread/compact/start', 'review/start')) {
-    if ($request.params.threadId -ne 't1') { exit 16 }
-    if ($request.method -eq 'review/start') {
-      if ($request.params.target.type -ne 'uncommittedChanges' -or $request.params.delivery -ne 'inline') { exit 17 }
-      if ($reviewed) {
-        @{ jsonrpc = '2.0'; id = $request.id; error = @{ code = -32602; message = 'Revisao indisponivel' } } | ConvertTo-Json -Compress -Depth 10
-        continue
-      }
-      $reviewed = $true
-      @{ jsonrpc = '2.0'; method = 'item/completed'; params = @{ threadId = 't1'; item = @{ type = 'exitedReviewMode'; review = 'Resultado da revisao' } } } | ConvertTo-Json -Compress -Depth 10
-    }
-    $turn = @{ id = $request.method; status = 'inProgress' }
-    @{ jsonrpc = '2.0'; method = 'turn/started'; params = @{ threadId = 't1'; turn = $turn } } | ConvertTo-Json -Compress -Depth 10
-    $turn.status = 'completed'
-    @{ jsonrpc = '2.0'; method = 'turn/completed'; params = @{ threadId = 't1'; turn = $turn } } | ConvertTo-Json -Compress -Depth 10
-    $result = @{}
-  } else {
-    $result = @{ method = $request.method }
-  }
-  @{ jsonrpc = '2.0'; id = $request.id; result = $result } | ConvertTo-Json -Compress -Depth 10
-}
-"#,
-        )
-        .unwrap();
-
-        let mut rpc = CodexRpc::spawn_command(
-            Path::new("powershell.exe"),
-            &[
-                "-NoProfile",
-                "-NonInteractive",
-                "-File",
-                script.to_str().unwrap(),
-                "-ExpectedCwd",
-                temp.0.to_str().unwrap(),
-            ],
-            &temp.0,
-            &egui::Context::default(),
-        )
-        .unwrap();
+        let ctx = egui::Context::default();
+        let mut rpc =
+            CodexRpc::spawn_command(fake_app_server::command(&temp.0), &temp.0, &ctx).unwrap();
         let initialized = rpc
             .initialize("prumo-test", "Prumo Test", "0.7.0", Duration::from_secs(5))
             .unwrap();
         assert_eq!(initialized.user_agent, "fake-codex");
+        // O executor de testes escreve um cabeçalho antes de iniciar o servidor falso.
+        rpc.take_errors();
         let models = rpc.list_models().unwrap();
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].id, "visible");
@@ -510,7 +439,6 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         assert_eq!(skills[0].name, skills[1].name);
         assert_ne!(skills[0].path, skills[1].path);
 
-        let ctx = egui::Context::default();
         let backend = CodexBackend::with_test_connection("t1".into(), temp.0.clone(), rpc);
         let mut session = ChatSession::new(
             "t1".into(),
