@@ -32,7 +32,7 @@ pub fn paint_logo(ui: &Ui, provider: Provider, rect: Rect) {
 }
 
 /// Ícones do pacote Solar (estilo Linear/Bold) embutidos como SVG.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum SolarIcon {
     Settings,
     Thinking,

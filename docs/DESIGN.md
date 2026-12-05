@@ -83,11 +83,11 @@ Regras:
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ ▣ Prumo / projeto / título da conversa                        — □ ×     │ barra de título (38)
 ├────┬───────────────┬──────────────────────────────┬──────────────────────┤
-│ 💬 │ Buscar        │ Título da conversa       ⋯   │ Alterações | X.md    │
-│ ＋ │ Fixadas       │                              │                      │
-│ ±5 │ Projetos      │   transcrição (até 740)      │   painel lateral     │
-│ ⎇• │  conversas    │                              │   (400)              │
-│ ◔  │ Sugestões     │                              │                      │
+│ 💬 │ Buscar        │ Título da conversa       ⋯   │ >_   ◔   ⎇•   ±5     │
+│ ＋ │ Fixadas       │                              │ Alterações | X.md    │
+│    │ Projetos      │   transcrição (até 740)      │   painel lateral     │
+│    │  conversas    │                              │   (400)              │
+│    │ Sugestões     │                              │                      │
 │    │ ┌Cotas──────┐ │  ┌ campo de mensagem ─────┐  │                      │
 │ ⚙  │ └───────────┘ │  └────────────────────────┘  │                      │
 │ TO │ ● status  v.. │  chips: projeto · branch · ctx│                      │
@@ -100,14 +100,13 @@ Regras:
 - **Faixa de ícones** (48 px, sobre o `BG_BASE`, sem cartão), de cima para baixo:
   - Conversas (mostra ou esconde a sidebar);
   - Nova conversa;
-  - Alterações, com o número de arquivos;
-  - GitHub, com o ponto do status do CI;
-  - Cotas;
   - espaço;
   - Configurações;
   - avatar.
   
-  O item ativo tem fundo `BG_SURFACE` e um traço de 2 px da assinatura à esquerda. Alterações, GitHub e Cotas abrem e fecham o painel lateral.
+  O item ativo tem fundo `BG_SURFACE` e um traço de 2 px da assinatura à esquerda.
+- **Cabeçalho do painel direito:** quatro ícones fixos no topo direito: Terminal, Cotas e contexto, GitHub e Alterações. O GitHub mostra o ponto de status do CI, e Alterações mostra a contagem de arquivos. O ícone ativo tem fundo `BG_SURFACE` e um traço de 2 px na base. Um clique abre ou troca o conteúdo, e clicar no ícone ativo recolhe o painel sem mover os botões.
+- **Janela estreita:** a lista de projetos sai temporariamente de cena quando o painel direito toma seu espaço. O ícone Conversas, `Ctrl+B` e `Ctrl+F` podem trazê-la de volta, recolhendo o painel direito.
 - **Sidebar:**
   - Busca, Fixadas, Projetos (com conversas) e Sugestões.
   - No pé, o **bloco de cotas** e a linha de status dos agentes com a versão.

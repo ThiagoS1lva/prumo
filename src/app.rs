@@ -2144,7 +2144,7 @@ impl eframe::App for PrumoApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm_close = true;
         }
-        self.global_shortcuts(&ctx);
+        self.global_shortcuts(&ctx, self.projects_sidebar_fits(ui.available_width()));
         self.side_pane = crate::ui::side_pane::follow_files(
             self.side_pane,
             self.files_open_before,
@@ -2158,23 +2158,29 @@ impl eframe::App for PrumoApp {
         // cartões com `GAP` entre eles (veja docs/DESIGN.md, seção 5).
         use crate::ui::style::{BG_BASE, GAP, panel_frame};
         let gap = GAP as i8;
+        let workspace_width = ui.available_width();
+        let projects_fit = self.projects_sidebar_fits(workspace_width);
         egui::Panel::left("faixa")
             .exact_size(crate::ui::rail::RAIL_WIDTH)
             .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(BG_BASE))
-            .show(ui, |ui| self.rail(ui));
+            .show(ui, |ui| self.rail(ui, projects_fit));
 
-        // A conversa fica com pelo menos `MIN_CENTER`: a sidebar e o painel lateral encolhem
-        // antes (sem isso, numa janela estreita a conversa passava por baixo da sidebar).
-        const MIN_CENTER: f32 = 380.0;
-        let reserve_pane = if self.side_pane.is_some() { 320.0 } else { 0.0 };
-        let sidebar_max = (ui.available_width() - MIN_CENTER - reserve_pane).clamp(220.0, 480.0);
-        if self.show_sidebar {
+        // Em janelas estreitas o painel direito ocupa temporariamente o espaço da lista.
+        let show_projects = self.show_sidebar && self.projects_sidebar_fits(workspace_width);
+        if show_projects {
+            let reserve_pane = if self.side_pane.is_some() {
+                MIN_SIDE_PANE
+            } else {
+                0.0
+            };
+            let sidebar_max =
+                (ui.available_width() - MIN_CENTER - reserve_pane).clamp(MIN_SIDEBAR, 480.0);
             egui::Panel::left("sidebar")
                 .resizable(true)
                 .default_size(264.0)
-                .size_range(220.0..=sidebar_max)
+                .size_range(MIN_SIDEBAR..=sidebar_max)
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
                     left: 0,
@@ -2199,7 +2205,9 @@ impl eframe::App for PrumoApp {
             egui::Panel::right("painel_lateral")
                 .resizable(true)
                 .default_size(400.0)
-                .size_range(320.0..=(ui.available_width() - MIN_CENTER).clamp(320.0, 780.0))
+                .size_range(
+                    MIN_SIDE_PANE..=(ui.available_width() - MIN_CENTER).clamp(MIN_SIDE_PANE, 780.0),
+                )
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
                     left: gap,
@@ -2212,10 +2220,14 @@ impl eframe::App for PrumoApp {
                         .inner_margin(egui::Margin::symmetric(14, 12))
                         .show(ui, |ui| {
                             ui.set_min_size(ui.available_size());
+                            self.side_pane_toolbar(ui, 0.0);
                             match pane {
                                 SidePane::Files => self.side_panel(ui),
                                 SidePane::Github => self.github_panel(ui),
                                 SidePane::Usage => self.usage_panel(ui),
+                                SidePane::Terminal => {
+                                    ui.weak("O PowerShell estará disponível na próxima etapa.");
+                                }
                             }
                         });
                 });
@@ -2235,7 +2247,7 @@ impl eframe::App for PrumoApp {
 
         self.transcript_rect = None;
         let central = egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
-            left: if self.show_sidebar { 0 } else { 2 },
+            left: if show_projects { 0 } else { 2 },
             right: if pane.is_some() { 0 } else { gap },
             top: 0,
             bottom: gap,
@@ -2245,6 +2257,11 @@ impl eframe::App for PrumoApp {
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
+                    if pane.is_none() {
+                        // Mesmo alinhamento de quando a barra está dentro do painel direito.
+                        ui.add_space(4.0);
+                        self.side_pane_toolbar(ui, 6.0);
+                    }
                     self.central(ui, &ctx);
                 });
         });
@@ -2260,7 +2277,26 @@ impl eframe::App for PrumoApp {
     }
 }
 
+const MIN_CENTER: f32 = 380.0;
+const MIN_SIDE_PANE: f32 = 320.0;
+const MIN_SIDEBAR: f32 = 220.0;
+
 impl PrumoApp {
+    fn projects_sidebar_fits(&self, workspace_width: f32) -> bool {
+        self.side_pane.is_none()
+            || workspace_width
+                >= crate::ui::rail::RAIL_WIDTH + MIN_SIDEBAR + MIN_CENTER + MIN_SIDE_PANE
+    }
+
+    pub(crate) fn toggle_projects_sidebar(&mut self, projects_fit: bool) {
+        if projects_fit {
+            self.show_sidebar = !self.show_sidebar;
+        } else {
+            self.show_sidebar = true;
+            self.side_pane = None;
+        }
+    }
+
     /// Conteúdo do cartão central: a conversa selecionada ou a tela inicial.
     fn central(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let thread = self.selected_thread().cloned();
@@ -2312,7 +2348,7 @@ impl PrumoApp {
     }
 
     /// Atalhos que valem com qualquer painel aberto ou fechado.
-    fn global_shortcuts(&mut self, ctx: &egui::Context) {
+    fn global_shortcuts(&mut self, ctx: &egui::Context, projects_fit: bool) {
         let (ctrl_b, ctrl_n, ctrl_comma, ctrl_f, ctrl_shift_g) = ctx.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::B),
@@ -2326,11 +2362,14 @@ impl PrumoApp {
             )
         });
         if ctrl_b {
-            self.show_sidebar = !self.show_sidebar;
+            self.toggle_projects_sidebar(projects_fit);
         }
         // A busca fica na sidebar: Ctrl+F com ela escondida mostra e foca (no `search_box`).
         if ctrl_f {
             self.show_sidebar = true;
+            if !projects_fit {
+                self.side_pane = None;
+            }
         }
         if ctrl_n && let Some(cwd) = self.new_chat_cwd() {
             self.actions
@@ -2447,6 +2486,76 @@ fn select_range(ordered: &[String], anchor: Option<&str>, target: &str) -> Vec<S
 mod tests {
     use super::{QuoteSelectionPlugin, select_range};
     use eframe::egui;
+
+    #[test]
+    fn botoes_do_painel_direito_ficam_fixos_ao_alternar() {
+        use super::{Config, PrumoApp, Workers};
+        use crate::ui::{side_pane::SidePane, widgets::SolarIcon};
+        use eframe::App as _;
+
+        for width in [1100.0, 640.0] {
+            let ctx = egui::Context::default();
+            let (workers, _updates) = Workers::with_test_updates();
+            let mut app =
+                PrumoApp::with_workers(&ctx, Config::default(), std::env::temp_dir(), workers);
+            app.changes.open_for(std::env::temp_dir());
+            app.files_open_before = (true, false);
+            let mut frame = eframe::Frame::_new_kittest();
+            let buttons = [
+                SolarIcon::Run,
+                SolarIcon::Gauge,
+                SolarIcon::Github,
+                SolarIcon::Changes,
+            ];
+            let mut render = |app: &mut PrumoApp, events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 640.0),
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+                output.textures_delta.clear();
+                buttons.map(|icon| {
+                    ctx.read_response(egui::Id::unique(("navigation_button", icon)))
+                        .expect("o botão está visível")
+                        .rect
+                })
+            };
+
+            let closed = render(&mut app, vec![]);
+            for (index, pane) in [
+                SidePane::Terminal,
+                SidePane::Usage,
+                SidePane::Github,
+                SidePane::Files,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let pos = closed[index].center();
+                for expected in [Some(pane), None] {
+                    render(&mut app, vec![egui::Event::PointerMoved(pos)]);
+                    for pressed in [true, false] {
+                        render(
+                            &mut app,
+                            vec![egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: egui::Modifiers::NONE,
+                            }],
+                        );
+                    }
+                    assert_eq!(app.side_pane, expected);
+                    assert_eq!(render(&mut app, vec![]), closed);
+                }
+            }
+            assert!(app.changes.open, "recolher preserva o diff aberto");
+        }
+    }
 
     #[test]
     fn arrastar_o_titulo_da_conversa_move_a_janela() {

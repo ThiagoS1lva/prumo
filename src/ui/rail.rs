@@ -1,6 +1,5 @@
-//! Faixa de ícones da esquerda (48 px, sobre o `BG_BASE`): Conversas, Nova conversa, Alterações,
-//! GitHub, Cotas e, embaixo, Configurações e o avatar. Alterações, GitHub e Cotas abrem e fecham
-//! o painel lateral único (veja `side_pane`).
+//! Faixa de navegação esquerda e botões do painel direito. As duas áreas usam o mesmo
+//! tamanho de ícone e estilo de indicadores.
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Rect, Response, Sense, Ui, Vec2, pos2,
@@ -24,20 +23,20 @@ enum Badge {
 }
 
 impl PrumoApp {
-    pub(crate) fn rail(&mut self, ui: &mut Ui) {
+    pub(crate) fn rail(&mut self, ui: &mut Ui, projects_fit: bool) {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.add_space(2.0);
 
         if rail_button(
             ui,
             SolarIcon::Chat,
-            self.show_sidebar,
+            self.show_sidebar && projects_fit,
             "Conversas (Ctrl+B)",
             Badge::None,
         )
         .clicked()
         {
-            self.show_sidebar = !self.show_sidebar;
+            self.toggle_projects_sidebar(projects_fit);
         }
 
         let new_cwd = self.new_chat_cwd();
@@ -57,61 +56,6 @@ impl PrumoApp {
         {
             self.actions
                 .push(Action::NewChat(self.config.last_provider, cwd));
-        }
-
-        let changed = self
-            .current_project()
-            .and_then(|p| self.git.get(&p))
-            .and_then(crate::app::GitEntry::status)
-            .map_or(0, |s| s.staged + s.unstaged + s.untracked + s.conflicts);
-        let files_shown = self.side_pane == Some(SidePane::Files) && self.changes.open;
-        if rail_button(
-            ui,
-            SolarIcon::Changes,
-            files_shown,
-            "Alterações (Ctrl+Shift+G)",
-            if changed > 0 {
-                Badge::Count(changed)
-            } else {
-                Badge::None
-            },
-        )
-        .clicked()
-        {
-            self.actions.push(Action::ToggleChanges(None));
-        }
-
-        let ci = self.active_ci_state();
-        let gh_hover = match ci {
-            Some(crate::sources::github::CiState::Success) => "GitHub · CI passou",
-            Some(crate::sources::github::CiState::Pending) => "GitHub · CI em andamento",
-            Some(crate::sources::github::CiState::Failure) => "GitHub · CI falhou",
-            None => "GitHub (PR e CI)",
-        };
-        if rail_button(
-            ui,
-            SolarIcon::Github,
-            self.side_pane == Some(SidePane::Github),
-            gh_hover,
-            ci.map_or(Badge::None, |c| {
-                Badge::Dot(crate::ui::github_panel::ci_color(c))
-            }),
-        )
-        .clicked()
-        {
-            self.side_pane = side_pane::toggle(self.side_pane, SidePane::Github);
-        }
-
-        if rail_button(
-            ui,
-            SolarIcon::Gauge,
-            self.side_pane == Some(SidePane::Usage),
-            "Cotas e contexto",
-            Badge::None,
-        )
-        .clicked()
-        {
-            self.side_pane = side_pane::toggle(self.side_pane, SidePane::Usage);
         }
 
         // Configurações e avatar ficam no pé da faixa.
@@ -143,6 +87,90 @@ impl PrumoApp {
             }
         });
     }
+
+    pub(crate) fn side_pane_toolbar(&mut self, ui: &mut Ui, inset: f32) {
+        let before = self.side_pane;
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), BUTTON), layout, |ui| {
+            ui.add_space(inset);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let changed = self
+                .current_project()
+                .and_then(|p| self.git.get(&p))
+                .and_then(crate::app::GitEntry::status)
+                .map_or(0, |s| s.staged + s.unstaged + s.untracked + s.conflicts);
+            let files_shown = self.side_pane == Some(SidePane::Files)
+                && self.changes.open
+                && !(self.md_viewer.open && self.changes.show_markdown);
+            if pane_button(
+                ui,
+                SolarIcon::Changes,
+                files_shown,
+                "Alterações (Ctrl+Shift+G)",
+                if changed > 0 {
+                    Badge::Count(changed)
+                } else {
+                    Badge::None
+                },
+            )
+            .clicked()
+            {
+                if files_shown {
+                    self.side_pane = None;
+                } else {
+                    self.actions.push(Action::ToggleChanges(None));
+                }
+            }
+
+            let ci = self.active_ci_state();
+            let gh_hover = match ci {
+                Some(crate::sources::github::CiState::Success) => "GitHub · CI passou",
+                Some(crate::sources::github::CiState::Pending) => "GitHub · CI em andamento",
+                Some(crate::sources::github::CiState::Failure) => "GitHub · CI falhou",
+                None => "GitHub (PR e CI)",
+            };
+            if pane_button(
+                ui,
+                SolarIcon::Github,
+                self.side_pane == Some(SidePane::Github),
+                gh_hover,
+                ci.map_or(Badge::None, |c| {
+                    Badge::Dot(crate::ui::github_panel::ci_color(c))
+                }),
+            )
+            .clicked()
+            {
+                self.side_pane = side_pane::toggle(self.side_pane, SidePane::Github);
+            }
+
+            if pane_button(
+                ui,
+                SolarIcon::Gauge,
+                self.side_pane == Some(SidePane::Usage),
+                "Cotas e contexto",
+                Badge::None,
+            )
+            .clicked()
+            {
+                self.side_pane = side_pane::toggle(self.side_pane, SidePane::Usage);
+            }
+            if pane_button(
+                ui,
+                SolarIcon::Run,
+                self.side_pane == Some(SidePane::Terminal),
+                "Terminal",
+                Badge::None,
+            )
+            .clicked()
+            {
+                self.side_pane = side_pane::toggle(self.side_pane, SidePane::Terminal);
+            }
+        });
+        if self.side_pane != before {
+            ui.ctx().request_repaint();
+        }
+        ui.add_space(4.0);
+    }
 }
 
 /// Botão quadrado da faixa: fundo `BG_SURFACE` e traço de 2 px da assinatura quando ativo.
@@ -150,30 +178,58 @@ fn rail_button(ui: &mut Ui, icon: SolarIcon, active: bool, tip: &str, badge: Bad
     let rail = ui.max_rect();
     let (row, _) = ui.allocate_exact_size(Vec2::new(rail.width(), BUTTON), Sense::hover());
     let rect = Rect::from_center_size(row.center(), Vec2::splat(BUTTON));
+    navigation_button(ui, rect, icon, active, tip, badge, Some(rail.left()))
+}
+
+fn pane_button(ui: &mut Ui, icon: SolarIcon, active: bool, tip: &str, badge: Badge) -> Response {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(BUTTON), Sense::hover());
+    navigation_button(ui, rect, icon, active, tip, badge, None)
+}
+
+fn navigation_button(
+    ui: &Ui,
+    rect: Rect,
+    icon: SolarIcon,
+    active: bool,
+    tip: &str,
+    badge: Badge,
+    rail_left: Option<f32>,
+) -> Response {
     let resp = ui
-        .interact(rect, ui.scope_id().with(tip), Sense::click())
+        .interact(
+            rect,
+            egui::Id::unique(("navigation_button", icon)),
+            Sense::click(),
+        )
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(tip);
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, tip)
+    });
     if !ui.is_rect_visible(rect) {
         return resp;
     }
     let painter = ui.painter();
     let fill = if active {
         style::BG_SURFACE
-    } else if resp.hovered() {
+    } else if resp.hovered() || resp.has_focus() {
         style::BG_HOVER
     } else {
         Color32::TRANSPARENT
     };
     painter.rect_filled(rect, CornerRadius::same(8), fill);
     if active {
-        let bar = Rect::from_min_max(
-            pos2(rail.left(), rect.top() + 9.0),
-            pos2(rail.left() + 2.0, rect.bottom() - 9.0),
-        );
+        let bar = if let Some(left) = rail_left {
+            Rect::from_min_size(pos2(left, rect.top() + 9.0), Vec2::new(2.0, 16.0))
+        } else {
+            Rect::from_min_size(
+                pos2(rect.left() + 9.0, rect.bottom() - 2.0),
+                Vec2::new(16.0, 2.0),
+            )
+        };
         painter.rect_filled(bar, CornerRadius::same(1), style::accent(ui));
     }
-    let color = if active || resp.hovered() {
+    let color = if active || resp.hovered() || resp.has_focus() {
         style::TEXT_PRIMARY
     } else {
         style::TEXT_MUTED

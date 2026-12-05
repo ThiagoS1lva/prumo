@@ -19,4 +19,4 @@ pub mod style;
 mod titlebar;
 pub mod transcript;
 mod usage_panel;
-mod widgets;
+pub(crate) mod widgets;
