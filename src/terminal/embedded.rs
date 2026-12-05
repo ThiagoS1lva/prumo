@@ -1,0 +1,368 @@
+//! PowerShell local hospedado na pseudoconsole do Windows.
+
+use std::io::{self, Read, Write};
+use std::num::NonZeroU16;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use anyhow::{Context as _, Result, ensure};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, select_biased, unbounded};
+use eframe::egui;
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+
+const SCROLLBACK: usize = 2_000;
+
+#[derive(Clone)]
+pub(crate) enum Status {
+    Starting,
+    Running,
+    Exited,
+    Failed(String),
+}
+
+struct State {
+    parser: vt100::Parser<Replies>,
+    status: Status,
+}
+
+struct Replies(Sender<Vec<u8>>);
+
+impl vt100::Callbacks for Replies {
+    fn unhandled_csi(
+        &mut self,
+        screen: &mut vt100::Screen,
+        prefix: Option<u8>,
+        intermediate: Option<u8>,
+        params: &[&[u16]],
+        action: char,
+    ) {
+        // O ConPTY pede a posição do cursor para poder iniciar a sessão.
+        let reply = match (prefix, intermediate, action, params) {
+            (None, None, 'n', [[6]]) => {
+                let (row, col) = screen.cursor_position();
+                format!("\x1b[{};{}R", row + 1, col + 1).into_bytes()
+            }
+            (None, None, 'n', [[5]]) => b"\x1b[0n".to_vec(),
+            _ => return,
+        };
+        let _ = self.0.send(reply);
+    }
+}
+
+pub(crate) struct Snapshot {
+    pub cells: Vec<(u16, u16, vt100::Cell)>,
+    pub cursor: Option<(u16, u16)>,
+    pub application_cursor: bool,
+    pub bracketed_paste: bool,
+    pub status: Status,
+}
+
+pub(crate) struct Session {
+    state: Arc<Mutex<State>>,
+    input: Sender<Vec<u8>>,
+    resize: Option<Sender<PtySize>>,
+    size: PtySize,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Session {
+    pub fn start(cwd: &Path, size: PtySize, ctx: egui::Context) -> Self {
+        let executable = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .map(|root| root.join("System32/WindowsPowerShell/v1.0/powershell.exe"))
+            .unwrap_or_else(|| PathBuf::from("powershell.exe"));
+        let mut command = CommandBuilder::new(executable);
+        command.arg("-NoLogo");
+        Self::spawn(cwd.to_path_buf(), command, size, ctx)
+    }
+
+    fn spawn(cwd: PathBuf, mut command: CommandBuilder, size: PtySize, ctx: egui::Context) -> Self {
+        let (input, input_rx) = unbounded();
+        let state = Arc::new(Mutex::new(State {
+            parser: vt100::Parser::new_with_callbacks(
+                NonZeroU16::new(size.rows).unwrap(),
+                NonZeroU16::new(size.cols).unwrap(),
+                SCROLLBACK,
+                Replies(input.clone()),
+            ),
+            status: Status::Starting,
+        }));
+        let (resize, resize_rx) = unbounded();
+        let shared = state.clone();
+        let worker = thread::spawn(move || {
+            command.cwd(&cwd);
+            let status = match run(&cwd, command, size, &shared, &ctx, input_rx, resize_rx) {
+                Ok(()) => Status::Exited,
+                Err(err) => Status::Failed(format!("{err:#}")),
+            };
+            shared.lock().unwrap().status = status;
+            ctx.request_repaint();
+        });
+        Self {
+            state,
+            input,
+            resize: Some(resize),
+            size,
+            worker: Some(worker),
+        }
+    }
+
+    pub fn resize(&mut self, size: PtySize) {
+        if self.size != size {
+            self.size = size;
+            if let Some(resize) = &self.resize {
+                let _ = resize.send(size);
+            }
+        }
+    }
+
+    pub fn send(&self, bytes: Vec<u8>) {
+        self.state
+            .lock()
+            .unwrap()
+            .parser
+            .screen_mut()
+            .set_scrollback(0);
+        let _ = self.input.send(bytes);
+    }
+
+    pub fn stop(&mut self) {
+        self.resize.take();
+    }
+
+    pub fn wait(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+
+    pub fn snapshot(&self, scroll: i32) -> Snapshot {
+        let mut state = self.state.lock().unwrap();
+        let status = state.status.clone();
+        let screen = state.parser.screen_mut();
+        if scroll != 0 {
+            let offset = screen.scrollback().saturating_add_signed(scroll as isize);
+            screen.set_scrollback(offset);
+        }
+        let (rows, cols) = screen.size();
+        let mut cells = Vec::new();
+        for row in 0..rows.get() {
+            for col in 0..cols.get() {
+                if let Some(cell) = screen.cell(row, col)
+                    && (cell.has_contents()
+                        || cell.bgcolor() != vt100::Color::Default
+                        || cell.inverse()
+                        || cell.underline())
+                {
+                    cells.push((row, col, cell.clone()));
+                }
+            }
+        }
+        Snapshot {
+            cells,
+            cursor: (screen.scrollback() == 0 && !screen.hide_cursor())
+                .then(|| screen.cursor_position()),
+            application_cursor: screen.application_cursor(),
+            bracketed_paste: screen.bracketed_paste(),
+            status,
+        }
+    }
+}
+
+fn run(
+    cwd: &Path,
+    command: CommandBuilder,
+    size: PtySize,
+    state: &Arc<Mutex<State>>,
+    ctx: &egui::Context,
+    input: Receiver<Vec<u8>>,
+    resize: Receiver<PtySize>,
+) -> Result<()> {
+    ensure!(
+        cwd.is_dir(),
+        "A pasta do projeto não está disponível: {}",
+        cwd.display()
+    );
+    let pty = native_pty_system()
+        .openpty(size)
+        .context("Não foi possível abrir a pseudoconsole")?;
+    let mut reader = pty.master.try_clone_reader()?;
+    let mut writer = pty.master.take_writer()?;
+    let mut child = pty
+        .slave
+        .spawn_command(command)
+        .context("Não foi possível abrir o PowerShell")?;
+    drop(pty.slave);
+
+    let state_reader = state.clone();
+    let ctx_reader = ctx.clone();
+    let output_worker = thread::spawn(move || {
+        let mut buffer = [0; 8192];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => {
+                    state_reader.lock().unwrap().parser.process(&buffer[..n]);
+                    ctx_reader.request_repaint();
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+    });
+    let (stop_writer, stop) = bounded::<()>(0);
+    let input_worker = thread::spawn(move || {
+        loop {
+            select_biased! {
+                recv(stop) -> _ => break,
+                recv(input) -> message => {
+                    let Ok(bytes) = message else { break };
+                    if writer.write_all(&bytes).and_then(|()| writer.flush()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    state.lock().unwrap().status = Status::Running;
+    ctx.request_repaint();
+
+    let result = (|| -> Result<()> {
+        loop {
+            if child.try_wait()?.is_some() {
+                return Ok(());
+            }
+            match resize.recv_timeout(Duration::from_millis(100)) {
+                Ok(size) => {
+                    let size = resize.try_iter().last().unwrap_or(size);
+                    // Atualiza a grade antes de receber o redesenho disparado pelo ConPTY.
+                    state.lock().unwrap().parser.set_size(
+                        NonZeroU16::new(size.rows).unwrap(),
+                        NonZeroU16::new(size.cols).unwrap(),
+                    );
+                    pty.master
+                        .resize(size)
+                        .context("Não foi possível redimensionar o terminal")?;
+                    ctx.request_repaint();
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+        }
+    })();
+
+    // Fecha a pseudoconsole enquanto o leitor ainda drena a saída final.
+    drop(stop_writer);
+    if child.try_wait().ok().flatten().is_none() {
+        let _ = child.kill();
+    }
+    drop(pty.master);
+    let _ = output_worker.join();
+    let _ = input_worker.join();
+    let _ = child.wait();
+    result
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn wait_until(
+        session: &Session,
+        step: &str,
+        condition: impl Fn(&vt100::Screen, &Status) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            {
+                let state = session.state.lock().unwrap();
+                if condition(state.parser.screen(), &state.status) {
+                    return;
+                }
+                if let Status::Failed(error) = &state.status {
+                    panic!("{error}");
+                }
+                if Instant::now() >= deadline {
+                    let contents = state.parser.screen().contents();
+                    drop(state);
+                    panic!("PowerShell em {step}: {contents}");
+                }
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn powershell_recebe_texto_e_redimensiona_no_projeto() {
+        let cwd = std::env::temp_dir();
+        let mut command = CommandBuilder::new("powershell.exe");
+        command.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-Command",
+            "Write-Host ('DIR=' + (Get-Location).Path); \
+             $answer = Read-Host 'PRUMO_INPUT'; \
+             1..45 | ForEach-Object { Write-Host ('LINHA=' + $_) }; \
+             Write-Host ('PRUMO_RESULT=' + $answer + ':' + [Console]::WindowWidth) -ForegroundColor Green",
+        ]);
+        let size = PtySize {
+            rows: 15,
+            cols: 80,
+            ..Default::default()
+        };
+        let mut session = Session::spawn(cwd.clone(), command, size, egui::Context::default());
+        wait_until(&session, "inicialização", |screen, _| {
+            let text = screen.contents().to_lowercase();
+            text.contains(&format!("dir={}", crate::projects::norm(&cwd)))
+                && text.contains("prumo_input")
+        });
+        session.resize(PtySize { cols: 100, ..size });
+        wait_until(&session, "redimensionamento", |screen, _| {
+            screen.size().1.get() == 100
+        });
+        session.send("ação\r".as_bytes().to_vec());
+        wait_until(&session, "saída", |screen, status| {
+            matches!(status, Status::Exited) && screen.contents().contains("PRUMO_RESULT=ação:100")
+        });
+        assert!(session.snapshot(0).cells.iter().any(|(_, _, cell)| {
+            cell.contents() == "P" && matches!(cell.fgcolor(), vt100::Color::Idx(2 | 10))
+        }));
+        let oldest = session.snapshot(2_000);
+        assert!(oldest.cursor.is_none());
+        let first_screen: String = oldest
+            .cells
+            .into_iter()
+            .map(|(_, _, cell)| cell.contents().to_owned())
+            .collect();
+        assert!(first_screen.contains("LINHA=1"));
+        session.wait();
+    }
+
+    #[test]
+    fn ctrl_c_interrompe_o_powershell() {
+        let mut command = CommandBuilder::new("powershell.exe");
+        command.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-Command",
+            "Write-Host 'PRUMO_READY'; Start-Sleep -Seconds 30; Write-Host 'PRUMO_FINISHED'",
+        ]);
+        let mut session = Session::spawn(
+            std::env::temp_dir(),
+            command,
+            PtySize::default(),
+            egui::Context::default(),
+        );
+        wait_until(&session, "início do comando", |screen, _| {
+            screen.contents().contains("PRUMO_READY")
+        });
+        session.send(vec![3]);
+        wait_until(&session, "interrupção", |screen, status| {
+            matches!(status, Status::Exited) && !screen.contents().contains("PRUMO_FINISHED")
+        });
+        session.wait();
+    }
+}

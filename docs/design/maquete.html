@@ -101,7 +101,9 @@ svg{display:block;flex:none}
 .side-tools .iconbtn.on{background:var(--bg-surface);color:var(--text);box-shadow:inset 0 -2px var(--accent)}
 .side.collapsed{position:absolute;top:0;right:6px;width:auto;border-color:transparent;background:none;z-index:1}
 .body:has(.side.collapsed) .main{padding-top:50px}
-.terminal-pending{padding:14px;color:var(--text-2)}
+.terminal{flex:1;min-height:0;padding:0 14px 12px;display:flex;flex-direction:column;gap:6px}
+.terminal pre{flex:1;margin:0;padding:7px;overflow:auto;border-radius:6px;background:#0f0f10;font:12px/1.4 var(--mono);color:var(--text)}
+.terminal pre strong{color:#61d6d6;font-weight:400}
 @media(max-width:967px){
   .body:has(.side:not(.collapsed,.hide)) .sidebar{display:none}
   .side{width:clamp(320px,calc(100% - 434px),400px)}
@@ -777,7 +779,12 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
         <button class="iconbtn" data-side-tab="changes" title="Alterações (Ctrl+Shift+G)"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 10v5M9.5 12.5h5"/><path d="M9.5 17.5h5"/></g></svg>
 </span><span class="count">5</span></button>
       </nav>
-      <div class="pane terminal-pending hide" data-pane="terminal">O PowerShell estará disponível na próxima etapa.</div>
+      <div class="pane terminal hide" data-pane="terminal">
+        <div>PowerShell <span class="muted">prumo</span></div>
+        <pre><strong>PS C:\projetos\prumo&gt;</strong> git status --short
+ M docs/design/maquete.html
+<strong>PS C:\projetos\prumo&gt;</strong> ▏</pre>
+      </div>
       <!-- Alterações -->
       <div class="pane hide" data-pane="changes" style="display:flex;flex-direction:column;height:100%">
         <div class="side-head"><div class="tabs"><button class="tab on">Alterações <span class="muted">5</span></button><button class="tab" data-panel-link="md">PLANO.md</button></div><span class="sp"></span><button class="btn secondary sm">Pedir commit</button><button class="iconbtn" title="Atualizar"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"/><path d="M20 3.5v5h-5"/></g></svg></span></button><button class="iconbtn" title="Fechar (Ctrl+Shift+G)"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M14.5 9.50002L12 12M12 12L9.5 14.5M12 12L9.49998 9.5M12 12L14.5 14.5"/></g></svg></span></button></div>

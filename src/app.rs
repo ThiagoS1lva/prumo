@@ -286,6 +286,7 @@ pub struct PrumoApp {
     pub codex_account: crate::ui::codex_account::CodexAccountState,
     /// Painel lateral "Alterações" (arquivos alterados e diffs do Git).
     pub changes: crate::ui::changes_panel::ChangesState,
+    terminal_panel: crate::ui::terminal_panel::TerminalPanel,
     /// Cache de comandos `/` recebidos ao vivo dos harnesses ou do probe, por `(provider, cwd)`.
     command_cache: HashMap<(Provider, Option<PathBuf>), Vec<SlashCommand>>,
     /// Cache preguiçoso da varredura local de skills em disco (evita I/O a cada frame).
@@ -407,6 +408,7 @@ impl PrumoApp {
             account,
             codex_account: Default::default(),
             changes: Default::default(),
+            terminal_panel: Default::default(),
             command_cache: HashMap::new(),
             local_command_cache: HashMap::new(),
             chats: HashMap::new(),
@@ -2144,13 +2146,16 @@ impl eframe::App for PrumoApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm_close = true;
         }
-        self.global_shortcuts(&ctx, self.projects_sidebar_fits(ui.available_width()));
         self.side_pane = crate::ui::side_pane::follow_files(
             self.side_pane,
             self.files_open_before,
             (self.changes.open, self.md_viewer.open),
         );
         self.files_open_before = (self.changes.open, self.md_viewer.open);
+        if self.side_pane != Some(crate::ui::side_pane::SidePane::Terminal) {
+            self.terminal_panel.hide(&ctx);
+        }
+        self.global_shortcuts(&ctx, self.projects_sidebar_fits(ui.available_width()));
 
         self.titlebar(ui);
 
@@ -2226,7 +2231,11 @@ impl eframe::App for PrumoApp {
                                 SidePane::Github => self.github_panel(ui),
                                 SidePane::Usage => self.usage_panel(ui),
                                 SidePane::Terminal => {
-                                    ui.weak("O PowerShell estará disponível na próxima etapa.");
+                                    let project = self.current_project();
+                                    let interactive = !self.settings_open
+                                        && !self.confirm_close
+                                        && self.confirm_delete.is_none();
+                                    self.terminal_panel.show(ui, project, interactive);
                                 }
                             }
                         });
@@ -2274,6 +2283,10 @@ impl eframe::App for PrumoApp {
         self.apply_actions(&ctx);
         // Os tempos relativos ("26m", "reseta em 2d 17h") andam sozinhos.
         ui.ctx().request_repaint_after(Duration::from_secs(30));
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.terminal_panel.shutdown();
     }
 }
 
@@ -2349,6 +2362,9 @@ impl PrumoApp {
 
     /// Atalhos que valem com qualquer painel aberto ou fechado.
     fn global_shortcuts(&mut self, ctx: &egui::Context, projects_fit: bool) {
+        if !self.settings_open && self.terminal_panel.has_focus(ctx) {
+            return;
+        }
         let (ctrl_b, ctrl_n, ctrl_comma, ctrl_f, ctrl_shift_g) = ctx.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::B),

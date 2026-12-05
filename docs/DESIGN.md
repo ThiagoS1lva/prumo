@@ -106,6 +106,7 @@ Regras:
   
   O item ativo tem fundo `BG_SURFACE` e um traço de 2 px da assinatura à esquerda.
 - **Cabeçalho do painel direito:** quatro ícones fixos no topo direito: Terminal, Cotas e contexto, GitHub e Alterações. O GitHub mostra o ponto de status do CI, e Alterações mostra a contagem de arquivos. O ícone ativo tem fundo `BG_SURFACE` e um traço de 2 px na base. Um clique abre ou troca o conteúdo, e clicar no ícone ativo recolhe o painel sem mover os botões.
+- **Terminal:** o nome do shell e do projeto ficam acima da grade monoespaçada sobre `BG_CODE`. Com a grade em foco, as teclas vão para o PowerShell, inclusive `Ctrl+C`. `Ctrl+Tab` devolve o foco à interface. A roda percorre o histórico de saída.
 - **Janela estreita:** a lista de projetos sai temporariamente de cena quando o painel direito toma seu espaço. O ícone Conversas, `Ctrl+B` e `Ctrl+F` podem trazê-la de volta, recolhendo o painel direito.
 - **Sidebar:**
   - Busca, Fixadas, Projetos (com conversas) e Sugestões.
