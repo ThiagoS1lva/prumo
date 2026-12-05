@@ -49,8 +49,30 @@ impl TerminalPanel {
 
     #[cfg(all(test, windows))]
     pub(crate) fn insert_test_session(&mut self, project: &std::path::Path, ctx: egui::Context) {
+        self.sessions.insert(
+            crate::projects::norm(project),
+            Session::test_shell(std::env::temp_dir(), "Start-Sleep -Seconds 60", ctx),
+        );
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn insert_test_script(
+        &mut self,
+        project: &std::path::Path,
+        script: &str,
+        ctx: egui::Context,
+    ) {
+        self.sessions.insert(
+            crate::projects::norm(project),
+            Session::test_shell(project.to_path_buf(), script, ctx),
+        );
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn test_contains(&self, project: &std::path::Path, text: &str) -> bool {
         self.sessions
-            .insert(crate::projects::norm(project), Session::test_shell(ctx));
+            .get(&crate::projects::norm(project))
+            .is_some_and(|terminal| terminal.test_contains(text))
     }
 
     pub fn confirming_stop(&self) -> bool {
