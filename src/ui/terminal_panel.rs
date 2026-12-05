@@ -133,7 +133,9 @@ impl TerminalPanel {
             self.visible_project = Some(key.clone());
         }
         let mut restart = false;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let header_size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+        let header_layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(header_size, header_layout, |ui| {
             if interactive {
                 match status {
                     Some(Status::Starting | Status::Running) => {
@@ -493,6 +495,40 @@ fn color(color: vt100::Color, default: Color32) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn grade_do_terminal_ocupa_o_painel_abaixo_do_cabecalho() {
+        for window_size in [vec2(640.0, 420.0), vec2(1100.0, 980.0)] {
+            let ctx = egui::Context::default();
+            let mut panel = TerminalPanel::default();
+            let project = std::env::temp_dir();
+            panel.insert_test_session(&project, ctx.clone());
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, window_size)),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                egui::Panel::right("painel_direito_teste")
+                    .exact_size(320.0)
+                    .show(ui, |ui| {
+                        ui.label("Barra de abas");
+                        panel.show(ui, Some(project.clone()), true);
+                    });
+            });
+            output.textures_delta.clear();
+            let grid = ctx.read_response(screen_id()).unwrap().interact_rect;
+            assert!(
+                grid.top() < 90.0,
+                "a grade deve aparecer sob o cabeçalho: {grid:?}"
+            );
+            assert!(
+                grid.height() > window_size.y - 110.0,
+                "a grade deve preencher o painel: {grid:?}"
+            );
+            panel.shutdown();
+        }
+    }
 
     #[cfg(windows)]
     #[test]
