@@ -117,15 +117,21 @@ impl Session {
     }
 
     #[cfg(all(test, windows))]
-    pub(crate) fn test_shell(ctx: egui::Context) -> Self {
+    pub(crate) fn test_shell(cwd: PathBuf, script: &str, ctx: egui::Context) -> Self {
         let mut command = CommandBuilder::new("powershell.exe");
-        command.args([
-            "-NoLogo",
-            "-NoProfile",
-            "-Command",
-            "Start-Sleep -Seconds 60",
-        ]);
-        Self::spawn(std::env::temp_dir(), command, PtySize::default(), ctx)
+        command.args(["-NoLogo", "-NoProfile", "-Command", script]);
+        Self::spawn(cwd, command, PtySize::default(), ctx)
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn test_contains(&self, text: &str) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .parser
+            .screen()
+            .contents()
+            .contains(text)
     }
 
     pub fn resize(&mut self, size: PtySize) {

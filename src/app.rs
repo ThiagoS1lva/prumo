@@ -655,7 +655,10 @@ impl PrumoApp {
                 self.md_viewer.open_file(path);
             } else {
                 self.status = Some("Esta conversa ainda não tem artefatos .md.".into());
+                return;
             }
+            self.bring_markdown_to_front();
+            ctx.request_repaint();
             return;
         }
 
@@ -1037,7 +1040,14 @@ impl PrumoApp {
         });
         if let Some(path) = open_md {
             self.md_viewer.open_file(path);
+            self.bring_markdown_to_front();
+            ctx.request_repaint();
         }
+    }
+
+    fn bring_markdown_to_front(&mut self) {
+        self.changes.show_markdown = true;
+        self.side_pane = Some(crate::ui::side_pane::SidePane::Files);
     }
 
     /// Abre a sessão de chat de uma conversa existente (sem processo ainda), com o histórico
@@ -1593,6 +1603,7 @@ impl PrumoApp {
                 }
                 Action::OpenChanges(project) => {
                     self.changes.open_for(project.clone());
+                    self.side_pane = Some(crate::ui::side_pane::SidePane::Files);
                     self.workers.watch_git_changes(Some(project));
                 }
                 Action::CloseChanges => {
@@ -2504,6 +2515,124 @@ fn select_range(ordered: &[String], anchor: Option<&str>, target: &str) -> Vec<S
 mod tests {
     use super::{QuoteSelectionPlugin, select_range};
     use eframe::egui;
+
+    #[cfg(windows)]
+    #[test]
+    fn terminal_preserva_sessoes_ao_alternar_projetos_e_arquivos() {
+        use super::{Action, Config, Provider, PrumoApp, Workers};
+        use crate::config::ProjectConfig;
+        use crate::ui::side_pane::SidePane;
+        use eframe::App as _;
+        use std::time::{Duration, Instant};
+
+        let ctx = egui::Context::default();
+        let (workers, _updates) = Workers::with_test_updates();
+        let (first, second) = (std::env::temp_dir(), std::env::current_dir().unwrap());
+        let config = Config {
+            last_provider: Provider::Codex,
+            projects: [&first, &second]
+                .into_iter()
+                .map(|path| ProjectConfig {
+                    path: path.clone(),
+                    collapsed: false,
+                    mcp_disabled: vec![],
+                    mcp_enabled: vec![],
+                    github: None,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut app = PrumoApp::with_workers(&ctx, config, first.clone(), workers);
+        app.views = crate::projects::group(&app.config.projects, &[], true);
+        let second_id = app.new_chat(Provider::Codex, second.clone());
+        let first_id = app.new_chat(Provider::Codex, first.clone());
+        app.terminal_panel.insert_test_script(&first,
+            "$line = Read-Host 'A_PRONTO'; Start-Sleep -Milliseconds 600; Write-Host ('A_FUNDO=' + $line); Start-Sleep -Seconds 30",
+            ctx.clone());
+        app.terminal_panel.insert_test_script(&second,
+            "$line = Read-Host 'B_PRONTO'; Write-Host ('B_ATIVO=' + $line); Start-Sleep -Seconds 30",
+            ctx.clone());
+
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut render = |app: &mut PrumoApp, width, events, markdown: Option<&str>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 640.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                if let Some(path) = markdown {
+                    ctx.open_url(egui::OpenUrl::same_tab(path));
+                }
+                app.ui(ui, &mut frame);
+            });
+            output.textures_delta.clear();
+        };
+        let wait_for = |app: &PrumoApp, project: &std::path::Path, marker: &str| {
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while !app.terminal_panel.test_contains(project, marker) {
+                assert!(Instant::now() < deadline, "Saída esperada: {marker}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let submit = |text: &str| {
+            vec![
+                egui::Event::Paste(text.to_owned()),
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+
+        app.side_pane = Some(SidePane::Terminal);
+        render(&mut app, 1100.0, vec![], None);
+        wait_for(&app, &first, "A_PRONTO");
+        assert!(app.terminal_panel.has_focus(&ctx));
+        render(&mut app, 1100.0, submit("ação"), None);
+        app.side_pane = None;
+        app.actions
+            .push(Action::Select(Provider::Codex, second_id.clone()));
+        render(&mut app, 640.0, vec![], None);
+        wait_for(&app, &first, "A_FUNDO=ação");
+        assert_eq!(app.side_pane, None);
+        assert!(app.chats[&first_id].draft.is_empty());
+        assert_eq!(app.current_project(), Some(second.clone()));
+
+        app.side_pane = Some(SidePane::Terminal);
+        render(&mut app, 640.0, vec![], None);
+        wait_for(&app, &second, "B_PRONTO");
+        render(&mut app, 640.0, submit("outra sessão"), None);
+        wait_for(&app, &second, "B_ATIVO=outra sessão");
+        assert!(app.chats[&second_id].draft.is_empty());
+
+        for _ in 0..2 {
+            app.side_pane = Some(SidePane::Terminal);
+            app.actions.push(Action::OpenChanges(second.clone()));
+            render(&mut app, 1100.0, vec![], None);
+            render(&mut app, 1100.0, vec![], None);
+            assert_eq!(app.side_pane, Some(SidePane::Files));
+        }
+        for file in ["docs/DESIGN.md", "docs/PLANO.md"] {
+            app.side_pane = Some(SidePane::Terminal);
+            render(&mut app, 1100.0, vec![], Some(file));
+            assert_eq!(app.side_pane, Some(SidePane::Files));
+            assert!(app.changes.show_markdown);
+            assert_eq!(
+                app.md_viewer.active_path.as_deref(),
+                Some(second.join(file).as_path())
+            );
+        }
+        assert_eq!(app.terminal_panel.open_count(), 2);
+        app.on_exit(None);
+        assert_eq!(app.terminal_panel.open_count(), 0);
+    }
 
     #[cfg(windows)]
     #[test]
