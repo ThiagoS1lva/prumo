@@ -206,6 +206,18 @@ impl Session {
     }
 }
 
+/// Quem nasce num grupo de processos novo ignora Ctrl+C, e os filhos herdam isso.
+/// Reativa o sinal para o PowerShell poder ser interrompido, seja qual for o lançador.
+#[cfg(windows)]
+fn restore_ctrl_c() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: *const std::ffi::c_void, add: i32) -> i32;
+    }
+    // SAFETY: handler nulo com `add = 0` só limpa o atributo "ignorar Ctrl+C" do processo.
+    unsafe { SetConsoleCtrlHandler(std::ptr::null(), 0) };
+}
+
 fn run(
     cwd: &Path,
     command: CommandBuilder,
@@ -228,6 +240,8 @@ fn run(
         .context("Não foi possível abrir a pseudoconsole")?;
     let mut reader = pty.master.try_clone_reader()?;
     let mut writer = pty.master.take_writer()?;
+    #[cfg(windows)]
+    restore_ctrl_c();
     let mut child = pty
         .slave
         .spawn_command(command)
