@@ -2,7 +2,7 @@
 
 ADE minimalista em Rust (`eframe`/`egui`) para Windows. Reúne as conversas do **Claude Code**, **Antigravity** e **Codex** por projeto, com chat integrado e acompanhamento do ritmo (*pace*) das cotas de 5h e semanais.
 
-Versão atual: **v0.9.5**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura e decisões.
+Versão atual: **v0.10.0**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura e decisões.
 
 ## Recursos
 
@@ -12,9 +12,10 @@ Versão atual: **v0.9.5**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura 
 - **Comandos `/` e skills:** autocomplete dinâmico por provider, combinando comandos nativos, skills locais e a lista ao vivo do processo (incluindo `/artifact`).
 - **Menções `@arquivo`:** autocomplete de arquivos do projeto (`git ls-files` com fallback recursivo), com busca fuzzy, destaque no compositor e suporte a caminhos com espaços.
 - **Leitor lateral de Markdown (`.md`):** clique em caminhos `.md` citados no chat ou use `/artifact` para abrir no painel lateral com recarga automática e alternância entre visualização estilizada e texto puro.
+- **Terminal integrado:** abre uma sessão de PowerShell na raiz de cada projeto. A sessão continua rodando ao trocar de projeto, abrir outra aba ou recolher o painel direito.
 - **Citar trechos:** arraste o mouse sobre qualquer texto da conversa para citar no compositor com comentário opcional.
 - **Seletor unificado de modelo e esforço:** troca rápida de provider (em conversas novas), modelo, nível de esforço e favoritos com atalhos `Ctrl+1..9`.
-- **Painel de cotas, ritmo (*pace*) e MCPs:** acessível pela barra de título, mostra janelas de 5h e semanais com o tracinho do ritmo, gasto estimado do Claude, barra de contexto, toggles de servidores MCP por projeto e gerenciador completo (adicionar, editar, colar JSON, copiar entre Claude e Antigravity, testar conexões e autenticar OAuth).
+- **Painel de cotas, ritmo (*pace*) e MCPs:** acessível pelo ícone Cotas e contexto no topo direito, mostra janelas de 5h e semanais com o tracinho do ritmo, gasto estimado do Claude, barra de contexto, toggles de servidores MCP por projeto e gerenciador completo (adicionar, editar, colar JSON, copiar entre Claude e Antigravity, testar conexões e autenticar OAuth).
 
 ## Instalar
 
