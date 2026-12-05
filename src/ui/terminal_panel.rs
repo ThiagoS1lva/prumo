@@ -13,6 +13,7 @@ use crate::ui::style;
 pub(crate) struct TerminalPanel {
     sessions: HashMap<String, Session>,
     visible_project: Option<String>,
+    confirm_stop: Option<PathBuf>,
 }
 
 fn screen_id() -> egui::Id {
@@ -39,31 +40,103 @@ impl TerminalPanel {
         }
     }
 
+    pub fn open_count(&self) -> usize {
+        self.sessions
+            .values()
+            .filter(|session| session.status().is_open())
+            .count()
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn insert_test_session(&mut self, project: &std::path::Path, ctx: egui::Context) {
+        self.sessions
+            .insert(crate::projects::norm(project), Session::test_shell(ctx));
+    }
+
+    pub fn confirming_stop(&self) -> bool {
+        self.confirm_stop.is_some()
+    }
+
+    pub fn stop_dialog(&mut self, ctx: &egui::Context) {
+        let Some(project) = self.confirm_stop.as_ref() else {
+            return;
+        };
+        let mut confirmed = false;
+        let response = egui::Modal::new(egui::Id::unique("encerrar_terminal")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.heading("Encerrar terminal?");
+            ui.add_space(8.0);
+            ui.label(format!(
+                "Os comandos em execução no terminal de {} serão interrompidos.",
+                crate::projects::project_name(project)
+            ));
+            ui.add_space(12.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                confirmed = style::danger_button(ui, "Encerrar").clicked();
+                style::ghost_button(
+                    ui,
+                    egui::RichText::new("Cancelar").color(style::TEXT_SECONDARY),
+                )
+                .clicked()
+            })
+            .inner
+        });
+        if confirmed {
+            if let Some(session) = self.sessions.get_mut(&crate::projects::norm(project)) {
+                session.stop();
+            }
+            self.confirm_stop = None;
+        } else if response.inner || response.should_close() {
+            self.confirm_stop = None;
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui, project: Option<PathBuf>, interactive: bool) {
         let Some(project) = project else {
             self.hide(ui.ctx());
             ui.weak("Selecione um projeto para abrir o terminal");
             return;
         };
+        let interactive = interactive && !self.confirming_stop();
         if !interactive {
             self.hide(ui.ctx());
         }
         let key = crate::projects::norm(&project);
+        let status = self.sessions.get(&key).map(Session::status);
+        if status.is_none() && !interactive {
+            return;
+        }
         let newly_visible = interactive && self.visible_project.as_ref() != Some(&key);
         if newly_visible {
             self.visible_project = Some(key.clone());
         }
-        let active = self.sessions.entry(key);
-        ui.horizontal(|ui| {
-            ui.label("PowerShell");
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(crate::projects::project_name(&project)).weak(),
+        let mut restart = false;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if interactive {
+                match status {
+                    Some(Status::Starting | Status::Running) => {
+                        if style::ghost_button_small(ui, "Encerrar terminal").clicked() {
+                            self.confirm_stop = Some(project.clone());
+                        }
+                    }
+                    Some(Status::Exited | Status::Failed(_)) => {
+                        restart = style::ghost_button_small(ui, "Iniciar terminal").clicked();
+                    }
+                    _ => {}
+                }
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.label("PowerShell");
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(crate::projects::project_name(&project)).weak(),
+                    )
+                    .truncate(),
                 )
-                .truncate(),
-            )
-            .on_hover_text(project.display().to_string());
+                .on_hover_text(project.display().to_string());
+            });
         });
+        let active = self.sessions.entry(key);
         let font = FontId::monospace(12.0);
         let pitch =
             ui.fonts_mut(|fonts| vec2(fonts.glyph_width(&font, 'M'), fonts.row_height(&font)));
@@ -80,17 +153,23 @@ impl TerminalPanel {
                 };
                 let session =
                     active.or_insert_with(|| Session::start(&project, size, ui.ctx().clone()));
+                if restart {
+                    *session = Session::start(&project, size, ui.ctx().clone());
+                }
                 session.resize(size);
 
                 let (rect, _) = ui.allocate_exact_size(area, egui::Sense::hover());
                 let response = ui.interact(rect, screen_id(), egui::Sense::click());
-                if interactive && (response.clicked() || newly_visible) {
+                let accepts_input = matches!(session.status(), Status::Starting | Status::Running);
+                if interactive && accepts_input && (response.clicked() || newly_visible || restart)
+                {
                     response.request_focus();
                 }
                 response.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::Terminal, true, "PowerShell")
                 });
-                let mut has_focus = interactive && response.has_focus();
+                let mut has_focus =
+                    interactive && self.confirm_stop.is_none() && response.has_focus();
                 let scroll = if response.hovered() && interactive {
                     let delta = ui.input_mut(|input| {
                         let delta = input.smooth_scroll_delta.y;
@@ -109,7 +188,11 @@ impl TerminalPanel {
                     0
                 };
                 let view = session.snapshot(scroll);
-                if has_focus && matches!(view.status, Status::Starting | Status::Running) {
+                if has_focus && !matches!(view.status, Status::Starting | Status::Running) {
+                    has_focus = false;
+                    response.surrender_focus();
+                }
+                if has_focus {
                     ui.memory_mut(|memory| {
                         memory.set_focus_lock_filter(
                             response.id,
@@ -138,6 +221,11 @@ impl TerminalPanel {
                             ui.weak("Abrindo PowerShell…");
                         });
                     }
+                    Status::Stopping => {
+                        status_area(ui, rect, |ui| {
+                            ui.weak("Encerrando terminal…");
+                        });
+                    }
                     Status::Exited | Status::Failed(_) => {
                         status_area(ui, rect, |ui| {
                             let message = match &view.status {
@@ -145,10 +233,6 @@ impl TerminalPanel {
                                 _ => "Sessão encerrada",
                             };
                             ui.label(message);
-                            if style::secondary_button(ui, "Iniciar terminal").clicked() {
-                                *session = Session::start(&project, size, ui.ctx().clone());
-                                response.request_focus();
-                            }
                         });
                     }
                     Status::Running => {}
@@ -387,6 +471,75 @@ fn color(color: vt100::Color, default: Color32) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn confirmar_encerramento_fecha_so_o_terminal_do_projeto() {
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|style| style.animation_time = 0.0);
+        let mut panel = TerminalPanel::default();
+        let projects = [PathBuf::from("projeto-1"), PathBuf::from("projeto-2")];
+        for project in &projects {
+            panel.insert_test_session(project, ctx.clone());
+        }
+        let render = |panel: &mut TerminalPanel, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 600.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    panel.stop_dialog(ui.ctx());
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes
+        };
+        render(&mut panel, vec![]);
+
+        for label in ["Cancelar", "Encerrar"] {
+            panel.confirm_stop = Some(projects[0].clone());
+            render(&mut panel, vec![]);
+            let target = render(&mut panel, vec![])
+                .into_iter()
+                .find_map(|shape| match shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .expect("botão da confirmação");
+            render(&mut panel, vec![Event::PointerMoved(target)]);
+            for pressed in [true, false] {
+                render(
+                    &mut panel,
+                    vec![Event::PointerButton {
+                        pos: target,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    }],
+                );
+            }
+            assert!(!panel.confirming_stop());
+            if label == "Cancelar" {
+                assert_eq!(panel.open_count(), 2);
+            }
+        }
+        assert!(matches!(
+            panel.sessions["projeto-1"].status(),
+            Status::Stopping | Status::Exited
+        ));
+        panel.sessions.get_mut("projeto-1").unwrap().wait();
+        assert!(matches!(
+            panel.sessions["projeto-1"].status(),
+            Status::Exited
+        ));
+        assert_eq!(panel.open_count(), 1);
+        panel.shutdown();
+        assert_eq!(panel.open_count(), 0);
+    }
 
     #[test]
     fn teclado_do_terminal_aceita_controles_e_colagem_delimitada() {

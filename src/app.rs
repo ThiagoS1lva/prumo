@@ -148,7 +148,6 @@ pub enum Action {
     /// Leva texto e/ou citação ao compositor da conversa selecionada, se for do projeto, ou de
     /// uma conversa nova nele. Nunca envia sozinho.
     PrefillChat(PathBuf, String, Option<Quote>),
-    Resume(Thread),
     RefreshUsage,
     ToggleNotifications,
     ToggleShowThinking,
@@ -286,14 +285,14 @@ pub struct PrumoApp {
     pub codex_account: crate::ui::codex_account::CodexAccountState,
     /// Painel lateral "Alterações" (arquivos alterados e diffs do Git).
     pub changes: crate::ui::changes_panel::ChangesState,
-    terminal_panel: crate::ui::terminal_panel::TerminalPanel,
+    pub(crate) terminal_panel: crate::ui::terminal_panel::TerminalPanel,
     /// Cache de comandos `/` recebidos ao vivo dos harnesses ou do probe, por `(provider, cwd)`.
     command_cache: HashMap<(Provider, Option<PathBuf>), Vec<SlashCommand>>,
     /// Cache preguiçoso da varredura local de skills em disco (evita I/O a cada frame).
     local_command_cache: HashMap<(Provider, Option<PathBuf>), Vec<SlashCommand>>,
     /// Conversas com chat aberto, pelo ID da sessão.
     pub chats: HashMap<String, ChatSession>,
-    /// Pedido de fechar com chats rodando, esperando confirmação.
+    /// Pedido de fechar com conversas ou terminais abertos, esperando confirmação.
     pub confirm_close: bool,
     allow_close: bool,
     ignored_dirs: Vec<PathBuf>,
@@ -1995,10 +1994,6 @@ impl PrumoApp {
                 Action::OpenFolder(path) => {
                     self.status = crate::terminal::open_folder(&path).err();
                 }
-                Action::Resume(thread) => {
-                    self.status =
-                        crate::terminal::resume(&thread, self.config.codex_binary.as_deref()).err();
-                }
                 Action::RefreshUsage => self.workers.refresh_usage(),
                 Action::ToggleNotifications => {
                     self.config.notifications = !self.config.notifications;
@@ -2138,10 +2133,10 @@ impl eframe::App for PrumoApp {
             ),
         );
 
-        // Fechar com chat rodando pede confirmação.
+        // Fechar com chat rodando ou terminal aberto pede confirmação.
         if ctx.input(|i| i.viewport().close_requested())
             && !self.allow_close
-            && self.running_chats() > 0
+            && (self.running_chats() > 0 || self.terminal_panel.open_count() > 0)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm_close = true;
@@ -2234,7 +2229,8 @@ impl eframe::App for PrumoApp {
                                     let project = self.current_project();
                                     let interactive = !self.settings_open
                                         && !self.confirm_close
-                                        && self.confirm_delete.is_none();
+                                        && self.confirm_delete.is_none()
+                                        && !self.allow_close;
                                     self.terminal_panel.show(ui, project, interactive);
                                 }
                             }
@@ -2246,6 +2242,9 @@ impl eframe::App for PrumoApp {
         // depois das configurações para aparecer sobre elas.
         if self.settings_open {
             self.settings(ui.ctx());
+        }
+        if !self.confirm_close && self.confirm_delete.is_none() {
+            self.terminal_panel.stop_dialog(&ctx);
         }
         if self.confirm_close {
             self.close_dialog(&ctx);
@@ -2362,7 +2361,10 @@ impl PrumoApp {
 
     /// Atalhos que valem com qualquer painel aberto ou fechado.
     fn global_shortcuts(&mut self, ctx: &egui::Context, projects_fit: bool) {
-        if !self.settings_open && self.terminal_panel.has_focus(ctx) {
+        if self.confirm_close
+            || self.terminal_panel.confirming_stop()
+            || (!self.settings_open && self.terminal_panel.has_focus(ctx))
+        {
             return;
         }
         let (ctrl_b, ctrl_n, ctrl_comma, ctrl_f, ctrl_shift_g) = ctx.input_mut(|i| {
@@ -2502,6 +2504,54 @@ fn select_range(ordered: &[String], anchor: Option<&str>, target: &str) -> Vec<S
 mod tests {
     use super::{QuoteSelectionPlugin, select_range};
     use eframe::egui;
+
+    #[cfg(windows)]
+    #[test]
+    fn fechar_prumo_pede_confirmacao_com_terminais_em_segundo_plano() {
+        use super::{Action, Config, PrumoApp, Workers};
+        use eframe::App as _;
+
+        let ctx = egui::Context::default();
+        let (workers, _updates) = Workers::with_test_updates();
+        let cwd = std::env::temp_dir();
+        let mut app = PrumoApp::with_workers(&ctx, Config::default(), cwd.clone(), workers);
+        app.terminal_panel
+            .insert_test_session(&cwd.join("projeto-1"), ctx.clone());
+        app.terminal_panel
+            .insert_test_session(&cwd.join("projeto-2"), ctx.clone());
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut render = |app: &mut PrumoApp, close_requested| {
+            let mut input = egui::RawInput::default();
+            if close_requested {
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .events
+                    .push(egui::ViewportEvent::Close);
+            }
+            let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+            output.textures_delta.clear();
+            output
+                .viewport_output
+                .remove(&egui::ViewportId::ROOT)
+                .unwrap()
+                .commands
+        };
+
+        assert!(render(&mut app, true).contains(&egui::ViewportCommand::CancelClose));
+        assert!(app.confirm_close);
+        app.actions.push(Action::CancelClose);
+        assert!(!render(&mut app, false).contains(&egui::ViewportCommand::Close));
+        assert!(!app.confirm_close);
+        assert_eq!(app.terminal_panel.open_count(), 2);
+
+        assert!(render(&mut app, true).contains(&egui::ViewportCommand::CancelClose));
+        app.actions.push(Action::ConfirmClose);
+        assert!(render(&mut app, false).contains(&egui::ViewportCommand::Close));
+        app.on_exit(None);
+        assert_eq!(app.terminal_panel.open_count(), 0);
+    }
 
     #[test]
     fn botoes_do_painel_direito_ficam_fixos_ao_alternar() {

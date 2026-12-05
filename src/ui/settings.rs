@@ -957,19 +957,32 @@ fn nav_item(ui: &mut Ui, page: SettingsPage, active: bool, count: Option<usize>)
 }
 
 impl PrumoApp {
-    /// Confirmação ao fechar com conversas rodando.
+    /// Confirmação ao fechar com conversas rodando ou terminais abertos.
     pub(crate) fn close_dialog(&mut self, ctx: &egui::Context) {
         let running = self.running_chats();
-        egui::Modal::new(egui::Id::unique("fechar")).show(ctx, |ui| {
+        let terminals = self.terminal_panel.open_count();
+        let dialog = egui::Modal::new(egui::Id::unique("fechar")).show(ctx, |ui| {
             ui.set_width(360.0);
             ui.heading("Fechar o Prumo?");
             ui.add_space(8.0);
-            let text = if running == 1 {
-                "1 conversa está rodando. Fechar mesmo assim interrompe ela.".to_string()
-            } else {
-                format!("{running} conversas estão rodando. Fechar mesmo assim interrompe todas.")
-            };
-            ui.label(text);
+            match running {
+                0 => {}
+                1 => {
+                    ui.label("1 conversa em andamento será interrompida.");
+                }
+                n => {
+                    ui.label(format!("{n} conversas em andamento serão interrompidas."));
+                }
+            }
+            match terminals {
+                0 => {}
+                1 => {
+                    ui.label("1 terminal aberto será encerrado.");
+                }
+                n => {
+                    ui.label(format!("{n} terminais abertos serão encerrados."));
+                }
+            }
             ui.add_space(12.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if style::danger_button(ui, "Fechar").clicked() {
@@ -982,6 +995,9 @@ impl PrumoApp {
                 }
             });
         });
+        if dialog.should_close() {
+            self.actions.push(Action::CancelClose);
+        }
     }
 
     /// Confirmação ao excluir uma ou mais conversas da lista do Prumo.

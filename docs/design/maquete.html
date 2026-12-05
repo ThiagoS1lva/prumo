@@ -102,6 +102,7 @@ svg{display:block;flex:none}
 .side.collapsed{position:absolute;top:0;right:6px;width:auto;border-color:transparent;background:none;z-index:1}
 .body:has(.side.collapsed) .main{padding-top:50px}
 .terminal{flex:1;min-height:0;padding:0 14px 12px;display:flex;flex-direction:column;gap:6px}
+.terminal-header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .terminal pre{flex:1;margin:0;padding:7px;overflow:auto;border-radius:6px;background:#0f0f10;font:12px/1.4 var(--mono);color:var(--text)}
 .terminal pre strong{color:#61d6d6;font-weight:400}
 @media(max-width:967px){
@@ -575,7 +576,6 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
       <div class="chat-head">
         <span class="t">Paleta nova e página de configurações</span>
         <span class="sp"></span>
-        <button class="btn ghost">Continuar no terminal</button>
         <button class="iconbtn" title="Mais ações"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g></svg></span></button>
       </div>
       <div class="transcript scroll">
@@ -780,10 +780,11 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
 </span><span class="count">5</span></button>
       </nav>
       <div class="pane terminal hide" data-pane="terminal">
-        <div>PowerShell <span class="muted">prumo</span></div>
+        <div class="terminal-header"><span>PowerShell <span class="muted">prumo</span></span><button class="btn ghost" id="terminalAction">Encerrar terminal</button></div>
         <pre><strong>PS C:\projetos\prumo&gt;</strong> git status --short
  M docs/design/maquete.html
 <strong>PS C:\projetos\prumo&gt;</strong> ▏</pre>
+        <span class="muted hide" id="terminalExited">Sessão encerrada</span>
       </div>
       <!-- Alterações -->
       <div class="pane hide" data-pane="changes" style="display:flex;flex-direction:column;height:100%">
@@ -1011,6 +1012,13 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
       <div class="acts"><button class="btn ghost" id="closeModal">Cancelar</button><button class="btn danger">Excluir</button></div>
     </div>
   </div>
+  <div class="scrim" id="scrim-terminal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="terminal-dialog-title">
+      <h3 id="terminal-dialog-title">Encerrar terminal?</h3>
+      <p>Os comandos em execução no terminal de prumo serão interrompidos.</p>
+      <div class="acts"><button class="btn ghost" id="cancelTerminal">Cancelar</button><button class="btn danger" id="stopTerminal">Encerrar</button></div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -1074,9 +1082,20 @@ $('#modelBtn').onclick=e=>{e.stopPropagation();togglePop('#pop-model')};
 $$('[data-pop-link]').forEach(b=>b.onclick=()=>$('#scrim').classList.add('show'));
 $('#closeSettings').onclick=()=>{st.settings=false;render()};
 $('#scrim-settings').onclick=e=>{if(e.target.id==='scrim-settings'){st.settings=false;render()}};
-document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;const m=$('#scrim');if(m.classList.contains('show'))m.classList.toggle('show',false);else if(st.settings){st.settings=false;render()}else $$('.pop').forEach(x=>x.classList.toggle('show',false))});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;const m=$('#scrim-terminal.show, #scrim.show');if(m)m.classList.remove('show');else if(st.settings){st.settings=false;render()}else $$('.pop').forEach(x=>x.classList.toggle('show',false))});
 $('#closeModal').onclick=()=>$('#scrim').classList.remove('show');
 $('#scrim').onclick=e=>{if(e.target.id==='scrim')$('#scrim').classList.remove('show')};
+function setTerminalStopped(stopped){
+  $('#terminalExited').classList.toggle('hide',!stopped);
+  $('#terminalAction').textContent=stopped?'Iniciar terminal':'Encerrar terminal';
+}
+$('#terminalAction').onclick=()=>{
+  if($('#terminalExited').classList.contains('hide'))$('#scrim-terminal').classList.add('show');
+  else setTerminalStopped(false);
+};
+$('#cancelTerminal').onclick=()=>$('#scrim-terminal').classList.remove('show');
+$('#stopTerminal').onclick=()=>{setTerminalStopped(true);$('#scrim-terminal').classList.remove('show')};
+$('#scrim-terminal').onclick=e=>{if(e.target.id==='scrim-terminal')$('#scrim-terminal').classList.remove('show')};
 $('#newMcp').onclick=()=>$('#mcpForm').classList.remove('hide');
 $('#cancelMcp').onclick=()=>$('#mcpForm').classList.add('hide');
 $$('.toggle').forEach(t=>t.onclick=()=>t.classList.toggle('on'));

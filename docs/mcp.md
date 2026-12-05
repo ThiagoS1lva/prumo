@@ -1,12 +1,12 @@
 # Prumo: gerenciamento completo de MCPs
 
-Planejamento para **visualizar, adicionar, editar, remover, habilitar/desabilitar, testar, autenticar e controlar por projeto** servidores MCP para os dois providers (**Claude Code** e **Antigravity**), mantendo a leveza do `egui`, a compatibilidade com "Continuar no terminal" e todas as regras de [`CLAUDE.md`](../CLAUDE.md).
+Planejamento para **visualizar, adicionar, editar, remover, habilitar/desabilitar, testar, autenticar e controlar por projeto** servidores MCP para os dois providers (**Claude Code** e **Antigravity**), mantendo a leveza do `egui`, a interoperabilidade com os CLIs oficiais e as regras de [`CLAUDE.md`](../CLAUDE.md).
 
 ## Decisões
 
 | Tema | Decisão |
 | --- | --- |
-| Fonte de verdade | **Nativo** nos providers (`claude mcp` e `agy mcp`), com leitura local rápida somente-leitura para a UI. Garante compatibilidade bidirecional com "Continuar no terminal". |
+| Fonte de verdade | **Nativo** nos providers (`claude mcp` e `agy mcp`), com leitura local rápida somente-leitura para a UI. Os CLIs e o Prumo usam as mesmas configurações. |
 | Sincronização entre providers | Ao criar um MCP no Prumo, o usuário pode escolher **Claude**, **Antigravity** ou **Ambos**. Na lista, há botão **"Copiar para o outro provider"** para espelhar servidores já cadastrados. |
 | Controle por projeto (v1) | Incluído desde a primeira entrega: cada `ProjectConfig` no `config.toml` guarda overrides de MCPs desabilitados/habilitados naquele projeto (ex.: deixar um MCP de cliente ativo só no projeto dele, sem poluir o contexto dos outros). |
 | Ponto de entrada na UI | **Embaixo de "Contexto" no popover/card de Cotas** (`src/ui/usage_panel.rs`): lista compacta dos MCPs do provider/projeto atual com toggles rápidos, indicador de status e botão **"Gerenciar…"** que abre o modal completo (`src/ui/mcp_modal.rs`). |
@@ -114,6 +114,6 @@ Aberto pelo botão **"Gerenciar…"** no popover de Cotas (e opcionalmente acess
 | --- | --- |
 | `claude mcp list` faz health-check real e pode levar vários segundos | A UI abre com leitura local instantânea (RO); health-check só roda quando o usuário clica em "Verificar conexões" (em thread separada, com timeout). |
 | `agy acp` apenas somar `mcpServers` aos globais em vez de substituir | Confirmado na Fase 0: no Antigravity, MCPs exclusivos de um projeto ficam desabilitados globalmente (`agy mcp disable`) e são injetados via `mcpServers` só nas conversas daquele projeto (`ProjectConfig::mcp_enabled`). Desligar um servidor global exibe aviso claro na UI. |
-| `claude mcp login` precisar de TTY/navegador interativo | Rodar em background exibindo "Aguardando login no navegador…"; se exigir TTY, abrir num terminal temporário (mesmo padrão de "Continuar no terminal"). |
+| `claude mcp login` precisar de TTY/navegador interativo | Rodar em background exibindo "Aguardando login no navegador…"; se exigir TTY, abrir num terminal temporário. |
 | Vazamento de tokens em `env`/`headers` | Mascarar na UI por padrão, nunca logar argumentos com segredos e limpar arquivos temporários de `--mcp-config` ao encerrar a sessão. |
 | Divergência de transportes (`sse` no Claude; `stdio`/`http` no `agy`) | Avisar ao copiar/criar servidor `sse` no Antigravity e sugerir `http`. |
