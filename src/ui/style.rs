@@ -181,7 +181,7 @@ pub fn apply(ctx: &egui::Context) {
             .insert(TextStyle::Body, FontId::new(13.5, FontFamily::Proportional));
         style.text_styles.insert(
             TextStyle::Button,
-            FontId::new(12.5, FontFamily::Proportional),
+            FontId::new(12.5, FontFamily::Name(BUTTON_FONT_FAMILY.into())),
         );
         style.text_styles.insert(
             TextStyle::Small,
@@ -284,7 +284,6 @@ fn install_windows_fonts(ctx: &egui::Context) {
         .join("Fonts");
 
     let mut defs = FontDefinitions::default();
-    let mut changed = false;
 
     if let Some(bytes) = first_font(&fonts_dir, &[BODY_FONT, "segoeui.ttf"]) {
         defs.font_data
@@ -293,7 +292,6 @@ fn install_windows_fonts(ctx: &egui::Context) {
             .entry(FontFamily::Proportional)
             .or_default()
             .insert(0, "segoe_ui".into());
-        changed = true;
     }
 
     let mut bold_chain = defs
@@ -307,7 +305,6 @@ fn install_windows_fonts(ctx: &egui::Context) {
             Arc::new(FontData::from_owned(bytes)),
         );
         bold_chain.insert(0, "segoe_ui_bold".into());
-        changed = true;
     }
     defs.families.insert(bold_family(), bold_chain);
 
@@ -321,10 +318,21 @@ fn install_windows_fonts(ctx: &egui::Context) {
             .entry(FontFamily::Monospace)
             .or_default()
             .insert(0, "win_mono".into());
-        changed = true;
     }
 
-    // O CommonMark usa 🗐 e ✔ no botão de copiar dos blocos de código.
+    // Botões usam a mesma fonte do corpo com símbolos monocromáticos, como 🗐 e ✔.
+    let mut button_chain = defs.families[&FontFamily::Proportional].clone();
+
+    if let Some(bytes) = first_font(&fonts_dir, &["seguiemj.ttf"]) {
+        let name = "segoe_ui_emoji".to_owned();
+        defs.font_data
+            .insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
+        for chain in defs.families.values_mut() {
+            chain.push(name.clone());
+        }
+    }
+
+    // No corpo, a fonte de emojis tem prioridade sobre a fonte de símbolos.
     if let Some(bytes) = first_font(&fonts_dir, &["seguisym.ttf"]) {
         defs.font_data.insert(
             "segoe_ui_symbol".into(),
@@ -334,23 +342,15 @@ fn install_windows_fonts(ctx: &egui::Context) {
             .entry(FontFamily::Proportional)
             .or_default()
             .push("segoe_ui_symbol".into());
-        changed = true;
+        button_chain.push("segoe_ui_symbol".into());
     }
 
-    if let Some(bytes) = first_font(&fonts_dir, &["seguiemj.ttf"]) {
-        let name = "segoe_ui_emoji".to_owned();
-        defs.font_data
-            .insert(name.clone(), Arc::new(FontData::from_owned(bytes)));
-        for chain in defs.families.values_mut() {
-            chain.push(name.clone());
-        }
-        changed = true;
-    }
-
-    if changed {
-        ctx.set_fonts(defs);
-    }
+    defs.families
+        .insert(FontFamily::Name(BUTTON_FONT_FAMILY.into()), button_chain);
+    ctx.set_fonts(defs);
 }
+
+const BUTTON_FONT_FAMILY: &str = "button";
 
 /// Fonte do corpo. A `SegUIVar.ttf` é variável e o egui usa só a instância padrão (Text, 400).
 const BODY_FONT: &str = "SegUIVar.ttf";
@@ -682,18 +682,25 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn fonte_do_botao_de_copiar_codigo_tem_os_dois_simbolos() {
+    fn botao_de_copiar_codigo_tem_os_dois_simbolos_monocromaticos() {
         let ctx = egui::Context::default();
-        install_windows_fonts(&ctx);
+        apply(&ctx);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            assert!(ui.fonts_mut(|fonts| fonts.has_glyphs(&FontId::proportional(12.0), "🗐✔")));
+            let font = TextStyle::Button.resolve(ui.style());
+            ui.fonts_mut(|fonts| {
+                assert!(fonts.has_glyphs(&font, "🗐✔"));
+                let galley = fonts.layout_no_wrap("🗐✔".into(), font, Color32::WHITE);
+                let glyphs = &galley.rows[0].glyphs;
+                assert_eq!(glyphs.len(), 2);
+                assert!(glyphs.iter().all(|glyph| !glyph.is_color));
+            });
         });
         out.textures_delta.clear();
     }
 
     #[cfg(windows)]
     #[test]
-    fn emojis_tem_glifos_no_texto_normal_no_negrito_e_no_codigo() {
+    fn emojis_sao_coloridos_no_texto_normal_no_negrito_e_no_codigo() {
         let ctx = egui::Context::default();
         install_windows_fonts(&ctx);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -711,6 +718,10 @@ mod tests {
                         assert!(
                             galley.mesh_bounds.is_positive(),
                             "{emoji} vazio em {font:?}"
+                        );
+                        assert!(
+                            galley.rows[0].glyphs[0].is_color,
+                            "{emoji} sem cor em {font:?}"
                         );
                     }
                 }
