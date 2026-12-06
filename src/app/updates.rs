@@ -383,9 +383,9 @@ impl PrumoApp {
                             toasts.push((title, chat.id.clone()));
                         }
                     }
-                    Notice::NeedsApproval => {
+                    Notice::NeedsApproval(waiting) => {
                         if !visible {
-                            toasts.push((format!("{provider} pede aprovação"), chat.id.clone()));
+                            toasts.push((format!("{provider} {waiting}"), chat.id.clone()));
                         }
                     }
                     Notice::RateLimit(rl) => rate_limits.push(rl),

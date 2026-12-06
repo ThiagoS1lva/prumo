@@ -62,8 +62,11 @@ pub struct Outgoing {
 
 /// O que a sessão avisa ao app depois de ler os eventos.
 pub enum Notice {
-    TurnDone { failed: bool },
-    NeedsApproval,
+    TurnDone {
+        failed: bool,
+    },
+    /// Chegou um pedido; o texto diz o que o agente espera (`RequestKind::waiting_text`).
+    NeedsApproval(&'static str),
     RateLimit(RateLimit),
     Usage(Provider, crate::model::ProviderUsage),
     Commands(Vec<SlashCommand>),
@@ -449,8 +452,8 @@ impl ChatSession {
             BackendEvent::StreamingDelta(t) => self.streaming.get_or_insert_default().push_str(&t),
             BackendEvent::StreamingClear => self.streaming = None,
             BackendEvent::Approval(approval) => {
+                notices.push(Notice::NeedsApproval(approval.kind.waiting_text()));
                 self.approvals.push(approval);
-                notices.push(Notice::NeedsApproval);
             }
             BackendEvent::Context(used, max) => self.context = Some((used, max)),
             BackendEvent::Title(title) => self.title = Some(title),

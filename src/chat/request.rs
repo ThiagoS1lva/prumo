@@ -38,6 +38,23 @@ impl ChoiceOption {
     }
 }
 
+impl RequestKind {
+    /// Pede só permissão (Permitir/Negar ou as opções do agente), não uma resposta.
+    pub fn is_permission(&self) -> bool {
+        matches!(self, Self::Permission | Self::Choice { .. })
+    }
+
+    /// O que o agente espera, para o aviso do Windows ("Claude tem uma pergunta").
+    pub fn waiting_text(&self) -> &'static str {
+        match self {
+            Self::Permission | Self::Choice { .. } => "pede aprovação",
+            Self::Questions(_) => "tem uma pergunta",
+            Self::Plan(_) => "propõe um plano",
+            Self::Form(_) | Self::Link(_) => "pede informações",
+        }
+    }
+}
+
 /// Pergunta com opções (Claude `AskUserQuestion`, Codex `requestUserInput`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Question {
@@ -186,5 +203,28 @@ mod tests {
         q.other = "Laranja".into();
         assert!(!q.is_answered());
         assert!(!all_answered(&[q]));
+    }
+
+    #[test]
+    fn aviso_diz_o_que_o_agente_espera() {
+        assert_eq!(RequestKind::Permission.waiting_text(), "pede aprovação");
+        assert_eq!(
+            RequestKind::Questions(vec![question(false)]).waiting_text(),
+            "tem uma pergunta"
+        );
+        assert_eq!(
+            RequestKind::Plan("x".into()).waiting_text(),
+            "propõe um plano"
+        );
+        assert_eq!(
+            RequestKind::Link("u".into()).waiting_text(),
+            "pede informações"
+        );
+        let choice = RequestKind::Choice {
+            options: vec![],
+            chosen: None,
+        };
+        assert!(choice.is_permission());
+        assert!(!RequestKind::Plan("x".into()).is_permission());
     }
 }

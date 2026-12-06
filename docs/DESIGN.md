@@ -140,7 +140,7 @@ Regras:
 
 ### 6.2 Sidebar
 
-- **Item de conversa** (30 px): logo do provider à esquerda; quando a conversa está respondendo, o logo dá lugar a um ponto pulsante na assinatura do provider dela (terracota ou azul, mesmo que a conversa aberta seja de outro agente). O título é truncado com reticências e o tempo relativo fica à direita. Selecionado: fundo `BG_SURFACE`.
+- **Item de conversa** (30 px): logo do provider à esquerda; quando a conversa está respondendo, o logo dá lugar a um ponto pulsante na assinatura do provider dela (terracota ou azul, mesmo que a conversa aberta seja de outro agente). O título é truncado com reticências e o tempo relativo fica à direita. Um ponto `AMBER` antes do tempo marca a conversa esperando você, e o tooltip diz se é "Aguardando aprovação" (permissão) ou "Aguardando sua resposta" (pergunta, plano ou pedido de MCP); o aviso do Windows segue a mesma diferença ("Claude tem uma pergunta"). Selecionado: fundo `BG_SURFACE`.
 - **Projeto:** seta para recolher, nome em Medium e a branch em `TEXT_MUTED` à direita. Os botões "+" e ⋯ só aparecem no hover.
 - **"Mostrar mais N"** é um botão ghost pequeno, não um link.
 - **Bloco de cotas no pé da sidebar:** fundo `BG_BASE` e borda; fica `BG_SURFACE` no hover, e o clique abre o painel de Cotas. O cabeçalho ("Cotas", "há N min") tem à direita o botão secundário **Uso** (22 px, ícone de barras), com área de clique própria, que abre o modal de uso de tokens (6.8). Tem 3 linhas, cada uma com logo, nome da janela, barra de 4 px com o tracinho de ritmo e o percentual em mono:

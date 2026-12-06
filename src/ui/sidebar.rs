@@ -228,8 +228,12 @@ impl PrumoApp {
             .chats
             .iter()
             .map(|(id, c)| {
-                let s = if !c.approvals.is_empty() {
-                    RowStatus::Approval
+                let s = if let Some(first) = c.approvals.first() {
+                    if first.kind.is_permission() {
+                        RowStatus::Approval
+                    } else {
+                        RowStatus::Question
+                    }
                 } else if c.running {
                     RowStatus::Running
                 } else if c.unseen {

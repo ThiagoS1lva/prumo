@@ -379,6 +379,8 @@ pub enum RowStatus {
     Running,
     /// Esperando aprovação: ponto âmbar antes do tempo.
     Approval,
+    /// Esperando uma resposta (pergunta, plano, formulário): o mesmo ponto âmbar.
+    Question,
     /// Terminou e ainda não foi vista: ponto na assinatura antes do tempo.
     Unseen,
 }
@@ -465,7 +467,7 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
     let title_left = icon_rect.right() + 8.0;
     let mut title_right = time_pos.x - 10.0;
     let dot = match status {
-        RowStatus::Approval => Some(style::AMBER),
+        RowStatus::Approval | RowStatus::Question => Some(style::AMBER),
         RowStatus::Unseen => Some(accent),
         RowStatus::None | RowStatus::Running => None,
     };
@@ -495,7 +497,19 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
     );
     ui.painter().galley(time_pos, time, weak);
 
-    response.on_hover_text(&thread.title)
+    match status {
+        RowStatus::Approval => response.on_hover_text(format!(
+            "{}
+Aguardando aprovação",
+            thread.title
+        )),
+        RowStatus::Question => response.on_hover_text(format!(
+            "{}
+Aguardando sua resposta",
+            thread.title
+        )),
+        _ => response.on_hover_text(&thread.title),
+    }
 }
 
 /// Uma janela de cota: rótulo, barra animada de "restante" com o tracinho bem visível do ritmo e %.
