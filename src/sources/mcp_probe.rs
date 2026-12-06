@@ -3,9 +3,6 @@
 //!
 //! Tudo aqui bloqueia: rodar fora da thread da UI.
 
-// Usado pela página de MCPs a partir da etapa 4.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};

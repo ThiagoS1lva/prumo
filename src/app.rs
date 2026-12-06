@@ -2603,6 +2603,8 @@ mod tests {
         app.mcp.loaded = true;
         app.mcp.sync.stale = false;
         app.mcp.sync.view = Some(sync_view_with_everything());
+        // O resultado do "Conectar" com o texto mais longo também precisa caber.
+        let long = crate::sources::mcp_probe::ProbeResult::NotTested("motivo ".repeat(30));
         app.mcp.servers = Provider::ALL
             .into_iter()
             .map(|provider| McpServer {
@@ -2620,6 +2622,9 @@ mod tests {
                 non_portable: Vec::new(),
             })
             .collect();
+        for server in app.mcp.servers.clone() {
+            app.mcp.set_test_result(&server, long.clone());
+        }
 
         for width in [676.0_f32, 548.0] {
             let mut used = 0.0;
