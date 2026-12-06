@@ -15,6 +15,24 @@ use crate::worker::Update;
 
 use super::{CodexSkillCatalog, FILE_INDEX_TTL, FileIndexEntry, GitEntry, PrumoApp};
 
+fn background_notice_title(
+    notifications: bool,
+    focused: bool,
+    provider: &str,
+    notice: &Notice,
+) -> Option<String> {
+    if !notifications || focused {
+        return None;
+    }
+    let event = match notice {
+        Notice::TurnDone { failed: false } => "terminou",
+        Notice::TurnDone { failed: true } => "parou com erro",
+        Notice::NeedsApproval(waiting) => waiting,
+        _ => return None,
+    };
+    Some(format!("{provider} {event}"))
+}
+
 impl PrumoApp {
     pub(super) fn drain_updates(&mut self) {
         let mut regroup = false;
@@ -367,27 +385,22 @@ impl PrumoApp {
             let visible = focused && selected.as_deref() == Some(id.as_str());
             let provider = chat.provider.label();
             for notice in chat.poll(ctx) {
+                if let Some(title) =
+                    background_notice_title(self.config.notifications, focused, provider, &notice)
+                {
+                    toasts.push((title, chat.id.clone()));
+                }
                 match notice {
-                    Notice::TurnDone { failed } => {
+                    Notice::TurnDone { .. } => {
                         git_turns.push(chat.cwd.clone());
                         if chat.provider == Provider::Antigravity {
                             agy_turn_done = true;
                         }
                         if !visible {
                             chat.unseen = true;
-                            let title = if failed {
-                                format!("{provider} parou com erro")
-                            } else {
-                                format!("{provider} terminou")
-                            };
-                            toasts.push((title, chat.id.clone()));
                         }
                     }
-                    Notice::NeedsApproval(waiting) => {
-                        if !visible {
-                            toasts.push((format!("{provider} {waiting}"), chat.id.clone()));
-                        }
-                    }
+                    Notice::NeedsApproval(_) => {}
                     Notice::RateLimit(rl) => rate_limits.push(rl),
                     Notice::Usage(provider, usage) => live_usage.push((provider, usage)),
                     Notice::Commands(cmds) => {
@@ -419,17 +432,21 @@ impl PrumoApp {
         for cwd in git_turns {
             self.workers.refresh_git(cwd);
         }
-        if self.config.notifications && !focused {
-            for (title, id) in toasts {
-                let body = self
-                    .threads
-                    .iter()
-                    .find(|t| t.id == id)
-                    .map(|t| t.title.clone())
-                    .or_else(|| self.chats.get(&id).and_then(|c| c.title.clone()))
-                    .unwrap_or_else(|| "Nova conversa".into());
-                crate::alerts::show(&self.toast_app_id, crate::alerts::Alert { title, body });
-            }
+        if !toasts.is_empty() {
+            // No Windows, Informational pisca só a barra e encerra quando a janela ganha foco.
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        }
+        for (title, id) in toasts {
+            let body = self
+                .threads
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.title.clone())
+                .or_else(|| self.chats.get(&id).and_then(|c| c.title.clone()))
+                .unwrap_or_else(|| "Nova conversa".into());
+            crate::alerts::show(&self.toast_app_id, crate::alerts::Alert { title, body });
         }
         for rl in rate_limits {
             self.apply_rate_limit(rl);
@@ -553,5 +570,36 @@ impl PrumoApp {
             .entry((provider, cwd_key))
             .or_insert_with(|| commands::local_commands(provider, cwd))
             .clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn avisa_em_segundo_plano_em_conclusao_erro_ou_aprovacao() {
+        for (notice, expected) in [
+            (Notice::TurnDone { failed: false }, "Claude terminou"),
+            (Notice::TurnDone { failed: true }, "Claude parou com erro"),
+            (
+                Notice::NeedsApproval("aguarda aprovação"),
+                "Claude aguarda aprovação",
+            ),
+        ] {
+            assert_eq!(
+                background_notice_title(true, false, "Claude", &notice).as_deref(),
+                Some(expected)
+            );
+            assert_eq!(background_notice_title(true, true, "Claude", &notice), None);
+            assert_eq!(
+                background_notice_title(false, false, "Claude", &notice),
+                None
+            );
+        }
+        assert_eq!(
+            background_notice_title(true, false, "Claude", &Notice::Commands(Vec::new())),
+            None
+        );
     }
 }
