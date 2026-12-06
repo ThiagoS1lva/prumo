@@ -281,6 +281,7 @@ Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atuali
 - **Login do Antigravity pelo Prumo:** o `agy` não tem subcomando `auth` (só o login do app). Hoje a página do Antigravity só orienta a entrar pelo app; se uma versão nova do `agy` trouxer `auth login`/`status`, ligar como no Claude (`src/ui/account.rs`).
 - **Tema claro.**
 - **Codex:** gerenciamento de MCPs, `/plan` com modo de colaboração, `turn/steer`, outros escopos de `/review` e blocos de subagentes seguem na seção "Depois" de [`codex.md`](codex.md). A v0.9.0 adicionou comandos `/` e skills, incluindo `/compact` e `/review` das alterações locais.
+- **MCPs compartilhados:** o que ficou fora de [`mcp-sync.md`](mcp-sync.md) está na seção "Depois" de lá (OpenCode como destino, controle por projeto no Codex, headers HTTP no Codex e estado ligado/desligado).
 - **Arrastar e soltar para reordenar projetos** (hoje: "Mover para cima/baixo" no menu do projeto).
 - **Extras de configuração vistos na maquete da v0.5** ([`DESIGN.md`](DESIGN.md), seção 10): heatmap de uso por dia no painel de cotas, ordem manual da sidebar, aviso de turno concluído com o app em segundo plano, abrir a pasta de dados em "Sobre", ligar o GitHub em todos os projetos, excluir conversas arquivadas em lote e busca dentro das configurações.
 

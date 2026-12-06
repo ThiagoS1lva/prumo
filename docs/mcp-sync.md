@@ -1,0 +1,158 @@
+# Prumo: MCPs compartilhados entre os providers
+
+Um MCP global instalado no **Claude Code**, no **Antigravity** ou no **Codex** passa a ficar disponível nos três, mesmo quando foi instalado fora do Prumo. A base é o gerenciamento descrito em [`mcp.md`](mcp.md) e as regras de [`CLAUDE.md`](../CLAUDE.md).
+
+## Decisões
+
+| Tema | Decisão |
+| --- | --- |
+| Escopo | Sincronização automática entre as configurações nativas. Sem proxy ou hub: os MCPs continuam funcionando com o Prumo fechado. |
+| Quando sincroniza | Com o Prumo aberto: ao iniciar e quando a lista de MCPs de um provider muda. O que mudou com o app fechado é visto na próxima abertura. |
+| Primeira sincronização | **Inclui os MCPs que já existem**, mas mostra o que vai fazer e espera a aprovação. Nada é gravado antes disso. |
+| MCP novo (depois da primeira) | Replicado automaticamente, com aviso do que foi feito. |
+| Remoção | **Sempre perguntar.** Opções: remover dos outros, manter nos outros ou restaurar onde foi removido. |
+| Edição | Também pergunta antes de aplicar nos outros (mesmo risco da remoção). |
+| Conflito | Mesmo nome com configuração diferente nunca é sobrescrito sozinho: o usuário escolhe qual vale, ou mantém as diferentes. |
+| Escrita | Só pelos CLIs oficiais (`claude mcp`, `agy mcp`, `codex mcp`). O Prumo não edita os arquivos de configuração. |
+| Credenciais | Nunca ler nem copiar tokens OAuth. Cada provider autentica por conta própria. |
+
+## Limites
+
+Ficam de fora da sincronização:
+
+- MCPs locais de um projeto e `.mcp.json`.
+- Conectores do claude.ai e MCPs de plugins (não estão em `mcpServers`).
+- MCPs internos de um provider, como o `node_repl` do Codex. A lista de ignorados também aceita nomes escolhidos pelo usuário.
+- Servidores desativados na origem (aparecem na revisão como "desativado", sem cópia).
+- O estado ligado/desligado, global ou por projeto: cada provider mantém o seu.
+
+Exige aprovação do usuário: a primeira sincronização, remoções, edições e a resolução de conflitos.
+
+### O que não dá para copiar
+
+A revisão mostra o motivo, em vez de copiar pela metade.
+
+| Origem | Destino | Motivo |
+| --- | --- | --- |
+| HTTP com headers | Codex | `codex mcp add` não tem opção de header, só `--bearer-token-env-var`. |
+| SSE | Antigravity, Codex | O `agy mcp add` aceita `stdio` e `http`; o Codex só oferece HTTP "streamable". |
+| Campos próprios do Codex (`env_vars`, `bearer_token_env_var`) | Claude, Antigravity | Sem equivalente direto. |
+
+Segredos em `env` e `headers` são copiados para a configuração do destino, em texto, como já estão na origem, e passam como argumento do CLI. A revisão marca quais servidores levam segredos (valores mascarados).
+
+## Fatos verificados (05/12/2026, em pastas temporárias)
+
+Versões: `codex-cli 0.173.0-alpha.4.1`.
+
+| Comportamento | Claude | Antigravity | Codex |
+| --- | --- | --- | --- |
+| `add` com nome que já existe | Recusa (código 1) | **Sobrescreve** | **Sobrescreve**, com código 0 |
+| Isolar a configuração nos testes | `CLAUDE_CONFIG_DIR` | `USERPROFILE` e `HOME` | `CODEX_HOME` |
+| Arquivo | `.claude.json` | `.gemini/config/mcp_config.json` | `config.toml`, `[mcp_servers.<nome>]` |
+
+- No `agy`, o HTTP é gravado como `serverUrl` com `headers`, e o desativado como `disabled: true`.
+- No Codex, o desativado é `enabled = false`; um `add` com o mesmo nome apaga o campo e **reativa** o servidor.
+- No Codex, `codex mcp list --json` devolve a lista estruturada, e um comentário do `config.toml` sobreviveu a um `add`.
+
+A verificar na etapa 1:
+
+- Se `codex mcp add --url` abre o navegador para OAuth ou bloqueia o processo.
+- Se `agy mcp add` sobre um servidor desativado o reativa.
+- Se o `codex mcp add` preserva os outros campos de outros servidores (`startup_timeout_sec`, `env_vars`).
+
+## Desenho
+
+### Comparação em três pontas
+
+O Prumo guarda o último estado sincronizado em `%LOCALAPPDATA%\prumo\mcp\sync.json`: por nome, a impressão digital da configuração e em quais providers ela estava. **Não guarda comando, URL, `env` nem headers.** A impressão digital usa um hash estável entre versões do Rust (não o `DefaultHasher`).
+
+| Situação | Ação |
+| --- | --- |
+| Nome novo em um provider | Adicionar nos outros (na primeira vez, pedir aprovação) |
+| Igual em todos | Só registrar |
+| Diferente entre providers, sem histórico | Conflito |
+| Um provider mudou desde o histórico | Perguntar se aplica nos outros |
+| Sumiu de um provider onde estava | Perguntar o que fazer |
+| Nome parecido (`-` e `_`) ou mesmo comando/URL com outro nome | "Possível duplicata": não copiar até o usuário decidir |
+| Formato sem suporte no destino | Mostrar o motivo |
+
+### Proteções
+
+- **Falha de leitura não é remoção.** Arquivo ausente, ilegível, pela metade ou CLI não instalado tiram aquele provider do ciclo; nada é proposto a partir dele.
+- **Reler o destino logo antes de cada `add`.** Se o nome apareceu, vira conflito (o `agy` e o Codex sobrescreveriam).
+- **Atualização aprovada:** cópia de segurança do arquivo de destino antes; no Claude é `remove` + `add-json`, restaurando se o segundo falhar.
+- **Falha parcial:** o histórico só registra o que foi confirmado relendo o destino.
+- **Sem laço:** rodar de novo sobre o resultado não gera ação.
+- **Fora da thread da UI**, e o `~/.claude.json` muda o tempo todo: comparar só a parte de MCPs, sem adiar a leitura a cada evento (veja a armadilha do `.git/index` no `CLAUDE.md`).
+
+### Arquivos
+
+```text
+src/
+  sources/
+    mcp.rs         Leitura e CLI do Codex, ao lado dos outros dois.
+    mcp_sync.rs    Planejador puro (configurações + histórico -> ações) e o histórico.
+  worker.rs        Observa os três arquivos e executa as ações.
+  ui/
+    mcp_page.rs    Filtro do Codex, revisão da sincronização e perguntas pendentes.
+```
+
+## Etapas
+
+Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` e `cargo test` passando. As verificações vêm antes do código que elas cobrem.
+
+1. [ ] **Verificações dos CLIs.** Script `scripts/mcp_cli_teste.py` que roda os três em pastas temporárias, confere a tabela de fatos, responde aos itens "a verificar" e confirma que as configurações reais não mudaram (hash antes e depois). Fixtures anonimizadas em `tests/fixtures/mcp/`.
+   *`test: verifica os CLIs de MCP em pastas isoladas`*
+2. [ ] **Ler o Codex.** `Provider::Codex` na descoberta (`config.toml`, só leitura), com os campos próprios marcados como incompatíveis.
+   *`feat: lê os MCPs do Codex`*
+3. [ ] **Gerenciar o Codex.** `codex mcp add/remove`, recusando `add` sobre nome existente; caminho do binário por `codex_bin::find`.
+   *`feat: adiciona e remove MCPs do Codex`*
+4. [ ] **Codex na página de MCPs.** Filtro, logos dos três na linha, destino "Todos" no formulário e no "Copiar para".
+   *`feat: mostra o Codex na página de MCPs`*
+5. [ ] **Planejador.** `mcp_sync.rs`, função pura, com um teste por linha da tabela de situações, mais falha de leitura e idempotência.
+   *`feat: planeja a sincronização de MCPs`*
+6. [ ] **Execução e histórico.** Aplicar ações com releitura, cópia de segurança e `sync.json`; testes com executor falso, incluindo falha parcial.
+   *`feat: aplica a sincronização de MCPs`*
+7. [ ] **Um caso real.** Um MCP `stdio` de teste, do Claude para os outros dois, primeiro em pastas isoladas e depois nas reais com cópia de segurança e remoção no fim. Só seguir se passar.
+   *`test: sincroniza um MCP de ponta a ponta`*
+8. [ ] **Revisão e perguntas na UI.** Primeira sincronização, conflitos, remoções e edições pendentes, e ignorar um nome. Antes, a maquete (`docs/design/maquete.html`) e o `docs/DESIGN.md`.
+   *`feat: revisa a sincronização de MCPs na interface`*
+9. [ ] **Automático.** Observar os três arquivos no worker e replicar os novos, só depois da primeira sincronização aprovada.
+   *`feat: sincroniza MCPs automaticamente`*
+10. [ ] **Docs e versão.** `README.md`, `docs/PLANO.md`, `docs/mcp.md` e versão nova (minor).
+    *`docs: documenta os MCPs compartilhados`*
+
+## Pronto significa
+
+- Um MCP adicionado em qualquer um dos três aparece nos outros dois, quando o formato permite.
+- Rodar a sincronização de novo não muda nada.
+- Nada é gravado antes da aprovação da primeira sincronização.
+- Remover ou editar em um provider nunca altera os outros sem resposta do usuário.
+- Nenhum servidor de mesmo nome e configuração diferente é sobrescrito sem escolha.
+- O que não pode ser copiado aparece com o motivo.
+- Um arquivo corrompido ou ausente não gera proposta de remoção.
+
+## Como verificar
+
+1. Testes do planejador e do executor (`cargo test`).
+2. `python scripts/mcp_cli_teste.py` contra os CLIs reais, isolados.
+3. Caso real da etapa 7.
+4. Teste da interface só com o projeto descartável (`scripts/config_teste.py`). Ele não isola as configurações dos providers: fazer cópia de segurança das três antes.
+
+## Riscos
+
+| Risco | Mitigação |
+| --- | --- |
+| Sobrescrita silenciosa no `agy` e no Codex | Releitura antes do `add`; recusar nome existente. |
+| Propagar uma remoção que foi só falha de leitura | Provider ilegível sai do ciclo; remoção sempre pergunta. |
+| CLI mudar de formato | Script da etapa 1 repetível; leitura tolerante e falha visível. |
+| MCP copiado exigir login no destino | Marcar "Precisa autenticar"; o login é de cada provider. |
+| Um MCP não funcionar no outro provider | Falha aparece no status; o usuário pode ignorar o nome. |
+| Mais processos MCP em cada sessão e sondagem | Avisar na primeira sincronização quantos cada provider passará a subir. |
+
+## Depois
+
+- OpenCode como quarto destino, quando a integração dele entrar.
+- Controle de MCPs por projeto no Codex.
+- Headers HTTP no Codex, se o CLI ganhar a opção.
+- Sincronizar o estado ligado/desligado.
