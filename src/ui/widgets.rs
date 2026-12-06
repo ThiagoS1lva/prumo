@@ -307,9 +307,8 @@ impl ToolIcon {
     }
 }
 
-/// Desenha um ícone Solar (14×14) para pensamento, leitura, escrita, execução ou busca.
-pub fn paint_tool_icon(ui: &mut Ui, kind: ToolIcon, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+/// Desenha um ícone Solar de ferramenta dentro de um retângulo já posicionado.
+pub fn paint_tool_icon_in(ui: &Ui, kind: ToolIcon, rect: Rect, color: Color32) {
     if !ui.is_rect_visible(rect) {
         return;
     }
