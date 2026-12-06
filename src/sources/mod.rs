@@ -12,6 +12,7 @@ pub mod claude_transcript;
 pub mod claude_usage;
 #[allow(dead_code)] // Consumido pelo cliente RPC e pelo worker nas etapas seguintes.
 pub mod codex_bin;
+pub mod codex_cost;
 #[allow(dead_code)] // Integrado ao backend de chat na etapa 6.
 pub mod codex_rpc;
 pub mod codex_sessions;

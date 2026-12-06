@@ -7,7 +7,7 @@ Modal "Uso de tokens" com gráficos de consumo por hora, dia, projeto, modelo e 
 | Provider | Fonte | Granularidade | Observação |
 |---|---|---|---|
 | Claude | `~/.claude/projects/**/*.jsonl` (`message.usage`) | por resposta, com `timestamp`, modelo e `cwd` | Deduplicar por `requestId`; subagentes somam na sessão-mãe. Já lido por `claude_sessions.rs`. |
-| Codex | `~/.codex/sessions/AAAA/MM/DD/rollout-*.jsonl`, evento `token_count` (`last_token_usage`) | por turno, com timestamp | Eventos com `info: null` existem (só cota): ignorar. Sem preço conhecido: mostrar só tokens. |
+| Codex | `~/.codex/sessions/AAAA/MM/DD/rollout-*.jsonl`, evento `token_count` (`last_token_usage`) | por turno, com timestamp | Eventos com `info: null` existem (só cota): ignorar. Custo equivalente em API por `sources/codex_cost.rs` (tabela fixa, conferida em 06/12/2026, sem a tarifa de contexto longo acima de 272K); modelo sem preço (ex.: `codex-auto-review`) fica só nos tokens e é contado em `Sum::unpriced`, com nota no rodapé do modal. |
 | Antigravity | `conversation_summaries.db` | só `step_count` por conversa | **Não há tokens.** Aparece como "atividade (passos)", rotulada assim; nunca estimar tokens. |
 
 Nunca ler `auth.json`, `.credentials.json` ou tokens OAuth.

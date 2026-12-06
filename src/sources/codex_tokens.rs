@@ -13,8 +13,8 @@
 //! num único arquivo), que seria contado duas vezes.
 //!
 //! No Codex o `input_tokens` **inclui** o cache (`total = input + output`, e o raciocínio já está
-//! em `output`). Por isso a entrada "nova" é `input − cache lido − cache escrito`. Não há preço
-//! conhecido para os modelos, então `usd` fica `None`: o visualizador mostra só tokens.
+//! em `output`). Por isso a entrada "nova" é `input − cache lido − cache escrito`. O `usd` vem de
+//! `codex_cost` (custo equivalente em API) e fica `None` para modelo sem preço.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -203,11 +203,12 @@ pub fn parse_rollout(file_id: &str, reader: impl BufRead) -> Vec<UsageEvent> {
             continue;
         }
         last_total = Some(total.total_tokens);
+        let tokens = last.tokens();
         out.push(UsageEvent {
             at,
             provider: Provider::Codex,
-            usd: None,
-            tokens: last.tokens(),
+            usd: super::codex_cost::turn_cost(&model, &tokens),
+            tokens,
             model: model.clone(),
             session: session.clone(),
             project: project.clone(),
@@ -260,7 +261,21 @@ mod tests {
         assert_eq!(&*eventos[0].model, "gpt-exemplo");
         assert_eq!(&*eventos[1].model, "gpt-exemplo-mini");
         assert_eq!(eventos[0].provider, Provider::Codex);
+        // `gpt-exemplo` não tem preço conhecido: o turno fica sem custo.
         assert_eq!(eventos[0].usd, None);
+    }
+
+    #[test]
+    fn modelo_com_preco_conhecido_ganha_custo() {
+        let texto = include_str!("../../tests/fixtures/codex/rollout-tokens.jsonl")
+            .replace("gpt-exemplo-mini", "gpt-6-luna");
+        let eventos = parse_rollout("arquivo", texto.as_bytes());
+        let t = eventos[1].tokens;
+        let esperado = (t.input + t.cache_write) as f64 * 0.10 / 1e6
+            + t.cache_read as f64 * 0.01 / 1e6
+            + t.output as f64 * 0.50 / 1e6;
+        assert!((eventos[1].usd.unwrap() - esperado).abs() < 1e-12);
+        assert!(eventos[1].usd.unwrap() > 0.0);
     }
 
     #[test]

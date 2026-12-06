@@ -82,6 +82,8 @@ pub struct Sum {
     pub tokens: Tokens,
     pub usd: f64,
     pub responses: u32,
+    /// Respostas de modelo sem preço conhecido: entram nos tokens, mas não em `usd`.
+    pub unpriced: u32,
 }
 
 impl Sum {
@@ -89,6 +91,7 @@ impl Sum {
         self.tokens += e.tokens;
         self.usd += e.usd.unwrap_or(0.0);
         self.responses += 1;
+        self.unpriced += u32::from(e.usd.is_none() && e.tokens.total() > 0);
     }
 }
 
@@ -371,6 +374,17 @@ mod tests {
             session: "s".into(),
             project: projeto.into(),
         }
+    }
+
+    #[test]
+    fn resposta_sem_preco_entra_nos_tokens_e_fica_fora_do_custo() {
+        let mut sem_preco = claude(utc(10, 9, 0), 500);
+        sem_preco.usd = None;
+        let eventos = [claude(utc(10, 8, 0), 1000), sem_preco];
+        let soma = total(&eventos, &Filter::new(utc(10, 0, 0), utc(11, 0, 0)));
+        assert_eq!(soma.tokens.output, 1500);
+        assert!((soma.usd - 1.0).abs() < 1e-9);
+        assert_eq!(soma.unpriced, 1);
     }
 
     fn claude(at: DateTime<Utc>, out: u64) -> UsageEvent {

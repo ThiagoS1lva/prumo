@@ -401,6 +401,17 @@ fn body(
             .color(style::TEXT_MUTED),
         );
     });
+    if s.total.unpriced > 0 {
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(format!(
+                "{} respostas de modelos sem preço conhecido (ex.: codex-auto-review) ficam fora                  do custo. O custo do Codex ignora a tarifa de contexto longo (acima de 272K).",
+                fmt::thousands(s.total.unpriced as u64)
+            ))
+            .size(11.5)
+            .color(style::TEXT_MUTED),
+        );
+    }
 }
 
 /// Cartão `BG_SURFACE` com borda, como `.ucard2` da maquete.
