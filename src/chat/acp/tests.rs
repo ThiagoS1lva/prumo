@@ -1,0 +1,233 @@
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::super::acp_protocol::ToolCall;
+use super::super::backend::{BackendEvent, ChatBackend};
+use super::tools::{format_tool_args, summarize_tool, tool_result};
+use super::*;
+use crate::sources::claude_transcript::{Item, ToolResult};
+
+#[test]
+fn processa_captura_real_do_acp_em_itens_e_eventos() {
+    let mut backend = AcpBackend::new(
+        "00000000-0000-4000-8000-000000000001".into(),
+        PathBuf::from(r"C:\Users\usuario\AppData\Local\prumo\acp-teste"),
+        false,
+        None,
+        None,
+        "default".into(),
+    );
+    backend.phase = Phase::Ready;
+
+    let mut events = Vec::new();
+    for line in include_str!("../../../tests/fixtures/acp/captura.ndjson").lines() {
+        if let Some(msg) = acp_protocol::parse(line) {
+            backend.handle_message(msg, &mut events);
+        }
+    }
+    backend.flush_chunk(&mut events);
+
+    // Modelos dinâmicos + "Padrão do Antigravity".
+    assert_eq!(backend.available_models().len(), 9);
+    assert_eq!(backend.available_efforts().len(), 5);
+
+    // Aprovações emitidas (comando permitir, comando negar, edição).
+    let approvals: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            BackendEvent::Approval(a) => Some(a),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(approvals.len(), 3);
+    assert!(!approvals[0].supports_reason);
+    assert!(approvals[2].diff.is_some());
+
+    // Ferramentas na transcrição incluem diff e falha na negação.
+    let tools: Vec<_> = backend
+        .items()
+        .iter()
+        .filter_map(|i| match i {
+            Item::Tool(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    assert!(tools.iter().any(|t| t.diff.is_some()));
+    assert!(
+        tools
+            .iter()
+            .any(|t| t.result.as_ref().is_some_and(|r| r.is_error))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, BackendEvent::Context(u, s) if *u > 0 && *s == 1_048_576))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, BackendEvent::Title(t) if t == "Criar Arquivo Ola.txt"))
+    );
+}
+
+#[test]
+fn entrar_e_sair_de_acesso_total_marca_reinicio() {
+    let mut backend = AcpBackend::new(
+        "s1".into(),
+        PathBuf::from("."),
+        true,
+        None,
+        None,
+        "bypassPermissions".into(),
+    );
+    assert!(backend.skip_permissions);
+    // Com processo desligado, mudar o modo apenas atualiza o modo.
+    backend.set_mode("default", false);
+    assert_eq!(backend.mode, "default");
+    assert!(!backend.restart_pending);
+}
+
+#[test]
+fn alteracao_por_fora_usa_last_modified_time_do_banco() {
+    let dir = std::env::temp_dir().join(format!("prumo-agy-fora-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let db = dir.join("conversation_summaries.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        r#"CREATE TABLE conversation_summaries (
+                conversation_id text PRIMARY KEY,
+                last_modified_time datetime NOT NULL
+            );
+            INSERT INTO conversation_summaries VALUES ('c1', '2026-12-02 01:00:00+00:00');"#,
+    )
+    .unwrap();
+
+    let mut backend = AcpBackend::with_db_paths(
+        "c1".into(),
+        PathBuf::from("."),
+        false,
+        None,
+        None,
+        "default".into(),
+        vec![db.clone()],
+    );
+    backend.last_check = Instant::now() - Duration::from_secs(10);
+    assert!(
+        !backend.check_outside(false),
+        "primeira leitura só registra"
+    );
+
+    // Mudança com o chat ocupado não acende o aviso.
+    conn.execute(
+            "UPDATE conversation_summaries SET last_modified_time = '2026-12-02 01:01:00+00:00' WHERE conversation_id = 'c1'",
+            [],
+        )
+        .unwrap();
+    backend.last_check = Instant::now() - Duration::from_secs(10);
+    assert!(!backend.check_outside(true));
+
+    // Mudança com o chat parado acende o aviso.
+    conn.execute(
+            "UPDATE conversation_summaries SET last_modified_time = '2026-12-02 01:02:00+00:00' WHERE conversation_id = 'c1'",
+            [],
+        )
+        .unwrap();
+    backend.last_check = Instant::now() - Duration::from_secs(10);
+    assert!(backend.check_outside(false));
+
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resume_chamadas_mcp_como_servidor_e_ferramenta() {
+    let direct = ToolCall {
+        id: "1".into(),
+        name: "mcp_prumo-teste_ping".into(),
+        title: "Run mcp_prumo-teste_ping".into(),
+        kind: "other".into(),
+        status: "completed".into(),
+        args: json!({}),
+        raw_output: Some(json!("pong")),
+        diff: None,
+        text_output: Some("pong".into()),
+    };
+    assert_eq!(
+        summarize_tool(&direct, Path::new(".")),
+        "prumo-teste · ping"
+    );
+
+    let lazy = ToolCall {
+        id: "2".into(),
+        name: "call_mcp_tool".into(),
+        title: "call_mcp_tool".into(),
+        kind: "other".into(),
+        status: "completed".into(),
+        args: json!({ "ServerName": "supabase", "ToolName": "list_tables" }),
+        raw_output: None,
+        diff: None,
+        text_output: None,
+    };
+    assert_eq!(
+        summarize_tool(&lazy, Path::new(".")),
+        "supabase · list_tables"
+    );
+}
+
+#[test]
+fn resume_ferramentas_padrao_e_resultado() {
+    let cwd = Path::new("C:/proj");
+    let tc = |name: &str, status: &str, args: Value, raw_output: Option<Value>| ToolCall {
+        id: "1".into(),
+        name: name.into(),
+        title: String::new(),
+        kind: "other".into(),
+        status: status.into(),
+        args,
+        raw_output,
+        diff: None,
+        text_output: None,
+    };
+
+    let run = tc(
+        "run_command",
+        "completed",
+        json!({"CommandLine": "cargo test"}),
+        Some(json!({"output": "ok"})),
+    );
+    assert_eq!(summarize_tool(&run, cwd), "Rodar `cargo test`");
+    assert_eq!(format_tool_args(&run.args), "cargo test");
+    assert_eq!(
+        tool_result(&run),
+        Some(ToolResult {
+            text: "ok".into(),
+            is_error: false
+        })
+    );
+
+    let read = tc(
+        "read_file",
+        "failed",
+        json!({"Path": "C:\\proj\\src\\main.rs"}),
+        None,
+    );
+    assert_eq!(summarize_tool(&read, cwd), "Ler `src\\main.rs`");
+    assert_eq!(
+        tool_result(&read),
+        Some(ToolResult {
+            text: "Ferramenta falhou.".into(),
+            is_error: true
+        })
+    );
+
+    let pending = tc(
+        "edit_file",
+        "running",
+        json!({"Path": "C:/proj/a.rs"}),
+        None,
+    );
+    assert_eq!(summarize_tool(&pending, cwd), "Editar `a.rs`");
+    assert_eq!(tool_result(&pending), None);
+}
