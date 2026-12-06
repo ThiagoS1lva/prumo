@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use super::SourceError;
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Saída completa de um processo executado via `run_raw`.
 #[derive(Debug, Clone)]
@@ -162,7 +162,7 @@ pub fn run_with(
 
 /// Encerra o processo e o que ele abriu: `claude`/`agy` sobem servidores MCP (`cmd /c npx`), e
 /// `child.kill()` sozinho deixaria esses `node` órfãos a cada sondagem que estoura o tempo.
-fn kill_tree(child: &mut std::process::Child) {
+pub(crate) fn kill_tree(child: &mut std::process::Child) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
