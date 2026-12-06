@@ -21,9 +21,7 @@ pub mod files;
 pub mod git;
 pub mod github;
 pub mod mcp;
-#[allow(dead_code)] // Consumido pelo worker e pela UI nas etapas seguintes.
 pub mod mcp_apply;
-#[allow(dead_code)] // Consumido pelo worker e pela UI nas etapas seguintes.
 pub mod mcp_sync;
 pub mod probe;
 

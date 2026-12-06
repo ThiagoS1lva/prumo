@@ -56,6 +56,8 @@ pub enum Decision {
     KeepRemoval { name: String },
     /// Fora da sincronização.
     Ignore { name: String },
+    /// De volta à sincronização.
+    Unignore { name: String },
     /// Não são o mesmo servidor.
     NotDuplicate { first: String, second: String },
 }
@@ -68,6 +70,11 @@ pub struct SyncReport {
     pub login_pending: Vec<(String, Provider)>,
     /// O plano depois de tudo.
     pub pending: Vec<SyncAction>,
+}
+
+/// Só relê e replaneja, anotando no histórico o que existe. Não escreve nos providers.
+pub fn refresh(providers: &mut impl Providers, state: &mut SyncState) -> SyncReport {
+    Run::new(providers, state).finish()
 }
 
 /// Copia o que dispensa o usuário. Antes da primeira aprovação, não escreve nada.
@@ -166,6 +173,9 @@ pub fn decide(
             run.state.keep_removal(&read, name);
         }
         Decision::Ignore { name } => run.state.ignore(name),
+        Decision::Unignore { name } => {
+            run.state.ignored.remove(name);
+        }
         Decision::NotDuplicate { first, second } => run.state.dismiss_duplicate(first, second),
     }
     run.finish()

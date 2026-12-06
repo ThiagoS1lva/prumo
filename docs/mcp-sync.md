@@ -125,7 +125,7 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
    - [x] Em pastas isoladas (05/12/2026): `cargo test ponta_a_ponta_isolado -- --ignored --nocapture`.
    - [x] Nas configurações reais (05/12/2026, aprovado pelo usuário): ciclo completo, e os MCPs e o resto do `config.toml` do Codex ficaram iguais aos de antes. Repetir: `PRUMO_MCP_REAL=1` e `cargo test ponta_a_ponta_real -- --ignored --nocapture`.
    *`test: sincroniza um MCP de ponta a ponta`*
-8. [ ] **Revisão e perguntas na UI.** Primeira sincronização, conflitos, remoções e edições pendentes, e ignorar um nome. Antes, a maquete (`docs/design/maquete.html`) e o `docs/DESIGN.md`.
+8. [x] **Revisão e perguntas na UI.** Primeira sincronização, conflitos, remoções e edições pendentes, e ignorar um nome (e voltar atrás), em `ui/mcp_sync_card.rs`. Abrir a página só relê e anota o histórico; nada é escrito nos providers sem clique. Antes, a maquete (`docs/design/maquete.html`) e o `docs/DESIGN.md`.
    *`feat: revisa a sincronização de MCPs na interface`*
 9. [ ] **Automático.** Observar os três arquivos no worker e replicar os novos, só depois da primeira sincronização aprovada. HTTP para o Codex vira pendência com botão.
    *`feat: sincroniza MCPs automaticamente`*

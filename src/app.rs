@@ -2517,6 +2517,55 @@ mod tests {
     use eframe::egui;
 
     #[cfg(windows)]
+    /// Cartão de sincronização com um item de cada tipo e nomes compridos.
+    fn sync_view_with_everything() -> crate::ui::mcp_sync_card::SyncView {
+        use crate::model::Provider;
+        use crate::sources::mcp_apply::SyncReport;
+        use crate::sources::mcp_sync::SyncAction;
+
+        let name = || "servidor-com-um-nome-bem-comprido-para-a-janela-estreita".to_string();
+        let all = Provider::ALL.to_vec();
+        let (from, to) = (Provider::Claude, Provider::Codex);
+        crate::ui::mcp_sync_card::SyncView {
+            ignored: vec![name(), name()],
+            report: SyncReport {
+                pending: vec![
+                    SyncAction::Add {
+                        name: name(),
+                        from,
+                        to,
+                        automatic: false,
+                    },
+                    SyncAction::Blocked {
+                        name: name(),
+                        to,
+                        reason: "motivo ".repeat(30),
+                    },
+                    SyncAction::Conflict {
+                        name: name(),
+                        providers: all.clone(),
+                    },
+                    SyncAction::Changed {
+                        name: name(),
+                        source: from,
+                        targets: all.clone(),
+                    },
+                    SyncAction::Removed {
+                        name: name(),
+                        gone: all.clone(),
+                        remaining: all,
+                    },
+                    SyncAction::Duplicate {
+                        first: name(),
+                        second: name(),
+                    },
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
     /// A página com um servidor de cada provider não pode passar da largura que recebeu: um filho
     /// largo estica o `Ui` e empurra o resto para fora do modal. 676 é a largura do corpo na
     /// janela padrão (1100 px) e 548 na de 900 px.
@@ -2532,6 +2581,8 @@ mod tests {
         let config = crate::config::Config::default();
         let mut app = PrumoApp::with_workers(&ctx, config, std::env::temp_dir(), workers);
         app.mcp.loaded = true;
+        app.mcp.sync.stale = false;
+        app.mcp.sync.view = Some(sync_view_with_everything());
         app.mcp.servers = Provider::ALL
             .into_iter()
             .map(|provider| McpServer {

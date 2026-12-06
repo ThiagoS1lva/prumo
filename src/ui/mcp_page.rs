@@ -11,6 +11,7 @@ use crate::app::PrumoApp;
 use crate::model::Provider;
 use crate::sources::SourceError;
 use crate::sources::mcp::{self, McpScope, McpServer, McpStatus, McpTransport};
+use crate::ui::mcp_sync_card::{self, SyncOp, SyncUi, SyncView};
 use crate::ui::{style, widgets};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,6 +210,7 @@ pub enum McpTaskResult {
         servers: Vec<McpServer>,
     },
     HealthChecked(Result<Vec<(String, McpStatus)>, SourceError>),
+    Synced(Box<SyncView>),
     Mutated {
         ok_message: String,
         result: Result<(), SourceError>,
@@ -231,6 +233,7 @@ pub struct McpUiState {
     pub editor: Option<McpEditorState>,
     /// Status obtidos pelo último "Verificar conexões" (`claude mcp list`), indexados por nome.
     pub health_overrides: HashMap<String, McpStatus>,
+    pub sync: SyncUi,
     tx: Sender<McpTaskResult>,
     rx: Receiver<McpTaskResult>,
 }
@@ -251,6 +254,10 @@ impl Default for McpUiState {
             confirm_remove: None,
             editor: None,
             health_overrides: HashMap::new(),
+            sync: SyncUi {
+                stale: true,
+                ..Default::default()
+            },
             tx,
             rx,
         }
@@ -268,8 +275,38 @@ impl McpUiState {
         }
     }
 
+    /// Roda a sincronização em segundo plano. Só a releitura não bloqueia os botões.
+    pub fn spawn_sync(&mut self, op: SyncOp, ctx: &egui::Context) {
+        if self.sync.running {
+            return;
+        }
+        self.sync.running = true;
+        self.sync.stale = false;
+        if op != SyncOp::Refresh {
+            self.sync.writing = true;
+            self.busy = Some("Sincronizando os MCPs...".into());
+            self.feedback = None;
+        }
+        // Nos testes, nunca tocar nas configurações e no histórico da máquina.
+        if cfg!(test) {
+            return;
+        }
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let codex_binary = self.codex_binary.clone();
+        std::thread::Builder::new()
+            .name("mcp-sync".into())
+            .spawn(move || {
+                let view = mcp_sync_card::run_sync(&op, codex_binary);
+                let _ = tx.send(McpTaskResult::Synced(Box::new(view)));
+                ctx.request_repaint();
+            })
+            .ok();
+    }
+
     pub fn request_refresh(&mut self, cwd: Option<PathBuf>, ctx: &egui::Context) {
         self.loading = true;
+        self.sync.stale = true;
         self.loaded_for_cwd = cwd.clone();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -291,6 +328,22 @@ impl McpUiState {
                     self.loaded = true;
                     self.loaded_for_cwd = cwd;
                     self.servers = servers;
+                }
+                McpTaskResult::Synced(view) => {
+                    // Uma releitura não pode liberar os botões de outra operação.
+                    if std::mem::take(&mut self.sync.writing) {
+                        self.busy = None;
+                    }
+                    self.sync.running = false;
+                    if let Some(message) = mcp_sync_card::feedback(&view) {
+                        self.feedback = Some(message);
+                    }
+                    // Houve escrita: a lista de servidores também mudou.
+                    if !view.report.done.is_empty() {
+                        self.request_refresh(self.loaded_for_cwd.clone(), ctx);
+                        self.sync.stale = false;
+                    }
+                    self.sync.view = Some(*view);
                 }
                 McpTaskResult::HealthChecked(res) => {
                     self.busy = None;
@@ -731,6 +784,9 @@ impl PrumoApp {
         let cwd = self.active_mcp_cwd();
         self.mcp.codex_binary = self.config.codex_binary.clone();
         self.mcp.ensure_loaded(self.selected_cwd(), ctx);
+        if self.mcp.sync.stale && self.mcp.busy.is_none() {
+            self.mcp.spawn_sync(SyncOp::Refresh, ctx);
+        }
         let busy = self.mcp.busy.is_some();
 
         ui.horizontal(|ui| {
@@ -851,6 +907,10 @@ impl PrumoApp {
                             ui.set_width(ui.available_width());
                             self.mcp_editor_ui(ui, cwd, ctx);
                         });
+                    ui.add_space(10.0);
+                }
+                if self.mcp.sync.view.is_some() {
+                    self.mcp_sync_card(ui, ctx);
                     ui.add_space(10.0);
                 }
                 if filtered.is_empty() {
