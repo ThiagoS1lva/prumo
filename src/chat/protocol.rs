@@ -243,6 +243,14 @@ pub fn allow_with_input(req: &PermissionRequest, input: Value) -> String {
     )
 }
 
+/// Aprova sem mudar a entrada e aplica as regras dadas (ex.: `setMode` ao aprovar um plano).
+pub fn allow_with(req: &PermissionRequest, permissions: Value) -> String {
+    control_response(
+        &req.request_id,
+        json!({ "behavior": "allow", "updatedInput": req.input, "updatedPermissions": permissions }),
+    )
+}
+
 /// Nega com a mensagem exata que o agente vai ler.
 pub fn deny_with_message(req: &PermissionRequest, message: &str) -> String {
     control_response(

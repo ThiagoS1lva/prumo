@@ -10,6 +10,8 @@ pub enum RequestKind {
     Permission,
     /// Uma ou mais perguntas com opções e texto livre.
     Questions(Vec<Question>),
+    /// Plano em Markdown: aprovar (com ou sem aceitar edições) ou continuar planejando.
+    Plan(String),
 }
 
 /// Pergunta com opções (Claude `AskUserQuestion`, Codex `requestUserInput`).

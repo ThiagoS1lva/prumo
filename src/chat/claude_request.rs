@@ -2,7 +2,9 @@
 //!
 //! `AskUserQuestion` vira pergunta; a resposta é o `allow` com `updatedInput.answers` mapeando o
 //! texto de cada pergunta para os rótulos escolhidos, juntos por ", " na escolha múltipla
-//! (`tests/fixtures/stream/pergunta.ndjson`). As demais ferramentas seguem como permissão.
+//! (`tests/fixtures/stream/pergunta.ndjson`). `ExitPlanMode` vira plano: aprovar é o `allow`
+//! (com `setMode` para `acceptEdits` em "aceitar edições") e continuar planejando é o `deny` com o
+//! comentário (`plano*.ndjson`). As demais ferramentas seguem como permissão.
 
 use std::path::Path;
 
@@ -26,6 +28,12 @@ pub fn to_approval(req: &PermissionRequest, cwd: &Path) -> Approval {
         };
         return Approval::request(id, RequestKind::Questions(questions), summary);
     }
+    if req.tool_name == "ExitPlanMode"
+        && let Some(plan) = req.input.get("plan").and_then(Value::as_str)
+    {
+        let kind = RequestKind::Plan(plan.to_string());
+        return Approval::request(id, kind, "Plano pronto para revisar".into());
+    }
     Approval::permission(
         id,
         claude_transcript::summarize(&req.tool_name, &req.input, cwd),
@@ -45,6 +53,17 @@ pub fn answer_line(req: &PermissionRequest, approval: &Approval, answer: Answer)
         (RequestKind::Questions(_), _) => protocol::deny_with_message(
             req,
             &refusal("O usuário preferiu não responder", &approval.reason),
+        ),
+        (RequestKind::Plan(_), Answer::Allow | Answer::Submit) => {
+            protocol::allow_with_input(req, req.input.clone())
+        }
+        (RequestKind::Plan(_), Answer::AllowAlways) => protocol::allow_with(
+            req,
+            json!([{ "type": "setMode", "mode": "acceptEdits", "destination": "session" }]),
+        ),
+        (RequestKind::Plan(_), Answer::Deny) => protocol::deny_with_message(
+            req,
+            &refusal("O usuário quer continuar planejando", &approval.reason),
         ),
         (_, Answer::Allow | Answer::Submit) => protocol::allow(req, false),
         (_, Answer::AllowAlways) => protocol::allow(req, true),
@@ -185,6 +204,43 @@ mod tests {
             resp["message"],
             "O usuário preferiu não responder: depois eu vejo"
         );
+    }
+
+    fn plan_answer(fixture: &str, answer: Answer, reason: &str) -> (Value, Value) {
+        let req = &fixture_requests(fixture)[0];
+        let mut approval = to_approval(req, Path::new("C:/projeto"));
+        approval.reason = reason.into();
+        let line = serde_json::from_str(&answer_line(req, &approval, answer)).unwrap();
+        (line, fixture_answers(fixture)[0].clone())
+    }
+
+    #[test]
+    fn plano_real_vira_cartao_de_plano() {
+        let req = &fixture_requests("plano.ndjson")[0];
+        let approval = to_approval(req, Path::new("C:/projeto"));
+        let RequestKind::Plan(plan) = &approval.kind else {
+            panic!("esperava plano");
+        };
+        assert!(plan.starts_with("1. Criar o arquivo ola.txt"));
+    }
+
+    #[test]
+    fn aprovar_plano_igual_ao_aceito_pelo_claude() {
+        let (ours, real) = plan_answer("plano.ndjson", Answer::Allow, "");
+        assert_eq!(ours, real);
+        let (ours, real) = plan_answer("plano-edicoes.ndjson", Answer::AllowAlways, "");
+        assert_eq!(ours, real);
+    }
+
+    #[test]
+    fn continuar_planejando_nega_com_o_comentario() {
+        let (ours, real) = plan_answer("plano-negado.ndjson", Answer::Deny, "use o texto 'tchau'.");
+        assert_eq!(ours["response"]["response"]["behavior"], "deny");
+        assert_eq!(
+            ours["response"]["response"]["message"],
+            "O usuário quer continuar planejando: use o texto 'tchau'."
+        );
+        assert_eq!(ours, real);
     }
 
     #[test]

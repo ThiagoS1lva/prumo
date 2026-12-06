@@ -5,6 +5,7 @@ pedido `can_use_tool` como o Prumo faria e salva o protocolo em NDJSON. Gasta po
 
     python -I scripts/pergunta_captura.py pergunta saida.ndjson
     python -I scripts/pergunta_captura.py plano saida.ndjson
+    python -I scripts/pergunta_captura.py plano-edicoes saida.ndjson
     python -I scripts/pergunta_captura.py plano-negado saida.ndjson
 
 Antes de comitar a saída como fixture, troque caminhos e IDs por valores genéricos.
@@ -27,6 +28,12 @@ PROMPTS = {
         "Depois de receber as respostas, repita exatamente o que respondi numa frase curta.",
     ),
     "plano": (
+        "plan",
+        "Planeje criar um arquivo ola.txt com o texto 'oi'. Não leia nada, apresente o plano "
+        "em duas linhas com ExitPlanMode imediatamente. Depois de aprovado, não crie o arquivo, "
+        "só responda 'aprovado'.",
+    ),
+    "plano-edicoes": (
         "plan",
         "Planeje criar um arquivo ola.txt com o texto 'oi'. Não leia nada, apresente o plano "
         "em duas linhas com ExitPlanMode imediatamente. Depois de aprovado, não crie o arquivo, "
@@ -102,6 +109,14 @@ def main() -> None:
                     resp = {
                         "behavior": "deny",
                         "message": "O usuário quer continuar planejando: use o texto 'tchau'.",
+                    }
+                elif tool == "ExitPlanMode" and kind == "plano-edicoes":
+                    resp = {
+                        "behavior": "allow",
+                        "updatedInput": inp,
+                        "updatedPermissions": [
+                            {"type": "setMode", "mode": "acceptEdits", "destination": "session"}
+                        ],
                     }
                 else:
                     resp = {"behavior": "allow", "updatedInput": inp}

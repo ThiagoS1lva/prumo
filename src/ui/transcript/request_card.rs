@@ -1,7 +1,9 @@
-//! Cartão de pedido do agente na transcrição: permissão de ferramenta ou perguntas com opções.
-//! O visual segue `docs/DESIGN.md` (seção 6.3, "Pedido de permissão" e "Pergunta do agente").
+//! Cartão de pedido do agente na transcrição: permissão de ferramenta, perguntas com opções ou
+//! plano para aprovar. O visual segue `docs/DESIGN.md` (seção 6.3, "Pedido de permissão",
+//! "Pergunta do agente" e "Plano para aprovar").
 
 use eframe::egui::{self, RichText};
+use egui_commonmark::CommonMarkCache;
 
 use crate::app::Action;
 use crate::chat::request::{self, Question, RequestKind};
@@ -17,6 +19,7 @@ pub(super) fn request_card(
     provider: Provider,
     index: usize,
     approval: &mut Approval,
+    cache: &mut CommonMarkCache,
     actions: &mut Vec<Action>,
 ) {
     let answer = |a: Answer| Action::AnswerApproval(id.into(), index, a);
@@ -66,8 +69,64 @@ pub(super) fn request_card(
                         actions,
                     );
                 }
+                RequestKind::Plan(plan) => {
+                    plan_body(ui, plan, cache);
+                    ui.add_space(10.0);
+                    plan_actions(ui, &mut approval.reason, &answer, actions);
+                }
             }
         });
+}
+
+/// Plano em Markdown num bloco com rolagem própria, para não empurrar as ações para longe.
+fn plan_body(ui: &mut egui::Ui, plan: &str, cache: &mut CommonMarkCache) {
+    egui::Frame::new()
+        .fill(style::BG_CODE)
+        .stroke(egui::Stroke::new(1.0, style::BORDER))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::ScrollArea::vertical()
+                .id_salt("plano")
+                .max_height(360.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    style::markdown_viewer().show(ui, cache, plan);
+                });
+        });
+}
+
+fn plan_actions(
+    ui: &mut egui::Ui,
+    reason: &mut String,
+    answer: &dyn Fn(Answer) -> Action,
+    actions: &mut Vec<Action>,
+) {
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(reason)
+                .hint_text("O que mudar (ao continuar planejando)")
+                .desired_width((ui.available_width() - 420.0).max(120.0)),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if style::primary_button(ui, "Aprovar e aceitar edições", true)
+                .on_hover_text("Sai do modo plano e passa para Aceitar edições")
+                .clicked()
+            {
+                actions.push(answer(Answer::AllowAlways));
+            }
+            if style::secondary_button(ui, "Aprovar")
+                .on_hover_text("Sai do modo plano e continua pedindo permissão para editar")
+                .clicked()
+            {
+                actions.push(answer(Answer::Allow));
+            }
+            if style::ghost_button(ui, "Continuar planejando").clicked() {
+                actions.push(answer(Answer::Deny));
+            }
+        });
+    });
 }
 
 fn title(provider: Provider, kind: &RequestKind) -> String {
@@ -76,6 +135,7 @@ fn title(provider: Provider, kind: &RequestKind) -> String {
         RequestKind::Permission => format!("O {name} pede permissão"),
         RequestKind::Questions(qs) if qs.len() == 1 => format!("O {name} tem uma pergunta"),
         RequestKind::Questions(qs) => format!("O {name} tem {} perguntas", qs.len()),
+        RequestKind::Plan(_) => format!("O {name} propõe um plano"),
     }
 }
 
@@ -286,6 +346,7 @@ pub(super) mod tests {
         pub ctx: egui::Context,
         pub actions: Vec<Action>,
         pub texts: Vec<(String, egui::Pos2)>,
+        cache: CommonMarkCache,
     }
 
     impl CardHarness {
@@ -294,6 +355,7 @@ pub(super) mod tests {
                 ctx: egui::Context::default(),
                 actions: Vec::new(),
                 texts: Vec::new(),
+                cache: CommonMarkCache::default(),
             }
         }
 
@@ -307,8 +369,17 @@ pub(super) mod tests {
                 ..Default::default()
             };
             let actions = &mut self.actions;
+            let cache = &mut self.cache;
             let mut out = self.ctx.run_ui(input, |ui| {
-                request_card(ui, "conversa", Provider::Claude, 0, approval, actions);
+                request_card(
+                    ui,
+                    "conversa",
+                    Provider::Claude,
+                    0,
+                    approval,
+                    cache,
+                    actions,
+                );
             });
             out.textures_delta.clear();
             self.texts = out
@@ -424,5 +495,40 @@ pub(super) mod tests {
             h.actions.as_slice(),
             [Action::AnswerApproval(_, 0, Answer::Deny)]
         ));
+    }
+
+    #[test]
+    fn plano_mostra_o_markdown_e_as_tres_acoes() {
+        let mut approval = Approval::request(
+            "r1".into(),
+            RequestKind::Plan(
+                "## Passos
+
+1. Criar `ola.txt`
+"
+                .into(),
+            ),
+            "Plano pronto para revisar".into(),
+        );
+        let mut h = CardHarness::new();
+        h.frame(&mut approval, vec![]);
+        h.frame(&mut approval, vec![]);
+        assert!(h.texts.iter().any(|(t, _)| t == "O Claude propõe um plano"));
+        assert!(h.texts.iter().any(|(t, _)| t == "Passos"));
+        for (label, want) in [
+            ("Aprovar e aceitar edições", "always"),
+            ("Aprovar", "allow"),
+            ("Continuar planejando", "deny"),
+        ] {
+            h.actions.clear();
+            h.click(&mut approval, label);
+            let got = match h.actions.as_slice() {
+                [Action::AnswerApproval(_, 0, Answer::AllowAlways)] => "always",
+                [Action::AnswerApproval(_, 0, Answer::Allow)] => "allow",
+                [Action::AnswerApproval(_, 0, Answer::Deny)] => "deny",
+                _ => "nada",
+            };
+            assert_eq!(got, want, "{label}");
+        }
     }
 }

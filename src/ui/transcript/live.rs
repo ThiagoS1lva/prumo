@@ -38,7 +38,7 @@ pub(super) fn live_ui(
     for (index, approval) in chat.approvals.iter_mut().enumerate() {
         ui.add_space(10.0);
         ui.push_id(("aprovacao", index), |ui| {
-            request_card::request_card(ui, id, provider, index, approval, actions);
+            request_card::request_card(ui, id, provider, index, approval, cache, actions);
         });
     }
 
