@@ -75,7 +75,7 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
    *`feat: explica por que um MCP não conecta`*
 4. [x] **Botão na linha.** "Conectar" com andamento, Cancelar e resultado; sem botão em `.mcp.json` não aprovado. O resultado vale para as linhas com a mesma configuração.
    *`feat: adiciona o botão Conectar aos MCPs`*
-5. [ ] **HTTP.** Teste pelo `curl.exe`, com servidor falso local, incluindo 401.
+5. [x] **HTTP.** Teste pelo `curl.exe`, com servidor falso local, incluindo 401.
    *`feat: testa servidores MCP por HTTP`*
 6. [ ] **Autenticar no Codex.** `codex mcp login`, que abre o navegador: só com clique, prazo, encerrando apenas o `codex`; sucesso confirmado pelo `auth_status` de `codex mcp list --json`.
    *`feat: autentica MCPs no Codex`*

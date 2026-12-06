@@ -1323,6 +1323,21 @@ impl PrumoApp {
                 });
                 if let Some(state) = self.mcp.tests.get(&key) {
                     test_result_ui(ui, state);
+                    // Com o status "precisa autenticar", o botão já está na linha de cima.
+                    if matches!(state, TestState::Done(ProbeResult::NeedsLogin))
+                        && is_claude_remote(s)
+                        && !matches!(status, McpStatus::NeedsAuth)
+                    {
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            if style::secondary_button(ui, RichText::new("Autenticar").size(12.0))
+                                .on_hover_text("Roda `claude mcp login`")
+                                .clicked()
+                            {
+                                action = Some(RowAction::Login(s.name.clone()));
+                            }
+                        });
+                    }
                 }
             });
         action
@@ -1364,6 +1379,15 @@ fn test_result_ui(ui: &mut egui::Ui, state: &TestState) {
                 None => "Conectado".into(),
             };
             line(ui, text, style::GREEN);
+        }
+        TestState::Done(ProbeResult::NeedsLogin) => {
+            line(
+                ui,
+                "Pede login ou a chave não foi aceita. O Prumo não usa o login do provider: se \
+                 você já entrou por lá, ele continua valendo."
+                    .into(),
+                style::AMBER,
+            );
         }
         TestState::Done(ProbeResult::NotTested(reason)) => {
             line(ui, format!("Não testado: {reason}."), style::AMBER);
