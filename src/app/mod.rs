@@ -1,0 +1,562 @@
+//! Estado do app e o loop de desenho. Os painéis ficam em `ui/`.
+
+mod actions;
+mod chats;
+#[cfg(test)]
+mod tests;
+mod ui_shell;
+mod updates;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+use eframe::egui;
+
+use crate::chat::attachment::{PendingAttachment, Prepared};
+use crate::chat::session::{ChatSession, Quote, SlashCommand};
+use crate::config::Config;
+use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
+use crate::projects::{self, ProjectView, Suggestion};
+use crate::sources::SourceError;
+use crate::worker::Workers;
+use ui_shell::{QuoteSelectionPlugin, SelectionSink};
+
+/// Resultado assíncrono da busca de `gh run view <id> --log-failed` para "Corrigir no chat".
+pub(super) struct GhLogResult {
+    pub(super) project: PathBuf,
+    pub(super) run_id: u64,
+    pub(super) workflow: String,
+    pub(super) branch: String,
+    pub(super) url: String,
+    pub(super) result: Result<String, crate::sources::github::GithubError>,
+}
+
+/// Popover flutuante de "Citar" aberto logo abaixo de um trecho selecionado na conversa.
+pub struct PendingQuote {
+    pub chat_id: String,
+    pub text: String,
+    pub comment: String,
+    pub pos: egui::Pos2,
+    pub just_opened: bool,
+}
+
+#[derive(Default)]
+pub struct UsageState {
+    pub loading: bool,
+    pub result: Option<Result<ProviderUsage, SourceError>>,
+    pub at: Option<DateTime<Utc>>,
+}
+
+#[derive(Default)]
+pub struct GithubState {
+    pub loading: bool,
+    pub result:
+        Option<Result<crate::sources::github::GithubSnapshot, crate::sources::github::GithubError>>,
+    pub at: Option<DateTime<Utc>>,
+}
+
+/// Ações disparadas pela UI e aplicadas depois do desenho, para não brigar com o borrow do estado.
+pub enum Action {
+    ToggleCollapse(usize),
+    RemoveProject(usize),
+    MoveProject(usize, isize),
+    ResetProjectOrder,
+    IgnoreSuggestion(PathBuf),
+    RestoreSuggestions,
+    AddProject(PathBuf),
+    PickProjectFolder,
+    ToggleShowMore(PathBuf),
+    ToggleShowArchived(PathBuf),
+    TogglePin(String),
+    ToggleArchive(String),
+    Select(Provider, String),
+    /// Seleção múltipla por intervalo (Shift+Click) dentro de um projeto.
+    RangeSelect(PathBuf, Vec<String>, String),
+    /// Alterna uma conversa na seleção múltipla (Ctrl+Click) dentro de um projeto.
+    ToggleMultiSelect(PathBuf, String),
+    ClearMultiSelect,
+    RequestDeleteThreads(Vec<String>),
+    ConfirmDeleteThreads,
+    CancelDeleteThreads,
+    /// Chat novo na pasta do projeto, com o provider escolhido.
+    NewChat(Provider, PathBuf),
+    /// Troca o provider de uma conversa nova ainda sem mensagens.
+    SwitchNewChatProvider(String, Provider),
+    /// Seleciona provider + modelo (em conversa nova pode trocar de provider).
+    PickChatModel(String, Provider, Option<String>),
+    /// Favorita ou desfavorita um modelo (`"provider:model_id"`).
+    ToggleFavoriteModel(String),
+    /// Envia o rascunho do chat (ou cria a sessão a partir da transcrição).
+    SendChat(String),
+    AddQuote(String, Quote),
+    RemoveQuote(String, usize),
+    /// Arquivos soltos na conversa ou escolhidos no seletor.
+    AttachFiles(String, Vec<PathBuf>),
+    /// Imagem colada com Ctrl+V.
+    AttachPasted(String, Arc<egui::ColorImage>),
+    RemoveAttachment(String, u64),
+    /// Abre o seletor de imagens (numa thread, para a janela continuar desenhando).
+    PickImages(String),
+    Interrupt(String),
+    AnswerApproval(String, usize, crate::chat::session::Answer),
+    SetupCodexSandbox(String),
+    CancelQueued(String, usize),
+    RetrySend(String),
+    DiscardSend(String),
+    SetChatMode(String, String),
+    SetChatModelEffort(String, Option<String>, Option<String>),
+    SetIdleMinutes(u64),
+    SetDefaultModel(Option<String>),
+    SetDefaultEffort(Option<String>),
+    SetDefaultMode(String),
+    SetAgyDefaultModel(Option<String>),
+    SetAgyDefaultEffort(Option<String>),
+    SetAgyDefaultMode(String),
+    SetCodexBinary(Option<PathBuf>),
+    SetCodexDefaultModel(Option<String>),
+    SetCodexDefaultEffort(Option<String>),
+    SetCodexDefaultMode(String),
+    ConfirmClose,
+    CancelClose,
+    /// Descarta o chat e relê a conversa do arquivo (mudou fora do Prumo).
+    ReloadChat(String),
+    IgnoreOutsideChange(String),
+    OpenFolder(PathBuf),
+    /// Abre ou fecha o painel "Alterações" (`None`: projeto da conversa selecionada).
+    ToggleChanges(Option<PathBuf>),
+    /// Abre o painel "Alterações" no projeto (sem alternar).
+    OpenChanges(PathBuf),
+    CloseChanges,
+    /// Relê o Git do projeto agora.
+    RefreshGit(PathBuf),
+    /// Relê PR e CI do projeto agora (botão "Atualizar" no card do GitHub).
+    RefreshGithub(PathBuf),
+    ToggleGithubEnabled,
+    SetGithubRefreshMinutes(u64),
+    ToggleProjectGithub(PathBuf),
+    /// Busca `gh run view <id> --log-failed` em thread e insere no compositor (nunca envia sozinho).
+    FixCiInChat {
+        project: PathBuf,
+        run_id: u64,
+        workflow: String,
+        branch: String,
+        url: String,
+    },
+    /// Abre o repositório do projeto no GitHub pelo navegador.
+    OpenGithubRepo(PathBuf),
+    /// Abre uma conversa nova no projeto preenchida com o contexto de uma issue (não envia sozinho).
+    StartIssueChat {
+        project: PathBuf,
+        prompt: String,
+        quote: Option<Quote>,
+    },
+    /// Leva texto e/ou citação ao compositor da conversa selecionada, se for do projeto, ou de
+    /// uma conversa nova nele. Nunca envia sozinho.
+    PrefillChat(PathBuf, String, Option<Quote>),
+    RefreshUsage,
+    ToggleNotifications,
+    ToggleShowThinking,
+    SetRefreshMinutes(u64),
+    /// Abre as configurações; `None` volta à última página vista.
+    OpenSettings(Option<crate::ui::settings::SettingsPage>),
+    CloseSettings,
+    ToggleProjectClaudeMcp(PathBuf, String),
+    ToggleProjectAgyMcp(PathBuf, String),
+    ToggleGlobalAgyMcp(String, bool),
+    TestNotification,
+    CheckAppUpdate,
+    DownloadAppUpdate,
+    ApplyUpdate,
+}
+
+/// Última leitura do Git de um projeto.
+pub struct GitEntry {
+    /// `Ok(None)`: a pasta não é um repositório Git.
+    pub result: Result<Option<crate::sources::git::GitStatus>, SourceError>,
+    pub at: chrono::DateTime<chrono::Utc>,
+}
+
+impl GitEntry {
+    pub fn status(&self) -> Option<&crate::sources::git::GitStatus> {
+        self.result.as_ref().ok().and_then(Option::as_ref)
+    }
+}
+
+/// Entrada do cache em memória de arquivos do projeto para menções `@`.
+pub struct FileIndexEntry {
+    pub files: std::sync::Arc<Vec<crate::sources::files::ProjectFile>>,
+    pub loading: bool,
+    pub at: Option<Instant>,
+}
+
+const FILE_INDEX_TTL: Duration = Duration::from_secs(30);
+
+pub(crate) enum CodexSkillCatalog {
+    Loading(u64),
+    Ready(Vec<SlashCommand>),
+    Failed(String),
+}
+
+pub struct PrumoApp {
+    pub config: Config,
+    workers: Workers,
+    pub threads: Vec<Thread>,
+    pub claude_costs: Vec<CostEvent>,
+    pub antigravity_error: Option<SourceError>,
+    pub codex_error: Option<SourceError>,
+    pub(crate) codex_models: Vec<crate::chat::codex_protocol::ModelInfo>,
+    pub threads_loaded: bool,
+    pub views: Vec<ProjectView>,
+    pub suggestions: Vec<Suggestion>,
+    pub usage: HashMap<Provider, UsageState>,
+    /// Estado do Git local por pasta de projeto (`config.projects[].path`).
+    pub git: HashMap<PathBuf, GitEntry>,
+    /// Estado do GitHub (PR e CI) por pasta de projeto.
+    pub github: HashMap<PathBuf, GithubState>,
+    pub selected: Option<(Provider, String)>,
+    /// Chaves (`Thread::key`) selecionadas em massa dentro de um projeto (Shift+Click / Ctrl+Click).
+    pub multi_selected: HashSet<String>,
+    /// Última conversa clicada no projeto, usada como âncora do Shift+Click.
+    pub multi_anchor: Option<(PathBuf, String)>,
+    /// Chaves aguardando confirmação de exclusão.
+    pub confirm_delete: Option<Vec<String>>,
+    pub show_more: HashSet<PathBuf>,
+    pub show_archived: HashSet<PathBuf>,
+    /// Texto da busca na sidebar.
+    pub search: String,
+    pub status: Option<String>,
+    pub actions: Vec<Action>,
+    pub app_update: crate::updater::State,
+    /// Transcrição da conversa do Claude selecionada.
+    pub transcript: Option<crate::transcript::Transcript>,
+    pub markdown: egui_commonmark::CommonMarkCache,
+    /// Alturas medidas dos itens da transcrição (pula os fora da tela) e Markdown já formatado.
+    pub transcript_layout: crate::ui::transcript::TranscriptLayout,
+    pub settings_open: bool,
+    pub settings_page: crate::ui::settings::SettingsPage,
+    pub show_sidebar: bool,
+    /// Conteúdo do painel lateral da direita (um por vez).
+    pub side_pane: Option<crate::ui::side_pane::SidePane>,
+    /// `(changes.open, md_viewer.open)` no quadro anterior, para o painel seguir os dois.
+    files_open_before: (bool, bool),
+    /// Rascunho do compositor de uma conversa sem chat aberto.
+    pub draft: String,
+    pub(crate) draft_skill: Option<(String, crate::chat::codex_protocol::SkillInvocation)>,
+    /// Citações anexadas quando a conversa ainda não tem `ChatSession`.
+    pub quotes: Vec<Quote>,
+    /// Imagens anexadas quando a conversa ainda não tem `ChatSession`.
+    pub attachments: Vec<PendingAttachment>,
+    /// Texturas das imagens do chat (miniaturas e visualizador).
+    pub images: crate::ui::images::ImageCache,
+    /// Aviso do compositor sobre anexos (formato recusado, limite), some sozinho.
+    pub attach_notice: Option<(String, Instant)>,
+    attach_seq: u64,
+    attach_tx: crossbeam_channel::Sender<(u64, Result<Prepared, String>)>,
+    attach_rx: crossbeam_channel::Receiver<(u64, Result<Prepared, String>)>,
+    picked_tx: crossbeam_channel::Sender<(String, Vec<PathBuf>)>,
+    picked_rx: crossbeam_channel::Receiver<(String, Vec<PathBuf>)>,
+    gh_log_tx: crossbeam_channel::Sender<GhLogResult>,
+    gh_log_rx: crossbeam_channel::Receiver<GhLogResult>,
+    /// Run do Actions cujo log de falha está sendo baixado para "Corrigir no chat".
+    pub gh_log_loading: Option<u64>,
+    gh_open_tx: crossbeam_channel::Sender<Result<String, String>>,
+    gh_open_rx: crossbeam_channel::Receiver<Result<String, String>>,
+    /// Popover flutuante de "Citar" para texto selecionado na transcrição.
+    pub pending_quote: Option<PendingQuote>,
+    /// Área da transcrição no quadro atual (filtra seleções fora da conversa).
+    pub transcript_rect: Option<egui::Rect>,
+    /// Seleção de texto capturada no `on_end_pass` (após `LabelSelectionState`).
+    pub settled_selection: SelectionSink,
+    /// Estado da busca e aba ativa no seletor unificado de modelo/esforço.
+    pub picker_search: String,
+    /// Estado do popup de autocomplete `/` no compositor.
+    pub slash_menu: crate::ui::composer::SlashMenuState,
+    pub(crate) open_codex_skills: Option<String>,
+    pub(crate) open_chat_model_picker: Option<String>,
+    pub(crate) codex_skills: HashMap<PathBuf, CodexSkillCatalog>,
+    codex_skills_request_id: u64,
+    /// Estado do popup de autocomplete `@` no compositor.
+    pub mention_menu: crate::ui::composer::MentionMenuState,
+    /// Cache em memória de arquivos por pasta do projeto (para menções `@`).
+    file_index: HashMap<PathBuf, FileIndexEntry>,
+    file_index_tx: crossbeam_channel::Sender<(PathBuf, Vec<crate::sources::files::ProjectFile>)>,
+    file_index_rx: crossbeam_channel::Receiver<(PathBuf, Vec<crate::sources::files::ProjectFile>)>,
+    /// Painel lateral direito de leitura de arquivos Markdown (`.md`).
+    pub md_viewer: crate::ui::md_viewer::MdViewerState,
+    /// Estado do gerenciador de MCPs (seção em Cotas + modal completo).
+    pub mcp: crate::ui::mcp_page::McpUiState,
+    /// Conta do Claude na página de configurações (`claude auth`).
+    pub account: crate::ui::account::AccountState,
+    pub codex_account: crate::ui::codex_account::CodexAccountState,
+    /// Painel lateral "Alterações" (arquivos alterados e diffs do Git).
+    pub changes: crate::ui::changes_panel::ChangesState,
+    pub(crate) terminal_panel: crate::ui::terminal_panel::TerminalPanel,
+    /// Cache de comandos `/` recebidos ao vivo dos harnesses ou do probe, por `(provider, cwd)`.
+    command_cache: HashMap<(Provider, Option<PathBuf>), Vec<SlashCommand>>,
+    /// Cache preguiçoso da varredura local de skills em disco (evita I/O a cada frame).
+    local_command_cache: HashMap<(Provider, Option<PathBuf>), Vec<SlashCommand>>,
+    /// Conversas com chat aberto, pelo ID da sessão.
+    pub chats: HashMap<String, ChatSession>,
+    /// Pedido de fechar com conversas ou terminais abertos, esperando confirmação.
+    pub confirm_close: bool,
+    allow_close: bool,
+    ignored_dirs: Vec<PathBuf>,
+    alerts: crate::alerts::AlertTracker,
+    github_alerts: crate::alerts::GithubAlertTracker,
+    last_focused: Option<bool>,
+    last_gh_active: Option<(Option<PathBuf>, Option<String>, bool)>,
+    toast_app_id: String,
+}
+
+impl PrumoApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let config = Config::load();
+        let probe_dir = crate::config::probe_dir();
+        let workers = Workers::start(
+            cc.egui_ctx.clone(),
+            config.refresh_minutes,
+            config.codex_binary.clone(),
+            config.github_enabled,
+            config.github_refresh_minutes,
+            probe_dir.clone(),
+        );
+        Self::with_workers(&cc.egui_ctx, config, probe_dir, workers)
+    }
+
+    pub(super) fn with_workers(
+        ctx: &egui::Context,
+        config: Config,
+        probe_dir: PathBuf,
+        workers: Workers,
+    ) -> Self {
+        ctx.set_theme(egui::Theme::Dark);
+        egui_extras::install_image_loaders(ctx);
+        crate::ui::style::apply(ctx);
+
+        // Registra um plugin próprio via `add_plugin` (após os built-ins como
+        // `LabelSelectionState`), pois `ctx.on_end_pass` usa `CallbackPlugin` que roda ANTES
+        // do `LabelSelectionState` e não enxergava `OutputCommand::TextSelectionSettled`.
+        let settled_selection: SelectionSink = std::sync::Arc::new(std::sync::Mutex::new(None));
+        ctx.add_plugin(QuoteSelectionPlugin::new(settled_selection.clone()));
+
+        let ignored_dirs = vec![probe_dir.clone(), std::env::temp_dir()];
+        let account = crate::ui::account::AccountState::new(probe_dir);
+        let (attach_tx, attach_rx) = crossbeam_channel::unbounded();
+        let (picked_tx, picked_rx) = crossbeam_channel::unbounded();
+        let (gh_log_tx, gh_log_rx) = crossbeam_channel::unbounded();
+        let (gh_open_tx, gh_open_rx) = crossbeam_channel::unbounded();
+        let (file_index_tx, file_index_rx) = crossbeam_channel::unbounded();
+        Self {
+            config,
+            workers,
+            threads: Vec::new(),
+            claude_costs: Vec::new(),
+            antigravity_error: None,
+            codex_error: None,
+            codex_models: Vec::new(),
+            threads_loaded: false,
+            views: Vec::new(),
+            suggestions: Vec::new(),
+            usage: HashMap::new(),
+            git: HashMap::new(),
+            github: HashMap::new(),
+            selected: None,
+            multi_selected: HashSet::new(),
+            multi_anchor: None,
+            confirm_delete: None,
+            show_more: HashSet::new(),
+            show_archived: HashSet::new(),
+            search: String::new(),
+            status: None,
+            actions: Vec::new(),
+            app_update: crate::updater::State::Checking,
+            transcript: None,
+            markdown: crate::ui::style::markdown_cache(),
+            transcript_layout: Default::default(),
+            settings_open: false,
+            settings_page: Default::default(),
+            show_sidebar: true,
+            side_pane: None,
+            files_open_before: (false, false),
+            draft: String::new(),
+            draft_skill: None,
+            quotes: Vec::new(),
+            attachments: Vec::new(),
+            images: Default::default(),
+            attach_notice: None,
+            attach_seq: 0,
+            attach_tx,
+            attach_rx,
+            picked_tx,
+            picked_rx,
+            gh_log_tx,
+            gh_log_rx,
+            gh_log_loading: None,
+            gh_open_tx,
+            gh_open_rx,
+            pending_quote: None,
+            transcript_rect: None,
+            settled_selection,
+            picker_search: String::new(),
+            slash_menu: Default::default(),
+            open_codex_skills: None,
+            open_chat_model_picker: None,
+            codex_skills: HashMap::new(),
+            codex_skills_request_id: 0,
+            mention_menu: Default::default(),
+            file_index: HashMap::new(),
+            file_index_tx,
+            file_index_rx,
+            md_viewer: Default::default(),
+            mcp: Default::default(),
+            account,
+            codex_account: Default::default(),
+            changes: Default::default(),
+            terminal_panel: Default::default(),
+            command_cache: HashMap::new(),
+            local_command_cache: HashMap::new(),
+            chats: HashMap::new(),
+            confirm_close: false,
+            allow_close: false,
+            ignored_dirs,
+            alerts: Default::default(),
+            github_alerts: Default::default(),
+            last_focused: None,
+            last_gh_active: None,
+            toast_app_id: crate::updater::toast_app_id(),
+        }
+    }
+
+    pub fn selected_thread(&self) -> Option<&Thread> {
+        let (provider, id) = self.selected.as_ref()?;
+        self.threads
+            .iter()
+            .find(|t| t.provider == *provider && &t.id == id)
+    }
+
+    pub(super) fn regroup(&mut self) {
+        self.workers.set_git_projects(
+            self.config
+                .projects
+                .iter()
+                .map(|p| p.path.clone())
+                .collect(),
+        );
+        let deleted: HashSet<&str> = self.config.deleted.iter().map(String::as_str).collect();
+        let active: Vec<Thread> = self
+            .threads
+            .iter()
+            .filter(|t| !deleted.contains(t.key().as_str()))
+            .cloned()
+            .collect();
+        self.views = projects::group(
+            &self.config.projects,
+            &active,
+            self.config.manual_project_order,
+        );
+        let ignored: Vec<PathBuf> = self
+            .ignored_dirs
+            .iter()
+            .chain(&self.config.ignored_suggestions)
+            .cloned()
+            .collect();
+        self.suggestions =
+            projects::suggestions(&self.config.projects, &active, &ignored, |p| p.is_dir());
+    }
+
+    pub(super) fn save_config(&mut self) {
+        if let Err(e) = self.config.save() {
+            self.status = Some(format!("Não foi possível salvar a configuração: {e}"));
+        }
+        self.regroup();
+    }
+
+    pub(super) fn active_cwd(&self, id: &str) -> Option<PathBuf> {
+        self.chats.get(id).map(|c| c.cwd.clone()).or_else(|| {
+            self.threads
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.cwd.clone())
+        })
+    }
+
+    /// Estado agregado do CI do projeto ativo, para o ponto colorido na barra de título.
+    pub(crate) fn active_ci_state(&self) -> Option<crate::sources::github::CiState> {
+        let project = self.current_project()?;
+        if !self.config.is_github_enabled_for(&project) {
+            return None;
+        }
+        self.github
+            .get(&project)?
+            .result
+            .as_ref()?
+            .as_ref()
+            .ok()?
+            .ci_state()
+    }
+
+    /// Mantém o worker do GitHub sincronizado com o projeto ativo, branch e foco da janela.
+    pub(super) fn sync_github_worker(&mut self, ctx: &egui::Context) {
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        if self.last_focused != Some(focused) {
+            self.last_focused = Some(focused);
+            self.workers.set_github_focused(focused);
+        }
+        let project = self.current_project();
+        let (branch, enabled) = match &project {
+            Some(p) => {
+                let b = self
+                    .git
+                    .get(p)
+                    .and_then(GitEntry::status)
+                    .and_then(|s| s.branch.clone());
+                (b, self.config.is_github_enabled_for(p))
+            }
+            None => (None, false),
+        };
+        let key = (project, branch, enabled);
+        if self.last_gh_active.as_ref() != Some(&key) {
+            self.workers
+                .set_github_active(key.0.clone(), key.1.clone(), key.2);
+            self.last_gh_active = Some(key);
+        }
+    }
+
+    pub(crate) fn new_chat_cwd(&self) -> Option<PathBuf> {
+        self.selected
+            .as_ref()
+            .and_then(|(_, id)| {
+                self.views
+                    .iter()
+                    .find(|v| v.threads.iter().any(|t| &t.id == id))
+                    .map(|v| v.path.clone())
+                    .or_else(|| self.chats.get(id).map(|c| c.cwd.clone()))
+            })
+            .or_else(|| self.views.first().map(|v| v.path.clone()))
+    }
+
+    /// Projeto da conversa selecionada (o primeiro da sidebar, sem seleção).
+    pub(crate) fn current_project(&self) -> Option<PathBuf> {
+        let from_selected = self.selected.as_ref().and_then(|(_, id)| {
+            self.views
+                .iter()
+                .find(|v| v.threads.iter().any(|t| &t.id == id))
+                .map(|v| v.path.clone())
+                .or_else(|| {
+                    let cwd = projects::norm(&self.chats.get(id)?.cwd);
+                    self.views
+                        .iter()
+                        .find(|v| projects::is_within(&cwd, &projects::norm(&v.path)))
+                        .map(|v| v.path.clone())
+                })
+        });
+        from_selected.or_else(|| self.views.first().map(|v| v.path.clone()))
+    }
+
+    pub fn running_chats(&self) -> usize {
+        self.chats.values().filter(|c| c.running).count()
+    }
+}
