@@ -25,6 +25,8 @@ const COLUMN_WIDTH: f32 = 740.0;
 const MAX_DIFF_LINES: usize = 400;
 /// Folga acima e abaixo da área visível em que os itens ainda são desenhados de verdade.
 const OVERSCAN: f32 = 600.0;
+/// Distância mínima do fim da transcrição (em px) para exibir o botão "Ir para o fim".
+const JUMP_BOTTOM_THRESHOLD: f32 = 200.0;
 
 const ASSISTANT_FG: Color32 = Color32::from_gray(232);
 
@@ -145,7 +147,13 @@ impl PrumoApp {
             .has_selection();
 
         let mut want_all = false;
-        egui::ScrollArea::vertical()
+        let jump_id = ui.make_persistent_id(("jump_bottom", id));
+        let scroll_requested = ui.ctx().data_mut(|d| {
+            let state = d.get_temp_mut_or_default::<ScrollJumpState>(jump_id);
+            std::mem::take(&mut state.scroll_requested)
+        });
+        let mut content_marker = (0usize, 0usize);
+        let scroll_out = egui::ScrollArea::vertical()
             .id_salt(("transcricao", id))
             .auto_shrink([false, false])
             .stick_to_bottom(true)
@@ -156,6 +164,11 @@ impl PrumoApp {
                         (None, Some(chat)) => chat.items(),
                         (None, None) => &[],
                     };
+                    let streaming_len = chat
+                        .as_deref()
+                        .and_then(|c| c.streaming.as_deref())
+                        .map_or(0, str::len);
+                    content_marker = (items.len(), streaming_len);
                     let visible: Vec<&Item> = items
                         .iter()
                         .filter(|i| show_thinking || !matches!(i, Item::Thinking { .. }))
@@ -215,8 +228,25 @@ impl PrumoApp {
                         live_ui(ui, id, chat, markdown, actions, cwd.as_deref());
                     }
                     ui.add_space(16.0);
+                    let (_, bottom_rect) = ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
+                    if scroll_requested {
+                        ui.scroll_to_rect(bottom_rect, Some(egui::Align::BOTTOM));
+                    }
                 });
             });
+        let max_scroll_y = (scroll_out.content_size.y - scroll_out.inner_rect.height()).max(0.0);
+        let distance_from_bottom = (max_scroll_y - scroll_out.state.clamped_offset().y).max(0.0);
+        let jump_state = update_jump_state(ui.ctx(), jump_id, distance_from_bottom, content_marker);
+        if distance_from_bottom > JUMP_BOTTOM_THRESHOLD
+            && jump_to_bottom_button(ui, id, scroll_out.inner_rect, jump_state.has_new).clicked()
+        {
+            ui.ctx().data_mut(|d| {
+                let state = d.get_temp_mut_or_default::<ScrollJumpState>(jump_id);
+                state.scroll_requested = true;
+                state.has_new = false;
+            });
+            ui.ctx().request_repaint();
+        }
         if want_all && let Some(t) = transcript {
             t.show_all = true;
         }
@@ -913,6 +943,109 @@ fn empty_new_chat(
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct ScrollJumpState {
+    last_content_marker: Option<(usize, usize)>,
+    has_new: bool,
+    scroll_requested: bool,
+}
+
+fn update_jump_state(
+    ctx: &egui::Context,
+    id: egui::Id,
+    distance_from_bottom: f32,
+    marker: (usize, usize),
+) -> ScrollJumpState {
+    ctx.data_mut(|d| {
+        let state = d.get_temp_mut_or_default::<ScrollJumpState>(id);
+        if distance_from_bottom <= JUMP_BOTTOM_THRESHOLD {
+            state.has_new = false;
+            state.last_content_marker = Some(marker);
+        } else {
+            if let Some(prev) = state.last_content_marker
+                && (marker.0 > prev.0 || (marker.0 == prev.0 && marker.1 > prev.1))
+            {
+                state.has_new = true;
+            }
+            state.last_content_marker = Some(marker);
+        }
+        *state
+    })
+}
+
+fn jump_to_bottom_button(
+    ui: &mut egui::Ui,
+    id: &str,
+    viewport: egui::Rect,
+    has_new: bool,
+) -> egui::Response {
+    let area_id = ui.make_persistent_id(("jump_bottom_area", id));
+    let btn_id = ui.make_persistent_id(("jump_bottom_btn", id));
+    let hovered = ui.ctx().read_response(btn_id).is_some_and(|r| r.hovered());
+    let fill = if hovered {
+        style::BG_HOVER
+    } else {
+        style::BG_PANEL
+    };
+    let border = if hovered {
+        Color32::from_gray(70)
+    } else {
+        style::BORDER_STRONG
+    };
+    let area_resp = egui::Area::new(area_id)
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(egui::pos2(viewport.center().x, viewport.bottom() - 12.0))
+        .show(ui.ctx(), |ui| {
+            let ir = egui::Frame::new()
+                .fill(fill)
+                .stroke(egui::Stroke::new(1.0, border))
+                .corner_radius(egui::CornerRadius::same(14))
+                .shadow(ui.ctx().global_style().visuals.window_shadow)
+                .inner_margin(egui::Margin::symmetric(12, 6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if has_new {
+                            let (dot_rect, _) =
+                                ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+                            ui.painter().circle_filled(
+                                dot_rect.center(),
+                                3.0,
+                                style::accent_in(ui.ctx()),
+                            );
+                        }
+                        let (ico_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                        let c = ico_rect.center();
+                        let stroke = egui::Stroke::new(1.5, style::TEXT_SECONDARY);
+                        ui.painter().line_segment(
+                            [egui::pos2(c.x - 3.5, c.y - 1.5), egui::pos2(c.x, c.y + 2.0)],
+                            stroke,
+                        );
+                        ui.painter().line_segment(
+                            [egui::pos2(c.x, c.y + 2.0), egui::pos2(c.x + 3.5, c.y - 1.5)],
+                            stroke,
+                        );
+                        let label = if has_new {
+                            "Novas mensagens"
+                        } else {
+                            "Ir para o fim"
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(label).size(12.0).color(style::TEXT_PRIMARY),
+                            )
+                            .selectable(false),
+                        );
+                    });
+                });
+            ui.interact(ir.response.rect, btn_id, egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+        });
+    area_resp.inner
+}
+
 fn centered_loading(ui: &mut egui::Ui) {
     ui.centered_and_justified(|ui| {
         ui.vertical_centered(|ui| {
@@ -1270,8 +1403,8 @@ fn actions_ui(
     }
 
     ui.horizontal(|ui| {
-        widgets::paint_tool_icon(ui, icon, icon_color);
-        egui::CollapsingHeader::new(job)
+        let (icon_slot, _) = ui.allocate_exact_size(egui::Vec2::splat(14.0), egui::Sense::hover());
+        let header = egui::CollapsingHeader::new(job)
             .id_salt("grupo")
             .default_open(false)
             .show(ui, |ui| {
@@ -1284,6 +1417,7 @@ fn actions_ui(
             })
             .header_response
             .on_hover_cursor(egui::CursorIcon::PointingHand);
+        paint_icon_at_header(ui, icon_slot, header.rect, icon, icon_color);
     });
 }
 
@@ -1340,14 +1474,23 @@ fn item_ui(
         }
         Item::Thinking { text } => {
             ui.horizontal(|ui| {
-                widgets::paint_tool_icon(ui, widgets::ToolIcon::Thinking, style::TEXT_MUTED);
-                egui::CollapsingHeader::new(RichText::new("Raciocínio").weak().italics())
-                    .id_salt("raciocinio")
-                    .show(ui, |ui| {
-                        ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
-                    })
-                    .header_response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (icon_slot, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(14.0), egui::Sense::hover());
+                let header =
+                    egui::CollapsingHeader::new(RichText::new("Raciocínio").weak().italics())
+                        .id_salt("raciocinio")
+                        .show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
+                        })
+                        .header_response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                paint_icon_at_header(
+                    ui,
+                    icon_slot,
+                    header.rect,
+                    widgets::ToolIcon::Thinking,
+                    style::TEXT_MUTED,
+                );
             });
         }
         Item::Tool(tool) => tool_ui(ui, tool),
@@ -1446,7 +1589,7 @@ fn tool_row(ui: &mut egui::Ui, tool: &Tool, title: egui::text::LayoutJob, failed
             style::TEXT_MUTED
         };
         let icon = widgets::ToolIcon::for_tool(&tool.name, &tool.summary);
-        widgets::paint_tool_icon(ui, icon, icon_color);
+        let (icon_slot, _) = ui.allocate_exact_size(egui::Vec2::splat(14.0), egui::Sense::hover());
         let header = egui::CollapsingHeader::new(title)
             .id_salt("ferramenta")
             .show(ui, |ui| {
@@ -1473,6 +1616,7 @@ fn tool_row(ui: &mut egui::Ui, tool: &Tool, title: egui::text::LayoutJob, failed
             .header_response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(&tool.name);
+        paint_icon_at_header(ui, icon_slot, header.rect, icon, icon_color);
         // Duração à direita da linha, na altura do cabeçalho.
         if let Some(d) = tool.duration {
             ui.painter().text(
@@ -1484,6 +1628,20 @@ fn tool_row(ui: &mut egui::Ui, tool: &Tool, title: egui::text::LayoutJob, failed
             );
         }
     });
+}
+
+fn paint_icon_at_header(
+    ui: &egui::Ui,
+    slot: egui::Rect,
+    header: egui::Rect,
+    kind: widgets::ToolIcon,
+    color: Color32,
+) {
+    let rect = egui::Rect::from_center_size(
+        egui::pos2(slot.center().x, header.center().y),
+        egui::Vec2::splat(14.0),
+    );
+    widgets::paint_tool_icon_in(ui, kind, rect, color);
 }
 
 /// "< 0,1 s", "0,4 s", "12 s", "3 min", "1 h 5 min".
@@ -2050,6 +2208,54 @@ mod bench {
             path.display(),
             items.len(),
             items.len() - hidden
+        );
+    }
+
+    #[test]
+    fn estado_do_botao_ir_para_o_fim_marca_novidades_so_quando_rolado_para_cima() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("teste_jump_state");
+
+        // No fundo, conteúdo inicial (10 itens, 0 streaming) não marca novidade.
+        let s = update_jump_state(&ctx, id, 0.0, (10, 0));
+        assert!(!s.has_new);
+
+        // Rolou para cima sem conteúdo novo: continua sem novidade.
+        let s = update_jump_state(&ctx, id, 300.0, (10, 0));
+        assert!(!s.has_new);
+
+        // Chegou streaming enquanto rolado para cima: marca novidade.
+        let s = update_jump_state(&ctx, id, 300.0, (10, 25));
+        assert!(s.has_new);
+
+        // Chegou novo item: mantém novidade.
+        let s = update_jump_state(&ctx, id, 350.0, (11, 0));
+        assert!(s.has_new);
+
+        // Voltou para perto do fundo: limpa novidade.
+        let s = update_jump_state(&ctx, id, 50.0, (11, 0));
+        assert!(!s.has_new);
+    }
+
+    #[test]
+    fn botao_ir_para_o_fim_renderiza_sem_panico() {
+        let ctx = egui::Context::default();
+        let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(600.0, 400.0));
+        let mut center_x = 0.0;
+        let mut height = 0.0;
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let resp = jump_to_bottom_button(ui, "conv-1", viewport, true);
+                center_x = resp.rect.center().x;
+                height = resp.rect.height();
+            });
+            assert!(!out.shapes.is_empty());
+            out.textures_delta.clear();
+        }
+        assert!(height >= 20.0);
+        assert!(
+            (center_x - 300.0).abs() < 1.0,
+            "esperava centro em 300.0, veio {center_x}"
         );
     }
 
