@@ -387,7 +387,7 @@ pub fn discover_all_local(cwd: Option<&Path>) -> Vec<McpServer> {
     out.extend(discover_agy_local());
     out.extend(discover_codex_local());
     out.sort_by(|a, b| {
-        let rank = |p: Provider| PROVIDERS.iter().position(|x| *x == p);
+        let rank = |p: Provider| Provider::ALL.iter().position(|x| *x == p);
         rank(a.provider).cmp(&rank(b.provider)).then_with(|| {
             a.name
                 .to_ascii_lowercase()
@@ -586,9 +586,6 @@ pub fn discover_codex_local() -> Vec<McpServer> {
         .map(|config| config.servers)
         .unwrap_or_default()
 }
-
-/// Ordem dos providers na UI.
-pub const PROVIDERS: [Provider; 3] = [Provider::Claude, Provider::Antigravity, Provider::Codex];
 
 /// Por que este transporte não pode ser cadastrado no provider.
 pub fn unsupported_reason(transport: &McpTransport, target: Provider) -> Option<&'static str> {
@@ -1768,7 +1765,7 @@ mod tests {
         let get = |name: &str| config.servers.iter().find(|s| s.name == name).unwrap();
         let ok = get("teste-stdio");
         assert!(
-            PROVIDERS
+            Provider::ALL
                 .iter()
                 .all(|p| copy_block_reason(ok, *p).is_none())
         );

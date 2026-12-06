@@ -2523,7 +2523,8 @@ mod tests {
     #[test]
     fn pagina_cabe_na_largura_do_modal() {
         use super::{PrumoApp, Workers};
-        use crate::sources::mcp::{self, McpScope, McpServer, McpStatus, McpTransport};
+        use crate::model::Provider;
+        use crate::sources::mcp::{McpScope, McpServer, McpStatus, McpTransport};
         use eframe::egui;
 
         let ctx = egui::Context::default();
@@ -2531,7 +2532,7 @@ mod tests {
         let config = crate::config::Config::default();
         let mut app = PrumoApp::with_workers(&ctx, config, std::env::temp_dir(), workers);
         app.mcp.loaded = true;
-        app.mcp.servers = mcp::PROVIDERS
+        app.mcp.servers = Provider::ALL
             .into_iter()
             .map(|provider| McpServer {
                 name: format!("servidor-com-um-nome-bem-comprido-{}", provider.label()),

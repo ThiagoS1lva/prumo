@@ -44,7 +44,7 @@ impl EditorTarget {
     fn providers(self) -> Vec<Provider> {
         match self {
             Self::One(provider) => vec![provider],
-            Self::All => mcp::PROVIDERS.to_vec(),
+            Self::All => Provider::ALL.to_vec(),
         }
     }
 
@@ -937,7 +937,7 @@ impl PrumoApp {
         };
         // Quem tem um servidor com este nome, e para quem falta copiar.
         let (has, missing): (Vec<Provider>, Vec<Provider>) =
-            mcp::PROVIDERS.into_iter().partition(|p| {
+            Provider::ALL.into_iter().partition(|p| {
                 *p == s.provider
                     || self
                         .mcp
@@ -1070,7 +1070,7 @@ impl PrumoApp {
                         }
 
                         // De trás para a frente: o layout aqui é da direita para a esquerda.
-                        for p in mcp::PROVIDERS.into_iter().rev() {
+                        for p in Provider::ALL.into_iter().rev() {
                             let lit = has.contains(&p);
                             let (rect, resp) =
                                 ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
@@ -1200,7 +1200,7 @@ impl PrumoApp {
                 .show(ui, |ui| {
                     ui.label("Provider");
                     ui.horizontal(|ui| {
-                        for t in mcp::PROVIDERS
+                        for t in Provider::ALL
                             .into_iter()
                             .map(EditorTarget::One)
                             .chain([EditorTarget::All])
