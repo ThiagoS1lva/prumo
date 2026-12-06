@@ -71,7 +71,7 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
    *`docs: desenha o botão Conectar dos MCPs`*
 2. [x] **Teste local.** `mcp_probe.rs`: resolver `npx`/`.cmd` pelo PATH e `PATHEXT`, `initialize` e `tools/list`, prazo, cancelamento e encerramento da árvore. Testes: responde, não responde, encerra cedo, comando inexistente, cancelado.
    *`feat: testa um servidor MCP local`*
-3. [ ] **Diagnóstico.** Classificar a saída, comparar IPv4 e IPv6 por conexão TCP e mascarar segredos. Testes com saídas reais anonimizadas e com a comparação de rede falsa.
+3. [x] **Diagnóstico.** Classificar a saída, comparar IPv4 e IPv6 por conexão TCP e mascarar segredos. Testes com saídas reais anonimizadas e com a comparação de rede falsa.
    *`feat: explica por que um MCP não conecta`*
 4. [ ] **Botão na linha.** "Conectar" com andamento, Cancelar e resultado; sem botão em `.mcp.json` não aprovado. O resultado vale para as linhas com a mesma configuração.
    *`feat: adiciona o botão Conectar aos MCPs`*

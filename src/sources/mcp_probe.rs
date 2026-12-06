@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +19,9 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, RecvTimeoutError, unbounded};
 use serde_json::{Value, json};
 
+use super::mcp::{self, McpServer, McpTransport};
 use super::probe;
+use crate::model::Provider;
 
 /// Cabe o primeiro download de um `npx`.
 pub const TIMEOUT: Duration = Duration::from_secs(120);
@@ -29,6 +32,19 @@ const PROTOCOL: &str = "2025-06-18";
 /// Linhas da saída de erro guardadas para explicar a falha.
 const TAIL_LINES: usize = 40;
 const MAX_TOOL_PAGES: usize = 20;
+/// Linhas do erro mostradas na página, e o tamanho de cada uma.
+const SHOWN_LINES: usize = 6;
+const SHOWN_CHARS: usize = 200;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+const NPM_REGISTRY: &str = "registry.npmjs.org";
+const NETWORK_ERRORS: [&str; 6] = [
+    "ETIMEDOUT",
+    "ENOTFOUND",
+    "EAI_AGAIN",
+    "ECONNRESET",
+    "ENETUNREACH",
+    "ECONNREFUSED",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProbeResult {
@@ -37,6 +53,8 @@ pub enum ProbeResult {
         tools: Option<usize>,
     },
     Failed(Failure),
+    /// Depende de algo que só o provider resolve.
+    NotTested(String),
     Cancelled,
 }
 
@@ -45,6 +63,16 @@ pub struct Failure {
     pub reason: Reason,
     /// Últimas linhas da saída de erro.
     pub output: Vec<String>,
+    /// A causa provável, quando dá para apontar uma.
+    pub hint: Option<Hint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hint {
+    /// O `npm` não chegou ao registro deste host.
+    NpmUnreachable(String),
+    /// O host responde por IPv4 e não por IPv6.
+    Ipv6Broken(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,7 +86,298 @@ pub enum Reason {
 }
 
 fn failed(reason: Reason, output: Vec<String>) -> ProbeResult {
-    ProbeResult::Failed(Failure { reason, output })
+    ProbeResult::Failed(Failure {
+        reason,
+        output,
+        hint: None,
+    })
+}
+
+/// Testa um servidor como ele está configurado, com a falha explicada e sem segredos.
+pub fn test_server(server: &McpServer, cwd: &Path, cancel: &AtomicBool) -> ProbeResult {
+    let lookup = |name: &str| std::env::var(name).ok();
+    let transport = match prepare(server, &lookup) {
+        Ok(transport) => transport,
+        Err(reason) => return ProbeResult::NotTested(reason),
+    };
+    let result = match &transport {
+        McpTransport::Stdio { command, args, env } => {
+            let mut env = env.clone();
+            let npm = is_npm(command, args);
+            // Sem isso o `npm` fica calado enquanto não alcança o registro.
+            if npm
+                && lookup("npm_config_loglevel").is_none()
+                && !env.contains_key("npm_config_loglevel")
+            {
+                env.insert("npm_config_loglevel".into(), "http".into());
+            }
+            let result = probe_stdio(command, args, &env, cwd, TIMEOUT, cancel);
+            match result {
+                ProbeResult::Failed(failure) if npm => {
+                    let host = registry_host(&env, &lookup);
+                    ProbeResult::Failed(diagnose(failure, &host, reach))
+                }
+                other => other,
+            }
+        }
+        McpTransport::Http { .. } => {
+            ProbeResult::NotTested("O teste de servidores HTTP ainda não existe".into())
+        }
+        McpTransport::Sse { .. } => ProbeResult::NotTested("SSE ainda não é testado".into()),
+    };
+    match result {
+        ProbeResult::Failed(mut failure) => {
+            let secrets = secrets(&transport);
+            failure.output = shown_output(&failure.output, &secrets);
+            if let Reason::Refused(message) | Reason::Spawn(message) = &mut failure.reason {
+                *message = mask_line(message, &secrets);
+            }
+            ProbeResult::Failed(failure)
+        }
+        other => other,
+    }
+}
+
+/// A configuração pronta para testar, ou por que o Prumo não consegue reproduzi-la.
+fn prepare(
+    server: &McpServer,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Result<McpTransport, String> {
+    if let Some(field) = server.non_portable.iter().find(|f| **f != "env_vars") {
+        return Err(format!("Usa `{field}`, que só o Codex resolve"));
+    }
+    if server.provider != Provider::Claude {
+        return Ok(server.transport.clone());
+    }
+    // Só o Claude troca `${VAR}` na configuração.
+    let text = |value: &str| expand(value, lookup);
+    let map = |values: &BTreeMap<String, String>| -> Result<BTreeMap<String, String>, String> {
+        values
+            .iter()
+            .map(|(k, v)| Ok((k.clone(), text(v)?)))
+            .collect()
+    };
+    Ok(match &server.transport {
+        McpTransport::Stdio { command, args, env } => McpTransport::Stdio {
+            command: text(command)?,
+            args: args.iter().map(|a| text(a)).collect::<Result<_, _>>()?,
+            env: map(env)?,
+        },
+        McpTransport::Http { url, headers } => McpTransport::Http {
+            url: text(url)?,
+            headers: map(headers)?,
+        },
+        McpTransport::Sse { url, headers } => McpTransport::Sse {
+            url: text(url)?,
+            headers: map(headers)?,
+        },
+    })
+}
+
+/// `${VAR}` e `${VAR:-padrão}`.
+fn expand(value: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(start) = rest.find("${") {
+        let Some(length) = rest[start + 2..].find('}') else {
+            break;
+        };
+        let inner = &rest[start + 2..start + 2 + length];
+        let (name, default) = match inner.split_once(":-") {
+            Some((name, default)) => (name, Some(default)),
+            None => (inner, None),
+        };
+        let found = lookup(name)
+            .or_else(|| default.map(str::to_string))
+            .ok_or_else(|| format!("Usa `${{{name}}}`, que não está definida"))?;
+        out.push_str(&rest[..start]);
+        out.push_str(&found);
+        rest = &rest[start + 2 + length + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// O comando baixa o servidor pelo `npm` (direto ou por `cmd /c`)?
+fn is_npm(command: &str, args: &[String]) -> bool {
+    let named = |word: &str| {
+        Path::new(word)
+            .file_stem()
+            .and_then(OsStr::to_str)
+            .is_some_and(|stem| {
+                ["npx", "npm", "pnpm", "yarn", "bunx"]
+                    .iter()
+                    .any(|n| stem.eq_ignore_ascii_case(n))
+            })
+    };
+    if named(command) {
+        return true;
+    }
+    let shell = Path::new(command)
+        .file_stem()
+        .is_some_and(|s| s.eq_ignore_ascii_case("cmd"));
+    shell
+        && args
+            .iter()
+            .find(|a| !a.starts_with('/'))
+            .and_then(|a| a.split_whitespace().next())
+            .is_some_and(named)
+}
+
+fn registry_host(
+    env: &BTreeMap<String, String>,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> String {
+    env.get("npm_config_registry")
+        .cloned()
+        .or_else(|| lookup("npm_config_registry"))
+        .as_deref()
+        .and_then(|url| url.split_once("://"))
+        .map(|(_, rest)| {
+            rest.split(['/', ':'])
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .filter(|host| !host.is_empty())
+        .unwrap_or_else(|| NPM_REGISTRY.into())
+}
+
+/// Se o host responde por cada família. `None`: sem endereço dela.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reach {
+    pub ipv4: Option<bool>,
+    pub ipv6: Option<bool>,
+}
+
+fn reach(host: &str) -> Reach {
+    let addresses: Vec<SocketAddr> = (host, 443)
+        .to_socket_addrs()
+        .map(Iterator::collect)
+        .unwrap_or_default();
+    let connects = |ipv4: bool| {
+        addresses
+            .iter()
+            .find(|a| a.is_ipv4() == ipv4)
+            .map(|a| TcpStream::connect_timeout(a, CONNECT_TIMEOUT).is_ok())
+    };
+    Reach {
+        ipv4: connects(true),
+        ipv6: connects(false),
+    }
+}
+
+/// Aponta a rede quando o teste de um comando do `npm` falhou. O IPv6 só leva a culpa se o
+/// IPv4 responde e o IPv6 não.
+fn diagnose(mut failure: Failure, host: &str, reach: impl Fn(&str) -> Reach) -> Failure {
+    let network = failure
+        .output
+        .iter()
+        .any(|line| NETWORK_ERRORS.iter().any(|code| line.contains(code)));
+    let stalled = matches!(failure.reason, Reason::Timeout(_));
+    if !network && !stalled {
+        return failure;
+    }
+    let reach = reach(host);
+    failure.hint = if reach.ipv4 == Some(true) && reach.ipv6 == Some(false) {
+        Some(Hint::Ipv6Broken(host.to_string()))
+    } else if network {
+        Some(Hint::NpmUnreachable(host.to_string()))
+    } else {
+        None
+    };
+    failure
+}
+
+/// Os valores que não podem aparecer na tela: `env`, headers e argumentos sensíveis.
+fn secrets(transport: &McpTransport) -> Vec<String> {
+    let mut out = Vec::new();
+    match transport {
+        McpTransport::Stdio { args, env, .. } => {
+            out.extend(env.values().cloned());
+            let mut after_flag = false;
+            for arg in args {
+                if after_flag {
+                    out.push(arg.clone());
+                }
+                after_flag = arg.starts_with('-')
+                    && !arg.contains('=')
+                    && mcp::is_sensitive_key(arg.trim_start_matches('-'));
+                assigned_secrets(arg, &mut out);
+            }
+        }
+        McpTransport::Http { url, headers } | McpTransport::Sse { url, headers } => {
+            for value in headers.values() {
+                out.push(value.clone());
+                // "Bearer xyz": o erro pode repetir só a chave.
+                out.extend(value.split_once(' ').map(|(_, token)| token.to_string()));
+            }
+            assigned_secrets(url, &mut out);
+        }
+    }
+    out.retain(|v| v.len() >= 4 && !matches!(v.as_str(), "true" | "false" | "null"));
+    // Os maiores primeiro, para um pedaço não sobrar depois de trocar outro.
+    out.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    out.dedup();
+    out
+}
+
+/// `--chave=X`, `CHAVE=X` e `?token=X` com nome sensível.
+fn assigned_secrets(text: &str, out: &mut Vec<String>) {
+    for part in text.split(['?', '&', ' ']) {
+        if let Some((name, value)) = part.split_once('=')
+            && mcp::is_sensitive_key(name.trim_start_matches('-'))
+        {
+            out.push(value.to_string());
+        }
+    }
+}
+
+fn mask_line(line: &str, secrets: &[String]) -> String {
+    let mut line = line.to_string();
+    for secret in secrets {
+        line = line.replace(secret.as_str(), "••••");
+    }
+    mcp::mask_command(&line)
+}
+
+/// As últimas linhas, mascaradas antes de cortar.
+fn shown_output(output: &[String], secrets: &[String]) -> Vec<String> {
+    let start = output.len().saturating_sub(SHOWN_LINES);
+    output[start..]
+        .iter()
+        .map(|line| {
+            let line = mask_line(line, secrets);
+            match line.char_indices().nth(SHOWN_CHARS) {
+                Some((end, _)) => format!("{}…", &line[..end]),
+                None => line,
+            }
+        })
+        .collect()
+}
+
+/// A falha em uma frase.
+pub fn describe(failure: &Failure) -> String {
+    match &failure.hint {
+        Some(Hint::Ipv6Broken(host)) => {
+            return format!(
+                "O IPv6 desta máquina não alcança {host}, só o IPv4. O Node pode ficar esperando \
+                 por ele."
+            );
+        }
+        Some(Hint::NpmUnreachable(host)) => {
+            return format!("O npm não alcançou {host}. Confira a rede ou o proxy.");
+        }
+        None => {}
+    }
+    match &failure.reason {
+        Reason::NotFound(command) => format!("`{command}` não foi encontrado no PATH."),
+        Reason::Spawn(message) => format!("Não foi possível iniciar: {message}"),
+        Reason::Exited(Some(code)) => format!("Encerrou antes de responder (código {code})."),
+        Reason::Exited(None) => "Encerrou antes de responder.".into(),
+        Reason::Timeout(t) => format!("Não respondeu em {} s.", t.as_secs()),
+        Reason::Refused(message) => format!("Recusou a conexão: {message}"),
+    }
 }
 
 /// Acha o executável como o Windows acharia: pelo `PATH` e pelas extensões. O
@@ -413,19 +732,163 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn stdio(args: &[&str], env: &[(&str, &str)]) -> McpTransport {
+        McpTransport::Stdio {
+            command: "npx".into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            env: env
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
+    }
+
+    fn server(provider: Provider, transport: McpTransport) -> McpServer {
+        McpServer {
+            name: "s".into(),
+            provider,
+            scope: mcp::McpScope::User,
+            transport,
+            enabled: true,
+            status: mcp::McpStatus::Enabled,
+            tools: Vec::new(),
+            non_portable: Vec::new(),
+        }
+    }
+
+    fn timeout_with(lines: &[&str]) -> Failure {
+        Failure {
+            reason: Reason::Timeout(TIMEOUT),
+            output: lines.iter().map(|l| l.to_string()).collect(),
+            hint: None,
+        }
+    }
+
+    #[test]
+    fn so_culpa_o_ipv6_quando_o_ipv4_responde_e_o_ipv6_nao() {
+        let broken = |_: &str| Reach {
+            ipv4: Some(true),
+            ipv6: Some(false),
+        };
+        let healthy = |_: &str| Reach {
+            ipv4: Some(true),
+            ipv6: Some(true),
+        };
+        let offline = |_: &str| Reach {
+            ipv4: Some(false),
+            ipv6: None,
+        };
+        // Saída real (anonimizada) do `npm` sem alcançar o registro.
+        let npm =
+            "npm http fetch GET https://registry.npmjs.org/pacote attempt 1 failed with ETIMEDOUT";
+        let host = || NPM_REGISTRY.to_string();
+        assert_eq!(
+            diagnose(timeout_with(&[]), NPM_REGISTRY, broken).hint,
+            Some(Hint::Ipv6Broken(host()))
+        );
+        assert_eq!(
+            diagnose(timeout_with(&[npm]), NPM_REGISTRY, healthy).hint,
+            Some(Hint::NpmUnreachable(host()))
+        );
+        assert_eq!(
+            diagnose(timeout_with(&[npm]), NPM_REGISTRY, offline).hint,
+            Some(Hint::NpmUnreachable(host()))
+        );
+        assert_eq!(
+            diagnose(timeout_with(&[]), NPM_REGISTRY, healthy).hint,
+            None
+        );
+        // Quem encerrou por outro motivo não é problema de rede.
+        let exited = Failure {
+            reason: Reason::Exited(Some(1)),
+            output: vec!["faltou a chave".into()],
+            hint: None,
+        };
+        assert_eq!(diagnose(exited, NPM_REGISTRY, broken).hint, None);
+    }
+
+    #[test]
+    fn reconhece_o_npm_direto_ou_pelo_cmd() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(is_npm("npx", &[]));
+        assert!(is_npm("C:\\nodejs\\npx.cmd", &[]));
+        assert!(is_npm("cmd", &args(&["/c", "npx", "-y", "x"])));
+        assert!(is_npm("cmd.exe", &args(&["/c", "npx -y x"])));
+        assert!(!is_npm("cmd", &args(&["/c", "node", "x.js"])));
+        assert!(!is_npm("python", &args(&["npx"])));
+        let registry = BTreeMap::from([(
+            "npm_config_registry".to_string(),
+            "https://npm.example.com:8443/api/".to_string(),
+        )]);
+        assert_eq!(registry_host(&registry, &|_| None), "npm.example.com");
+        assert_eq!(registry_host(&BTreeMap::new(), &|_| None), NPM_REGISTRY);
+    }
+
+    #[test]
+    fn nenhum_segredo_sai_na_mensagem() {
+        let transport = stdio(
+            &[
+                "--access-token",
+                "sbp_segredo_um",
+                "--api-key=chave-dois",
+                "--project-ref=projeto-exemplo",
+            ],
+            &[("SENHA", "valor-tres")],
+        );
+        let output = vec![
+            "falhou com sbp_segredo_um e chave-dois".to_string(),
+            "env valor-tres no projeto-exemplo".to_string(),
+        ];
+        let shown = shown_output(&output, &secrets(&transport)).join("\n");
+        for secret in ["sbp_segredo_um", "chave-dois", "valor-tres"] {
+            assert!(!shown.contains(secret), "{shown}");
+        }
+        assert!(shown.contains("projeto-exemplo"));
+
+        let http = McpTransport::Http {
+            url: "https://example.com/mcp?token=chave-na-url".into(),
+            headers: BTreeMap::from([("Authorization".into(), "Bearer chave-no-header".into())]),
+        };
+        let line = mask_line("401 chave-no-header chave-na-url", &secrets(&http));
+        assert_eq!(line, "401 •••• ••••");
+    }
+
+    #[test]
+    fn expande_variaveis_so_no_claude_e_recusa_o_que_nao_da_para_reproduzir() {
+        let lookup = |name: &str| (name == "CHAVE").then(|| "abc".to_string());
+        let transport = stdio(&["${CHAVE}", "${OUTRA:-padrao}"], &[]);
+        let claude = prepare(&server(Provider::Claude, transport.clone()), &lookup).unwrap();
+        assert_eq!(claude, stdio(&["abc", "padrao"], &[]));
+        let codex = prepare(&server(Provider::Codex, transport.clone()), &lookup).unwrap();
+        assert_eq!(codex, transport);
+        let missing = server(Provider::Claude, stdio(&["${NADA}"], &[]));
+        assert!(prepare(&missing, &lookup).unwrap_err().contains("NADA"));
+        let mut codex_only = server(Provider::Codex, transport);
+        codex_only.non_portable = vec!["env_vars"];
+        assert!(prepare(&codex_only, &lookup).is_ok());
+        codex_only.non_portable = vec!["env_vars", "cwd"];
+        assert!(prepare(&codex_only, &lookup).unwrap_err().contains("cwd"));
+    }
+
+    /// `cargo test rede_real -- --ignored --nocapture`: o que esta máquina alcança.
+    #[test]
+    #[ignore = "usa a rede"]
+    fn rede_real() {
+        println!("{NPM_REGISTRY}: {:?}", reach(NPM_REGISTRY));
+    }
+
     /// `cargo test npx_real -- --ignored --nocapture`: usa a rede e o `npm` desta máquina.
     #[test]
     #[ignore = "baixa um pacote pelo npx"]
     fn npx_real() {
-        let args = ["-y".to_string(), "@upstash/context7-mcp".to_string()];
-        let result = probe_stdio(
-            "npx",
-            &args,
-            &BTreeMap::new(),
-            &std::env::temp_dir(),
-            TIMEOUT,
-            &AtomicBool::new(false),
+        let target = server(
+            Provider::Codex,
+            stdio(&["-y", "@upstash/context7-mcp"], &[]),
         );
+        let result = test_server(&target, &std::env::temp_dir(), &AtomicBool::new(false));
+        if let ProbeResult::Failed(failure) = &result {
+            println!("{}", describe(failure));
+        }
         println!("{result:#?}");
     }
 }
