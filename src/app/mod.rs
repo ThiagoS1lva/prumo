@@ -3,6 +3,8 @@
 mod actions;
 mod chats;
 #[cfg(test)]
+mod quote_menu_tests;
+#[cfg(test)]
 mod tests;
 mod ui_shell;
 mod updates;
@@ -274,6 +276,11 @@ pub struct PrumoApp {
     gh_open_rx: crossbeam_channel::Receiver<Result<String, String>>,
     /// Popover flutuante de "Citar" para texto selecionado na transcrição.
     pub pending_quote: Option<PendingQuote>,
+    /// Último texto selecionado na transcrição (conversa e trecho), a quem o menu de botão
+    /// direito oferece "Copiar" e "Citar".
+    pub quote_selection: Option<(String, String)>,
+    /// Posição do menu de botão direito aberto sobre a seleção.
+    pub quote_menu: Option<egui::Pos2>,
     /// Área da transcrição no quadro atual (filtra seleções fora da conversa).
     pub transcript_rect: Option<egui::Rect>,
     /// Seleção de texto capturada no `on_end_pass` (após `LabelSelectionState`).
@@ -409,6 +416,8 @@ impl PrumoApp {
             gh_open_tx,
             gh_open_rx,
             pending_quote: None,
+            quote_selection: None,
+            quote_menu: None,
             transcript_rect: None,
             settled_selection,
             picker_search: String::new(),

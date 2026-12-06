@@ -5,9 +5,17 @@ use eframe::egui::{self, RichText};
 use crate::app::{Action, PrumoApp};
 use crate::ui::style;
 
+/// Largura do menu de botão direito sobre o texto selecionado.
+const MENU_WIDTH: f32 = 128.0;
+
 impl PrumoApp {
-    /// Detecta seleção de texto encerrada dentro da transcrição e abre o popover de "Citar".
-    pub(crate) fn check_quote_selection(&mut self, _ctx: &egui::Context) {
+    /// Guarda a seleção de texto encerrada dentro da transcrição. Quem abre o "Citar" é o menu de
+    /// botão direito (`quote_menu`); selecionar só para copiar não abre mais nada.
+    pub(crate) fn check_quote_selection(&mut self, ctx: &egui::Context) {
+        // Um novo clique descarta a seleção guardada; o arrasto que a refaz termina depois.
+        if self.quote_menu.is_none() && ctx.input(|i| i.pointer.primary_pressed()) {
+            self.quote_selection = None;
+        }
         let captured = self.settled_selection.lock().unwrap().take();
         let Some(settled) = captured else {
             return;
@@ -24,13 +32,96 @@ impl PrumoApp {
         if trimmed.is_empty() || !inside {
             return;
         }
-        self.pending_quote = Some(crate::app::PendingQuote {
-            chat_id,
-            text: trimmed.to_string(),
-            comment: String::new(),
-            pos: settled.pos + egui::vec2(0.0, 12.0),
-            just_opened: true,
+        self.quote_selection = Some((chat_id, trimmed.to_string()));
+    }
+
+    /// Menu de botão direito sobre o texto selecionado: "Copiar" e "Citar". "Citar" abre o
+    /// popover de comentário (`quote_popover`).
+    pub(crate) fn quote_menu(&mut self, ctx: &egui::Context) {
+        let open_at = ctx.input(|i| {
+            i.pointer
+                .button_clicked(egui::PointerButton::Secondary)
+                .then(|| i.pointer.interact_pos())
+                .flatten()
         });
+        if let Some(pos) = open_at {
+            let inside = self.transcript_rect.is_some_and(|r| r.contains(pos));
+            let current = self.selected.as_ref().map(|(_, id)| id);
+            self.quote_menu = (inside
+                && self
+                    .quote_selection
+                    .as_ref()
+                    .is_some_and(|(id, _)| Some(id) == current))
+            .then_some(pos);
+        }
+        let Some(pos) = self.quote_menu else {
+            return;
+        };
+        let Some((chat_id, text)) = self.quote_selection.clone() else {
+            self.quote_menu = None;
+            return;
+        };
+
+        let screen = ctx.content_rect();
+        let x = pos.x.clamp(
+            screen.left() + 8.0,
+            (screen.right() - MENU_WIDTH - 8.0).max(screen.left() + 8.0),
+        );
+        let y = pos.y.clamp(
+            screen.top() + 8.0,
+            (screen.bottom() - 80.0).max(screen.top() + 8.0),
+        );
+        let mut copy = false;
+        let mut quote = false;
+        let area = egui::Area::new(egui::Id::unique("quote_menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(x, y))
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(style::BG_PANEL)
+                    .stroke(egui::Stroke::new(1.0, style::BORDER_STRONG))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .shadow(ctx.global_style().visuals.window_shadow)
+                    .inner_margin(egui::Margin::same(4))
+                    .show(ui, |ui| {
+                        ui.set_width(MENU_WIDTH - 8.0);
+                        for (label, flag) in [("Copiar", &mut copy), ("Citar", &mut quote)] {
+                            let resp = ui.add_sized(
+                                [ui.available_width(), 26.0],
+                                egui::Button::new(RichText::new(label).color(style::TEXT_PRIMARY))
+                                    .fill(egui::Color32::TRANSPARENT)
+                                    .stroke(egui::Stroke::NONE),
+                            );
+                            *flag |= resp.clicked();
+                        }
+                    });
+            });
+
+        let (pressed_outside, esc) = ctx.input(|i| {
+            (
+                i.pointer.primary_pressed()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| !area.response.rect.contains(p)),
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+        if copy {
+            ctx.copy_text(text);
+            self.quote_menu = None;
+        } else if quote {
+            self.quote_menu = None;
+            self.pending_quote = Some(crate::app::PendingQuote {
+                chat_id,
+                text,
+                comment: String::new(),
+                pos: egui::pos2(x, y),
+                just_opened: true,
+            });
+        } else if pressed_outside || esc {
+            self.quote_menu = None;
+            self.quote_selection = None;
+        }
     }
 
     /// Popover flutuante de "Citar" (estilo T3 Code): comentário opcional + Cancelar / Salvar.

@@ -217,6 +217,7 @@ impl eframe::App for PrumoApp {
         self.images.viewer_ui(&ctx);
         self.intercept_markdown_links(&ctx);
         self.check_quote_selection(&ctx);
+        self.quote_menu(&ctx);
         self.quote_popover(&ctx);
 
         self.apply_actions(&ctx);
