@@ -1,0 +1,31 @@
+# comentário de outra chave
+model = "modelo-de-teste"
+
+[mcp_servers.intocado]
+command = "cmd"
+args = ["/c", "echo"]
+env_vars = ["VARIAVEL"]
+startup_timeout_sec = 30.0
+
+[mcp_servers.desligado]
+command = "cmd"
+args = ["/c", "echo"]
+enabled = false
+tool_timeout_sec = 15.0
+
+[mcp_servers.com-header]
+url = "https://example.com/mcp"
+bearer_token_env_var = "TOKEN_DE_TESTE"
+
+[mcp_servers.com-header.http_headers]
+X-Teste = "abc"
+
+[mcp_servers.teste-stdio]
+command = "cmd"
+args = ["/c", "echo", "um"]
+
+[mcp_servers.teste-stdio.env]
+CHAVE = "valor"
+
+[mcp_servers.teste-http]
+url = "http://127.0.0.1:8000/mcp"

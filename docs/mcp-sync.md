@@ -9,7 +9,7 @@ Um MCP global instalado no **Claude Code**, no **Antigravity** ou no **Codex** p
 | Escopo | Sincronização automática entre as configurações nativas. Sem proxy ou hub: os MCPs continuam funcionando com o Prumo fechado. |
 | Quando sincroniza | Com o Prumo aberto: ao iniciar e quando a lista de MCPs de um provider muda. O que mudou com o app fechado é visto na próxima abertura. |
 | Primeira sincronização | **Inclui os MCPs que já existem**, mas mostra o que vai fazer e espera a aprovação. Nada é gravado antes disso. |
-| MCP novo (depois da primeira) | Replicado automaticamente, com aviso do que foi feito. |
+| MCP novo (depois da primeira) | Replicado automaticamente, com aviso do que foi feito. Exceção: HTTP para o Codex espera um clique, porque pode abrir o navegador. |
 | Remoção | **Sempre perguntar.** Opções: remover dos outros, manter nos outros ou restaurar onde foi removido. |
 | Edição | Também pergunta antes de aplicar nos outros (mesmo risco da remoção). |
 | Conflito | Mesmo nome com configuração diferente nunca é sobrescrito sozinho: o usuário escolhe qual vale, ou mantém as diferentes. |
@@ -42,23 +42,29 @@ Segredos em `env` e `headers` são copiados para a configuração do destino, em
 
 ## Fatos verificados (05/12/2026, em pastas temporárias)
 
-Versões: `codex-cli 0.173.0-alpha.4.1`.
+Repetir com `python scripts/mcp_cli_teste.py` (`--oauth` inclui o teste que pode abrir o navegador). Versões: Claude Code 2.1.337, `agy` 1.5.25, `codex-cli` 0.173.0-alpha.4.1. Fixtures: `tests/fixtures/mcp/sync-*`.
 
 | Comportamento | Claude | Antigravity | Codex |
 | --- | --- | --- | --- |
 | `add` com nome que já existe | Recusa (código 1) | **Sobrescreve** | **Sobrescreve**, com código 0 |
+| `add` sobre servidor desativado | Não se aplica | **Reativa** | **Reativa** |
+| `remove` de nome inexistente | Código 1 | Código 1 | **Código 0** |
+| `add` de HTTP contata o servidor | Não | Não | **Sim** (procura OAuth) |
+| SSE | Aceita | Recusa | Sem opção |
 | Isolar a configuração nos testes | `CLAUDE_CONFIG_DIR` | `USERPROFILE` e `HOME` | `CODEX_HOME` |
 | Arquivo | `.claude.json` | `.gemini/config/mcp_config.json` | `config.toml`, `[mcp_servers.<nome>]` |
 
-- No `agy`, o HTTP é gravado como `serverUrl` com `headers`, e o desativado como `disabled: true`.
-- No Codex, o desativado é `enabled = false`; um `add` com o mesmo nome apaga o campo e **reativa** o servidor.
-- No Codex, `codex mcp list --json` devolve a lista estruturada, e um comentário do `config.toml` sobreviveu a um `add`.
+- **`codex mcp add --url` em servidor com OAuth** grava a configuração, registra um cliente no servidor, **abre o navegador e fica bloqueado** esperando o login. Encerrar o processo mantém a configuração gravada.
+- **O Codex reescreve o bloco `mcp_servers`** a cada `add`: os campos dos outros servidores ficam, mas os comentários do bloco somem, inteiros viram decimais (`30` vira `30.0`) e tabelas em linha viram subtabelas. Comentários presos a outras chaves sobrevivem.
+- No `agy`, o HTTP é gravado como `serverUrl` com `headers`, o desativado como `disabled: true`, e um `add` preserva os campos extras dos outros servidores.
+- No Codex, o desativado é `enabled = false`, e `codex mcp list --json` devolve a lista estruturada.
 
-A verificar na etapa 1:
+### Consequências
 
-- Se `codex mcp add --url` abre o navegador para OAuth ou bloqueia o processo.
-- Se `agy mcp add` sobre um servidor desativado o reativa.
-- Se o `codex mcp add` preserva os outros campos de outros servidores (`startup_timeout_sec`, `env_vars`).
+- **HTTP para o Codex nunca é automático.** Só com clique do usuário, avisando que o navegador pode abrir. O processo roda em segundo plano, com prazo.
+- **O sucesso de `add` e `remove` é confirmado relendo a configuração**, não pelo código de saída.
+- **Cópia de segurança do `config.toml`** antes da primeira escrita de cada sincronização, e aviso na revisão de que comentários do bloco de MCPs se perdem.
+- A leitura do Codex aceita os prazos como inteiros ou decimais.
 
 ## Desenho
 
@@ -101,11 +107,11 @@ src/
 
 Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` e `cargo test` passando. As verificações vêm antes do código que elas cobrem.
 
-1. [ ] **Verificações dos CLIs.** Script `scripts/mcp_cli_teste.py` que roda os três em pastas temporárias, confere a tabela de fatos, responde aos itens "a verificar" e confirma que as configurações reais não mudaram (hash antes e depois). Fixtures anonimizadas em `tests/fixtures/mcp/`.
+1. [x] **Verificações dos CLIs.** Script `scripts/mcp_cli_teste.py` que roda os três em pastas temporárias, confere a tabela de fatos, responde aos itens "a verificar" e confirma que as configurações reais não mudaram (hash antes e depois). Fixtures anonimizadas em `tests/fixtures/mcp/`.
    *`test: verifica os CLIs de MCP em pastas isoladas`*
 2. [ ] **Ler o Codex.** `Provider::Codex` na descoberta (`config.toml`, só leitura), com os campos próprios marcados como incompatíveis.
    *`feat: lê os MCPs do Codex`*
-3. [ ] **Gerenciar o Codex.** `codex mcp add/remove`, recusando `add` sobre nome existente; caminho do binário por `codex_bin::find`.
+3. [ ] **Gerenciar o Codex.** `codex mcp add/remove`, recusando `add` sobre nome existente; caminho do binário por `codex_bin::find`; sucesso pela releitura; HTTP com prazo, porque o `add` bloqueia no OAuth.
    *`feat: adiciona e remove MCPs do Codex`*
 4. [ ] **Codex na página de MCPs.** Filtro, logos dos três na linha, destino "Todos" no formulário e no "Copiar para".
    *`feat: mostra o Codex na página de MCPs`*
@@ -117,7 +123,7 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
    *`test: sincroniza um MCP de ponta a ponta`*
 8. [ ] **Revisão e perguntas na UI.** Primeira sincronização, conflitos, remoções e edições pendentes, e ignorar um nome. Antes, a maquete (`docs/design/maquete.html`) e o `docs/DESIGN.md`.
    *`feat: revisa a sincronização de MCPs na interface`*
-9. [ ] **Automático.** Observar os três arquivos no worker e replicar os novos, só depois da primeira sincronização aprovada.
+9. [ ] **Automático.** Observar os três arquivos no worker e replicar os novos, só depois da primeira sincronização aprovada. HTTP para o Codex vira pendência com botão.
    *`feat: sincroniza MCPs automaticamente`*
 10. [ ] **Docs e versão.** `README.md`, `docs/PLANO.md`, `docs/mcp.md` e versão nova (minor).
     *`docs: documenta os MCPs compartilhados`*
@@ -148,6 +154,8 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
 | CLI mudar de formato | Script da etapa 1 repetível; leitura tolerante e falha visível. |
 | MCP copiado exigir login no destino | Marcar "Precisa autenticar"; o login é de cada provider. |
 | Um MCP não funcionar no outro provider | Falha aparece no status; o usuário pode ignorar o nome. |
+| Navegador abrindo sozinho (OAuth no Codex) | HTTP para o Codex só com clique. |
+| Codex apagar comentários do `config.toml` | Cópia de segurança e aviso na revisão. |
 | Mais processos MCP em cada sessão e sondagem | Avisar na primeira sincronização quantos cada provider passará a subir. |
 
 ## Depois
