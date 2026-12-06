@@ -121,7 +121,9 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
    *`feat: planeja a sincronização de MCPs`*
 6. [x] **Execução e histórico.** Aplicar ações com releitura, cópia de segurança e `sync.json`; testes com executor falso, incluindo falha parcial. Em `mcp_apply.rs`: `run_automatic`, `approve`, `add_one` e `decide`, sobre a trait `Providers` (`SystemProviders` é a real, com caminhos e ambiente trocáveis). Quem chama carrega e salva o histórico (`load_state`/`save_state`).
    *`feat: aplica a sincronização de MCPs`*
-7. [ ] **Um caso real.** Um MCP `stdio` de teste, do Claude para os outros dois, primeiro em pastas isoladas e depois nas reais com cópia de segurança e remoção no fim. Só seguir se passar.
+7. [ ] **Um caso real.** Um MCP `stdio` de teste, do Claude para os outros dois: copiar, repetir sem mudança, editar e aplicar, remover e propagar. Só seguir se passar.
+   - [x] Em pastas isoladas (05/12/2026): `cargo test ponta_a_ponta_isolado -- --ignored --nocapture`.
+   - [ ] Nas configurações reais, com aprovação do usuário: `PRUMO_MCP_REAL=1` e `cargo test ponta_a_ponta_real -- --ignored --nocapture`. Só o `prumo-teste` é visível para o executor.
    *`test: sincroniza um MCP de ponta a ponta`*
 8. [ ] **Revisão e perguntas na UI.** Primeira sincronização, conflitos, remoções e edições pendentes, e ignorar um nome. Antes, a maquete (`docs/design/maquete.html`) e o `docs/DESIGN.md`.
    *`feat: revisa a sincronização de MCPs na interface`*

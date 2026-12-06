@@ -926,6 +926,160 @@ mod tests {
         assert_eq!(fake.get(Claude, "a"), None);
     }
 
+    // -----------------------------------------------------------------------
+    // Ponta a ponta com os CLIs de verdade
+    // -----------------------------------------------------------------------
+
+    const TEST_SERVER: &str = "prumo-teste";
+
+    /// Só enxerga o servidor de teste: nenhum outro MCP entra no plano nem é escrito.
+    struct Only(SystemProviders);
+
+    impl Providers for Only {
+        fn read(&mut self, state: &SyncState) -> Vec<ProviderMcps> {
+            let mut read = self.0.read(state);
+            for provider in &mut read {
+                provider.servers.retain(|s| s.name == TEST_SERVER);
+                provider.unreadable.retain(|n| n == TEST_SERVER);
+            }
+            read
+        }
+        fn backup(&mut self, p: Provider) -> Result<(), SourceError> {
+            self.0.backup(p)
+        }
+        fn add(&mut self, p: Provider, name: &str, t: &McpTransport) -> Result<bool, SourceError> {
+            assert_eq!(name, TEST_SERVER);
+            self.0.add(p, name, t)
+        }
+        fn replace(&mut self, old: &McpServer, t: &McpTransport) -> Result<bool, SourceError> {
+            assert_eq!(old.name, TEST_SERVER);
+            self.0.replace(old, t)
+        }
+        fn remove(&mut self, p: Provider, name: &str) -> Result<(), SourceError> {
+            assert_eq!(name, TEST_SERVER);
+            self.0.remove(p, name)
+        }
+    }
+
+    /// Com espaço, `=`, flag e argumento começando por `-`, que cada CLI trata de um jeito.
+    fn test_transport(last: &str) -> McpTransport {
+        McpTransport::Stdio {
+            command: "cmd".into(),
+            args: ["/c", "echo", "com espaço", "-y", "--flag=a b", last]
+                .map(String::from)
+                .to_vec(),
+            env: BTreeMap::from([("PRUMO_CHAVE".into(), "a=b c".into())]),
+        }
+    }
+
+    fn all_have(providers: &mut Only, state: &SyncState, expected: Option<&McpTransport>) {
+        let read = providers.read(state);
+        assert_eq!(read.len(), 3, "os três precisam ser lidos");
+        for p in Provider::ALL {
+            assert_eq!(
+                server_in(&read, p, TEST_SERVER).map(|s| &s.transport),
+                expected,
+                "{}",
+                p.label()
+            );
+        }
+    }
+
+    /// Copiar, repetir sem mudança, editar e aplicar, remover e propagar. Começa e termina sem o
+    /// servidor de teste em nenhum provider.
+    fn full_cycle(providers: &mut Only) {
+        let mut state = SyncState::default();
+        all_have(providers, &state, None);
+
+        let first = test_transport("v1");
+        providers.add(Claude, TEST_SERVER, &first).unwrap();
+
+        assert!(run_automatic(providers, &mut state).done.is_empty());
+        let report = approve(providers, &mut state);
+        println!("cópia: {report:?}");
+        assert!(report.failed.is_empty() && report.pending.is_empty());
+        assert_eq!(report.done.len(), 2);
+        all_have(providers, &state, Some(&first));
+        assert_eq!(run_automatic(providers, &mut state), SyncReport::default());
+
+        let second = test_transport("v2");
+        let read = providers.read(&state);
+        let old = server_in(&read, Claude, TEST_SERVER).unwrap().clone();
+        providers.replace(&old, &second).unwrap();
+        let decision = Decision::UseVersion {
+            name: TEST_SERVER.into(),
+            source: Claude,
+        };
+        assert!(matches!(
+            run_automatic(providers, &mut state).pending[..],
+            [SyncAction::Changed { .. }]
+        ));
+        let report = decide(providers, &mut state, &decision);
+        println!("edição: {report:?}");
+        assert!(report.failed.is_empty() && report.pending.is_empty());
+        all_have(providers, &state, Some(&second));
+
+        providers.remove(Claude, TEST_SERVER).unwrap();
+        assert!(matches!(
+            run_automatic(providers, &mut state).pending[..],
+            [SyncAction::Removed { .. }]
+        ));
+        let decision = Decision::RemoveEverywhere {
+            name: TEST_SERVER.into(),
+        };
+        let report = decide(providers, &mut state, &decision);
+        println!("remoção: {report:?}");
+        assert!(report.failed.is_empty() && report.pending.is_empty());
+        all_have(providers, &state, None);
+    }
+
+    /// `cargo test ponta_a_ponta_isolado -- --ignored --nocapture`: os três CLIs numa pasta
+    /// descartável.
+    #[test]
+    #[ignore]
+    fn ponta_a_ponta_isolado() {
+        let temp = Temp::new("e2e");
+        let (claude, home, codex) = (
+            temp.0.join("claude"),
+            temp.0.join("home"),
+            temp.0.join("codex"),
+        );
+        for dir in [&claude, &home, &codex] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let env = |key: &str, value: &Path| (key.to_string(), value.as_os_str().to_owned());
+        full_cycle(&mut Only(SystemProviders {
+            claude_json: claude.join(".claude.json"),
+            agy_config: home.join(".gemini").join("config").join("mcp_config.json"),
+            codex: Some(CodexCli {
+                binary: crate::sources::codex_bin::find(None).expect("codex instalado"),
+                config: codex.join("config.toml"),
+            }),
+            envs: vec![
+                env("CLAUDE_CONFIG_DIR", &claude),
+                env("USERPROFILE", &home),
+                env("HOME", &home),
+            ],
+            cwd: temp.0.clone(),
+            backup_dir: temp.0.join("backup"),
+        }));
+    }
+
+    /// Nas configurações de verdade, só com o servidor `prumo-teste`. Exige
+    /// `PRUMO_MCP_REAL=1`, para um `cargo test -- --ignored` não escrever nelas.
+    #[test]
+    #[ignore]
+    fn ponta_a_ponta_real() {
+        if std::env::var("PRUMO_MCP_REAL").as_deref() != Ok("1") {
+            println!("pulado: defina PRUMO_MCP_REAL=1");
+            return;
+        }
+        let system = SystemProviders::discover(None).unwrap();
+        std::fs::create_dir_all(&system.cwd).unwrap();
+        println!("cópias de segurança em {}", system.backup_dir.display());
+        full_cycle(&mut Only(system));
+    }
+
     /// Pasta descartável.
     struct Temp(PathBuf);
 
