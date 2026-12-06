@@ -305,13 +305,7 @@ fn context_ring(ui: &mut egui::Ui, frac: f32) -> egui::Response {
         let r = 6.0;
         ui.painter()
             .circle_stroke(c, r, Stroke::new(2.0, style::BG_ACTIVE));
-        let color = if frac > 0.92 {
-            style::RED
-        } else if frac > 0.80 {
-            style::AMBER
-        } else {
-            style::TEXT_SECONDARY
-        };
+        let color = crate::ui::usage_panel::context_color(frac, style::TEXT_SECONDARY);
         let n = (frac * 40.0).ceil().max(1.0) as usize;
         let points: Vec<egui::Pos2> = (0..=n)
             .map(|i| {

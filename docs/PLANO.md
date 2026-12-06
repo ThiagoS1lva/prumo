@@ -322,7 +322,7 @@ Decidido no grill de 01/12/2026. O chat substitui o terminal no dia a dia; "Cont
 - **Modos de permissão:** Supervisionado, Aceitar edições, Plano e Acesso total. Padrão **Acesso total**; conversa nova começa no último modo usado.
 - **Cartão de aprovação** na transcrição: comando ou diff, com Permitir, Permitir sempre nesta conversa e Negar (motivo opcional).
 - **Fila:** mensagem enviada durante um turno fica "na fila" e vai quando o turno acabar; dá para cancelar.
-- **Barra de contexto** ao lado do compositor (pelo `usage` do último turno), âmbar acima de 80%, tokens no tooltip.
+- **Barra de contexto** ao lado do compositor (pelo `usage` do último turno), âmbar a partir de 50% e vermelho a partir de 80% (v0.16), tokens no tooltip.
 - **Rate limit ao vivo:** os eventos do `stream-json` atualizam o painel de cotas do Claude na hora; a sonda de 5 min continua para quando nada estiver rodando.
 - **Vários chats em paralelo.** Estado na linha da sidebar: spinner rodando, âmbar esperando aprovação, ponto **azul** terminou e não foi visto.
 - **Toast** quando um turno termina ou pede aprovação, só com a janela fora de foco (mesma chave "Avisos do Windows").

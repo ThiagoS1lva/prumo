@@ -399,6 +399,18 @@ impl PrumoApp {
     }
 }
 
+/// Cor do uso da janela de contexto: âmbar a partir de 50% e vermelho a partir de 80%; abaixo
+/// disso, `base`. Vale para a barra do painel de cotas e para o anel do compositor.
+pub(crate) fn context_color(frac: f32, base: egui::Color32) -> egui::Color32 {
+    if frac >= 0.80 {
+        style::RED
+    } else if frac >= 0.50 {
+        style::AMBER
+    } else {
+        base
+    }
+}
+
 /// Linha de contexto na base do card: `Contexto  [====------]  357k / 1m`.
 fn context_row(ui: &mut egui::Ui, context: Option<(u64, u64)>) {
     let (rect, resp) =
@@ -426,14 +438,10 @@ fn context_row(ui: &mut egui::Ui, context: Option<(u64, u64)>) {
             Some((used, max)) => format!("{} / {}", compact_tokens(used), compact_tokens(max)),
             None => "—".into(),
         };
-        let right_color = if target > 0.92 {
-            style::RED
-        } else if target > 0.80 {
-            style::AMBER
-        } else if context.is_some() {
-            style::TEXT_PRIMARY
-        } else {
+        let right_color = if context.is_none() {
             style::TEXT_MUTED
+        } else {
+            context_color(target, style::TEXT_PRIMARY)
         };
         let right_galley = painter.layout_no_wrap(right_text, font, right_color);
         let right_pos = pos2(
@@ -451,13 +459,7 @@ fn context_row(ui: &mut egui::Ui, context: Option<(u64, u64)>) {
         if anim > 0.002 {
             let mut fill = bar;
             fill.set_right(bar.left() + bar.width() * anim);
-            let fill_color = if target > 0.92 {
-                style::RED
-            } else if target > 0.80 {
-                style::AMBER
-            } else {
-                style::TEXT_SECONDARY
-            };
+            let fill_color = context_color(target, style::TEXT_SECONDARY);
             painter.rect_filled(fill, CornerRadius::same(2), fill_color);
         }
         painter.galley(right_pos, right_galley, right_color);
@@ -509,6 +511,17 @@ fn thousands(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contexto_fica_ambar_a_partir_de_50_e_vermelho_a_partir_de_80() {
+        let base = style::TEXT_SECONDARY;
+        assert_eq!(context_color(0.0, base), base);
+        assert_eq!(context_color(0.49, base), base);
+        assert_eq!(context_color(0.50, base), style::AMBER);
+        assert_eq!(context_color(0.79, base), style::AMBER);
+        assert_eq!(context_color(0.80, base), style::RED);
+        assert_eq!(context_color(1.0, base), style::RED);
+    }
 
     #[test]
     fn formata_tokens_compactos() {
