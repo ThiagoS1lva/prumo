@@ -463,6 +463,64 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
 .set-close{position:absolute;top:12px;right:12px;z-index:2}
 .settings-modal .set-page{padding:28px 0 32px}
 .settings-modal .set-col{padding:0 36px}
+/* uso de tokens em modal */
+#scrim-uso{z-index:41}
+.uso-modal{width:min(980px,calc(100% - 48px));height:min(680px,calc(100% - 48px));display:flex;flex-direction:column;background:var(--bg-panel);border:1px solid var(--border-strong);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.6);overflow:hidden;position:relative}
+.uso-head{padding:22px 28px 14px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:14px;flex:none}
+.uso-head h1{margin:0;font:600 20px var(--display)}
+.uso-head .lead{margin:2px 0 0;color:var(--text-3);font-size:12.5px}
+.uso-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.uso-bar .sp{flex:1}
+.uso-body{flex:1;overflow:auto;padding:18px 28px 28px;display:flex;flex-direction:column;gap:14px}
+.uso-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.stat{background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:12px 14px}
+.stat .k{font-size:11.5px;color:var(--text-3);font-weight:500}
+.stat .v{font:600 22px var(--display);margin-top:4px;font-variant-numeric:tabular-nums;letter-spacing:-.2px}
+.stat .v small{font:500 12px var(--ui);color:var(--text-3);margin-left:4px;letter-spacing:0}
+.stat .d{font-size:11.5px;margin-top:4px;color:var(--text-3);display:flex;gap:5px;align-items:center}
+.stat .d b{font-family:var(--mono);font-weight:500;font-size:11.5px}
+.d .up{color:var(--amber)} .d .down{color:var(--green)}
+.ucard2{background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:14px 16px}
+.ucard2 .h{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.ucard2 .h .t{font-weight:600;font-size:13px}
+.ucard2 .h .sp{flex:1}
+.legend{display:flex;gap:12px;font-size:11.5px;color:var(--text-2);flex-wrap:wrap}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.chart{position:relative;height:230px}
+.chart svg{width:100%;height:100%;overflow:visible}
+.chart .ax{font:10.5px var(--mono);fill:var(--text-3)}
+.chart .gl{stroke:var(--border);stroke-width:1}
+.chart .bar-g rect{transition:opacity .1s}
+.chart .bar-g.dim rect{opacity:.35}
+.chart .cursor{fill:rgba(255,255,255,.04)}
+.tip{position:absolute;pointer-events:none;background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:var(--r-md);box-shadow:0 12px 32px rgba(0,0,0,.55);padding:9px 11px;font-size:11.5px;min-width:170px;opacity:0;transition:opacity .08s;z-index:5}
+.tip .tt{font-weight:600;margin-bottom:6px;font-size:12px}
+.tip .r{display:flex;justify-content:space-between;gap:14px;color:var(--text-2);line-height:1.65}
+.tip .r i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
+.tip .r b{font:500 11.5px var(--mono);color:var(--text)}
+.tip .tot{border-top:1px solid var(--border);margin-top:5px;padding-top:5px}
+.uso-grid{display:grid;grid-template-columns:1.25fr 1fr;gap:14px}
+.heat{display:grid;grid-template-columns:30px repeat(24,1fr);gap:3px;align-items:center}
+.heat .dl{font-size:10.5px;color:var(--text-3);font-family:var(--mono)}
+.heat .c{aspect-ratio:1;border-radius:3px;background:var(--bg-active);min-height:11px}
+.heat .hl{font:10px var(--mono);color:var(--text-3);text-align:center}
+.heat-scale{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:11px;color:var(--text-3)}
+.heat-scale i{display:block;width:110px;height:6px;border-radius:3px;background:linear-gradient(90deg,var(--bg-active),var(--accent))}
+.brk{display:flex;flex-direction:column;gap:11px}
+.brk .it .l{display:flex;justify-content:space-between;gap:10px;font-size:12px;margin-bottom:5px}
+.brk .it .l span:first-child{color:var(--text);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brk .it .l span:last-child{font-family:var(--mono);color:var(--text-2);font-size:11.5px;white-space:nowrap}
+.brk .tr{height:6px;border-radius:3px;background:var(--bg-active);overflow:hidden}
+.brk .tr i{display:block;height:100%;border-radius:3px;background:var(--text-2)}
+.rank{width:100%;border-collapse:collapse;font-size:12.5px}
+.rank th{font-weight:500;font-size:11.5px;color:var(--text-3);text-align:right;padding:0 8px 8px}
+.rank th:first-child,.rank td:first-child{text-align:left;padding-left:0}
+.rank td{padding:8px;text-align:right;border-top:1px solid var(--border);font-family:var(--mono);font-size:12px;color:var(--text-2)}
+.rank td:first-child{font-family:var(--ui);font-size:12.5px;color:var(--text)}
+.rank td .sub{display:block;font-size:11px;color:var(--text-3);margin-top:1px}
+.proj-note{display:flex;gap:12px;align-items:center;font-size:12.5px;color:var(--text-2);line-height:1.5}
+.proj-note b{color:var(--text);font-weight:600}
+.uso-foot{font-size:11.5px;color:var(--text-3);display:flex;gap:8px;align-items:center}
 .hide{display:none!important}
 </style>
 </head>
@@ -474,6 +532,7 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
     <button data-screen="empty">Nova conversa</button>
     <button data-screen="settings">Configurações</button>
     <button data-screen="tokens">Tokens</button>
+    <button id="demoUso">Uso de tokens</button>
   </div>
   <div class="grp"><b>Painel</b>
     <button data-panel="none">Nenhum</button>
@@ -560,7 +619,7 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
         <div class="sugg"><span class="p">D:\Projetos\scripts</span><button class="btn ghost sm">Adicionar</button></div>
       </div>
       <div class="sb-usage" data-panel-link="usage" title="Cotas e contexto">
-        <div class="uh"><span class="label">Cotas</span><span class="muted" style="font-size:11px">há 1 min</span></div>
+        <div class="uh"><span class="label">Cotas</span><span style="flex:1"></span><span class="muted" style="font-size:11px;margin-right:6px">há 1 min</span><button class="btn secondary sm" id="openUso" title="Uso de tokens por hora, dia e projeto" style="height:22px;padding:0 7px;gap:5px"><span class="ico sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></g></svg></span>Uso</button></div>
         <div class="uq" data-agent="claude">
           <div class="ul"><span class="logo-ico"><svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid" viewBox="0 0 256 257"><path fill="#D97757" d="m50.228 170.321 50.357-28.257.843-2.463-.843-1.361h-2.462l-8.426-.518-28.775-.778-24.952-1.037-24.175-1.296-6.092-1.297L0 125.796l.583-3.759 5.12-3.434 7.324.648 16.202 1.101 24.304 1.685 17.629 1.037 26.118 2.722h4.148l.583-1.685-1.426-1.037-1.101-1.037-25.147-17.045-27.22-18.017-14.258-10.37-7.713-5.25-3.888-4.925-1.685-10.758 7-7.713 9.397.649 2.398.648 9.527 7.323 20.35 15.75L94.817 91.9l3.889 3.24 1.555-1.102.195-.777-1.75-2.917-14.453-26.118-15.425-26.572-6.87-11.018-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0 82.05 1.426l4.472 3.888 6.61 15.101 10.694 23.786 16.591 32.34 4.861 9.592 2.592 8.879.973 2.722h1.685v-1.556l1.36-18.211 2.528-22.36 2.463-28.776.843-8.1 4.018-9.722 7.971-5.25 6.222 2.981 5.12 7.324-.713 4.73-3.046 19.768-5.962 30.98-3.889 20.739h2.268l2.593-2.593 10.499-13.934 17.628-22.036 7.778-8.749 9.073-9.657 5.833-4.601h11.018l8.1 12.055-3.628 12.443-11.342 14.388-9.398 12.184-13.48 18.147-8.426 14.518.778 1.166 2.01-.194 30.46-6.481 16.462-2.982 19.637-3.37 8.88 4.148.971 4.213-3.5 8.62-20.998 5.184-24.628 4.926-36.682 8.685-.454.324.519.648 16.526 1.555 7.065.389h17.304l32.21 2.398 8.426 5.574 5.055 6.805-.843 5.184-12.962 6.611-17.498-4.148-40.83-9.721-14-3.5h-1.944v1.167l11.666 11.406 21.387 19.314 26.767 24.887 1.36 6.157-3.434 4.86-3.63-.518-23.526-17.693-9.073-7.972-20.545-17.304h-1.36v1.814l4.73 6.935 25.017 37.59 1.296 11.536-1.814 3.76-6.481 2.268-7.13-1.297-14.647-20.544-15.1-23.138-12.185-20.739-1.49.843-7.194 77.448-3.37 3.953-7.778 2.981-6.48-4.925-3.436-7.972 3.435-15.749 4.148-20.544 3.37-16.333 3.046-20.285 1.815-6.74-.13-.454-1.49.194-15.295 20.999-23.267 31.433-18.406 19.702-4.407 1.75-7.648-3.954.713-7.064 4.277-6.286 25.47-32.405 15.36-20.092 9.917-11.6-.065-1.686h-.583L44.07 198.125l-12.055 1.555-5.185-4.86.648-7.972 2.463-2.593 20.35-13.999-.064.065Z"></path></svg></span><span class="nm">Sessão</span><span class="bar"><i style="width:38%"></i><b style="left:52%"></b></span><span class="pct">38%</span></div>
           <div class="ul"><span class="logo-ico"><svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid" viewBox="0 0 256 257"><path fill="#D97757" d="m50.228 170.321 50.357-28.257.843-2.463-.843-1.361h-2.462l-8.426-.518-28.775-.778-24.952-1.037-24.175-1.296-6.092-1.297L0 125.796l.583-3.759 5.12-3.434 7.324.648 16.202 1.101 24.304 1.685 17.629 1.037 26.118 2.722h4.148l.583-1.685-1.426-1.037-1.101-1.037-25.147-17.045-27.22-18.017-14.258-10.37-7.713-5.25-3.888-4.925-1.685-10.758 7-7.713 9.397.649 2.398.648 9.527 7.323 20.35 15.75L94.817 91.9l3.889 3.24 1.555-1.102.195-.777-1.75-2.917-14.453-26.118-15.425-26.572-6.87-11.018-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0 82.05 1.426l4.472 3.888 6.61 15.101 10.694 23.786 16.591 32.34 4.861 9.592 2.592 8.879.973 2.722h1.685v-1.556l1.36-18.211 2.528-22.36 2.463-28.776.843-8.1 4.018-9.722 7.971-5.25 6.222 2.981 5.12 7.324-.713 4.73-3.046 19.768-5.962 30.98-3.889 20.739h2.268l2.593-2.593 10.499-13.934 17.628-22.036 7.778-8.749 9.073-9.657 5.833-4.601h11.018l8.1 12.055-3.628 12.443-11.342 14.388-9.398 12.184-13.48 18.147-8.426 14.518.778 1.166 2.01-.194 30.46-6.481 16.462-2.982 19.637-3.37 8.88 4.148.971 4.213-3.5 8.62-20.998 5.184-24.628 4.926-36.682 8.685-.454.324.519.648 16.526 1.555 7.065.389h17.304l32.21 2.398 8.426 5.574 5.055 6.805-.843 5.184-12.962 6.611-17.498-4.148-40.83-9.721-14-3.5h-1.944v1.167l11.666 11.406 21.387 19.314 26.767 24.887 1.36 6.157-3.434 4.86-3.63-.518-23.526-17.693-9.073-7.972-20.545-17.304h-1.36v1.814l4.73 6.935 25.017 37.59 1.296 11.536-1.814 3.76-6.481 2.268-7.13-1.297-14.647-20.544-15.1-23.138-12.185-20.739-1.49.843-7.194 77.448-3.37 3.953-7.778 2.981-6.48-4.925-3.436-7.972 3.435-15.749 4.148-20.544 3.37-16.333 3.046-20.285 1.815-6.74-.13-.454-1.49.194-15.295 20.999-23.267 31.433-18.406 19.702-4.407 1.75-7.648-3.954.713-7.064 4.277-6.286 25.47-32.405 15.36-20.092 9.917-11.6-.065-1.686h-.583L44.07 198.125l-12.055 1.555-5.185-4.86.648-7.972 2.463-2.593 20.35-13.999-.064.065Z"></path></svg></span><span class="nm">Semana</span><span class="bar"><i style="width:71%;background:var(--amber)"></i><b style="left:58%"></b></span><span class="pct" style="color:var(--amber)">71%</span></div>
@@ -1019,6 +1078,68 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
     </section>
     </div>
   </div>
+  <div class="scrim" id="scrim-uso">
+    <div class="uso-modal" role="dialog" aria-modal="true" aria-labelledby="uso-title">
+      <button class="iconbtn set-close" id="closeUso" title="Fechar (Esc)"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M14.5 9.50002L12 12M12 12L9.5 14.5M12 12L9.49998 9.5M12 12L14.5 14.5"/></g></svg></span></button>
+      <div class="uso-head">
+        <div><h1 id="uso-title">Uso de tokens</h1><p class="lead">Lido das conversas locais do Claude e do Codex, só leitura. O valor em US$ é o custo equivalente em API, não o que a assinatura cobra.</p></div>
+        <div class="uso-bar">
+          <div class="seg" id="uso-gran"><button data-g="hour">Hora</button><button data-g="day" class="on">Dia</button></div>
+          <div class="seg" id="uso-per"><button data-p="1">24 h</button><button data-p="7">7 dias</button><button data-p="30" class="on">30 dias</button><button data-p="90">90 dias</button></div>
+          <span class="sp"></span>
+          <div class="select" title="Provider"><span>Todos os agentes</span><span class="ico sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+          <div class="select" title="Projeto"><span>Todos os projetos</span><span class="ico sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+          <div class="select" title="Modelo" style="min-width:130px"><span>Todos os modelos</span><span class="ico sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+          <button class="btn secondary">Exportar CSV</button>
+        </div>
+      </div>
+      <div class="uso-body scroll">
+        <div class="uso-stats">
+          <div class="stat"><div class="k">Tokens</div><div class="v" id="st-tok">0</div><div class="d" id="st-tok-d"></div></div>
+          <div class="stat"><div class="k">Custo equivalente</div><div class="v" id="st-usd">0</div><div class="d" id="st-usd-d"></div></div>
+          <div class="stat"><div class="k">Respostas</div><div class="v" id="st-resp">0</div><div class="d" id="st-resp-d"></div></div>
+          <div class="stat"><div class="k">Cache reaproveitado</div><div class="v" id="st-cache">0</div><div class="d">da entrada total, sem custo cheio</div></div>
+        </div>
+        <div class="ucard2">
+          <div class="h"><span class="t" id="chart-title">Tokens por dia</span><span class="sp"></span>
+            <div class="legend"><span><i style="background:#A1A1A6"></i>Entrada</span><span><i style="background:var(--accent)"></i>Saída</span><span><i style="background:#5A5A60"></i>Cache escrito</span><span><i style="background:#34343A"></i>Cache lido</span></div>
+          </div>
+          <div class="chart" id="chart"><svg id="chart-svg"></svg><div class="tip" id="tip"></div></div>
+        </div>
+        <div class="uso-grid">
+          <div class="ucard2">
+            <div class="h"><span class="t">Quando você mais usa</span><span class="sp"></span><span class="muted" style="font-size:11.5px">hora do dia × dia da semana</span></div>
+            <div class="heat" id="heat"></div>
+            <div class="heat-scale"><span>menos</span><i></i><span>mais</span></div>
+          </div>
+          <div class="ucard2">
+            <div class="h"><span class="t">Onde foi o gasto</span><span class="sp"></span>
+              <div class="seg"><button class="on">Projeto</button><button>Modelo</button><button>Agente</button></div></div>
+            <div class="brk" id="brk"></div>
+          </div>
+        </div>
+        <div class="ucard2">
+          <div class="h"><span class="t">Conversas mais caras</span><span class="sp"></span><span class="muted" style="font-size:11.5px">no período</span></div>
+          <table class="rank">
+            <tr><th>Conversa</th><th>Tokens</th><th>Respostas</th><th>US$</th></tr>
+            <tr><td>Paleta nova e página de configurações<span class="sub">Claude · projeto-exemplo · opus</span></td><td>48,2 M</td><td>312</td><td>38,40</td></tr>
+            <tr><td>Refatorar o agregador de sessões<span class="sub">Claude · supabase-app · sonnet</span></td><td>31,7 M</td><td>204</td><td>21,10</td></tr>
+            <tr><td>Revisão do PR de MCP<span class="sub">Codex · projeto-exemplo · gpt</span></td><td>22,9 M</td><td>141</td><td class="muted">—</td></tr>
+            <tr><td>Testes do parser de /usage<span class="sub">Claude · projeto-exemplo · haiku</span></td><td>9,4 M</td><td>88</td><td>1,02</td></tr>
+          </table>
+        </div>
+        <div class="ucard2">
+          <div class="h"><span class="t">Projeção da cota semanal</span><span class="sp"></span><span class="pill">Claude</span></div>
+          <div class="proj-note">
+            <div style="flex:1"><div class="ubar" style="height:8px"><i style="width:71%;background:var(--amber)"></i><span class="pace" style="left:57%"></span></div>
+              <div class="urow" style="margin:6px 0 0"><div class="f" style="margin:0"><span>71% usado</span><span>ritmo esperado 57%</span></div></div></div>
+            <div style="flex:1">No ritmo dos últimos 3 dias a cota acaba <b>sexta, 18h</b>, cerca de <b>26 h antes</b> de resetar. Quinta foi o dia mais pesado (31% da semana).</div>
+          </div>
+        </div>
+        <div class="uso-foot"><span class="dot" style="background:var(--text-3)"></span>Antigravity não expõe tokens: aparece como atividade (passos) nas conversas, sem valor em tokens ou US$.</div>
+      </div>
+    </div>
+  </div>
   <div class="scrim" id="scrim">
     <div class="modal">
       <h3>Excluir 12 conversas?</h3>
@@ -1147,6 +1268,73 @@ if(tr&&jb){
   jb.onclick=()=>tr.scrollTo({top:tr.scrollHeight,behavior:'smooth'});
   syncJb();
 }
+
+/* ---- uso de tokens (dados de exemplo) ---- */
+const USO={g:'day',p:30};
+function rng(seed){let s=seed;return()=>{s=(s*1664525+1013904223)%4294967296;return s/4294967296}}
+function fmt(n){return n>=1e9?(n/1e9).toFixed(1).replace('.',',')+' bi':n>=1e6?(n/1e6).toFixed(1).replace('.',',')+' M':n>=1e3?(n/1e3).toFixed(0)+' mil':String(n)}
+function serie(){
+  const r=rng(7),hour=USO.g==='hour',n=hour?24:USO.p,out=[];
+  for(let i=0;i<n;i++){
+    const w=hour?(i>=9&&i<=19?1:(i>=20&&i<=23?.5:.08)):((i%7===5||i%7===6)?.3:1);
+    const k=w*(.3+r()*1.2)*(hour?1.6e6:1e7);
+    out.push({l:hour?String(i).padStart(2,'0')+'h':i,cr:k*.78,cw:k*.07,inp:k*.03,out:k*.12,resp:Math.round(k/9e4)});
+  }
+  return out;
+}
+const COL={cr:'#34343A',cw:'#5A5A60',inp:'#A1A1A6',out:'#CF6B47'};
+function drawUso(){
+  const d=serie(),svg=$('#chart-svg'),W=860,H=230,L=44,B=22,T=8,hour=USO.g==='hour';
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('preserveAspectRatio','none');
+  const tot=x=>x.cr+x.cw+x.inp+x.out,max=Math.max(...d.map(tot))*1.08,ch=H-B-T,bw=(W-L)/d.length;
+  let g='';
+  for(let i=0;i<=4;i++){const y=T+ch-ch*i/4;g+=`<line class="gl" x1="${L}" x2="${W}" y1="${y}" y2="${y}"/><text class="ax" x="${L-8}" y="${y+3.5}" text-anchor="end">${fmt(max*i/4)}</text>`}
+  const hoje=new Date(2026,11,6);
+  d.forEach((x,i)=>{
+    let y=T+ch,bx=L+i*bw+bw*.16,w=bw*.68,s='';
+    for(const k of ['cr','cw','inp','out']){const h=ch*x[k]/max;y-=h;s+=`<rect x="${bx}" y="${y}" width="${w}" height="${Math.max(h,0)}" fill="${COL[k]}" rx="${k==='out'?2:0}"/>`}
+    g+=`<g class="bar-g" data-i="${i}">${s}<rect x="${L+i*bw}" y="${T}" width="${bw}" height="${ch}" fill="transparent"/></g>`;
+    const step=hour?3:(d.length>14?5:1);
+    if(i%step===0){const lab=hour?x.l:(()=>{const t=new Date(hoje);t.setDate(t.getDate()-(d.length-1-i));return String(t.getDate()).padStart(2,'0')+'/'+String(t.getMonth()+1).padStart(2,'0')})();
+      g+=`<text class="ax" x="${bx+w/2}" y="${H-5}" text-anchor="middle">${lab}</text>`}
+  });
+  svg.innerHTML=g;
+  $('#chart-title').textContent=hour?'Tokens por hora (hoje)':'Tokens por dia';
+  const tip=$('#tip'),box=$('#chart');
+  $$('.bar-g').forEach(b=>{
+    b.onmouseenter=()=>{$$('.bar-g').forEach(o=>o.classList.toggle('dim',o!==b));const x=d[+b.dataset.i];
+      const row=(c,n,v)=>`<div class="r"><span><i style="background:${c}"></i>${n}</span><b>${fmt(Math.round(v))}</b></div>`;
+      tip.innerHTML=`<div class="tt">${hour?x.l:'Dia '+(+b.dataset.i+1)} · ${x.resp} respostas</div>`+row(COL.inp,'Entrada',x.inp)+row(COL.out,'Saída',x.out)+row(COL.cw,'Cache escrito',x.cw)+row(COL.cr,'Cache lido',x.cr)+`<div class="r tot"><span>Total</span><b>${fmt(Math.round(tot(x)))}</b></div>`;
+      const bb=b.getBoundingClientRect(),cb=box.getBoundingClientRect();let left=bb.left-cb.left+bb.width+8;if(left+190>cb.width)left=bb.left-cb.left-198;
+      tip.style.left=left+'px';tip.style.top='6px';tip.style.opacity=1};
+    b.onmouseleave=()=>{$$('.bar-g').forEach(o=>o.classList.remove('dim'));tip.style.opacity=0};
+  });
+  const T0=d.reduce((a,x)=>a+tot(x),0),R=d.reduce((a,x)=>a+x.resp,0),inTot=d.reduce((a,x)=>a+x.cr+x.cw+x.inp,0);
+  $('#st-tok').textContent=fmt(Math.round(T0));
+  $('#st-usd').innerHTML='US$ '+(T0/1e6*0.75).toFixed(2).replace('.',',');
+  $('#st-resp').textContent=R.toLocaleString('pt-BR');
+  $('#st-cache').innerHTML=Math.round(100*d.reduce((a,x)=>a+x.cr,0)/inTot)+'%';
+  const dl=(el,v,txt)=>$(el).innerHTML=`<b class="${v>0?'up':'down'}">${v>0?'+':''}${v}%</b> ${txt}`;
+  const t=hour?'vs. ontem':'vs. período anterior';
+  dl('#st-tok-d',18,t);dl('#st-usd-d',12,t);dl('#st-resp-d',-6,t);
+  // heatmap
+  const r=rng(3),dias=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'];let h='<span></span>';
+  for(let i=0;i<24;i++)h+=`<span class="hl">${i%3===0?i:''}</span>`;
+  dias.forEach((n,di)=>{h+=`<span class="dl">${n}</span>`;for(let i=0;i<24;i++){
+    const base=(i>=9&&i<=19?1:(i>=20&&i<=23?.55:.06))*(di>=5?.35:1),v=Math.max(0,Math.min(1,base*(.35+r()*.9)));
+    h+=`<span class="c" title="${n}, ${i}h" style="background:${v<.04?'var(--bg-active)':`color-mix(in srgb,var(--accent) ${Math.round(18+v*82)}%,var(--bg-active))`}"></span>`}});
+  $('#heat').innerHTML=h;
+  const items=[['projeto-exemplo','61,4 M',100],['supabase-app','38,0 M',62],['landing-demo','17,2 M',28],['scripts','6,1 M',10]];
+  $('#brk').innerHTML=items.map(([n,v,p])=>`<div class="it"><div class="l"><span>${n}</span><span>${v}</span></div><div class="tr"><i style="width:${p}%"></i></div></div>`).join('');
+}
+$('#openUso').onclick=e=>{e.stopPropagation();$('#scrim-uso').classList.add('show');drawUso()};
+$('#demoUso').onclick=()=>{st.screen='chat';st.settings=false;render();$('#scrim-uso').classList.add('show');drawUso()};
+$('#closeUso').onclick=()=>$('#scrim-uso').classList.remove('show');
+$('#scrim-uso').onclick=e=>{if(e.target.id==='scrim-uso')$('#scrim-uso').classList.remove('show')};
+$$('#uso-gran button').forEach(b=>b.onclick=()=>{USO.g=b.dataset.g;$$('#uso-gran button').forEach(x=>x.classList.toggle('on',x===b));$$('#uso-per button').forEach(x=>x.disabled=USO.g==='hour'&&x.dataset.p!=='1');if(USO.g==='hour'){$$('#uso-per button').forEach(x=>x.classList.toggle('on',x.dataset.p==='1'))}drawUso()});
+$$('#uso-per button').forEach(b=>b.onclick=()=>{USO.p=+b.dataset.p;if(USO.g==='hour'&&USO.p!==1)return;$$('#uso-per button').forEach(x=>x.classList.toggle('on',x===b));drawUso()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#scrim-uso').classList.remove('show')});
+if(location.hash==='#uso'){$('#scrim-uso').classList.add('show');drawUso()}
 </script>
 </body>
 </html>
