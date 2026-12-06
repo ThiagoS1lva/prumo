@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 
 use crate::identity;
-use crate::model::{Provider, Thread, UsageWindow};
+use crate::model::{Provider, Thread, UsageWindow, WindowKind};
 use crate::pace::{self, PaceStatus};
 use crate::time_fmt;
 use crate::ui::style;
@@ -502,8 +502,15 @@ pub fn usage_bar(
     now: DateTime<Utc>,
     extra: Option<&str>,
 ) -> Response {
+    let forecast = pace::forecast(window, now);
+    // A semanal mostra a previsão numa linha sob a barra; a de sessão (5 h) só no tooltip.
+    let forecast_line = forecast
+        .as_deref()
+        .filter(|_| window.kind == WindowKind::Weekly);
+    let height = if forecast_line.is_some() { 38.0 } else { 22.0 };
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), Sense::hover());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
+    let row_y = rect.top() + 11.0;
     let pace = pace::compute(window, now);
     let remaining = (100.0 - window.used_percent).clamp(0.0, 100.0);
     let anim_frac = ui.ctx().animate_value_with_time(
@@ -526,7 +533,7 @@ pub fn usage_bar(
             label_w - 6.0,
         );
         painter.galley(
-            pos2(rect.left(), rect.center().y - label.size().y / 2.0),
+            pos2(rect.left(), row_y - label.size().y / 2.0),
             label,
             style::TEXT_SECONDARY,
         );
@@ -547,7 +554,7 @@ pub fn usage_bar(
             style::TEXT_PRIMARY
         };
         painter.text(
-            pos2(rect.right(), rect.center().y),
+            pos2(rect.right(), row_y),
             Align2::RIGHT_CENTER,
             format!("{remaining:.0}%"),
             font,
@@ -555,8 +562,8 @@ pub fn usage_bar(
         );
 
         let bar = Rect::from_min_max(
-            pos2(rect.left() + label_w, rect.center().y - 3.0),
-            pos2(rect.right() - pct_w, rect.center().y + 3.0),
+            pos2(rect.left() + label_w, row_y - 3.0),
+            pos2(rect.right() - pct_w, row_y + 3.0),
         );
         painter.rect_filled(bar, CornerRadius::same(3), style::BG_ACTIVE);
         if anim_frac > 0.002 {
@@ -570,6 +577,20 @@ pub fn usage_bar(
             painter.line_segment(
                 [pos2(x, bar.top() - 4.0), pos2(x, bar.bottom() + 4.0)],
                 Stroke::new(1.8, style::TEXT_PRIMARY),
+            );
+        }
+        if let Some(text) = forecast_line {
+            let galley = truncated(
+                ui,
+                text,
+                FontId::proportional(11.0),
+                style::TEXT_MUTED,
+                rect.width() - label_w,
+            );
+            painter.galley(
+                pos2(rect.left() + label_w, rect.top() + 24.0),
+                galley,
+                style::TEXT_MUTED,
             );
         }
     }
@@ -591,6 +612,9 @@ pub fn usage_bar(
                     p.window_remaining_percent()
                 ),
             );
+        }
+        if let Some(text) = &forecast {
+            ui.label(format!("Previsão: {text}"));
         }
         if let Some(reset) = window.resets_at {
             ui.label(format!(

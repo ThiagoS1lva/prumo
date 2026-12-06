@@ -191,7 +191,7 @@ Regras:
   - Execuções do CI com ponto de status, nome, branch, tempo e duração; Corrigir no chat nas que falharam.
   - Issues atribuídas, cada uma com "Começar conversa".
 - **Cotas:**
-  - Um cartão por provider: barras de 6 px com o tracinho de ritmo (2 px, `TEXT_PRIMARY`, com contorno da cor do cartão), percentual em mono e, embaixo, o ritmo e a renovação.
+  - Um cartão por provider: barras de 6 px com o tracinho de ritmo (2 px, `TEXT_PRIMARY`, com contorno da cor do cartão), percentual em mono e, embaixo, o ritmo e a renovação. Nas janelas semanais, uma linha curta de previsão em `TEXT_MUTED` sob a barra ("Acaba Sex 14:00 · 1d 3h antes do reset", "Chega ao reset com ~52%", "Cota esgotada · reseta em …"); a janela de sessão mostra a previsão só no tooltip. Mesma conta da projeção do modal de Uso (`pace::forecast`).
   - Cartão do contexto da conversa, com o gasto estimado.
   - Resumo dos MCPs com o ponto de status e o botão ghost **Configurar**, que abre as configurações na página de MCP.
 

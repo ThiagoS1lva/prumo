@@ -115,6 +115,37 @@ pub fn project(window: &UsageWindow, now: DateTime<Utc>) -> Option<Projection> {
     })
 }
 
+/// Previsão em uma linha para os painéis de cota: quando a cota acaba no ritmo médio, ou com
+/// quanto ela chega ao reset. `None` quando `project` não tem base.
+pub fn forecast(window: &UsageWindow, now: DateTime<Utc>) -> Option<String> {
+    use chrono::{Datelike, Local};
+    let p = project(window, now)?;
+    Some(if p.exhausted {
+        format!(
+            "Cota esgotada · reseta em {}",
+            crate::time_fmt::until(p.resets_at, now)
+        )
+    } else if let Some(at) = p.exhausts_at {
+        let local = at.with_timezone(&Local).naive_local();
+        let day = match local.weekday() {
+            chrono::Weekday::Mon => "Seg",
+            chrono::Weekday::Tue => "Ter",
+            chrono::Weekday::Wed => "Qua",
+            chrono::Weekday::Thu => "Qui",
+            chrono::Weekday::Fri => "Sex",
+            chrono::Weekday::Sat => "Sáb",
+            chrono::Weekday::Sun => "Dom",
+        };
+        format!(
+            "Acaba {day} {} · {} antes do reset",
+            local.format("%H:%M"),
+            crate::time_fmt::until(p.resets_at, at)
+        )
+    } else {
+        format!("Chega ao reset com ~{:.0}%", p.at_reset_percent)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +186,19 @@ mod tests {
         assert_eq!(p.exhausts_at, None);
         assert!((p.at_reset_percent - 52.5).abs() < 0.1);
         assert!(!p.exhausted);
+    }
+
+    #[test]
+    fn previsao_resumida_cobre_os_tres_casos() {
+        let t = now();
+        let acaba = forecast(&weekly(71.0, Duration::days(3)), t).unwrap();
+        assert!(acaba.starts_with("Acaba "), "{acaba}");
+        assert!(acaba.ends_with("antes do reset"), "{acaba}");
+        let folga = forecast(&weekly(30.0, Duration::days(3)), t).unwrap();
+        assert_eq!(folga, "Chega ao reset com ~52%");
+        let esgotada = forecast(&weekly(100.0, Duration::days(3)), t).unwrap();
+        assert!(esgotada.starts_with("Cota esgotada"), "{esgotada}");
+        assert_eq!(forecast(&weekly(0.0, Duration::days(3)), t), None);
     }
 
     #[test]
