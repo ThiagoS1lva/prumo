@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::chat::backend::{Answer, Approval};
+use crate::chat::form::Form;
 use crate::chat::request::{Question, QuestionOption, RequestKind};
 use crate::sources::claude_transcript::Item;
 
@@ -27,6 +28,7 @@ pub(super) fn to_approval(
             Some(tool_approval(key, method, params, items))
         }
         "item/permissions/requestApproval" => Some(permissions_approval(key, params)),
+        "mcpServer/elicitation/request" => Some(elicitation_approval(key, params)),
         "item/tool/requestUserInput" => {
             let questions = parse_questions(params);
             if questions.is_empty() {
@@ -58,6 +60,14 @@ pub(super) fn response(pending: &PendingRequest, approval: &Approval, answer: An
                 json!({ "permissions": pending.params["permissions"], "scope": "session" })
             }
             Answer::Deny => json!({ "permissions": {} }),
+        },
+        "mcpServer/elicitation/request" => match (&approval.kind, answer) {
+            (_, Answer::Deny) => json!({ "action": "decline" }),
+            (RequestKind::Form(form), _) => match form.content() {
+                Ok(content) => json!({ "action": "accept", "content": content }),
+                Err(_) => json!({ "action": "decline" }),
+            },
+            _ => json!({ "action": "accept" }),
         },
         "item/tool/requestUserInput" => {
             let RequestKind::Questions(questions) = &approval.kind else {
@@ -154,6 +164,18 @@ fn permissions_approval(key: String, params: &Value) -> Approval {
         reason => format!("Pede permissões extras: {reason}"),
     };
     Approval::permission(key, summary, lines.join("\n"), None, true, false)
+}
+
+/// Elicitação de um servidor MCP: formulário (`form` e variantes da OpenAI) ou link (`url`).
+fn elicitation_approval(key: String, params: &Value) -> Approval {
+    let kind = if str_of(params, "mode") == "url" {
+        RequestKind::Link(str_of(params, "url").to_owned())
+    } else {
+        RequestKind::Form(Form::from_schema(&params["requestedSchema"]))
+    };
+    let mut approval = Approval::request(key, kind, str_of(params, "message").to_owned());
+    approval.detail = str_of(params, "serverName").to_owned();
+    approval
 }
 
 fn parse_questions(params: &Value) -> Vec<Question> {
@@ -294,6 +316,58 @@ mod tests {
         assert_eq!(
             response(&p, &approval, Answer::Deny),
             json!({"decision": "decline"})
+        );
+    }
+
+    #[test]
+    fn elicitacao_de_formulario_aceita_com_o_conteudo() {
+        let p = pending(
+            "mcpServer/elicitation/request",
+            json!({
+                "serverName": "supabase-app", "threadId": "t", "mode": "form",
+                "message": "Qual projeto usar?",
+                "requestedSchema": {"type": "object", "required": ["projeto"], "properties": {
+                    "projeto": {"type": "string", "enum": ["loja", "blog"]}}},
+            }),
+        );
+        let mut approval = to_approval("k".into(), &p.method, &p.params, &[]).unwrap();
+        assert_eq!(approval.summary, "Qual projeto usar?");
+        assert_eq!(approval.detail, "supabase-app");
+        assert!(matches!(approval.kind, RequestKind::Form(_)));
+        assert_eq!(
+            response(&p, &approval, Answer::Submit),
+            json!({"action": "decline"}),
+            "sem o obrigatório não aceita"
+        );
+        if let RequestKind::Form(form) = &mut approval.kind {
+            form.fields[0].toggle(1);
+        }
+        assert_eq!(
+            response(&p, &approval, Answer::Submit),
+            json!({"action": "accept", "content": {"projeto": "blog"}})
+        );
+        assert_eq!(
+            response(&p, &approval, Answer::Deny),
+            json!({"action": "decline"})
+        );
+    }
+
+    #[test]
+    fn elicitacao_por_url_vira_link() {
+        let p = pending(
+            "mcpServer/elicitation/request",
+            json!({"serverName": "github-app", "threadId": "t", "mode": "url",
+                   "elicitationId": "e1", "message": "Autorize o acesso",
+                   "url": "https://exemplo.com/autorizar"}),
+        );
+        let approval = to_approval("k".into(), &p.method, &p.params, &[]).unwrap();
+        assert_eq!(
+            approval.kind,
+            RequestKind::Link("https://exemplo.com/autorizar".into())
+        );
+        assert_eq!(
+            response(&p, &approval, Answer::Submit),
+            json!({"action": "accept"})
         );
     }
 

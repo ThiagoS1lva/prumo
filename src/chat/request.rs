@@ -12,6 +12,10 @@ pub enum RequestKind {
     Questions(Vec<Question>),
     /// Plano em Markdown: aprovar (com ou sem aceitar edições) ou continuar planejando.
     Plan(String),
+    /// Formulário de um servidor MCP (elicitação); o nome do servidor fica em `detail`.
+    Form(super::form::Form),
+    /// Link para abrir e confirmar (elicitação MCP por URL); o servidor fica em `detail`.
+    Link(String),
 }
 
 /// Pergunta com opções (Claude `AskUserQuestion`, Codex `requestUserInput`).

@@ -12,6 +12,7 @@ use crate::model::Provider;
 use crate::ui::{style, widgets};
 
 use super::items::{code_block, diff_ui, summary_job};
+use super::request_form;
 
 pub(super) fn request_card(
     ui: &mut egui::Ui,
@@ -35,7 +36,7 @@ pub(super) fn request_card(
                     ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
                 widgets::paint_logo(ui, provider, rect);
                 ui.label(
-                    RichText::new(title(provider, &approval.kind))
+                    RichText::new(title(provider, approval))
                         .color(style::accent(ui))
                         .strong(),
                 );
@@ -61,8 +62,7 @@ pub(super) fn request_card(
                     ui.add_space(2.0);
                     reply_actions(
                         ui,
-                        &mut approval.reason,
-                        "Motivo (opcional, ao não responder)",
+                        Some((&mut approval.reason, "Motivo (opcional, ao não responder)")),
                         ("Responder", ready),
                         "Não responder",
                         &answer,
@@ -73,6 +73,16 @@ pub(super) fn request_card(
                     plan_body(ui, plan, cache);
                     ui.add_space(10.0);
                     plan_actions(ui, &mut approval.reason, &answer, actions);
+                }
+                RequestKind::Form(form) => {
+                    let ready = request_form::form_body(ui, &approval.summary, form);
+                    ui.add_space(8.0);
+                    reply_actions(ui, None, ("Enviar", ready), "Recusar", &answer, actions);
+                }
+                RequestKind::Link(url) => {
+                    request_form::link_body(ui, &approval.summary, url);
+                    ui.add_space(8.0);
+                    reply_actions(ui, None, ("Concluí", true), "Recusar", &answer, actions);
                 }
             }
         });
@@ -129,13 +139,17 @@ fn plan_actions(
     });
 }
 
-fn title(provider: Provider, kind: &RequestKind) -> String {
+fn title(provider: Provider, approval: &Approval) -> String {
     let name = provider.label();
-    match kind {
+    match &approval.kind {
         RequestKind::Permission => format!("O {name} pede permissão"),
         RequestKind::Questions(qs) if qs.len() == 1 => format!("O {name} tem uma pergunta"),
         RequestKind::Questions(qs) => format!("O {name} tem {} perguntas", qs.len()),
         RequestKind::Plan(_) => format!("O {name} propõe um plano"),
+        RequestKind::Form(_) | RequestKind::Link(_) if !approval.detail.is_empty() => {
+            format!("O MCP {} pede informações", approval.detail)
+        }
+        RequestKind::Form(_) | RequestKind::Link(_) => "Um MCP pede informações".into(),
     }
 }
 
@@ -172,21 +186,22 @@ fn permission_actions(
 }
 
 /// Linha de ações dos pedidos que não são permissão: motivo, recusa (ghost) e envio (primário).
-fn reply_actions(
+pub(super) fn reply_actions(
     ui: &mut egui::Ui,
-    reason: &mut String,
-    hint: &str,
+    reason: Option<(&mut String, &str)>,
     (submit, ready): (&str, bool),
     refuse: &str,
     answer: &dyn Fn(Answer) -> Action,
     actions: &mut Vec<Action>,
 ) {
     ui.horizontal(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(reason)
-                .hint_text(hint)
-                .desired_width((ui.available_width() - 260.0).max(120.0)),
-        );
+        if let Some((reason, hint)) = reason {
+            ui.add(
+                egui::TextEdit::singleline(reason)
+                    .hint_text(hint)
+                    .desired_width((ui.available_width() - 260.0).max(120.0)),
+            );
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if style::primary_button(ui, submit, ready).clicked() {
                 actions.push(answer(Answer::Submit));
@@ -208,7 +223,17 @@ fn question_ui(ui: &mut egui::Ui, q: &mut Question) {
     ui.add_space(2.0);
     let mut clicked = None;
     for (i, opt) in q.options.iter().enumerate() {
-        if option_row(ui, i, q.selected[i], q.multi, &opt.label, &opt.description).clicked() {
+        if option_row(
+            ui,
+            i,
+            true,
+            q.selected[i],
+            q.multi,
+            &opt.label,
+            &opt.description,
+        )
+        .clicked()
+        {
             clicked = Some(i);
         }
     }
@@ -233,7 +258,7 @@ fn question_ui(ui: &mut egui::Ui, q: &mut Question) {
 }
 
 /// Etiqueta curta em mono com borda (cabeçalho da pergunta, nome do campo).
-fn tag(ui: &mut egui::Ui, text: &str) {
+pub(super) fn tag(ui: &mut egui::Ui, text: &str) {
     egui::Frame::new()
         .stroke(egui::Stroke::new(1.0, style::BORDER_STRONG))
         .corner_radius(4)
@@ -248,10 +273,11 @@ fn tag(ui: &mut egui::Ui, text: &str) {
         });
 }
 
-/// Linha clicável de opção: marcador, rótulo, descrição e o número do atalho.
-fn option_row(
+/// Linha clicável de opção: marcador, rótulo, descrição e (com `shortcut`) o número do atalho.
+pub(super) fn option_row(
     ui: &mut egui::Ui,
     index: usize,
+    shortcut: bool,
     on: bool,
     multi: bool,
     label: &str,
@@ -300,7 +326,7 @@ fn option_row(
                                     );
                                 }
                             });
-                            if index < 9 {
+                            if shortcut && index < 9 {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Min),
                                     |ui| {
@@ -530,5 +556,49 @@ pub(super) mod tests {
             };
             assert_eq!(got, want, "{label}");
         }
+    }
+
+    #[test]
+    fn formulario_mcp_so_envia_com_o_obrigatorio() {
+        let form = crate::chat::form::Form::from_schema(&serde_json::json!({
+            "type": "object", "required": ["projeto"],
+            "properties": {
+                "projeto": {"type": "string", "title": "Projeto", "enum": ["loja", "blog"]},
+                "publico": {"type": "boolean", "title": "Público"},
+            },
+        }));
+        let mut approval = Approval::request(
+            "r1".into(),
+            RequestKind::Form(form),
+            "Qual projeto usar?".into(),
+        );
+        approval.detail = "supabase-app".into();
+        let mut h = CardHarness::new();
+        h.frame(&mut approval, vec![]);
+        h.frame(&mut approval, vec![]);
+        assert!(
+            h.texts
+                .iter()
+                .any(|(t, _)| t == "O MCP supabase-app pede informações")
+        );
+        h.click(&mut approval, "Enviar");
+        assert!(
+            h.actions.is_empty(),
+            "Enviar não pode valer sem o obrigatório"
+        );
+        h.click(&mut approval, "blog");
+        h.click(&mut approval, "Público");
+        h.click(&mut approval, "Enviar");
+        assert!(matches!(
+            h.actions.as_slice(),
+            [Action::AnswerApproval(_, 0, Answer::Submit)]
+        ));
+        let RequestKind::Form(form) = &approval.kind else {
+            unreachable!()
+        };
+        assert_eq!(
+            form.content().unwrap(),
+            serde_json::json!({"projeto": "blog", "publico": true})
+        );
     }
 }

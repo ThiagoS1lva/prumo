@@ -9,6 +9,7 @@ mod live;
 mod markdown;
 mod quote;
 mod request_card;
+mod request_form;
 
 use std::sync::Arc;
 
