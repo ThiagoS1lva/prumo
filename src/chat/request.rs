@@ -16,6 +16,26 @@ pub enum RequestKind {
     Form(super::form::Form),
     /// Link para abrir e confirmar (elicitação MCP por URL); o servidor fica em `detail`.
     Link(String),
+    /// Permissão com opções próprias do agente (ACP): um botão por opção.
+    Choice {
+        options: Vec<ChoiceOption>,
+        /// Opção clicada, enviada com `Answer::Submit`.
+        chosen: Option<usize>,
+    },
+}
+
+/// Opção de um pedido ACP (`name` e `kind` do `session/request_permission`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChoiceOption {
+    pub label: String,
+    /// `allow_once`, `allow_always`, `reject_once`, `reject_always` ou outro valor do agente.
+    pub kind: String,
+}
+
+impl ChoiceOption {
+    pub fn is_reject(&self) -> bool {
+        self.kind.starts_with("reject")
+    }
 }
 
 /// Pergunta com opções (Claude `AskUserQuestion`, Codex `requestUserInput`).

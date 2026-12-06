@@ -7,6 +7,7 @@ use super::super::acp_protocol::ToolCall;
 use super::super::backend::{BackendEvent, ChatBackend};
 use super::tools::{format_tool_args, summarize_tool, tool_result};
 use super::*;
+use crate::chat::request::RequestKind;
 use crate::sources::claude_transcript::{Item, ToolResult};
 
 #[test]
@@ -230,4 +231,83 @@ fn resume_ferramentas_padrao_e_resultado() {
     );
     assert_eq!(summarize_tool(&pending, cwd), "Editar `a.rs`");
     assert_eq!(tool_result(&pending), None);
+}
+
+fn choice_backend() -> AcpBackend {
+    let mut backend = AcpBackend::new(
+        "s1".into(),
+        PathBuf::from("."),
+        false,
+        None,
+        None,
+        "default".into(),
+    );
+    backend.phase = Phase::Ready;
+    backend
+}
+
+fn permission_line(options: Value) -> String {
+    json!({
+        "jsonrpc": "2.0", "id": "9", "method": "session/request_permission",
+        "params": {
+            "sessionId": "s1",
+            "toolCall": {"toolCallId": "call-1", "title": "Rodar comando", "kind": "execute",
+                         "rawInput": {"command": "npm install"}},
+            "options": options,
+        },
+    })
+    .to_string()
+}
+
+#[test]
+fn opcoes_padrao_continuam_como_permissao() {
+    let mut backend = choice_backend();
+    let mut events = Vec::new();
+    let line = permission_line(json!([
+        {"optionId": "a", "name": "Permitir", "kind": "allow_once"},
+        {"optionId": "r", "name": "Negar", "kind": "reject_once"},
+    ]));
+    backend.handle_message(acp_protocol::parse(&line).unwrap(), &mut events);
+    let [BackendEvent::Approval(approval)] = events.as_slice() else {
+        panic!("esperava uma aprovação");
+    };
+    assert_eq!(approval.kind, RequestKind::Permission);
+}
+
+#[test]
+fn opcoes_proprias_viram_botoes_e_respondem_a_escolhida() {
+    let mut backend = choice_backend();
+    let mut events = Vec::new();
+    let line = permission_line(json!([
+        {"optionId": "a", "name": "Permitir", "kind": "allow_once"},
+        {"optionId": "p", "name": "Permitir neste projeto", "kind": "allow_project"},
+        {"optionId": "r", "name": "Negar", "kind": "reject_once"},
+    ]));
+    backend.handle_message(acp_protocol::parse(&line).unwrap(), &mut events);
+    let Some(BackendEvent::Approval(approval)) = events.pop() else {
+        panic!("esperava uma aprovação");
+    };
+    let RequestKind::Choice { options, .. } = &approval.kind else {
+        panic!("esperava opções");
+    };
+    let labels: Vec<_> = options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(labels, ["Permitir", "Permitir neste projeto", "Negar"]);
+    assert!(options[2].is_reject() && !options[1].is_reject());
+
+    let pending = backend.pending_approvals.get(&approval.id).unwrap();
+    assert_eq!(pending.option_ids, ["a", "p", "r"]);
+}
+
+#[test]
+fn pedido_desconhecido_vira_aviso() {
+    let mut backend = choice_backend();
+    let mut events = Vec::new();
+    let line = json!({"jsonrpc": "2.0", "id": 3, "method": "session/elicitation", "params": {}})
+        .to_string();
+    backend.handle_message(acp_protocol::parse(&line).unwrap(), &mut events);
+    assert!(backend.items().iter().any(|i| matches!(
+        i,
+        Item::Notice { text, detail: Some(d) }
+            if text == "Pedido do Antigravity não suportado" && d.starts_with("session/elicitation")
+    )));
 }

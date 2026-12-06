@@ -20,6 +20,7 @@ use super::acp_protocol::{
 };
 use super::attachment::Attachment;
 use super::backend::{Approval, BackendEvent, ChatBackend, SlashCommand};
+use super::request::{ChoiceOption, RequestKind};
 use crate::sources::agy_sessions;
 use crate::sources::claude_transcript::{Item, Tool};
 use process::AcpProcess;
@@ -61,8 +62,13 @@ pub(super) enum ChunkKind {
     Agent,
 }
 
+/// Tipos de opção do ACP que viram Permitir, Permitir sempre e Negar.
+const STANDARD_KINDS: [&str; 4] = ["allow_once", "allow_always", "reject_once", "reject_always"];
+
 pub(super) struct PendingApproval {
     pub(super) rpc_id: Value,
+    /// `optionId` de cada opção, na ordem do pedido (para `RequestKind::Choice`).
+    pub(super) option_ids: Vec<String>,
     pub(super) allow_once: Option<String>,
     pub(super) allow_always: Option<String>,
     pub(super) reject_once: Option<String>,
@@ -369,6 +375,10 @@ impl AcpBackend {
     pub(super) fn handle_message(&mut self, msg: Message, out: &mut Vec<BackendEvent>) {
         match msg {
             Message::UnsupportedRequest { id, method } => {
+                self.items.push(Item::Notice {
+                    text: "Pedido do Antigravity não suportado".into(),
+                    detail: Some(format!("{method}: o Prumo recusou este pedido.")),
+                });
                 if let Some(p) = &mut self.process {
                     let _ = p.send_raw(&acp_protocol::method_not_found(&id, &method));
                 }
@@ -390,23 +400,41 @@ impl AcpBackend {
         let detail = format_tool_args(&req.tool_call.args);
         let diff = tool_diff(&req.tool_call);
 
+        let mut approval =
+            Approval::permission(id.clone(), summary, detail, diff, can_allow_always, false);
+        // Opções fora dos quatro tipos padrão não cabem em Permitir/Negar: um botão por opção.
+        if req
+            .options
+            .iter()
+            .any(|o| !STANDARD_KINDS.contains(&o.kind.as_str()))
+        {
+            approval.kind = RequestKind::Choice {
+                options: req
+                    .options
+                    .iter()
+                    .map(|o| ChoiceOption {
+                        label: if o.name.is_empty() {
+                            o.option_id.clone()
+                        } else {
+                            o.name.clone()
+                        },
+                        kind: o.kind.clone(),
+                    })
+                    .collect(),
+                chosen: None,
+            };
+        }
         self.pending_approvals.insert(
-            id.clone(),
+            id,
             PendingApproval {
                 rpc_id: req.rpc_id,
+                option_ids: req.options.iter().map(|o| o.option_id.clone()).collect(),
                 allow_once,
                 allow_always,
                 reject_once,
             },
         );
-        out.push(BackendEvent::Approval(Approval::permission(
-            id,
-            summary,
-            detail,
-            diff,
-            can_allow_always,
-            false,
-        )));
+        out.push(BackendEvent::Approval(approval));
     }
 
     fn handle_update(&mut self, upd: Update, out: &mut Vec<BackendEvent>) {

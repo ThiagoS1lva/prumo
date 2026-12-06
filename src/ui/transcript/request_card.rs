@@ -6,9 +6,10 @@ use eframe::egui::{self, RichText};
 use egui_commonmark::CommonMarkCache;
 
 use crate::app::Action;
-use crate::chat::request::{self, Question, RequestKind};
+use crate::chat::request::{self, ChoiceOption, Question, RequestKind};
 use crate::chat::session::{Answer, Approval};
 use crate::model::Provider;
+use crate::sources::claude_transcript::DiffLine;
 use crate::ui::{style, widgets};
 
 use super::items::{code_block, diff_ui, summary_job};
@@ -44,14 +45,15 @@ pub(super) fn request_card(
             ui.add_space(4.0);
             match &mut approval.kind {
                 RequestKind::Permission => {
-                    ui.label(summary_job(ui, &approval.summary, style::TEXT_PRIMARY));
-                    ui.add_space(8.0);
-                    match &approval.diff {
-                        Some(diff) => diff_ui(ui, diff),
-                        None => code_block(ui, "pedido", &approval.detail),
-                    }
-                    ui.add_space(10.0);
+                    tool_body(ui, &approval.summary, &approval.detail, &approval.diff);
                     permission_actions(ui, approval, &answer, actions);
+                }
+                RequestKind::Choice { options, chosen } => {
+                    tool_body(ui, &approval.summary, &approval.detail, &approval.diff);
+                    if let Some(i) = choice_actions(ui, options) {
+                        *chosen = Some(i);
+                        actions.push(answer(Answer::Submit));
+                    }
                 }
                 RequestKind::Questions(questions) => {
                     for (qi, question) in questions.iter_mut().enumerate() {
@@ -142,7 +144,9 @@ fn plan_actions(
 fn title(provider: Provider, approval: &Approval) -> String {
     let name = provider.label();
     match &approval.kind {
-        RequestKind::Permission => format!("O {name} pede permissão"),
+        RequestKind::Permission | RequestKind::Choice { .. } => {
+            format!("O {name} pede permissão")
+        }
         RequestKind::Questions(qs) if qs.len() == 1 => format!("O {name} tem uma pergunta"),
         RequestKind::Questions(qs) => format!("O {name} tem {} perguntas", qs.len()),
         RequestKind::Plan(_) => format!("O {name} propõe um plano"),
@@ -151,6 +155,36 @@ fn title(provider: Provider, approval: &Approval) -> String {
         }
         RequestKind::Form(_) | RequestKind::Link(_) => "Um MCP pede informações".into(),
     }
+}
+
+/// Resumo e o comando (ou o diff) do pedido de ferramenta.
+fn tool_body(ui: &mut egui::Ui, summary: &str, detail: &str, diff: &Option<Vec<DiffLine>>) {
+    ui.label(summary_job(ui, summary, style::TEXT_PRIMARY));
+    ui.add_space(8.0);
+    match diff {
+        Some(diff) => diff_ui(ui, diff),
+        None => code_block(ui, "pedido", detail),
+    }
+    ui.add_space(10.0);
+}
+
+/// Um botão por opção do agente, na ordem dele: recusas em vermelho, o resto secundário.
+/// Devolve a opção clicada.
+fn choice_actions(ui: &mut egui::Ui, options: &[ChoiceOption]) -> Option<usize> {
+    let mut clicked = None;
+    ui.horizontal_wrapped(|ui| {
+        for (i, opt) in options.iter().enumerate() {
+            let resp = if opt.is_reject() {
+                style::danger_ghost_button(ui, opt.label.as_str())
+            } else {
+                style::secondary_button(ui, opt.label.as_str())
+            };
+            if resp.clicked() {
+                clicked = Some(i);
+            }
+        }
+    });
+    clicked
 }
 
 fn permission_actions(
@@ -600,5 +634,43 @@ pub(super) mod tests {
             form.content().unwrap(),
             serde_json::json!({"projeto": "blog", "publico": true})
         );
+    }
+
+    #[test]
+    fn opcao_propria_do_agente_envia_a_escolhida() {
+        let mut approval = Approval::permission(
+            "call-1".into(),
+            "Rodar `npm install`".into(),
+            "npm install".into(),
+            None,
+            false,
+            false,
+        );
+        approval.kind = RequestKind::Choice {
+            options: ["Permitir", "Permitir neste projeto", "Negar"]
+                .iter()
+                .zip(["allow_once", "allow_project", "reject_once"])
+                .map(|(l, k)| crate::chat::request::ChoiceOption {
+                    label: (*l).into(),
+                    kind: k.into(),
+                })
+                .collect(),
+            chosen: None,
+        };
+        let mut h = CardHarness::new();
+        h.frame(&mut approval, vec![]);
+        h.frame(&mut approval, vec![]);
+        h.click(&mut approval, "Permitir neste projeto");
+        assert!(matches!(
+            h.actions.as_slice(),
+            [Action::AnswerApproval(_, 0, Answer::Submit)]
+        ));
+        assert!(matches!(
+            approval.kind,
+            RequestKind::Choice {
+                chosen: Some(1),
+                ..
+            }
+        ));
     }
 }

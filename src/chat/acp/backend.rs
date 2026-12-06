@@ -10,6 +10,7 @@ use super::super::attachment::Attachment;
 use super::super::backend::{
     Answer, Approval, BackendEvent, ChatBackend, SelectOption, SessionConfig, SlashCommand,
 };
+use super::super::request::RequestKind;
 use super::process::AcpIncoming;
 use super::{AcpBackend, Phase};
 use crate::model::Provider;
@@ -91,7 +92,14 @@ impl ChatBackend for AcpBackend {
         let Some(pending) = self.pending_approvals.remove(&approval.id) else {
             return;
         };
+        let chosen = match approval.kind {
+            RequestKind::Choice {
+                chosen: Some(i), ..
+            } => pending.option_ids.get(i).cloned(),
+            _ => None,
+        };
         let option = match answer {
+            Answer::Submit if chosen.is_some() => chosen,
             Answer::Allow => pending.allow_once.or(pending.allow_always),
             Answer::AllowAlways => pending.allow_always.or(pending.allow_once),
             Answer::Deny | Answer::Submit => pending.reject_once,
