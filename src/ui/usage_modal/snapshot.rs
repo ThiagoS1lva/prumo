@@ -1,0 +1,267 @@
+//! Resultado calculado para o modal de uso. Recalculado só quando a consulta, os eventos ou o
+//! minuto mudam; o desenho a cada quadro só lê este resumo.
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::{DateTime, TimeZone, Utc};
+
+use crate::model::{Provider, UsageEvent};
+use crate::usage_stats::{
+    Bucket, Filter, Granularity, Options, Sum, bucketize, options, previous_window, total, window,
+};
+
+/// O que o usuário escolheu nos controles do cabeçalho.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Query {
+    pub granularity: Granularity,
+    /// Esconde o cache lido das barras: ele é a maior parte dos tokens e achata o resto.
+    pub hide_cache_read: bool,
+    /// Quantidade de horas ou dias (conforme a granularidade).
+    pub count: u32,
+    pub provider: Option<Provider>,
+    pub project: Option<String>,
+    pub model: Option<String>,
+}
+
+impl Default for Query {
+    fn default() -> Self {
+        Self {
+            granularity: Granularity::Day,
+            hide_cache_read: false,
+            count: Granularity::Day.default_count(),
+            provider: None,
+            project: None,
+            model: None,
+        }
+    }
+}
+
+impl Query {
+    /// Períodos oferecidos para a granularidade, com o rótulo do botão.
+    pub fn periods(granularity: Granularity) -> &'static [(u32, &'static str)] {
+        match granularity {
+            Granularity::Hour => &[(24, "24 h"), (48, "48 h"), (72, "72 h")],
+            Granularity::Day => &[(7, "7 dias"), (30, "30 dias"), (90, "90 dias")],
+        }
+    }
+
+    pub fn set_granularity(&mut self, granularity: Granularity) {
+        if self.granularity != granularity {
+            self.granularity = granularity;
+            self.count = granularity.default_count();
+        }
+    }
+
+    fn filter(&self, from: DateTime<Utc>, to: DateTime<Utc>) -> Filter {
+        Filter {
+            from,
+            to,
+            provider: self.provider,
+            project: self.project.clone(),
+            model: self.model.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub buckets: Vec<Bucket>,
+    pub total: Sum,
+    pub previous: Sum,
+    /// `false` quando o histórico lido não cobre o período anterior inteiro (o Claude Code apaga
+    /// transcrições antigas): a variação seria enganosa.
+    pub previous_is_complete: bool,
+    /// Projetos e modelos para os filtros (sem filtrar por eles, para poder trocar de escolha).
+    pub options: Options,
+}
+
+/// Todo agente com uso na janela tem histórico que alcança `since` (o início do período anterior)?
+fn history_covers(events: &[UsageEvent], filter: &Filter, since: DateTime<Utc>) -> bool {
+    let mut first: HashMap<Provider, DateTime<Utc>> = HashMap::new();
+    for e in events {
+        let slot = first.entry(e.provider).or_insert(e.at);
+        *slot = (*slot).min(e.at);
+    }
+    let active: HashSet<Provider> = events
+        .iter()
+        .filter(|e| filter.matches(e))
+        .map(|e| e.provider)
+        .collect();
+    !active.is_empty() && active.iter().all(|p| first[p] <= since)
+}
+
+impl Snapshot {
+    pub fn build<Tz: TimeZone>(
+        events: &[UsageEvent],
+        query: &Query,
+        now: DateTime<Utc>,
+        tz: &Tz,
+    ) -> Self {
+        let (from, to) = window(now, query.granularity, query.count, tz);
+        let filter = query.filter(from, to);
+        let (pfrom, pto) = previous_window(from, to);
+        Self {
+            buckets: bucketize(events, &filter, query.granularity, tz),
+            total: total(events, &filter),
+            previous: total(events, &query.filter(pfrom, pto)),
+            previous_is_complete: history_covers(events, &filter, pfrom),
+            options: options(events, from, to, query.provider),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.total.responses == 0
+    }
+}
+
+/// Resumo guardado com a chave que o gerou.
+#[derive(Debug, Clone)]
+pub struct Cached {
+    pub generation: u64,
+    pub query: Query,
+    /// Minuto (UTC) do cálculo: a janela anda com o relógio.
+    pub minute: i64,
+    pub snapshot: Snapshot,
+}
+
+impl Cached {
+    pub fn is_fresh(&self, generation: u64, query: &Query, now: DateTime<Utc>) -> bool {
+        self.generation == generation && self.query == *query && self.minute == now.timestamp() / 60
+    }
+
+    pub fn compute(
+        events: &[UsageEvent],
+        generation: u64,
+        query: &Query,
+        now: DateTime<Utc>,
+    ) -> Self {
+        Self {
+            generation,
+            query: query.clone(),
+            minute: now.timestamp() / 60,
+            snapshot: Snapshot::build(events, query, now, &chrono::Local),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Tokens;
+    use chrono::FixedOffset;
+
+    fn brt() -> FixedOffset {
+        FixedOffset::west_opt(3 * 3600).unwrap()
+    }
+
+    fn evento(at: DateTime<Utc>, provider: Provider, project: &str, out: u64) -> UsageEvent {
+        UsageEvent {
+            at,
+            provider,
+            usd: Some(1.0),
+            tokens: Tokens {
+                output: out,
+                ..Default::default()
+            },
+            model: "m".into(),
+            session: "s".into(),
+            project: project.into(),
+        }
+    }
+
+    fn utc(d: u32, h: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 11, d, h, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn compara_com_o_periodo_anterior_do_mesmo_tamanho() {
+        let eventos = [
+            evento(utc(19, 15), Provider::Claude, "a", 100), // dentro de 2 dias
+            evento(utc(20, 15), Provider::Claude, "a", 50),
+            evento(utc(17, 15), Provider::Claude, "a", 30), // dia anterior à janela
+        ];
+        let q = Query {
+            count: 2,
+            ..Query::default()
+        };
+        let s = Snapshot::build(&eventos, &q, utc(20, 18), &brt());
+        assert_eq!(s.buckets.len(), 2);
+        assert_eq!(s.total.tokens.output, 150);
+        assert_eq!(s.previous.tokens.output, 30);
+    }
+
+    #[test]
+    fn variacao_so_vale_quando_o_historico_cobre_o_periodo_anterior() {
+        let q = Query {
+            count: 2,
+            ..Query::default()
+        };
+        // Janela de 19/11 a 20/11 (BRT); a anterior começa em 17/11 03:00 UTC.
+        let recente = [evento(utc(19, 15), Provider::Claude, "a", 1)];
+        let s = Snapshot::build(&recente, &q, utc(20, 18), &brt());
+        assert!(!s.previous_is_complete);
+        let antigo = [
+            evento(utc(10, 15), Provider::Claude, "a", 1),
+            evento(utc(19, 15), Provider::Claude, "a", 1),
+        ];
+        let s = Snapshot::build(&antigo, &q, utc(20, 18), &brt());
+        assert!(s.previous_is_complete);
+        // O Codex tem histórico antigo, mas o Claude não: o total misto não é comparável.
+        let misto = [
+            evento(utc(1, 15), Provider::Codex, "b", 1),
+            evento(utc(19, 15), Provider::Codex, "b", 1),
+            evento(utc(19, 15), Provider::Claude, "a", 1),
+        ];
+        let s = Snapshot::build(&misto, &q, utc(20, 18), &brt());
+        assert!(!s.previous_is_complete);
+        let so_codex = Query {
+            provider: Some(Provider::Codex),
+            ..q
+        };
+        assert!(Snapshot::build(&misto, &so_codex, utc(20, 18), &brt()).previous_is_complete);
+    }
+
+    #[test]
+    fn opcoes_respeitam_o_provider_mas_nao_o_projeto() {
+        let eventos = [
+            evento(utc(20, 15), Provider::Claude, "a", 1),
+            evento(utc(20, 15), Provider::Codex, "b", 1),
+        ];
+        let q = Query {
+            provider: Some(Provider::Claude),
+            project: Some("a".into()),
+            ..Query::default()
+        };
+        let s = Snapshot::build(&eventos, &q, utc(20, 18), &brt());
+        assert_eq!(s.options.projects, ["a"]);
+        assert_eq!(s.total.responses, 1);
+    }
+
+    #[test]
+    fn trocar_a_granularidade_reinicia_o_periodo() {
+        let mut q = Query {
+            count: 90,
+            ..Query::default()
+        };
+        q.set_granularity(Granularity::Hour);
+        assert_eq!((q.granularity, q.count), (Granularity::Hour, 24));
+        q.count = 72;
+        q.set_granularity(Granularity::Hour);
+        assert_eq!(q.count, 72, "mesma granularidade mantém o período");
+    }
+
+    #[test]
+    fn cache_so_vale_para_a_mesma_chave_e_minuto() {
+        let q = Query::default();
+        let now = utc(20, 18);
+        let c = Cached::compute(&[], 3, &q, now);
+        assert!(c.is_fresh(3, &q, now));
+        assert!(!c.is_fresh(4, &q, now));
+        assert!(!c.is_fresh(3, &q, now + chrono::Duration::minutes(1)));
+        let outro = Query {
+            provider: Some(Provider::Codex),
+            ..q
+        };
+        assert!(!c.is_fresh(3, &outro, now));
+    }
+}

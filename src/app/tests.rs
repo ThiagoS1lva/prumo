@@ -681,3 +681,63 @@ fn apply_actions_alterna_pensamento_e_paineis() {
     assert!(app.settings_open);
     assert_eq!(app.settings_page, SettingsPage::Codex);
 }
+
+#[test]
+fn modal_de_uso_desenha_vazio_e_com_dados_sem_panico() {
+    use super::{Config, PrumoApp, Workers};
+    use crate::model::{Provider, Tokens, UsageEvent};
+
+    let ctx = egui::Context::default();
+    let (workers, _updates) = Workers::with_test_updates();
+    let mut app = PrumoApp::with_workers(&ctx, Config::default(), std::env::temp_dir(), workers);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0));
+    let frame = |app: &mut PrumoApp, hover: Option<egui::Pos2>| {
+        let events = hover.map(egui::Event::PointerMoved).into_iter().collect();
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.usage_modal(ui.ctx()));
+        out.textures_delta.clear();
+    };
+
+    app.usage_modal.open = true;
+    frame(&mut app, None);
+    assert_eq!(
+        app.usage_modal.total_tokens(),
+        Some(0),
+        "sem eventos: vazio"
+    );
+
+    let now = chrono::Utc::now();
+    let event = |provider, hours_ago: i64| UsageEvent {
+        at: now - chrono::Duration::hours(hours_ago),
+        provider,
+        usd: (provider == Provider::Claude).then_some(0.5),
+        tokens: Tokens {
+            input: 10,
+            output: 20,
+            cache_read: 300,
+            cache_write: 40,
+        },
+        model: "claude-opus-5-5".into(),
+        session: "s".into(),
+        project: "D:/projeto-exemplo".into(),
+    };
+    let claude: Vec<_> = (0..200).map(|h| event(Provider::Claude, h)).collect();
+    let codex: Vec<_> = (0..50).map(|h| event(Provider::Codex, h * 3)).collect();
+    app.set_usage_events(&claude, codex);
+    frame(&mut app, None);
+    assert!(app.usage_modal.total_tokens().unwrap() > 0);
+    // Com o mouse em vários pontos (barras, cartões, controles) nada deve entrar em pânico.
+    for (x, y) in [
+        (700.0, 450.0),
+        (500.0, 500.0),
+        (900.0, 400.0),
+        (300.0, 300.0),
+    ] {
+        frame(&mut app, Some(egui::pos2(x, y)));
+    }
+    assert!(app.actions.is_empty(), "o modal não deve fechar sozinho");
+}

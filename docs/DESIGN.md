@@ -141,7 +141,7 @@ Regras:
 - **Item de conversa** (30 px): logo do provider à esquerda; quando a conversa está respondendo, o logo dá lugar a um ponto pulsante na assinatura do provider dela (terracota ou azul, mesmo que a conversa aberta seja de outro agente). O título é truncado com reticências e o tempo relativo fica à direita. Selecionado: fundo `BG_SURFACE`.
 - **Projeto:** seta para recolher, nome em Medium e a branch em `TEXT_MUTED` à direita. Os botões "+" e ⋯ só aparecem no hover.
 - **"Mostrar mais N"** é um botão ghost pequeno, não um link.
-- **Bloco de cotas no pé da sidebar:** fundo `BG_BASE` e borda; fica `BG_SURFACE` no hover, e o clique abre o painel de Cotas. Tem 3 linhas, cada uma com logo, nome da janela, barra de 4 px com o tracinho de ritmo e o percentual em mono:
+- **Bloco de cotas no pé da sidebar:** fundo `BG_BASE` e borda; fica `BG_SURFACE` no hover, e o clique abre o painel de Cotas. O cabeçalho ("Cotas", "há N min") tem à direita o botão secundário **Uso** (22 px, ícone de barras), com área de clique própria, que abre o modal de uso de tokens (6.8). Tem 3 linhas, cada uma com logo, nome da janela, barra de 4 px com o tracinho de ritmo e o percentual em mono:
   - **Conversa aberta do Claude:** Sessão e Semana do Claude, e na terceira linha a janela **mais cheia** do Gemini (5 h ou semana).
   - **Conversa aberta do Antigravity:** 5 h e Semana do Gemini, e na terceira linha a janela mais cheia do Claude.
   - **Sem conversa aberta:** usar o provider padrão das configurações.
@@ -228,6 +228,16 @@ Regras:
 - **Escolha do agente:** segmentado Claude/Antigravity.
 - **Campo de mensagem** com os chips.
 - **Atalhos das issues atribuídas:** cartões em duas colunas que começam a conversa com o contexto da issue.
+
+### 6.8 Uso de tokens (modal)
+
+Modal com o mesmo tamanho e moldura das configurações (6.6), aberto pelo botão **Uso** do bloco de cotas. Cabeçalho fixo e corpo com rolagem. Referência: `docs/design/maquete.html` (`#uso`) e [docs/tokens.md](tokens.md).
+
+- **Cabeçalho:** título Display, frase de apoio e uma barra de controles: segmentado Hora/Dia, segmentado do período (Hora: 24, 48 e 72 h; Dia: 7, 30 e 90 dias) e, à direita, os selects de agente, projeto e modelo. Trocar Hora/Dia reinicia o período.
+- **Cartões de total (4):** Tokens, Custo equivalente (US$; "—" sem preço conhecido, como no Codex), Respostas e Cache reaproveitado. Cada um mostra a variação sobre o período anterior de mesmo tamanho (mais uso em âmbar, menos em verde) **só quando o histórico lido cobre esse período** nos agentes com uso; senão, "sem histórico do período anterior" (o Claude Code apaga transcrições com cerca de 30 dias).
+- **Gráfico de barras empilhadas** desenhado com o `painter`, em cartão `BG_SURFACE`: cache lido `#34343A`, cache escrito `#5A5A60`, entrada `TEXT_SECONDARY` e saída na assinatura (a única cor). Eixo Y com 4 divisões de passo redondo, rótulos em mono; eixo X com um rótulo a cada N barras. Passar o mouse destaca a coluna, apaga as outras (35%) e abre um popover com o detalhe e o total. O segmentado **Tudo / Sem cache lido** (padrão Tudo) tira o cache lido das barras, porque ele costuma ser mais de 90% dos tokens e achata o resto.
+- **Antigravity** não expõe tokens: fica só a nota no rodapé, nunca um valor estimado.
+- **Vazio:** "Sem uso neste período com esses filtros." (ou "Lendo as conversas…" até a primeira leitura) no lugar do gráfico.
 
 ## 7. Interação
 

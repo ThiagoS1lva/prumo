@@ -33,6 +33,14 @@ impl Granularity {
         }
     }
 
+    /// Unidades por padrão ao escolher a granularidade: 24 horas ou 30 dias.
+    pub fn default_count(self) -> u32 {
+        match self {
+            Granularity::Hour => 24,
+            Granularity::Day => 30,
+        }
+    }
+
     fn truncate(self, t: NaiveDateTime) -> NaiveDateTime {
         let t = t.with_minute(0).and_then(|t| t.with_second(0));
         let t = t.and_then(|t| t.with_nanosecond(0)).unwrap_or_default();
@@ -89,6 +97,14 @@ impl Sum {
     }
 }
 
+impl Sum {
+    /// Fatia da entrada total (nova + cache) que veio do cache lido. `None` sem entrada.
+    pub fn cache_ratio(&self) -> Option<f64> {
+        let input = self.tokens.input + self.tokens.cache_read + self.tokens.cache_write;
+        (input > 0).then(|| self.tokens.cache_read as f64 / input as f64)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bucket {
     /// Início do intervalo, em hora local de parede.
@@ -121,6 +137,73 @@ pub fn bucketize<Tz: TimeZone>(
         cursor += granularity.step();
     }
     out
+}
+
+fn to_utc<Tz: TimeZone>(tz: &Tz, local: NaiveDateTime) -> DateTime<Utc> {
+    tz.from_local_datetime(&local)
+        .earliest()
+        .map_or_else(|| local.and_utc(), |t| t.to_utc())
+}
+
+/// Janela `[from, to)` com `count` horas ou dias terminando na hora (ou dia) local atual, que
+/// entra por inteiro: a última barra é a de agora.
+pub fn window<Tz: TimeZone>(
+    now: DateTime<Utc>,
+    granularity: Granularity,
+    count: u32,
+    tz: &Tz,
+) -> (DateTime<Utc>, DateTime<Utc>) {
+    let current = granularity.truncate(now.with_timezone(tz).naive_local());
+    let end = current + granularity.step();
+    let start = end - granularity.step() * count.max(1) as i32;
+    (to_utc(tz, start), to_utc(tz, end))
+}
+
+/// Janela de mesmo tamanho imediatamente antes de `[from, to)`.
+pub fn previous_window(from: DateTime<Utc>, to: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
+    (from - (to - from), from)
+}
+
+/// Variação percentual de `now` sobre `before`; `None` quando não havia nada antes.
+pub fn change_percent(now: f64, before: f64) -> Option<f64> {
+    (before > 0.0).then(|| (now - before) / before * 100.0)
+}
+
+/// Projetos e modelos com uso na janela (e no provider, se escolhido), do que mais consumiu para o que menos, para os filtros.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Options {
+    pub projects: Vec<String>,
+    pub models: Vec<String>,
+}
+
+pub fn options(
+    events: &[UsageEvent],
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    provider: Option<Provider>,
+) -> Options {
+    let mut projects: HashMap<&str, u64> = HashMap::new();
+    let mut models: HashMap<&str, u64> = HashMap::new();
+    let in_scope =
+        |e: &&UsageEvent| e.at >= from && e.at < to && provider.is_none_or(|p| p == e.provider);
+    for e in events.iter().filter(in_scope) {
+        let total = e.tokens.total();
+        if !e.project.is_empty() {
+            *projects.entry(&e.project).or_default() += total;
+        }
+        if !e.model.is_empty() {
+            *models.entry(&e.model).or_default() += total;
+        }
+    }
+    let ranked = |m: HashMap<&str, u64>| {
+        let mut v: Vec<_> = m.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        v.into_iter().map(|(k, _)| k.to_string()).collect()
+    };
+    Options {
+        projects: ranked(projects),
+        models: ranked(models),
+    }
 }
 
 pub fn total(events: &[UsageEvent], filter: &Filter) -> Sum {
@@ -282,6 +365,57 @@ mod tests {
         let por_modelo = breakdown(&eventos, &f, Dimension::Model);
         assert_eq!(por_modelo[0], ("opus".to_string(), por_modelo[0].1));
         assert_eq!(por_modelo[0].1.tokens.output, 6);
+    }
+
+    #[test]
+    fn janela_de_dias_termina_no_dia_local_de_hoje() {
+        // 02:00 UTC de 21/11 ainda é 23:00 de 20/11 em Brasília.
+        let (from, to) = window(utc(21, 2, 0), Granularity::Day, 3, &brt());
+        assert_eq!(from, utc(18, 3, 0));
+        assert_eq!(to, utc(21, 3, 0));
+    }
+
+    #[test]
+    fn janela_de_horas_inclui_a_hora_atual_inteira() {
+        let (from, to) = window(utc(20, 15, 40), Granularity::Hour, 24, &brt());
+        assert_eq!(to, utc(20, 16, 0));
+        assert_eq!(from, utc(19, 16, 0));
+    }
+
+    #[test]
+    fn periodo_anterior_tem_o_mesmo_tamanho() {
+        let (from, to) = (utc(10, 3, 0), utc(20, 3, 0));
+        assert_eq!(previous_window(from, to), (from - Duration::days(10), from));
+    }
+
+    #[test]
+    fn variacao_percentual_e_none_sem_base() {
+        assert_eq!(change_percent(150.0, 100.0), Some(50.0));
+        assert_eq!(change_percent(50.0, 100.0), Some(-50.0));
+        assert_eq!(change_percent(10.0, 0.0), None);
+    }
+
+    #[test]
+    fn opcoes_listam_projetos_e_modelos_por_consumo_ignorando_vazios() {
+        let eventos = [
+            evento(utc(20, 12, 0), Provider::Claude, "D:/a", "opus", 1),
+            evento(utc(20, 12, 0), Provider::Claude, "D:/b", "sonnet", 5),
+            evento(utc(20, 12, 0), Provider::Codex, "", "gpt", 3),
+            evento(utc(25, 12, 0), Provider::Claude, "D:/fora", "x", 99),
+        ];
+        let o = options(&eventos, utc(20, 0, 0), utc(21, 0, 0), None);
+        assert_eq!(o.projects, ["D:/b", "D:/a"]);
+        assert_eq!(o.models, ["sonnet", "gpt", "opus"]);
+    }
+
+    #[test]
+    fn razao_de_cache_e_none_sem_entrada() {
+        assert_eq!(Sum::default().cache_ratio(), None);
+        let mut e = claude(utc(20, 12, 0), 10);
+        e.tokens.cache_read = 90;
+        e.tokens.input = 10;
+        let t = total(&[e], &Filter::new(utc(20, 0, 0), utc(21, 0, 0)));
+        assert_eq!(t.cache_ratio(), Some(0.9));
     }
 
     #[test]

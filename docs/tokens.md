@@ -35,6 +35,11 @@ Nunca ler `auth.json`, `.credentials.json` ou tokens OAuth.
 7. `feat(usage): projeção de fim de cota, comparação de períodos e CSV`.
 8. Se o benchmark pedir: índice incremental em disco.
 
+## Estado
+
+- Fatias 1 a 5 prontas (dados, agregador, Codex, modal com gráfico, cartões e filtros). O modal abre pelo botão **Uso** do bloco de cotas da sidebar (seção 6.8 do `DESIGN.md`).
+- Falta: heatmap, quebra por projeto, ranking de conversas (fatia 6); projeção de cota, comparação e CSV (fatia 7).
+
 ## Medições
 
 - 06/12/2026: leitura completa do Claude (95 sessões, 6.193 respostas) em 1,8 s no build debug. O índice em disco (fatia 8) só entra se o agregador ou o Codex mudarem esse quadro.

@@ -16,12 +16,6 @@
 //! em `output`). Por isso a entrada "nova" é `input − cache lido − cache escrito`. Não há preço
 //! conhecido para os modelos, então `usd` fica `None`: o visualizador mostra só tokens.
 
-// Sem consumidor até o modal de uso (docs/tokens.md, fatia 5): remova esta linha quando usar.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "o modal de uso ainda não existe")
-)]
-
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};

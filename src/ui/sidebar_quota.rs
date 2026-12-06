@@ -239,14 +239,50 @@ fn other_tooltip(provider: Provider, view: UsageView<'_>) -> String {
     lines.join("\n")
 }
 
-/// Desenha o bloco; devolve `true` quando foi clicado (abre o painel de Cotas).
+/// O que foi clicado no bloco de cotas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuotaClick {
+    None,
+    /// O bloco: abre o painel de Cotas.
+    Panel,
+    /// O botão "Uso": abre o modal de uso de tokens.
+    Usage,
+}
+
+/// Botão "Uso" do cabeçalho do bloco (docs/design/maquete.html): 22 px, ícone e texto.
+fn usage_button(ui: &Ui, rect: Rect, resp: &egui::Response) {
+    let hovered = resp.hovered();
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(6),
+        if hovered {
+            style::BG_HOVER
+        } else {
+            style::BG_SURFACE
+        },
+        Stroke::new(1.0, style::BORDER_STRONG),
+        egui::StrokeKind::Inside,
+    );
+    let icon = Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), Vec2::splat(13.0));
+    widgets::paint_solar_icon(ui, widgets::SolarIcon::Chart, icon, style::TEXT_SECONDARY);
+    painter.text(
+        pos2(rect.left() + 22.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        "Uso",
+        FontId::new(12.0, style::bold_family()),
+        style::TEXT_PRIMARY,
+    );
+}
+
+/// Desenha o bloco e devolve o que foi clicado.
 pub fn quota_block(
     ui: &mut Ui,
     rows: &[QuotaRow<'_>],
     other_views: &[(Provider, UsageView<'_>)],
     updated: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
-) -> bool {
+) -> QuotaClick {
     let row_h = 18.0;
     let pad = 10.0;
     let header_h = 16.0;
@@ -257,7 +293,11 @@ pub fn quota_block(
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text("Cotas e contexto");
     if !ui.is_rect_visible(rect) {
-        return resp.clicked();
+        return if resp.clicked() {
+            QuotaClick::Panel
+        } else {
+            QuotaClick::None
+        };
     }
     let hover_t = ui
         .ctx()
@@ -282,6 +322,16 @@ pub fn quota_block(
         FontId::new(11.5, style::bold_family()),
         style::TEXT_MUTED,
     );
+    // O botão vem depois do bloco: o egui entrega o clique ao último widget sob o ponteiro.
+    let button = Rect::from_min_size(
+        pos2(inner.right() - 46.0, inner.top() + header_h / 2.0 - 11.0),
+        Vec2::new(46.0, 22.0),
+    );
+    let button_resp = ui
+        .interact(button, resp.id.with("uso"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("Uso de tokens por hora, dia e projeto");
+    usage_button(ui, button, &button_resp);
     if let Some(at) = updated {
         let ago = time_fmt::compact_since(at, now);
         let text = if ago == "agora" {
@@ -290,7 +340,7 @@ pub fn quota_block(
             format!("há {ago}")
         };
         painter.text(
-            pos2(inner.right(), inner.top() + header_h / 2.0),
+            pos2(button.left() - 8.0, inner.top() + header_h / 2.0),
             Align2::RIGHT_CENTER,
             text,
             FontId::proportional(11.0),
@@ -326,7 +376,13 @@ pub fn quota_block(
         }
         y += row_h;
     }
-    resp.clicked()
+    if button_resp.clicked() {
+        QuotaClick::Usage
+    } else if resp.clicked() {
+        QuotaClick::Panel
+    } else {
+        QuotaClick::None
+    }
 }
 
 fn paint_row(ui: &Ui, painter: &egui::Painter, rect: Rect, row: &QuotaRow<'_>, now: DateTime<Utc>) {

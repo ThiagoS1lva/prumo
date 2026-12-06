@@ -179,11 +179,12 @@ fn divider(ui: &mut Ui) {
 }
 
 /// Lista de escolha com a aparência de botão secundário (ComboBox do egui).
-fn select<T: PartialEq + Clone>(
+pub(crate) fn select_width<T: PartialEq + Clone>(
     ui: &mut Ui,
     id: &str,
     current: &T,
     options: &[(T, String)],
+    width: f32,
 ) -> Option<T> {
     let text = options
         .iter()
@@ -192,7 +193,7 @@ fn select<T: PartialEq + Clone>(
     let mut chosen = None;
     egui::ComboBox::from_id_salt(id)
         .selected_text(text)
-        .width(180.0)
+        .width(width)
         .show_ui(ui, |ui| {
             for (value, label) in options {
                 if ui.selectable_label(value == current, label).clicked() {
@@ -201,6 +202,15 @@ fn select<T: PartialEq + Clone>(
             }
         });
     chosen
+}
+
+fn select<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    id: &str,
+    current: &T,
+    options: &[(T, String)],
+) -> Option<T> {
+    select_width(ui, id, current, options, 180.0)
 }
 
 impl PrumoApp {

@@ -609,6 +609,8 @@ impl PrumoApp {
                         self.mcp.request_refresh(self.selected_cwd(), ctx);
                     }
                 }
+                Action::OpenUsage => self.usage_modal.open = true,
+                Action::CloseUsage => self.usage_modal.open = false,
                 Action::CloseSettings => {
                     self.settings_open = false;
                     self.mcp.editor = None;

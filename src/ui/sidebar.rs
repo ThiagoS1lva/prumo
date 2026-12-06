@@ -151,7 +151,7 @@ impl PrumoApp {
         ];
         let updated = self.usage.values().filter_map(|s| s.at).max();
         let now = Utc::now();
-        let mut open_usage = false;
+        let mut click = sidebar_quota::QuotaClick::None;
         egui::Panel::bottom("pe_sidebar")
             .resizable(false)
             .show_separator_line(false)
@@ -162,11 +162,14 @@ impl PrumoApp {
                 bottom: 0,
             }))
             .show(ui, |ui| {
-                open_usage = sidebar_quota::quota_block(ui, &rows, &other_views, updated, now);
+                click = sidebar_quota::quota_block(ui, &rows, &other_views, updated, now);
                 ui.add_space(6.0);
                 sidebar_quota::status_line(ui, claude, agy, codex);
             });
-        if open_usage {
+        if click == sidebar_quota::QuotaClick::Usage {
+            self.actions.push(crate::app::Action::OpenUsage);
+        }
+        if click == sidebar_quota::QuotaClick::Panel {
             self.side_pane = Some(crate::ui::side_pane::SidePane::Usage);
         }
     }

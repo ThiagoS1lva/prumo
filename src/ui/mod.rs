@@ -20,5 +20,6 @@ pub mod style;
 pub(crate) mod terminal_panel;
 mod titlebar;
 pub mod transcript;
+pub mod usage_modal;
 mod usage_panel;
 pub(crate) mod widgets;

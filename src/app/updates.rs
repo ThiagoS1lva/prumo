@@ -23,6 +23,7 @@ impl PrumoApp {
                 Update::Threads {
                     claude,
                     claude_costs,
+                    codex_tokens,
                     antigravity,
                     codex,
                 } => {
@@ -33,6 +34,7 @@ impl PrumoApp {
                         .cloned()
                         .collect();
                     self.threads = claude;
+                    self.set_usage_events(&claude_costs, codex_tokens);
                     self.claude_costs = claude_costs;
                     match antigravity {
                         Ok(list) => {
