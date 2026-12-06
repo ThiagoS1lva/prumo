@@ -56,7 +56,6 @@ mod tests {
         const LEGACY_CAPS: &[(&str, usize)] = &[
             ("src/app.rs", 3193),
             ("src/chat/acp.rs", 1270),
-            ("src/sources/mcp_probe.rs", 1228),
             ("src/worker.rs", 1088),
             ("src/sources/claude_transcript.rs", 986),
             ("src/ui/changes_panel.rs", 985),
