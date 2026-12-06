@@ -67,7 +67,7 @@ src/
 
 Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` e `cargo test` passando. Os testes usam um servidor MCP falso local, sem rede e sem as configurações reais.
 
-1. [ ] **Maquete.** Botão, estados e resultado na `docs/design/maquete.html` e no `docs/DESIGN.md`, para aprovação antes do código.
+1. [x] **Maquete.** Botão, estados e resultado na `docs/design/maquete.html` e no `docs/DESIGN.md`. O usuário pediu para seguir as etapas sem parar para aprovar o desenho.
    *`docs: desenha o botão Conectar dos MCPs`*
 2. [ ] **Teste local.** `mcp_probe.rs`: resolver `npx`/`.cmd` pelo PATH e `PATHEXT`, `initialize` e `tools/list`, prazo, cancelamento e encerramento da árvore. Testes: responde, não responde, encerra cedo, comando inexistente, cancelado.
    *`feat: testa um servidor MCP local`*
