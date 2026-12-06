@@ -10,6 +10,7 @@ mod markdown;
 mod quote;
 mod request_card;
 mod request_form;
+pub(crate) mod request_keys;
 
 use std::sync::Arc;
 

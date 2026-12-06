@@ -56,8 +56,10 @@ pub(super) fn request_card(
                     }
                 }
                 RequestKind::Questions(questions) => {
+                    let active = (index == 0).then(|| request::active_question(questions));
                     for (qi, question) in questions.iter_mut().enumerate() {
-                        ui.push_id(("pergunta", qi), |ui| question_ui(ui, question));
+                        let shortcuts = active == Some(qi);
+                        ui.push_id(("pergunta", qi), |ui| question_ui(ui, question, shortcuts));
                         ui.add_space(8.0);
                     }
                     let ready = request::all_answered(questions);
@@ -247,7 +249,8 @@ pub(super) fn reply_actions(
     });
 }
 
-fn question_ui(ui: &mut egui::Ui, q: &mut Question) {
+/// Pergunta com as opções; `shortcuts` mostra os números (só na pergunta ativa do 1º cartão).
+fn question_ui(ui: &mut egui::Ui, q: &mut Question, shortcuts: bool) {
     ui.horizontal_wrapped(|ui| {
         if !q.header.is_empty() {
             tag(ui, &q.header);
@@ -260,7 +263,7 @@ fn question_ui(ui: &mut egui::Ui, q: &mut Question) {
         if option_row(
             ui,
             i,
-            true,
+            shortcuts,
             q.selected[i],
             q.multi,
             &opt.label,
@@ -397,280 +400,5 @@ fn paint_marker(ui: &egui::Ui, rect: egui::Rect, on: bool, multi: bool, accent: 
 }
 
 #[cfg(test)]
-pub(super) mod tests {
-    use super::*;
-    use crate::chat::request::QuestionOption;
-
-    /// Desenha o cartão num quadro e devolve as ações e a posição de cada texto pintado.
-    pub(crate) struct CardHarness {
-        pub ctx: egui::Context,
-        pub actions: Vec<Action>,
-        pub texts: Vec<(String, egui::Pos2)>,
-        cache: CommonMarkCache,
-    }
-
-    impl CardHarness {
-        pub fn new() -> Self {
-            Self {
-                ctx: egui::Context::default(),
-                actions: Vec::new(),
-                texts: Vec::new(),
-                cache: CommonMarkCache::default(),
-            }
-        }
-
-        pub fn frame(&mut self, approval: &mut Approval, events: Vec<egui::Event>) {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(900.0, 900.0),
-                )),
-                events,
-                ..Default::default()
-            };
-            let actions = &mut self.actions;
-            let cache = &mut self.cache;
-            let mut out = self.ctx.run_ui(input, |ui| {
-                request_card(
-                    ui,
-                    "conversa",
-                    Provider::Claude,
-                    0,
-                    approval,
-                    cache,
-                    actions,
-                );
-            });
-            out.textures_delta.clear();
-            self.texts = out
-                .shapes
-                .iter()
-                .filter_map(|c| match &c.shape {
-                    egui::Shape::Text(t) => Some((
-                        t.galley.text().to_string(),
-                        t.visual_bounding_rect().center(),
-                    )),
-                    _ => None,
-                })
-                .collect();
-        }
-
-        pub fn pos(&self, text: &str) -> egui::Pos2 {
-            self.texts
-                .iter()
-                .find(|(t, _)| t == text)
-                .unwrap_or_else(|| panic!("texto {text:?} não desenhado: {:?}", self.texts))
-                .1
-        }
-
-        /// Move o mouse até o texto e clica (o egui só entrega o clique com o hover anterior).
-        pub fn click(&mut self, approval: &mut Approval, text: &str) {
-            let pos = self.pos(text);
-            let btn = |pressed| egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            self.frame(approval, vec![egui::Event::PointerMoved(pos)]);
-            self.frame(approval, vec![btn(true)]);
-            self.frame(approval, vec![btn(false)]);
-            self.frame(approval, vec![]);
-        }
-    }
-
-    fn opts(labels: &[&str]) -> Vec<QuestionOption> {
-        labels
-            .iter()
-            .map(|l| QuestionOption {
-                label: (*l).into(),
-                description: format!("Escolher {l}"),
-            })
-            .collect()
-    }
-
-    pub(crate) fn questions_approval() -> Approval {
-        let mut cor = Question::new(
-            "Qual cor?".into(),
-            "Cor".into(),
-            "Qual cor?".into(),
-            opts(&["Azul", "Verde"]),
-        );
-        cor.allow_other = true;
-        let mut frutas = Question::new(
-            "Quais frutas?".into(),
-            "Frutas".into(),
-            "Quais frutas?".into(),
-            opts(&["Maçã", "Pera", "Uva"]),
-        );
-        frutas.multi = true;
-        frutas.allow_other = true;
-        Approval::request(
-            "r1".into(),
-            RequestKind::Questions(vec![cor, frutas]),
-            "2 perguntas para você".into(),
-        )
-    }
-
-    fn answers(approval: &Approval) -> Vec<Vec<String>> {
-        match &approval.kind {
-            RequestKind::Questions(qs) => qs.iter().map(Question::answers).collect(),
-            _ => unreachable!(),
-        }
-    }
-
-    #[test]
-    fn clicar_nas_opcoes_marca_e_responder_envia() {
-        let mut approval = questions_approval();
-        let mut h = CardHarness::new();
-        h.frame(&mut approval, vec![]);
-        h.frame(&mut approval, vec![]);
-        assert!(h.texts.iter().any(|(t, _)| t == "O Claude tem 2 perguntas"));
-
-        // Sem todas as respostas, Responder não faz nada.
-        h.click(&mut approval, "Responder");
-        assert!(h.actions.is_empty());
-
-        h.click(&mut approval, "Azul");
-        h.click(&mut approval, "Verde");
-        h.click(&mut approval, "Maçã");
-        h.click(&mut approval, "Escolher Pera");
-        assert_eq!(answers(&approval), [vec!["Verde"], vec!["Maçã", "Pera"]]);
-
-        h.click(&mut approval, "Responder");
-        assert!(matches!(
-            h.actions.as_slice(),
-            [Action::AnswerApproval(id, 0, Answer::Submit)] if id == "conversa"
-        ));
-    }
-
-    #[test]
-    fn nao_responder_envia_recusa() {
-        let mut approval = questions_approval();
-        let mut h = CardHarness::new();
-        h.frame(&mut approval, vec![]);
-        h.frame(&mut approval, vec![]);
-        h.click(&mut approval, "Não responder");
-        assert!(matches!(
-            h.actions.as_slice(),
-            [Action::AnswerApproval(_, 0, Answer::Deny)]
-        ));
-    }
-
-    #[test]
-    fn plano_mostra_o_markdown_e_as_tres_acoes() {
-        let mut approval = Approval::request(
-            "r1".into(),
-            RequestKind::Plan(
-                "## Passos
-
-1. Criar `ola.txt`
-"
-                .into(),
-            ),
-            "Plano pronto para revisar".into(),
-        );
-        let mut h = CardHarness::new();
-        h.frame(&mut approval, vec![]);
-        h.frame(&mut approval, vec![]);
-        assert!(h.texts.iter().any(|(t, _)| t == "O Claude propõe um plano"));
-        assert!(h.texts.iter().any(|(t, _)| t == "Passos"));
-        for (label, want) in [
-            ("Aprovar e aceitar edições", "always"),
-            ("Aprovar", "allow"),
-            ("Continuar planejando", "deny"),
-        ] {
-            h.actions.clear();
-            h.click(&mut approval, label);
-            let got = match h.actions.as_slice() {
-                [Action::AnswerApproval(_, 0, Answer::AllowAlways)] => "always",
-                [Action::AnswerApproval(_, 0, Answer::Allow)] => "allow",
-                [Action::AnswerApproval(_, 0, Answer::Deny)] => "deny",
-                _ => "nada",
-            };
-            assert_eq!(got, want, "{label}");
-        }
-    }
-
-    #[test]
-    fn formulario_mcp_so_envia_com_o_obrigatorio() {
-        let form = crate::chat::form::Form::from_schema(&serde_json::json!({
-            "type": "object", "required": ["projeto"],
-            "properties": {
-                "projeto": {"type": "string", "title": "Projeto", "enum": ["loja", "blog"]},
-                "publico": {"type": "boolean", "title": "Público"},
-            },
-        }));
-        let mut approval = Approval::request(
-            "r1".into(),
-            RequestKind::Form(form),
-            "Qual projeto usar?".into(),
-        );
-        approval.detail = "supabase-app".into();
-        let mut h = CardHarness::new();
-        h.frame(&mut approval, vec![]);
-        h.frame(&mut approval, vec![]);
-        assert!(
-            h.texts
-                .iter()
-                .any(|(t, _)| t == "O MCP supabase-app pede informações")
-        );
-        h.click(&mut approval, "Enviar");
-        assert!(
-            h.actions.is_empty(),
-            "Enviar não pode valer sem o obrigatório"
-        );
-        h.click(&mut approval, "blog");
-        h.click(&mut approval, "Público");
-        h.click(&mut approval, "Enviar");
-        assert!(matches!(
-            h.actions.as_slice(),
-            [Action::AnswerApproval(_, 0, Answer::Submit)]
-        ));
-        let RequestKind::Form(form) = &approval.kind else {
-            unreachable!()
-        };
-        assert_eq!(
-            form.content().unwrap(),
-            serde_json::json!({"projeto": "blog", "publico": true})
-        );
-    }
-
-    #[test]
-    fn opcao_propria_do_agente_envia_a_escolhida() {
-        let mut approval = Approval::permission(
-            "call-1".into(),
-            "Rodar `npm install`".into(),
-            "npm install".into(),
-            None,
-            false,
-            false,
-        );
-        approval.kind = RequestKind::Choice {
-            options: ["Permitir", "Permitir neste projeto", "Negar"]
-                .iter()
-                .zip(["allow_once", "allow_project", "reject_once"])
-                .map(|(l, k)| crate::chat::request::ChoiceOption {
-                    label: (*l).into(),
-                    kind: k.into(),
-                })
-                .collect(),
-            chosen: None,
-        };
-        let mut h = CardHarness::new();
-        h.frame(&mut approval, vec![]);
-        h.frame(&mut approval, vec![]);
-        h.click(&mut approval, "Permitir neste projeto");
-        assert!(matches!(
-            h.actions.as_slice(),
-            [Action::AnswerApproval(_, 0, Answer::Submit)]
-        ));
-        assert!(matches!(
-            approval.kind,
-            RequestKind::Choice {
-                chosen: Some(1),
-                ..
-            }
-        ));
-    }
-}
+#[path = "request_card_tests.rs"]
+pub(super) mod tests;

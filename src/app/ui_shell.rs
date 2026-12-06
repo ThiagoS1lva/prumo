@@ -339,6 +339,15 @@ impl PrumoApp {
         if ctrl_shift_g {
             self.actions.push(Action::ToggleChanges(None));
         }
+        if !self.settings_open
+            && !self.usage_modal.open
+            && let Some((_, id)) = &self.selected
+            && let Some(chat) = self.chats.get_mut(id)
+            && let Some(answer) = crate::ui::transcript::request_keys::request_shortcuts(ctx, chat)
+        {
+            self.actions
+                .push(Action::AnswerApproval(id.clone(), 0, answer));
+        }
     }
 }
 

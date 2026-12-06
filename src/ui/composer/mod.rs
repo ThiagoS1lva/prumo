@@ -117,6 +117,7 @@ impl PrumoApp {
         }
 
         let edit_id = ui.make_persistent_id(("compositor", id));
+        crate::ui::transcript::request_keys::remember_composer(ui.ctx(), edit_id);
         if self.open_codex_skills.as_deref() == Some(id) {
             self.open_codex_skills = None;
             self.slash_menu = SlashMenuState {

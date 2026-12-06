@@ -123,6 +123,14 @@ impl Question {
     }
 }
 
+/// Pergunta que recebe os atalhos de número: a primeira sem resposta, ou a última.
+pub fn active_question(questions: &[Question]) -> usize {
+    questions
+        .iter()
+        .position(|q| !q.is_answered())
+        .unwrap_or(questions.len().saturating_sub(1))
+}
+
 /// Todas as perguntas têm resposta.
 pub fn all_answered(questions: &[Question]) -> bool {
     questions.iter().all(Question::is_answered)

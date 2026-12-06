@@ -263,6 +263,7 @@ Modal com o mesmo tamanho e moldura das configurações (6.6), aberto pelo botã
   - `Ctrl+Shift+G` alterações
   - `Ctrl+,` configurações
   - `Ctrl+1..9` modelo favorito
+  - `1..9` marca a opção da pergunta ativa (a primeira sem resposta) e `Enter` responde, só com o campo de mensagem vazio e sem foco em outro campo; os números aparecem em `kbd` só na pergunta ativa
 - **Tooltips:** em todo botão só de ícone, com o atalho quando houver.
 
 ## 8. Implementação no egui
