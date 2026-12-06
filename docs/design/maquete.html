@@ -465,6 +465,8 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
 .settings-modal .set-col{padding:0 36px}
 /* uso de tokens em modal */
 #scrim-uso{z-index:41}
+/* no modal de uso a cor de destaque é a do ícone do Prumo (não a do agente), para não puxar para o Claude */
+.uso-modal{--accent:#F59E0B;--accent-soft:rgba(245,158,11,.14);--accent-line:rgba(245,158,11,.45)}
 .uso-modal{width:min(980px,calc(100% - 48px));height:min(680px,calc(100% - 48px));display:flex;flex-direction:column;background:var(--bg-panel);border:1px solid var(--border-strong);border-radius:14px;box-shadow:0 24px 70px rgba(0,0,0,.6);overflow:hidden;position:relative}
 .uso-head{padding:22px 28px 14px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:14px;flex:none}
 .uso-head h1{margin:0;font:600 20px var(--display)}
@@ -1282,7 +1284,7 @@ function serie(){
   }
   return out;
 }
-const COL={cr:'#34343A',cw:'#5A5A60',inp:'#A1A1A6',out:'#CF6B47'};
+const COL={cr:'#34343A',cw:'#5A5A60',inp:'#A1A1A6',out:'#F59E0B'};
 function drawUso(){
   const d=serie(),svg=$('#chart-svg'),W=860,H=230,L=44,B=22,T=8,hour=USO.g==='hour';
   svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('preserveAspectRatio','none');
