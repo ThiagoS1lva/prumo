@@ -83,8 +83,24 @@ pub(super) fn response(pending: &PendingRequest, approval: &Approval, answer: An
                 .collect();
             json!({ "answers": answers })
         }
-        _ => json!({ "decision": decision(answer) }),
+        _ => {
+            // Servidor real (captura): `availableDecisions` só traz `accept`, a emenda de política
+            // e `cancel`. Sem `acceptForSession` na lista, "sempre" vira um `accept` simples.
+            let answer = match answer {
+                Answer::AllowAlways if !offers_session(&pending.params) => Answer::Allow,
+                other => other,
+            };
+            json!({ "decision": decision(answer) })
+        }
     }
+}
+
+/// O servidor aceita `acceptForSession`? Sem a lista (versões antigas), assume que sim.
+fn offers_session(params: &Value) -> bool {
+    params
+        .get("availableDecisions")
+        .and_then(Value::as_array)
+        .is_none_or(|list| list.iter().any(|d| d.as_str() == Some("acceptForSession")))
 }
 
 fn decision(answer: Answer) -> &'static str {
@@ -123,7 +139,7 @@ fn tool_approval(key: String, method: &str, params: &Value, items: &[Item]) -> A
             None,
         )
     };
-    Approval::permission(key, summary, detail, diff, true, false)
+    Approval::permission(key, summary, detail, diff, offers_session(params), false)
 }
 
 /// Pedido de permissões extras do sandbox: pastas para ler ou gravar e acesso à rede.
@@ -317,6 +333,67 @@ mod tests {
             response(&p, &approval, Answer::Deny),
             json!({"decision": "decline"})
         );
+    }
+
+    /// Pedidos reais do `codex app-server` 0.173 (`scripts/codex_captura.py`, anonimizados): o
+    /// que o servidor mandou e a resposta que ele aceitou (o comando recusado fecha como
+    /// `declined`, a pergunta chega ao modelo).
+    fn pedidos_reais() -> Vec<Value> {
+        include_str!("../../../tests/fixtures/codex/pedidos.ndjson")
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn real(nome: &str) -> (PendingRequest, Value) {
+        let r = pedidos_reais()
+            .into_iter()
+            .find(|r| r["nome"] == nome)
+            .unwrap();
+        let p = PendingRequest {
+            id: json!(0),
+            method: r["method"].as_str().unwrap().into(),
+            params: r["params"].clone(),
+        };
+        (p, r["resposta_aceita"].clone())
+    }
+
+    #[test]
+    fn comando_real_nao_oferece_sempre_e_responde_como_o_servidor_aceitou() {
+        for nome in ["comando", "edicao-por-comando"] {
+            let (p, aceita) = real(nome);
+            let approval = to_approval("k".into(), &p.method, &p.params, &[]).unwrap();
+            assert!(approval.summary.starts_with("Rodar `"), "{nome}");
+            assert!(
+                !approval.can_allow_always,
+                "{nome}: acceptForSession não é oferecido"
+            );
+            assert_eq!(response(&p, &approval, Answer::Allow), aceita, "{nome}");
+            // Mesmo se a interface mandasse "sempre", cai em `accept`.
+            assert_eq!(
+                response(&p, &approval, Answer::AllowAlways),
+                aceita,
+                "{nome}"
+            );
+            assert_eq!(
+                response(&p, &approval, Answer::Deny),
+                json!({"decision": "decline"})
+            );
+        }
+    }
+
+    #[test]
+    fn pergunta_real_vira_cartao_e_responde_no_formato_aceito() {
+        let (p, aceita) = real("pergunta");
+        let mut approval = to_approval("k".into(), &p.method, &p.params, &[]).unwrap();
+        assert_eq!(approval.summary, "Uma pergunta para você");
+        let RequestKind::Questions(qs) = &mut approval.kind else {
+            panic!("esperava perguntas");
+        };
+        assert_eq!(qs[0].options.len(), 2);
+        assert!(qs[0].allow_other, "isOther: true na captura");
+        qs[0].toggle(0);
+        assert_eq!(response(&p, &approval, Answer::Submit), aceita);
     }
 
     #[test]
