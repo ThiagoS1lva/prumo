@@ -62,7 +62,6 @@ mod tests {
             ("src/chat/acp.rs", 1270),
             ("src/sources/mcp_probe.rs", 1228),
             ("src/worker.rs", 1088),
-            ("src/ui/settings.rs", 1082),
             ("src/sources/claude_transcript.rs", 986),
             ("src/ui/changes_panel.rs", 985),
             ("src/sources/github.rs", 936),
