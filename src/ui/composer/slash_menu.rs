@@ -33,6 +33,8 @@ pub(super) struct SlashTrigger {
     pub(super) start_byte: usize,
     pub(super) end_byte: usize,
     pub(super) query: String,
+    /// `false` quando há texto antes (só skills fazem sentido ali).
+    pub(super) at_start: bool,
 }
 
 #[derive(Default)]
@@ -120,7 +122,7 @@ impl PrumoApp {
             && !pre_dismissed
             && let Some(trig) = &pre_trigger
         {
-            let matches = filter_commands(all_commands, &trig.query);
+            let matches = matches_for(all_commands, trig);
             let dismiss_esc = (!matches.is_empty() || self.slash_menu.last_popup_rect.is_some())
                 && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
             if dismiss_esc {
@@ -234,7 +236,7 @@ impl PrumoApp {
         let was_open = self.slash_menu.last_popup_rect.take().is_some();
 
         if show_popup && let Some(trig) = post_trigger {
-            let matches = filter_commands(all_commands, &trig.query);
+            let matches = matches_for(all_commands, &trig);
             let mut catalog_status = None;
             if provider == Provider::Codex
                 && let Some(dir) = cwd
@@ -377,15 +379,25 @@ impl PrumoApp {
     }
 }
 
-/// Detecta um gatilho `/query` no início do rascunho (ignorando espaços iniciais e caminhos
-/// como `/usr/bin`, `/C:/Users` ou `src/ui/composer.rs`).
+/// Detecta um gatilho `/query` na palavra sob o cursor: no começo do rascunho ou depois de
+/// espaço/quebra de linha, fora de bloco de código e ignorando caminhos e URLs (`/usr/bin`,
+/// `/C:/Users`, `src/ui/composer.rs`, `http://x`).
 fn detect_slash_trigger(text: &str, cursor_chars: usize) -> Option<SlashTrigger> {
     let cursor_byte = char_to_byte_index(text, cursor_chars);
     let before = &text[..cursor_byte];
-    let lead_len = before.len() - before.trim_start_matches([' ', '\t', '\n', '\r']).len();
-    let rest = &before[lead_len..];
-    let query = rest.strip_prefix('/')?;
-    if query.chars().any(char::is_whitespace) || query.contains(['/', '\\', ':']) {
+    let lead_len = before.rfind(char::is_whitespace).map_or(0, |i| {
+        i + before[i..].chars().next().map_or(1, char::len_utf8)
+    });
+    let query = before[lead_len..].strip_prefix('/')?;
+    if query.contains(['/', '\\', ':', '`']) {
+        return None;
+    }
+    // Dentro de uma cerca ``` aberta o `/` é código, não comando.
+    let fences = before[..lead_len]
+        .lines()
+        .filter(|line| line.trim_start().starts_with("```"))
+        .count();
+    if fences % 2 == 1 {
         return None;
     }
     if text[cursor_byte..]
@@ -399,7 +411,18 @@ fn detect_slash_trigger(text: &str, cursor_chars: usize) -> Option<SlashTrigger>
         start_byte: lead_len,
         end_byte: cursor_byte,
         query: query.to_string(),
+        at_start: before[..lead_len].trim().is_empty(),
     })
+}
+
+/// Comandos oferecidos para o gatilho: no meio do texto só skills, porque os comandos nativos
+/// (`/plan`, `/compact`...) o provider só executa no começo da mensagem.
+fn matches_for<'a>(commands: &'a [SlashCommand], trig: &SlashTrigger) -> Vec<&'a SlashCommand> {
+    let mut found = filter_commands(commands, &trig.query);
+    if !trig.at_start {
+        found.retain(|command| command.kind != CommandKind::Builtin);
+    }
+    found
 }
 
 /// Filtra e ordena comandos `/` conforme a consulta digitada:
@@ -627,6 +650,7 @@ mod tests {
                 start_byte: 0,
                 end_byte: 1,
                 query: String::new(),
+                at_start: true,
             })
         );
         assert_eq!(
@@ -635,16 +659,53 @@ mod tests {
                 start_byte: 2,
                 end_byte: 5,
                 query: "pl".into(),
+                at_start: true,
             })
         );
         // Caminhos e URLs não disparam o popup.
         assert_eq!(detect_slash_trigger("/usr/bin", 8), None);
         assert_eq!(detect_slash_trigger("/C:/Users", 9), None);
         assert_eq!(detect_slash_trigger("src/ui/composer.rs", 18), None);
-        // Depois de espaço já virou argumento do comando.
+        assert_eq!(detect_slash_trigger("veja http://x", 13), None);
+        assert_eq!(detect_slash_trigger("a/b", 3), None);
+        // Cursor logo depois de um espaço: já virou argumento.
         assert_eq!(detect_slash_trigger("/plan detalhes", 14), None);
-        // No meio do texto não dispara.
-        assert_eq!(detect_slash_trigger("usar /plan", 10), None);
+        assert_eq!(detect_slash_trigger("/plan ", 6), None);
+    }
+
+    #[test]
+    fn detecta_gatilho_no_meio_do_texto() {
+        let t = detect_slash_trigger("usar /pl", 8).unwrap();
+        assert_eq!((t.start_byte, t.end_byte, t.query.as_str()), (5, 8, "pl"));
+        assert!(!t.at_start);
+        // Depois de quebra de linha, com acento antes e cursor no meio do texto.
+        let t = detect_slash_trigger("ação\n/gr resto", 8).unwrap();
+        assert_eq!((t.start_byte, t.query.as_str()), (7, "gr"));
+        assert!(!t.at_start);
+        // Dentro de bloco de código não abre; depois de fechar, abre.
+        assert_eq!(detect_slash_trigger("```\nx /pl", 9), None);
+        assert!(detect_slash_trigger("```\nx\n```\n /pl", 14).is_some());
+    }
+
+    #[test]
+    fn no_meio_do_texto_so_oferece_skills() {
+        let cmd = |name: &str, kind| SlashCommand {
+            name: name.into(),
+            description: String::new(),
+            argument_hint: None,
+            aliases: vec![],
+            kind,
+        };
+        let cmds = vec![
+            cmd("plan", CommandKind::Builtin),
+            cmd("planner", CommandKind::Skill),
+        ];
+        let start = detect_slash_trigger("/pl", 3).unwrap();
+        assert_eq!(matches_for(&cmds, &start).len(), 2);
+        let mid = detect_slash_trigger("usar /pl", 8).unwrap();
+        let found = matches_for(&cmds, &mid);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "planner");
     }
 
     #[test]

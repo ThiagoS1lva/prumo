@@ -68,10 +68,8 @@ pub struct SkillInvocation {
 impl SkillInvocation {
     pub fn matches_draft(&self, draft: &str) -> bool {
         draft
-            .trim_start()
-            .strip_prefix('$')
-            .and_then(|text| text.split_whitespace().next())
-            == Some(self.name.as_str())
+            .split_whitespace()
+            .any(|word| word.strip_prefix('$').is_some_and(|name| name == self.name))
     }
 }
 

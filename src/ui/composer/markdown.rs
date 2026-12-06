@@ -127,6 +127,7 @@ pub(super) fn markdown_layout_job(text: &str, wrap_width: f32, accent_color: Col
         ..Default::default()
     };
 
+    let slash_fmt = TextFormat::simple(FontId::new(13.5, style::bold_family()), accent_color);
     let formats = InlineFormats {
         body: &body,
         muted: &muted,
@@ -134,6 +135,7 @@ pub(super) fn markdown_layout_job(text: &str, wrap_width: f32, accent_color: Col
         italic: &italic_fmt,
         inline_code: &inline_code,
         accent: &accent,
+        slash: &slash_fmt,
     };
 
     let mut in_fence = false;
@@ -154,9 +156,7 @@ pub(super) fn markdown_layout_job(text: &str, wrap_width: f32, accent_color: Col
                     if indent_len > 0 {
                         job.append(&chunk[..indent_len], 0.0, body.clone());
                     }
-                    let slash_fmt =
-                        TextFormat::simple(FontId::new(13.5, style::bold_family()), accent_color);
-                    job.append(token, 0.0, slash_fmt);
+                    job.append(token, 0.0, slash_fmt.clone());
                     append_inline_markdown(&trimmed[token_end..], &mut job, &formats);
                     continue;
                 }
@@ -250,6 +250,7 @@ struct InlineFormats<'a> {
     italic: &'a TextFormat,
     inline_code: &'a TextFormat,
     accent: &'a TextFormat,
+    slash: &'a TextFormat,
 }
 
 fn append_inline_markdown(chunk: &str, job: &mut LayoutJob, fmt: &InlineFormats<'_>) {
@@ -276,6 +277,17 @@ fn append_inline_markdown(chunk: &str, job: &mut LayoutJob, fmt: &InlineFormats<
                 job.append(&chunk[start..i], 0.0, fmt.body.clone());
             }
             job.append(&chunk[i..end], 0.0, fmt.accent.clone());
+            i = end;
+            start = end;
+            continue;
+        }
+        if bytes[i] == b'/'
+            && let Some(end) = slash_highlight_end(chunk, i)
+        {
+            if i > start {
+                job.append(&chunk[start..i], 0.0, fmt.body.clone());
+            }
+            job.append(&chunk[i..end], 0.0, fmt.slash.clone());
             i = end;
             start = end;
             continue;
@@ -318,6 +330,25 @@ fn append_inline_markdown(chunk: &str, job: &mut LayoutJob, fmt: &InlineFormats<
     if start < chunk.len() {
         job.append(&chunk[start..], 0.0, fmt.body.clone());
     }
+}
+
+/// Devolve o fim (em bytes) de um `/comando` que começa em `slash_byte`: só depois de espaço ou
+/// no começo do trecho, e nunca caminhos (`/usr/bin`, `a/b`, `C:/x`) ou URLs.
+fn slash_highlight_end(chunk: &str, slash_byte: usize) -> Option<usize> {
+    if chunk[..slash_byte]
+        .chars()
+        .next_back()
+        .is_some_and(|prev| !prev.is_whitespace())
+    {
+        return None;
+    }
+    let after = &chunk[slash_byte + 1..];
+    let len = after.find(char::is_whitespace).unwrap_or(after.len());
+    let name = &after[..len];
+    if name.is_empty() || name.contains(['/', '\\', ':', '`', '*']) {
+        return None;
+    }
+    Some(slash_byte + 1 + len)
 }
 
 /// Devolve o índice final (em bytes) de uma menção `@caminho` ou `@"caminho com espaco"` em `chunk`.
@@ -371,6 +402,21 @@ mod tests {
         assert!(accent_texts.contains(&"@src/app.rs"));
         assert!(accent_texts.contains(&"@\"pasta com espaco/x.rs\""));
         assert!(!accent_texts.iter().any(|t| t.contains("a@b.com")));
+    }
+
+    #[test]
+    fn destaca_comando_barra_no_meio_do_texto_e_ignora_caminhos() {
+        let input = "use /plan agora, veja src/a.rs, /usr/bin e http://x.com\n```\n/clear\n```\n";
+        let job = markdown_layout_job(input, 400.0, style::ACCENT_CLAUDE);
+        assert_eq!(job.text, input);
+        let accent_texts: Vec<&str> = job
+            .sections
+            .iter()
+            .filter(|s| s.format.color == style::ACCENT_CLAUDE)
+            .map(|s| &job.text[usize::from(s.byte_range.start)..usize::from(s.byte_range.end)])
+            .collect();
+        let slashes: Vec<_> = accent_texts.iter().filter(|t| t.starts_with('/')).collect();
+        assert_eq!(slashes, vec![&"/plan"]);
     }
 
     #[test]
