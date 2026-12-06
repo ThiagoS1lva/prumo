@@ -127,7 +127,7 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
    *`test: sincroniza um MCP de ponta a ponta`*
 8. [x] **Revisão e perguntas na UI.** Primeira sincronização, conflitos, remoções e edições pendentes, e ignorar um nome (e voltar atrás), em `ui/mcp_sync_card.rs`. Abrir a página só relê e anota o histórico; nada é escrito nos providers sem clique. Antes, a maquete (`docs/design/maquete.html`) e o `docs/DESIGN.md`.
    *`feat: revisa a sincronização de MCPs na interface`*
-9. [ ] **Automático.** Observar os três arquivos no worker e replicar os novos, só depois da primeira sincronização aprovada. HTTP para o Codex vira pendência com botão.
+9. [x] **Automático.** Observar os três arquivos no worker e replicar os novos, só depois da primeira sincronização aprovada. HTTP para o Codex vira pendência com botão. O worker `mcp` olha as pastas (e relê a cada 60 s), compara só a parte de MCPs (`mcp_apply::watched`) e divide a trava `write_lock` com as escritas da página.
    *`feat: sincroniza MCPs automaticamente`*
 10. [ ] **Docs e versão.** `README.md`, `docs/PLANO.md`, `docs/mcp.md` e versão nova (minor).
     *`docs: documenta os MCPs compartilhados`*

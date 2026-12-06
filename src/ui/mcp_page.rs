@@ -11,6 +11,7 @@ use crate::app::PrumoApp;
 use crate::model::Provider;
 use crate::sources::SourceError;
 use crate::sources::mcp::{self, McpScope, McpServer, McpStatus, McpTransport};
+use crate::sources::mcp_apply;
 use crate::ui::mcp_sync_card::{self, SyncOp, SyncUi, SyncView};
 use crate::ui::{style, widgets};
 
@@ -234,6 +235,8 @@ pub struct McpUiState {
     /// Status obtidos pelo último "Verificar conexões" (`claude mcp list`), indexados por nome.
     pub health_overrides: HashMap<String, McpStatus>,
     pub sync: SyncUi,
+    /// Mudança vista pelo observador, ainda não aplicada à página.
+    external: Option<Option<Box<SyncView>>>,
     tx: Sender<McpTaskResult>,
     rx: Receiver<McpTaskResult>,
 }
@@ -258,6 +261,7 @@ impl Default for McpUiState {
                 stale: true,
                 ..Default::default()
             },
+            external: None,
             tx,
             rx,
         }
@@ -304,6 +308,14 @@ impl McpUiState {
             .ok();
     }
 
+    /// Os MCPs mudaram fora da página; com a sincronização aprovada, vem o resultado dela.
+    pub fn on_watched(&mut self, view: Option<Box<SyncView>>) {
+        // Um aviso sem resultado não apaga um resultado ainda não aplicado.
+        if view.is_some() || self.external.is_none() {
+            self.external = Some(view);
+        }
+    }
+
     pub fn request_refresh(&mut self, cwd: Option<PathBuf>, ctx: &egui::Context) {
         self.loading = true;
         self.sync.stale = true;
@@ -321,6 +333,23 @@ impl McpUiState {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
+        if let Some(view) = self.external.take() {
+            if self.loaded {
+                self.request_refresh(self.loaded_for_cwd.clone(), ctx);
+            }
+            match view {
+                Some(view) => {
+                    if self.busy.is_none()
+                        && let Some(message) = mcp_sync_card::feedback(&view)
+                    {
+                        self.feedback = Some(message);
+                    }
+                    self.sync.view = Some(*view);
+                    self.sync.stale = false;
+                }
+                None => self.sync.stale = true,
+            }
+        }
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 McpTaskResult::Discovered { cwd, servers } => {
@@ -443,6 +472,7 @@ impl McpUiState {
         std::thread::Builder::new()
             .name("mcp-save".into())
             .spawn(move || {
+                let _guard = mcp_apply::write_lock();
                 let job = SaveJob {
                     entries,
                     targets,
@@ -482,6 +512,7 @@ impl McpUiState {
         std::thread::Builder::new()
             .name("mcp-remove".into())
             .spawn(move || {
+                let _guard = mcp_apply::write_lock();
                 let res = remove_from(provider, &name, scope, codex_binary.as_deref(), &cwd);
                 let _ = tx.send(McpTaskResult::Mutated {
                     ok_message: format!("Servidor `{name}` removido."),
@@ -511,6 +542,7 @@ impl McpUiState {
         std::thread::Builder::new()
             .name("mcp-agy-toggle".into())
             .spawn(move || {
+                let _guard = mcp_apply::write_lock();
                 let res = mcp::set_agy_enabled(&name, enabled, &cwd);
                 let _ = tx.send(McpTaskResult::Mutated {
                     ok_message: format!(

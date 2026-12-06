@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -179,6 +180,61 @@ pub fn decide(
         Decision::NotDuplicate { first, second } => run.state.dismiss_duplicate(first, second),
     }
     run.finish()
+}
+
+/// Quem escreve nos providers ou no `sync.json` segura esta trava, para o observador não ler o
+/// meio de uma edição (remover + adicionar) feita pela página.
+pub fn write_lock() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Só a parte de MCPs das configurações: o resto do `~/.claude.json` muda o tempo todo.
+pub type Signature = Vec<(Provider, Vec<(String, u64, bool)>, Vec<String>)>;
+
+fn signature(read: &[ProviderMcps]) -> Signature {
+    read.iter()
+        .map(|p| {
+            let mut servers: Vec<(String, u64, bool)> = p
+                .servers
+                .iter()
+                .filter(|s| s.scope == McpScope::User)
+                .map(|s| (s.name.clone(), fingerprint(&s.transport), s.enabled))
+                .collect();
+            servers.sort();
+            let mut unreadable = p.unreadable.clone();
+            unreadable.sort();
+            (p.provider, servers, unreadable)
+        })
+        .collect()
+}
+
+/// O que o observador viu numa passada.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Watched {
+    Unchanged,
+    /// Os MCPs mudaram, mas a primeira sincronização ainda não foi aprovada.
+    Changed,
+    Synced(SyncReport),
+}
+
+/// Sincroniza só quando os MCPs mudaram desde a última passada (na primeira, sempre). Guardar o
+/// que havia antes da escrita faz a passada seguinte conferir o resultado, sem laço e sem
+/// repetir uma cópia que falhou sem mudar nada.
+pub fn watched(
+    providers: &mut impl Providers,
+    state: &mut SyncState,
+    last: &mut Option<Signature>,
+) -> Watched {
+    let now = signature(&providers.read(state));
+    if last.as_ref() == Some(&now) {
+        return Watched::Unchanged;
+    }
+    *last = Some(now);
+    if !state.approved {
+        return Watched::Changed;
+    }
+    Watched::Synced(run_automatic(providers, state))
 }
 
 fn server_in<'a>(
@@ -797,6 +853,73 @@ mod tests {
         fake.writes.clear();
         fake.backups.clear();
         (fake, state)
+    }
+
+    #[test]
+    fn observador_copia_o_novo_so_depois_da_aprovacao() {
+        let mut fake = Fake::with(&[(Claude, "a", "v1")]);
+        let mut state = SyncState::default();
+        let mut last = None;
+        assert_eq!(watched(&mut fake, &mut state, &mut last), Watched::Changed);
+        assert_eq!(
+            watched(&mut fake, &mut state, &mut last),
+            Watched::Unchanged
+        );
+        assert!(fake.writes.is_empty());
+        assert_eq!(state, SyncState::default());
+
+        approve(&mut fake, &mut state);
+        fake.writes.clear();
+        fake.servers.push(server(Agy, "b", stdio("v2")));
+        let Watched::Synced(report) = watched(&mut fake, &mut state, &mut last) else {
+            panic!("devia sincronizar");
+        };
+        assert_eq!(report.done.len(), 2);
+        assert_eq!(fake.writes, ["add claude b", "add codex b"]);
+
+        // A própria escrita é conferida na passada seguinte, sem escrever de novo.
+        assert_eq!(
+            watched(&mut fake, &mut state, &mut last),
+            Watched::Synced(SyncReport::default())
+        );
+        assert_eq!(
+            watched(&mut fake, &mut state, &mut last),
+            Watched::Unchanged
+        );
+        assert_eq!(fake.writes.len(), 2);
+    }
+
+    #[test]
+    fn observador_nao_repete_falha_nem_propaga_remocao() {
+        let (mut fake, mut state) = synced();
+        let mut last = None;
+        fake.fail_add = Some(Codex);
+        fake.servers.push(server(Claude, "b", stdio("v2")));
+        watched(&mut fake, &mut state, &mut last);
+        let writes = fake.writes.len();
+        // O `agy` recebeu a cópia, então há uma passada de conferência; ela tenta o Codex mais
+        // uma vez e depois para.
+        watched(&mut fake, &mut state, &mut last);
+        let retried = fake.writes.len();
+        assert!(retried <= writes + 1);
+        assert_eq!(
+            watched(&mut fake, &mut state, &mut last),
+            Watched::Unchanged
+        );
+        assert_eq!(fake.writes.len(), retried);
+
+        fake.writes.clear();
+        fake.drop_server(Claude, "a");
+        let Watched::Synced(report) = watched(&mut fake, &mut state, &mut last) else {
+            panic!("devia sincronizar");
+        };
+        assert!(!fake.writes.iter().any(|w| w.ends_with(" a")));
+        assert!(
+            report
+                .pending
+                .iter()
+                .any(|a| matches!(a, SyncAction::Removed { name, .. } if name == "a"))
+        );
     }
 
     #[test]

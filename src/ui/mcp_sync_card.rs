@@ -2,7 +2,7 @@
 //! (`docs/mcp-sync.md`). Toda leitura e escrita roda numa thread; a lógica está em
 //! `sources::mcp_apply`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, FontId, Margin, RichText, Stroke};
 
@@ -10,7 +10,7 @@ use super::mcp_page::command_preview;
 use crate::app::PrumoApp;
 use crate::model::Provider;
 use crate::sources::mcp::{self, McpScope, McpTransport};
-use crate::sources::mcp_apply::{self, Decision, SyncReport, SystemProviders};
+use crate::sources::mcp_apply::{self, Decision, Signature, SyncReport, SystemProviders, Watched};
 use crate::sources::mcp_sync::{ProviderMcps, SyncAction, SyncState};
 use crate::ui::style;
 
@@ -59,6 +59,7 @@ pub fn run_sync(op: &SyncOp, codex_binary: Option<PathBuf>) -> SyncView {
         };
     };
     let _ = std::fs::create_dir_all(&providers.cwd);
+    let _guard = mcp_apply::write_lock();
     let path = mcp_apply::sync_dir().join("sync.json");
     let mut state = mcp_apply::load_state(&path);
     let before = state.clone();
@@ -69,11 +70,37 @@ pub fn run_sync(op: &SyncOp, codex_binary: Option<PathBuf>) -> SyncView {
         SyncOp::AddOne(name, to) => mcp_apply::add_one(&mut providers, &mut state, name, *to),
         SyncOp::Decide(decision) => mcp_apply::decide(&mut providers, &mut state, decision),
     };
-    let error = (state != before)
-        .then(|| mcp_apply::save_state(&path, &state).err())
-        .flatten()
-        .map(|e| format!("Não foi possível gravar o histórico: {e}"));
+    let error = save_if_changed(&path, &state, &before);
     view_of(&mut providers, &state, report, error)
+}
+
+/// Uma passada do observador. `None`: nada mudou. `Some(None)`: mudou, mas nada foi aprovado.
+/// Bloqueia.
+pub fn run_watched(
+    codex_binary: Option<&Path>,
+    last: &mut Option<Signature>,
+) -> Option<Option<SyncView>> {
+    let mut providers = SystemProviders::discover(codex_binary)?;
+    let _ = std::fs::create_dir_all(&providers.cwd);
+    let _guard = mcp_apply::write_lock();
+    let path = mcp_apply::sync_dir().join("sync.json");
+    let mut state = mcp_apply::load_state(&path);
+    let before = state.clone();
+    match mcp_apply::watched(&mut providers, &mut state, last) {
+        Watched::Unchanged => None,
+        Watched::Changed => Some(None),
+        Watched::Synced(report) => {
+            let error = save_if_changed(&path, &state, &before);
+            Some(Some(view_of(&mut providers, &state, report, error)))
+        }
+    }
+}
+
+fn save_if_changed(path: &Path, state: &SyncState, before: &SyncState) -> Option<String> {
+    (state != before)
+        .then(|| mcp_apply::save_state(path, state).err())
+        .flatten()
+        .map(|e| format!("Não foi possível gravar o histórico: {e}"))
 }
 
 fn view_of(
@@ -551,8 +578,9 @@ pub fn card(ui: &mut egui::Ui, sync: &mut SyncUi, busy: bool) -> Option<SyncOp> 
             if !view.approved {
                 note(
                     ui,
-                    "Nada é copiado até você aprovar. Cada provider passará a subir os servidores \
-                     que receber, e o Codex apaga os comentários dos MCPs no config.toml.",
+                    "Nada é copiado até você aprovar. Depois, os MCPs novos são copiados sozinhos. \
+                     Cada provider passará a subir os servidores que receber, e o Codex apaga os \
+                     comentários dos MCPs no config.toml.",
                     style::TEXT_SECONDARY,
                 );
                 if copies == 0 {
@@ -563,7 +591,11 @@ pub fn card(ui: &mut egui::Ui, sync: &mut SyncUi, busy: bool) -> Option<SyncOp> 
                     );
                 }
             } else if list.is_empty() {
-                note(ui, "Tudo sincronizado.", style::TEXT_MUTED);
+                note(
+                    ui,
+                    "Tudo sincronizado. MCPs novos são copiados sozinhos.",
+                    style::TEXT_MUTED,
+                );
             }
             for item in &list {
                 ui.add_space(6.0);

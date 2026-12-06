@@ -506,6 +506,26 @@ impl PrumoApp {
                     self.codex_skills
                         .retain(|_, catalog| matches!(catalog, CodexSkillCatalog::Loading(_)));
                 }
+                Update::Mcp(view) => {
+                    if self.config.notifications
+                        && let Some((body, failed)) =
+                            view.as_deref().and_then(crate::ui::mcp_sync_card::feedback)
+                    {
+                        let title = if failed {
+                            "Falha ao sincronizar os MCPs"
+                        } else {
+                            "MCPs sincronizados"
+                        };
+                        crate::alerts::show(
+                            &self.toast_app_id,
+                            crate::alerts::Alert {
+                                title: title.into(),
+                                body,
+                            },
+                        );
+                    }
+                    self.mcp.on_watched(view);
+                }
                 Update::AppUpdateState(state) => self.app_update = state,
                 Update::UsageStarted(provider) => {
                     self.usage.entry(provider).or_default().loading = true;
