@@ -114,11 +114,11 @@ impl UsageModal {
 }
 
 impl PrumoApp {
-    /// Junta os eventos do Claude e do Codex para o modal e invalida o resumo em cache.
-    pub(crate) fn set_usage_events(&mut self, claude: &[UsageEvent], codex: Vec<UsageEvent>) {
-        let mut all = Vec::with_capacity(claude.len() + codex.len());
+    /// Junta os eventos dos agentes e invalida o resumo em cache.
+    pub(crate) fn set_usage_events(&mut self, claude: &[UsageEvent], other: Vec<UsageEvent>) {
+        let mut all = Vec::with_capacity(claude.len() + other.len());
         all.extend_from_slice(claude);
-        all.extend(codex);
+        all.extend(other);
         self.usage_events = Arc::new(all);
         self.usage_generation += 1;
     }
@@ -388,28 +388,22 @@ fn body(
     });
     panels::ranking_card(ui, &s.sessions, threads);
     panels::projection_card(ui, &s.projections);
-    ui.horizontal(|ui| {
-        let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-        ui.painter()
-            .circle_filled(dot.center(), 3.0, style::TEXT_MUTED);
-        ui.label(
-            RichText::new(
-                "Antigravity não expõe tokens: aparece como atividade (passos) nas conversas, \
-                 sem valor em tokens ou US$.",
-            )
-            .size(11.5)
-            .color(style::TEXT_MUTED),
-        );
-    });
     if s.total.unpriced > 0 {
         ui.add_space(2.0);
         ui.label(
             RichText::new(format!(
-                "{} respostas de modelos sem preço conhecido (ex.: codex-auto-review) ficam fora                  do custo. O custo do Codex ignora a tarifa de contexto longo (acima de 272K).",
+                "{} respostas de modelos sem preço conhecido ficam fora do custo.",
                 fmt::thousands(s.total.unpriced as u64)
             ))
             .size(11.5)
             .color(style::TEXT_MUTED),
+        );
+    }
+    if query.provider.is_none_or(|p| p == Provider::Codex) {
+        ui.label(
+            RichText::new("O custo do Codex usa a tarifa padrão, mesmo acima de 272K de entrada.")
+                .size(11.5)
+                .color(style::TEXT_MUTED),
         );
     }
 }

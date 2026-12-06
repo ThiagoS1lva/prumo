@@ -88,52 +88,11 @@ fn is_image(b: &[u8]) -> bool {
     b.starts_with(b"\x89PNG\r\n\x1a\n") || b.starts_with(b"\xff\xd8\xff")
 }
 
-/// Campos de tamanho prefixado (tipo 2) de uma mensagem protobuf. Para no primeiro byte que não
-/// faz sentido, já que o trecho pode nem ser uma mensagem (texto, bytes de imagem).
-fn length_delimited(buf: &[u8]) -> Vec<(u64, &[u8])> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < buf.len() {
-        let Some((key, n)) = varint(buf, i) else {
-            break;
-        };
-        i = n;
-        let (num, wire) = (key >> 3, key & 7);
-        match wire {
-            0 => match varint(buf, i) {
-                Some((_, n)) => i = n,
-                None => break,
-            },
-            1 => i += 8,
-            5 => i += 4,
-            2 => {
-                let Some((len, n)) = varint(buf, i) else {
-                    break;
-                };
-                let end = n.saturating_add(len as usize);
-                if end > buf.len() {
-                    break;
-                }
-                out.push((num, &buf[n..end]));
-                i = end;
-            }
-            _ => break,
-        }
-    }
-    out
-}
-
-fn varint(buf: &[u8], mut i: usize) -> Option<(u64, usize)> {
-    let mut value = 0u64;
-    for shift in (0..64).step_by(7) {
-        let byte = *buf.get(i)?;
-        i += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return Some((value, i));
-        }
-    }
-    None
+fn length_delimited(buf: &[u8]) -> impl Iterator<Item = (u64, &[u8])> {
+    super::protobuf::fields(buf).filter_map(|(id, value)| match value {
+        super::protobuf::Value::Bytes(bytes) => Some((id, bytes)),
+        _ => None,
+    })
 }
 
 #[cfg(test)]

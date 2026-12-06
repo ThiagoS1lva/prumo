@@ -3,8 +3,10 @@
 //! Regra do repo: nada aqui lê ou usa tokens OAuth. Veja `CLAUDE.md`.
 
 pub mod account;
+mod agy_cost;
 pub mod agy_images;
 pub mod agy_sessions;
+pub mod agy_tokens;
 pub mod agy_usage;
 pub mod claude_cost;
 pub mod claude_sessions;
@@ -30,6 +32,7 @@ pub mod mcp_apply;
 pub mod mcp_probe;
 pub mod mcp_sync;
 pub mod probe;
+mod protobuf;
 
 use std::fmt;
 

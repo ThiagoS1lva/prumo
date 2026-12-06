@@ -18,7 +18,7 @@ use crate::model::{Provider, ProviderUsage, Thread, UsageEvent};
 use crate::sources::commands::{self, SlashCommand};
 use crate::sources::git::{GitChanges, GitStatus};
 use crate::sources::github::{GithubError, GithubSnapshot};
-use crate::sources::{SourceError, agy_sessions, claude_sessions, codex_tokens};
+use crate::sources::{SourceError, agy_sessions, agy_tokens, claude_sessions, codex_tokens};
 use crate::ui::mcp_sync_card::SyncView;
 use codex::{
     CodexService, CodexServiceHandle, codex_home, list_codex_threads, spawn_codex_catalog,
@@ -31,8 +31,8 @@ pub enum Update {
         claude: Vec<Thread>,
         /// Gasto de cada resposta do Claude (com subagentes), para somar por janela.
         claude_costs: Vec<UsageEvent>,
-        /// Tokens por turno do Codex, para o visualizador de uso.
-        codex_tokens: Vec<UsageEvent>,
+        /// Eventos do Codex e do Antigravity para o visualizador de uso.
+        other_tokens: Vec<UsageEvent>,
         antigravity: Result<Vec<Thread>, SourceError>,
         codex: Result<Vec<Thread>, SourceError>,
     },
@@ -323,16 +323,21 @@ fn spawn_sessions(ctx: egui::Context, tx: Sender<Update>, codex_service: CodexSe
 
             let mut cache = claude_sessions::ClaudeSessionCache::default();
             let mut codex_cache = codex_tokens::CodexTokenCache::default();
+            let mut agy_cache = agy_tokens::AgyTokenCache::default();
             loop {
                 let claude = projects_dir
                     .as_deref()
                     .map(|d| cache.scan(d))
                     .unwrap_or_default();
-                let codex_events = codex_home(&codex_service)
+                let mut other_tokens = codex_home(&codex_service)
                     .or_else(codex_tokens::codex_dir)
                     .map(|dir| codex_cache.scan(&dir))
                     .unwrap_or_default();
-                let antigravity = agy_sessions::read_all(&agy_sessions::db_paths());
+                let agy_paths = agy_sessions::db_paths();
+                let antigravity = agy_sessions::read_all(&agy_paths);
+                if let Ok(threads) = &antigravity {
+                    other_tokens.extend(agy_cache.scan(&agy_paths, threads));
+                }
                 let codex = list_codex_threads(
                     &codex_service,
                     &std::env::current_dir().unwrap_or_default(),
@@ -367,7 +372,7 @@ fn spawn_sessions(ctx: egui::Context, tx: Sender<Update>, codex_service: CodexSe
                     .send(Update::Threads {
                         claude: claude.threads,
                         claude_costs: claude.costs,
-                        codex_tokens: codex_events,
+                        other_tokens,
                         antigravity,
                         codex,
                     })

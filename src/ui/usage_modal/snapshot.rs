@@ -24,11 +24,32 @@ pub struct QuotaProjection {
 
 fn busiest_day<Tz: TimeZone>(
     events: &[UsageEvent],
-    provider: Provider,
+    (provider, label): (Provider, &str),
     from: DateTime<Utc>,
     now: DateTime<Utc>,
     tz: &Tz,
 ) -> Option<(NaiveDate, f64)> {
+    let group_events;
+    let events = if provider == Provider::Antigravity {
+        let (group, _) = label.split_once(" · ")?;
+        group_events = events
+            .iter()
+            .filter(|event| {
+                event.provider == provider
+                    && match group {
+                        "Gemini" => event.model.starts_with("gemini-"),
+                        "Claude/GPT" => {
+                            event.model.starts_with("claude-") || event.model.starts_with("gpt-")
+                        }
+                        _ => false,
+                    }
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        &group_events
+    } else {
+        events
+    };
     let filter = Filter {
         from,
         to: now + chrono::Duration::seconds(1),
@@ -164,7 +185,7 @@ impl Snapshot {
                         label: window.label.clone(),
                         busiest_day: busiest_day(
                             events,
-                            *provider,
+                            (*provider, &window.label),
                             projection.window_start,
                             now,
                             tz,
@@ -309,6 +330,33 @@ mod tests {
         let (dia, share) = p.busiest_day.unwrap();
         assert_eq!(dia.to_string(), "2026-11-19");
         assert!((share - 85.714).abs() < 0.01, "{share}");
+    }
+
+    #[test]
+    fn dia_mais_pesado_do_antigravity_respeita_o_grupo_de_cota() {
+        let mut gemini = evento(utc(19, 15), Provider::Antigravity, "a", 100);
+        gemini.model = "gemini-exemplo".into();
+        let mut claude = evento(utc(20, 15), Provider::Antigravity, "a", 900);
+        claude.model = "claude-exemplo".into();
+        let events = [gemini, claude];
+        let from = utc(16, 3);
+        let now = utc(22, 18);
+        let gemini_day = busiest_day(
+            &events,
+            (Provider::Antigravity, "Gemini · Semanal"),
+            from,
+            now,
+            &brt(),
+        );
+        let claude_day = busiest_day(
+            &events,
+            (Provider::Antigravity, "Claude/GPT · Semanal"),
+            from,
+            now,
+            &brt(),
+        );
+        assert_eq!(gemini_day, Some((utc(19, 15).date_naive(), 100.0)));
+        assert_eq!(claude_day, Some((utc(20, 15).date_naive(), 100.0)));
     }
 
     #[test]
