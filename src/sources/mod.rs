@@ -21,6 +21,8 @@ pub mod commands;
 pub mod files;
 pub mod git;
 pub mod github;
+#[cfg(windows)]
+pub mod hidden_desktop;
 pub mod mcp;
 pub mod mcp_apply;
 pub mod mcp_probe;

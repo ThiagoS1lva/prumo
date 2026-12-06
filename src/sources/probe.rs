@@ -49,6 +49,10 @@ pub fn run(
     timeout: Duration,
 ) -> Result<String, SourceError> {
     let out = run_raw(binary, args, cwd, timeout).map_err(|e| e.into_source_error(binary))?;
+    finish(binary, out)
+}
+
+fn finish(binary: &str, out: ProbeOutput) -> Result<String, SourceError> {
     if !out.success && out.stdout.trim().is_empty() {
         let code = out
             .code
@@ -164,23 +168,43 @@ pub fn run_with(
 /// `child.kill()` sozinho deixaria esses `node` órfãos a cada sondagem que estoura o tempo.
 pub(crate) fn kill_tree(child: &mut std::process::Child) {
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let killed = Command::new("taskkill")
-            .args(["/PID", &child.id().to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-            .is_ok_and(|s| s.success());
-        if killed {
-            let _ = child.wait();
-            return;
-        }
+    if kill_tree_pid(child.id()) {
+        let _ = child.wait();
+        return;
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// `taskkill /T /F` pelo PID; `true` se encerrou.
+#[cfg(windows)]
+pub(crate) fn kill_tree_pid(pid: u32) -> bool {
+    use std::os::windows::process::CommandExt;
+    Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Como `run`, mas numa desktop invisível do Windows: as janelas que os descendentes abrirem
+/// (os consoles dos MCPs que o `agy` sobe) nascem onde ninguém vê. Se não der para criar a
+/// desktop ou o processo, cai no `run` normal.
+pub fn run_hidden(
+    binary: &str,
+    args: &[&str],
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<String, SourceError> {
+    #[cfg(windows)]
+    if let Some(result) = super::hidden_desktop::run(binary, args, cwd, timeout) {
+        let out = result.map_err(|e| e.into_source_error(binary))?;
+        return finish(binary, out);
+    }
+    run(binary, args, cwd, timeout)
 }
 
 #[cfg(all(test, windows))]

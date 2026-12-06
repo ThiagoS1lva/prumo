@@ -13,7 +13,8 @@ use super::{SourceError, probe};
 use crate::model::{Provider, ProviderUsage, UsageGroup, UsageWindow, WindowKind};
 
 pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
-    let out = probe::run(
+    // Os MCPs que o `agy` sobe abrem consoles que piscam; na desktop invisível ninguém os vê.
+    let out = probe::run_hidden(
         "agy",
         &["-p", "/usage", "--output-format", "json"],
         probe_dir,
