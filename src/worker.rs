@@ -16,7 +16,8 @@ use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
 use crate::sources::commands::{self, SlashCommand};
 use crate::sources::git::{self, GitChanges, GitStatus};
 use crate::sources::github::{self, GithubError, GithubSnapshot};
-use crate::sources::{SourceError, agy_sessions, agy_usage, claude_sessions, claude_usage};
+use crate::sources::{SourceError, agy_sessions, agy_usage, claude_sessions, claude_usage, mcp};
+use crate::ui::mcp_sync_card::{self, SyncView};
 
 pub enum Update {
     Threads {
@@ -63,6 +64,8 @@ pub enum Update {
         result: Result<GithubSnapshot, GithubError>,
         at: DateTime<Utc>,
     },
+    /// Os MCPs de um provider mudaram; com a sincronização aprovada, traz o resultado dela.
+    Mcp(Option<Box<SyncView>>),
     /// Lista de comandos `/` e skills descoberta via probe em segundo plano.
     Commands {
         provider: Provider,
@@ -129,6 +132,8 @@ pub struct Workers {
     codex_catalog_cmds: Sender<CodexCatalogCmd>,
     git_cmds: Sender<GitCmd>,
     github_cmds: Sender<GithubCmd>,
+    /// Caminho configurado do `codex`, para o observador dos MCPs.
+    mcp_cmds: Sender<Option<PathBuf>>,
     update_cmds: Sender<crate::updater::Command>,
 }
 
@@ -151,6 +156,7 @@ impl Workers {
             codex_catalog_cmds: unbounded().0,
             git_cmds: unbounded().0,
             github_cmds: unbounded().0,
+            mcp_cmds: unbounded().0,
             update_cmds: unbounded().0,
         };
         (workers, tx)
@@ -169,6 +175,8 @@ impl Workers {
         let (codex_catalog_cmds, codex_catalog_rx) = unbounded();
         let (git_cmds, git_rx) = unbounded();
         let (github_cmds, github_rx) = unbounded();
+        let (mcp_cmds, mcp_rx) = unbounded();
+        spawn_mcp(ctx.clone(), tx.clone(), mcp_rx, codex_binary.clone());
         let codex_service = Arc::new(Mutex::new(CodexService {
             binary: codex_binary,
             ..Default::default()
@@ -205,6 +213,7 @@ impl Workers {
             codex_catalog_cmds,
             git_cmds,
             github_cmds,
+            mcp_cmds,
             update_cmds,
         }
     }
@@ -234,6 +243,7 @@ impl Workers {
     }
 
     pub fn set_codex_binary(&self, binary: Option<PathBuf>) {
+        let _ = self.mcp_cmds.send(binary.clone());
         let _ = self
             .codex_catalog_cmds
             .send(CodexCatalogCmd::SetBinary(binary));
@@ -603,6 +613,96 @@ fn codex_home(service: &CodexServiceHandle) -> Option<PathBuf> {
     service.lock().ok()?.home.clone()
 }
 
+/// Releitura dos MCPs, caso um evento se perca ou a pasta ainda não exista.
+const MCP_POLL: Duration = Duration::from_secs(60);
+const MCP_DEBOUNCE: Duration = Duration::from_secs(1);
+/// O Claude regrava o `~/.claude.json` o tempo todo.
+const MCP_MIN_GAP: Duration = Duration::from_secs(5);
+
+/// Observa as configurações de MCP dos três providers e replica os servidores novos, depois da
+/// primeira sincronização aprovada (`docs/mcp-sync.md`).
+fn spawn_mcp(
+    ctx: egui::Context,
+    tx: Sender<Update>,
+    cmd_rx: Receiver<Option<PathBuf>>,
+    mut codex_binary: Option<PathBuf>,
+) {
+    std::thread::Builder::new()
+        .name("mcp".into())
+        .spawn(move || {
+            let files: Vec<PathBuf> = [
+                mcp::claude_json_path(),
+                mcp::agy_mcp_config_path(),
+                mcp::codex_config_path(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            let (fs_tx, fs_rx) = unbounded::<notify::Result<notify::Event>>();
+            let mut watcher = notify::recommended_watcher(move |ev| {
+                let _ = fs_tx.send(ev);
+            })
+            .ok();
+            let mut watched_dirs: HashSet<PathBuf> = HashSet::new();
+            let mut last = None;
+            let mut last_run = Instant::now() - MCP_MIN_GAP;
+            let mut due = Instant::now();
+            loop {
+                let timeout = due.saturating_duration_since(Instant::now());
+                crossbeam_channel::select! {
+                    recv(cmd_rx) -> msg => match msg {
+                        Ok(binary) => {
+                            codex_binary = binary;
+                            due = due.min(Instant::now() + MCP_DEBOUNCE);
+                        }
+                        Err(_) => return,
+                    },
+                    recv(fs_rx) -> ev => {
+                        if let Ok(Ok(ev)) = ev
+                            && ev.paths.iter().any(|path| is_one_of(path, &files))
+                        {
+                            // Sem adiar uma leitura já marcada (veja o worker do Git).
+                            let at = (Instant::now() + MCP_DEBOUNCE).max(last_run + MCP_MIN_GAP);
+                            due = due.min(at);
+                        }
+                    },
+                    default(timeout) => {}
+                }
+                if Instant::now() < due {
+                    continue;
+                }
+                // As pastas podem nascer depois (provider instalado com o Prumo aberto). Observa a
+                // pasta, não o arquivo: os CLIs trocam o arquivo por outro ao gravar.
+                if let Some(w) = watcher.as_mut() {
+                    for dir in files.iter().filter_map(|f| f.parent()) {
+                        if !watched_dirs.contains(dir)
+                            && w.watch(dir, notify::RecursiveMode::NonRecursive).is_ok()
+                        {
+                            watched_dirs.insert(dir.to_path_buf());
+                        }
+                    }
+                }
+                last_run = Instant::now();
+                due = last_run + MCP_POLL;
+                if let Some(view) = mcp_sync_card::run_watched(codex_binary.as_deref(), &mut last) {
+                    if tx.send(Update::Mcp(view.map(Box::new))).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        })
+        .expect("thread dos MCPs");
+}
+
+/// O Windows não diferencia maiúsculas nos caminhos.
+fn is_one_of(path: &std::path::Path, files: &[PathBuf]) -> bool {
+    let path = path.as_os_str().to_string_lossy().to_lowercase();
+    files
+        .iter()
+        .any(|f| f.as_os_str().to_string_lossy().to_lowercase() == path)
+}
+
 /// Releitura de todos os repositórios, para pegar edições feitas fora do Git (editor, agente).
 const GIT_POLL: Duration = Duration::from_secs(60);
 /// Junta a rajada de eventos de uma operação do Git (commit, checkout, rebase).
@@ -965,8 +1065,16 @@ fn spawn_command_probe(ctx: egui::Context, tx: Sender<Update>, probe_dir: PathBu
 
 #[cfg(test)]
 mod tests {
-    use super::relevant_git_event;
-    use std::path::Path;
+    use super::{is_one_of, relevant_git_event};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn so_os_arquivos_de_mcp_disparam_a_leitura() {
+        let files = [PathBuf::from("C:/Users/x/.claude.json")];
+        assert!(is_one_of(Path::new("C:/users/X/.claude.json"), &files));
+        assert!(!is_one_of(Path::new("C:/Users/x/.claude.json.tmp"), &files));
+        assert!(!is_one_of(Path::new("C:/Users/x/.gitconfig"), &files));
+    }
 
     #[test]
     fn ignora_objetos_logs_e_travas_do_git() {

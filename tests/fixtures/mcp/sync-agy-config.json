@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "teste-http": {
+      "campoExtra": 1,
+      "disabled": false,
+      "headers": {
+        "X-Teste": "abc"
+      },
+      "serverUrl": "http://127.0.0.1:8000/mcp"
+    },
+    "teste-stdio": {
+      "args": [
+        "/c",
+        "echo",
+        "dois"
+      ],
+      "command": "cmd",
+      "disabled": true
+    }
+  }
+}

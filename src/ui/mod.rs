@@ -8,6 +8,7 @@ mod detail;
 pub mod github_panel;
 pub mod images;
 pub mod mcp_page;
+pub mod mcp_sync_card;
 pub mod md_viewer;
 pub mod model_picker;
 pub mod rail;

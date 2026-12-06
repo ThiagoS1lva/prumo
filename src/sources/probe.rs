@@ -68,8 +68,30 @@ pub fn run_raw(
     cwd: &Path,
     timeout: Duration,
 ) -> Result<ProbeOutput, SpawnError> {
+    run_with(binary, args, cwd, &[], timeout, OnTimeout::KillTree)
+}
+
+/// O que encerrar quando o prazo estoura.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnTimeout {
+    /// O processo e tudo o que ele abriu.
+    KillTree,
+    /// Só o processo: para quem abre o navegador do usuário (login OAuth).
+    KillProcess,
+}
+
+/// `run_raw` com variáveis de ambiente extras e escolha do que encerrar no prazo.
+pub fn run_with(
+    binary: &str,
+    args: &[&str],
+    cwd: &Path,
+    envs: &[(&str, &std::ffi::OsStr)],
+    timeout: Duration,
+    on_timeout: OnTimeout,
+) -> Result<ProbeOutput, SpawnError> {
     let mut cmd = Command::new(binary);
     cmd.args(args)
+        .envs(envs.iter().copied())
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -110,7 +132,13 @@ pub fn run_raw(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() > timeout => {
-                kill_tree(&mut child);
+                match on_timeout {
+                    OnTimeout::KillTree => kill_tree(&mut child),
+                    OnTimeout::KillProcess => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                }
                 return Err(SpawnError::Timeout(timeout));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),

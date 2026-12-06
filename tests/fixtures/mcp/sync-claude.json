@@ -1,0 +1,27 @@
+{
+  "mcpServers": {
+    "teste-stdio": {
+      "type": "stdio",
+      "command": "cmd",
+      "args": [
+        "/c",
+        "echo",
+        "um"
+      ],
+      "env": {
+        "CHAVE": "valor"
+      }
+    },
+    "teste-http": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "headers": {
+        "X-Teste": "abc"
+      }
+    },
+    "teste-sse": {
+      "type": "sse",
+      "url": "http://127.0.0.1:8000/mcp"
+    }
+  }
+}

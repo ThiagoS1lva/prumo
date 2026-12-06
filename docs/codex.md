@@ -176,7 +176,7 @@ Para compactação e revisão, enviar a chamada pelo processo da conversa, aprov
 
 ## Depois
 
-- MCP do Codex (`~/.codex/config.toml [mcp_servers]`, `codex mcp`, `mcpServerStatus/list`) na página de MCPs.
+- Status ao vivo dos MCPs do Codex (`mcpServerStatus/list`) na página de MCPs; a lista e o gerenciamento entraram na v0.11.0 ([`mcp-sync.md`](mcp-sync.md)).
 - `/plan` com o modo de colaboração do Codex.
 - `turn/steer` para mandar mensagem com o turno rodando (hoje a mensagem fica na fila, como nos outros providers).
 - `thread/fork` como ação da conversa e escopos adicionais para `/review` (branch ou commit).

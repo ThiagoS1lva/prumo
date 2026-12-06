@@ -11,6 +11,8 @@ use crate::app::PrumoApp;
 use crate::model::Provider;
 use crate::sources::SourceError;
 use crate::sources::mcp::{self, McpScope, McpServer, McpStatus, McpTransport};
+use crate::sources::mcp_apply;
+use crate::ui::mcp_sync_card::{self, SyncOp, SyncUi, SyncView};
 use crate::ui::{style, widgets};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,15 +23,14 @@ pub enum EditorTab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorTarget {
-    Claude,
-    Antigravity,
-    Both,
+    One(Provider),
+    All,
 }
 
-/// O que o formulário do editor manda salvar: servidores, destino, escopo e o original (ao editar).
+/// O que o formulário do editor manda salvar: servidores, destinos, escopo e o original (ao editar).
 type EditorSubmit = (
     Vec<(String, McpTransport)>,
-    EditorTarget,
+    Vec<Provider>,
     McpScope,
     Option<(Provider, McpScope, String)>,
 );
@@ -37,18 +38,20 @@ type EditorSubmit = (
 impl EditorTarget {
     fn label(self) -> &'static str {
         match self {
-            Self::Claude => "Claude",
-            Self::Antigravity => "Antigravity",
-            Self::Both => "Ambos",
+            Self::One(provider) => provider.label(),
+            Self::All => "Todos",
         }
     }
 
-    fn includes_claude(self) -> bool {
-        matches!(self, Self::Claude | Self::Both)
+    fn providers(self) -> Vec<Provider> {
+        match self {
+            Self::One(provider) => vec![provider],
+            Self::All => Provider::ALL.to_vec(),
+        }
     }
 
-    fn includes_agy(self) -> bool {
-        matches!(self, Self::Antigravity | Self::Both)
+    fn includes(self, provider: Provider) -> bool {
+        self.providers().contains(&provider)
     }
 }
 
@@ -87,12 +90,7 @@ pub struct McpEditorState {
 
 impl McpEditorState {
     pub fn new_empty(default_provider: Option<Provider>) -> Self {
-        let target = match default_provider {
-            Some(Provider::Claude) => EditorTarget::Claude,
-            Some(Provider::Antigravity) => EditorTarget::Antigravity,
-            Some(Provider::Codex) => EditorTarget::Both,
-            None => EditorTarget::Both,
-        };
+        let target = default_provider.map_or(EditorTarget::All, EditorTarget::One);
         Self {
             editing: None,
             tab: EditorTab::Form,
@@ -139,11 +137,7 @@ impl McpEditorState {
                     .collect(),
             ),
         };
-        let target = match s.provider {
-            Provider::Claude => EditorTarget::Claude,
-            Provider::Antigravity => EditorTarget::Antigravity,
-            Provider::Codex => EditorTarget::Claude,
-        };
+        let target = EditorTarget::One(s.provider);
         Self {
             editing: Some((s.provider, s.scope, s.name.clone())),
             tab: EditorTab::Form,
@@ -217,6 +211,7 @@ pub enum McpTaskResult {
         servers: Vec<McpServer>,
     },
     HealthChecked(Result<Vec<(String, McpStatus)>, SourceError>),
+    Synced(Box<SyncView>),
     Mutated {
         ok_message: String,
         result: Result<(), SourceError>,
@@ -231,12 +226,17 @@ pub struct McpUiState {
     pub loading: bool,
     pub filter_provider: Option<Provider>,
     pub search: String,
+    /// `codex_binary` do config do Prumo, atualizado ao abrir a página.
+    pub codex_binary: Option<PathBuf>,
     pub busy: Option<String>,
     pub feedback: Option<(String, bool)>,
     pub confirm_remove: Option<(Provider, McpScope, String)>,
     pub editor: Option<McpEditorState>,
     /// Status obtidos pelo último "Verificar conexões" (`claude mcp list`), indexados por nome.
     pub health_overrides: HashMap<String, McpStatus>,
+    pub sync: SyncUi,
+    /// Mudança vista pelo observador, ainda não aplicada à página.
+    external: Option<Option<Box<SyncView>>>,
     tx: Sender<McpTaskResult>,
     rx: Receiver<McpTaskResult>,
 }
@@ -251,11 +251,17 @@ impl Default for McpUiState {
             loading: false,
             filter_provider: None,
             search: String::new(),
+            codex_binary: None,
             busy: None,
             feedback: None,
             confirm_remove: None,
             editor: None,
             health_overrides: HashMap::new(),
+            sync: SyncUi {
+                stale: true,
+                ..Default::default()
+            },
+            external: None,
             tx,
             rx,
         }
@@ -273,8 +279,46 @@ impl McpUiState {
         }
     }
 
+    /// Roda a sincronização em segundo plano. Só a releitura não bloqueia os botões.
+    pub fn spawn_sync(&mut self, op: SyncOp, ctx: &egui::Context) {
+        if self.sync.running {
+            return;
+        }
+        self.sync.running = true;
+        self.sync.stale = false;
+        if op != SyncOp::Refresh {
+            self.sync.writing = true;
+            self.busy = Some("Sincronizando os MCPs...".into());
+            self.feedback = None;
+        }
+        // Nos testes, nunca tocar nas configurações e no histórico da máquina.
+        if cfg!(test) {
+            return;
+        }
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let codex_binary = self.codex_binary.clone();
+        std::thread::Builder::new()
+            .name("mcp-sync".into())
+            .spawn(move || {
+                let view = mcp_sync_card::run_sync(&op, codex_binary);
+                let _ = tx.send(McpTaskResult::Synced(Box::new(view)));
+                ctx.request_repaint();
+            })
+            .ok();
+    }
+
+    /// Os MCPs mudaram fora da página; com a sincronização aprovada, vem o resultado dela.
+    pub fn on_watched(&mut self, view: Option<Box<SyncView>>) {
+        // Um aviso sem resultado não apaga um resultado ainda não aplicado.
+        if view.is_some() || self.external.is_none() {
+            self.external = Some(view);
+        }
+    }
+
     pub fn request_refresh(&mut self, cwd: Option<PathBuf>, ctx: &egui::Context) {
         self.loading = true;
+        self.sync.stale = true;
         self.loaded_for_cwd = cwd.clone();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -289,6 +333,23 @@ impl McpUiState {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
+        if let Some(view) = self.external.take() {
+            if self.loaded {
+                self.request_refresh(self.loaded_for_cwd.clone(), ctx);
+            }
+            match view {
+                Some(view) => {
+                    if self.busy.is_none()
+                        && let Some(message) = mcp_sync_card::feedback(&view)
+                    {
+                        self.feedback = Some(message);
+                    }
+                    self.sync.view = Some(*view);
+                    self.sync.stale = false;
+                }
+                None => self.sync.stale = true,
+            }
+        }
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 McpTaskResult::Discovered { cwd, servers } => {
@@ -296,6 +357,22 @@ impl McpUiState {
                     self.loaded = true;
                     self.loaded_for_cwd = cwd;
                     self.servers = servers;
+                }
+                McpTaskResult::Synced(view) => {
+                    // Uma releitura não pode liberar os botões de outra operação.
+                    if std::mem::take(&mut self.sync.writing) {
+                        self.busy = None;
+                    }
+                    self.sync.running = false;
+                    if let Some(message) = mcp_sync_card::feedback(&view) {
+                        self.feedback = Some(message);
+                    }
+                    // Houve escrita: a lista de servidores também mudou.
+                    if !view.report.done.is_empty() {
+                        self.request_refresh(self.loaded_for_cwd.clone(), ctx);
+                        self.sync.stale = false;
+                    }
+                    self.sync.view = Some(*view);
                 }
                 McpTaskResult::HealthChecked(res) => {
                     self.busy = None;
@@ -337,6 +414,8 @@ impl McpUiState {
                                 _ => e.message,
                             };
                             self.feedback = Some((detail, true));
+                            // Com vários destinos, parte pode ter sido salva.
+                            self.request_refresh(refresh_cwd, ctx);
                         }
                     }
                 }
@@ -363,54 +442,46 @@ impl McpUiState {
     pub fn spawn_save(
         &mut self,
         entries: Vec<(String, McpTransport)>,
-        target: EditorTarget,
+        targets: Vec<Provider>,
         scope: McpScope,
         replace_original: Option<(Provider, McpScope, String)>,
         cwd: PathBuf,
         ctx: &egui::Context,
     ) {
-        self.busy = Some("Salvando servidor MCP...".into());
+        let opens_browser = targets.contains(&Provider::Codex)
+            && entries
+                .iter()
+                .any(|(_, t)| matches!(t, McpTransport::Http { .. }));
+        self.busy = Some(if opens_browser {
+            "Salvando... o Codex pode abrir o navegador para o login.".into()
+        } else {
+            "Salvando servidor MCP...".into()
+        });
         self.feedback = None;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         let refresh_cwd = Some(cwd.clone());
+        let codex_binary = self.codex_binary.clone();
+        // O servidor como está hoje, para saber o que a edição troca.
+        let original = replace_original.and_then(|(prov, sc, name)| {
+            self.servers
+                .iter()
+                .find(|s| s.provider == prov && s.scope == sc && s.name == name)
+                .cloned()
+        });
         std::thread::Builder::new()
             .name("mcp-save".into())
             .spawn(move || {
-                let run = || -> Result<String, SourceError> {
-                    if let Some((orig_prov, orig_scope, orig_name)) = replace_original {
-                        // Se renomeou ou mudou de escopo no Claude, remove o antigo primeiro.
-                        let renamed = entries.len() == 1
-                            && (entries[0].0 != orig_name
-                                || (orig_prov == Provider::Claude && scope != orig_scope));
-                        if renamed {
-                            let _ = mcp::remove_server(orig_prov, &orig_name, orig_scope, &cwd);
-                        }
-                    }
-                    let mut saved = 0usize;
-                    for (name, transport) in &entries {
-                        if target.includes_claude() {
-                            mcp::add_server(Provider::Claude, name, scope, transport, &cwd)?;
-                            saved += 1;
-                        }
-                        if target.includes_agy() {
-                            mcp::add_server(
-                                Provider::Antigravity,
-                                name,
-                                McpScope::User,
-                                transport,
-                                &cwd,
-                            )?;
-                            saved += 1;
-                        }
-                    }
-                    Ok(if saved == 1 {
-                        "Servidor MCP salvo.".into()
-                    } else {
-                        format!("{saved} configurações de MCP salvas.")
-                    })
+                let _guard = mcp_apply::write_lock();
+                let job = SaveJob {
+                    entries,
+                    targets,
+                    scope,
+                    original,
+                    codex_binary,
+                    cwd,
                 };
-                let (ok_message, result) = match run() {
+                let (ok_message, result) = match job.run() {
                     Ok(msg) => (msg, Ok(())),
                     Err(e) => (String::new(), Err(e)),
                 };
@@ -432,6 +503,7 @@ impl McpUiState {
         cwd: PathBuf,
         ctx: &egui::Context,
     ) {
+        let codex_binary = self.codex_binary.clone();
         self.busy = Some(format!("Removendo `{name}`..."));
         self.feedback = None;
         let tx = self.tx.clone();
@@ -440,7 +512,8 @@ impl McpUiState {
         std::thread::Builder::new()
             .name("mcp-remove".into())
             .spawn(move || {
-                let res = mcp::remove_server(provider, &name, scope, &cwd);
+                let _guard = mcp_apply::write_lock();
+                let res = remove_from(provider, &name, scope, codex_binary.as_deref(), &cwd);
                 let _ = tx.send(McpTaskResult::Mutated {
                     ok_message: format!("Servidor `{name}` removido."),
                     result: res,
@@ -469,6 +542,7 @@ impl McpUiState {
         std::thread::Builder::new()
             .name("mcp-agy-toggle".into())
             .spawn(move || {
+                let _guard = mcp_apply::write_lock();
                 let res = mcp::set_agy_enabled(&name, enabled, &cwd);
                 let _ = tx.send(McpTaskResult::Mutated {
                     ok_message: format!(
@@ -539,6 +613,147 @@ impl McpUiState {
     }
 }
 
+fn remove_from(
+    provider: Provider,
+    name: &str,
+    scope: McpScope,
+    codex_binary: Option<&Path>,
+    cwd: &Path,
+) -> Result<(), SourceError> {
+    if provider == Provider::Codex {
+        mcp::CodexCli::discover(codex_binary)?.remove(name, cwd)
+    } else {
+        mcp::remove_server(provider, name, scope, cwd)
+    }
+}
+
+/// Um "Salvar" ou "Copiar para", executado fora da thread da UI.
+struct SaveJob {
+    entries: Vec<(String, McpTransport)>,
+    targets: Vec<Provider>,
+    scope: McpScope,
+    /// O servidor sendo editado.
+    original: Option<McpServer>,
+    codex_binary: Option<PathBuf>,
+    cwd: PathBuf,
+}
+
+impl SaveJob {
+    /// Tenta todos os destinos e diz o que entrou e o que falhou.
+    fn run(&self) -> Result<String, SourceError> {
+        // Relido agora: o `agy` sobrescreveria um nome existente sem avisar.
+        let current = mcp::discover_all_local(Some(&self.cwd));
+        let mut saved: Vec<Provider> = Vec::new();
+        let mut failed: Vec<String> = Vec::new();
+        let mut login_pending = false;
+        for (name, transport) in &self.entries {
+            for &provider in &self.targets {
+                match self.save_one(&current, provider, name, transport) {
+                    Ok(pending) => {
+                        login_pending |= pending;
+                        if !saved.contains(&provider) {
+                            saved.push(provider);
+                        }
+                    }
+                    Err(e) => {
+                        let raw = e.raw.as_deref().map(str::trim).filter(|r| !r.is_empty());
+                        let detail = raw.map_or(String::new(), |r| format!(": {r}"));
+                        let who = provider.label();
+                        failed.push(format!("{who} (`{name}`): {}{detail}", e.message));
+                    }
+                }
+            }
+        }
+        // Renomeado ou mudado de escopo: o antigo só sai depois que o novo entrou.
+        if let Some(old) = &self.original
+            && failed.is_empty()
+            && !self
+                .entries
+                .iter()
+                .any(|(name, _)| self.is_in_place(old.provider, name))
+        {
+            remove_from(
+                old.provider,
+                &old.name,
+                old.scope,
+                self.codex_binary.as_deref(),
+                &self.cwd,
+            )?;
+        }
+        let names: Vec<&str> = saved.iter().map(|p| p.label()).collect();
+        let mut message = format!("Salvo em: {}.", names.join(", "));
+        if login_pending {
+            message.push_str(" No Codex, o login ficou pendente (`codex mcp login`).");
+        }
+        if failed.is_empty() {
+            return Ok(message);
+        }
+        if !saved.is_empty() {
+            failed.insert(0, message);
+        }
+        Err(SourceError::new(failed.join("\n")))
+    }
+
+    fn is_in_place(&self, provider: Provider, name: &str) -> bool {
+        self.original.as_ref().is_some_and(|old| {
+            old.provider == provider
+                && old.name == name
+                && (provider != Provider::Claude || old.scope == self.scope)
+        })
+    }
+
+    /// Devolve `true` quando o login OAuth ficou pendente.
+    fn save_one(
+        &self,
+        current: &[McpServer],
+        provider: Provider,
+        name: &str,
+        transport: &McpTransport,
+    ) -> Result<bool, SourceError> {
+        if let Some(reason) = mcp::unsupported_reason(transport, provider) {
+            return Err(SourceError::new(reason));
+        }
+        let in_place = self
+            .original
+            .as_ref()
+            .filter(|_| self.is_in_place(provider, name));
+        match provider {
+            Provider::Claude => match in_place {
+                Some(old) => mcp::replace_claude_server(
+                    name,
+                    self.scope,
+                    transport,
+                    &old.transport,
+                    &self.cwd,
+                )?,
+                None => mcp::add_server(provider, name, self.scope, transport, &self.cwd)?,
+            },
+            Provider::Antigravity => {
+                let exists = current
+                    .iter()
+                    .any(|s| s.provider == provider && s.name == name);
+                if exists && in_place.is_none() {
+                    return Err(SourceError::new("já existe um servidor com este nome"));
+                }
+                mcp::add_server(provider, name, McpScope::User, transport, &self.cwd)?;
+                // O `add` reativa: um servidor desligado continua desligado depois de editado.
+                if in_place.is_some_and(|old| !old.enabled) {
+                    mcp::set_agy_enabled(name, false, &self.cwd)?;
+                }
+            }
+            Provider::Codex => {
+                let cli = mcp::CodexCli::discover(self.codex_binary.as_deref())?;
+                let outcome = match in_place {
+                    Some(_) => cli.replace(name, transport, &self.cwd)?,
+                    None => cli.add(name, transport, &self.cwd)?,
+                };
+                return Ok(outcome == mcp::CodexAdd::LoginPending);
+            }
+        }
+        Ok(false)
+    }
+}
+
 /// Cor semântica do pontinho de status de um servidor MCP.
 pub fn status_color(status: &McpStatus) -> Color32 {
     match status {
@@ -599,14 +814,18 @@ impl PrumoApp {
     /// Página "Servidores MCP" do modal de configurações.
     pub(crate) fn mcp_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let cwd = self.active_mcp_cwd();
+        self.mcp.codex_binary = self.config.codex_binary.clone();
         self.mcp.ensure_loaded(self.selected_cwd(), ctx);
+        if self.mcp.sync.stale && self.mcp.busy.is_none() {
+            self.mcp.spawn_sync(SyncOp::Refresh, ctx);
+        }
         let busy = self.mcp.busy.is_some();
 
         ui.horizontal(|ui| {
             crate::ui::settings::page_title(
                 ui,
                 "Servidores MCP",
-                "Os servidores do Claude e do Antigravity, com o projeto da conversa aberta.",
+                "Os servidores do Claude, do Antigravity e do Codex, com o projeto da conversa aberta.",
             );
             if self.mcp.loading || busy {
                 ui.add(egui::Spinner::new().size(13.0));
@@ -641,13 +860,14 @@ impl PrumoApp {
             ui.add(
                 egui::TextEdit::singleline(&mut self.mcp.search)
                     .hint_text("Buscar por nome, comando ou URL")
-                    .desired_width((ui.available_width() - 420.0).max(140.0)),
+                    .desired_width((ui.available_width() - 480.0).max(120.0)),
             );
             ui.add_space(4.0);
             for (opt, label) in [
                 (None, "Todos"),
                 (Some(Provider::Claude), "Claude"),
                 (Some(Provider::Antigravity), "Antigravity"),
+                (Some(Provider::Codex), "Codex"),
             ] {
                 let active = self.mcp.filter_provider == opt;
                 if style::segment(ui, label, active).clicked() {
@@ -721,6 +941,10 @@ impl PrumoApp {
                         });
                     ui.add_space(10.0);
                 }
+                if self.mcp.sync.view.is_some() {
+                    self.mcp_sync_card(ui, ctx);
+                    ui.add_space(10.0);
+                }
                 if filtered.is_empty() {
                     ui.label(
                         RichText::new(if self.mcp.servers.is_empty() {
@@ -765,15 +989,10 @@ impl PrumoApp {
                 self.mcp.editor = Some(McpEditorState::from_server(&s));
                 self.mcp.feedback = None;
             }
-            Some(RowAction::Copy(s, other)) => {
-                let target = match other {
-                    Provider::Claude => EditorTarget::Claude,
-                    Provider::Antigravity => EditorTarget::Antigravity,
-                    Provider::Codex => EditorTarget::Claude,
-                };
+            Some(RowAction::Copy(s, targets)) => {
                 self.mcp.spawn_save(
                     vec![(s.name, s.transport)],
-                    target,
+                    targets,
                     McpScope::User,
                     None,
                     cwd.to_path_buf(),
@@ -797,8 +1016,8 @@ impl PrumoApp {
         }
     }
 
-    /// Linha de um servidor: ponto de status, nome em mono, pílulas, logos dos providers (o
-    /// do outro apagado quando ele não tem um servidor com o mesmo nome) e, à direita,
+    /// Linha de um servidor: ponto de status, nome em mono, pílulas, logos dos três providers
+    /// (apagado em quem não tem um servidor com o mesmo nome) e, à direita,
     /// Autenticar quando falta, o toggle (Antigravity) e o menu ⋯. Embaixo, o comando cortado:
     /// os argumentos podem ter chaves de API, então ele inteiro só aparece no hover e o `env`
     /// nunca aparece.
@@ -808,16 +1027,16 @@ impl PrumoApp {
             McpStatus::Error(err) => format!("Erro: {err}"),
             other => other.label().to_string(),
         };
-        let other = match s.provider {
-            Provider::Claude => Provider::Antigravity,
-            Provider::Antigravity => Provider::Claude,
-            Provider::Codex => Provider::Claude,
-        };
-        let in_other = self
-            .mcp
-            .servers
-            .iter()
-            .any(|o| o.provider == other && o.name == s.name);
+        // Quem tem um servidor com este nome, e para quem falta copiar.
+        let (has, missing): (Vec<Provider>, Vec<Provider>) =
+            Provider::ALL.into_iter().partition(|p| {
+                *p == s.provider
+                    || self
+                        .mcp
+                        .servers
+                        .iter()
+                        .any(|o| o.provider == *p && o.name == s.name)
+            });
         let mut action = None;
 
         egui::Frame::new()
@@ -827,11 +1046,19 @@ impl PrumoApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     paint_status_dot(ui, status_color(&status), &status_tip);
-                    ui.label(
-                        RichText::new(&s.name)
-                            .font(FontId::new(13.0, egui::FontFamily::Monospace))
-                            .color(style::TEXT_PRIMARY),
-                    );
+                    // O nome é cortado: comprido, ele empurraria a linha para fora do modal.
+                    let name_width = (ui.available_width() - NAME_RESERVED).max(80.0);
+                    ui.scope(|ui| {
+                        ui.set_max_width(name_width);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&s.name)
+                                    .font(FontId::new(13.0, egui::FontFamily::Monospace))
+                                    .color(style::TEXT_PRIMARY),
+                            )
+                            .truncate(),
+                        );
+                    });
                     style::pill(ui, s.transport.kind_label(), style::TEXT_SECONDARY);
                     if s.scope != McpScope::User {
                         style::pill(ui, s.scope.label(), style::TEXT_MUTED);
@@ -872,18 +1099,31 @@ impl PrumoApp {
                             style::icon_button_small(ui, widgets::SolarIcon::More, "Mais ações");
                         egui::Popup::menu(&more).show(|ui| {
                             ui.set_min_width(180.0);
-                            if ui.button("Editar").clicked() {
+                            let blocked = mcp::edit_block_reason(s);
+                            let edit =
+                                ui.add_enabled(blocked.is_none(), egui::Button::new("Editar"));
+                            if let Some(reason) = blocked {
+                                edit.on_disabled_hover_text(reason);
+                            } else if edit.clicked() {
                                 action = Some(RowAction::Edit(s.clone()));
                             }
-                            if ui
-                                .button(format!("Copiar para o {}", other.label()))
-                                .on_hover_text(format!(
-                                    "Cadastra uma cópia deste servidor no {}",
-                                    other.label()
-                                ))
-                                .clicked()
-                            {
-                                action = Some(RowAction::Copy(s.clone(), other));
+                            let mut copyable = Vec::new();
+                            for &target in &missing {
+                                let blocked = mcp::copy_block_reason(s, target);
+                                let label = format!("Copiar para o {}", target.label());
+                                let button =
+                                    ui.add_enabled(blocked.is_none(), egui::Button::new(label));
+                                if let Some(reason) = blocked {
+                                    button.on_disabled_hover_text(reason);
+                                    continue;
+                                }
+                                copyable.push(target);
+                                if button.on_hover_text(copy_hint(s, target)).clicked() {
+                                    action = Some(RowAction::Copy(s.clone(), vec![target]));
+                                }
+                            }
+                            if copyable.len() > 1 && ui.button("Copiar para todos").clicked() {
+                                action = Some(RowAction::Copy(s.clone(), copyable));
                             }
                             if is_claude_remote(s)
                                 && ui
@@ -921,9 +1161,9 @@ impl PrumoApp {
                             action = Some(RowAction::Login(s.name.clone()));
                         }
 
-                        // Logos: o do próprio provider aceso; o do outro aceso só se ele também
-                        // tiver um servidor com este nome.
-                        for (p, lit) in [(other, in_other), (s.provider, true)] {
+                        // De trás para a frente: o layout aqui é da direita para a esquerda.
+                        for p in Provider::ALL.into_iter().rev() {
+                            let lit = has.contains(&p);
                             let (rect, resp) =
                                 ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
                             if lit {
@@ -963,7 +1203,7 @@ impl PrumoApp {
 /// O que um clique numa linha de servidor pede.
 enum RowAction {
     Edit(McpServer),
-    Copy(McpServer, Provider),
+    Copy(McpServer, Vec<Provider>),
     ToggleAgy(String, bool),
     Remove(Provider, McpScope, String),
     Login(String),
@@ -978,6 +1218,17 @@ fn is_claude_remote(s: &McpServer) -> bool {
             McpTransport::Http { .. } | McpTransport::Sse { .. }
         )
 }
+
+fn copy_hint(s: &McpServer, target: Provider) -> String {
+    let mut hint = format!("Cadastra uma cópia deste servidor no {}", target.label());
+    if target == Provider::Codex && matches!(s.transport, McpTransport::Http { .. }) {
+        hint.push_str(". Pode abrir o navegador para o login");
+    }
+    hint
+}
+
+/// Espaço da linha guardado para etiquetas, botões e logos, à direita do nome.
+const NAME_RESERVED: f32 = 440.0;
 
 /// Tamanho máximo do comando mostrado na linha.
 const COMMAND_PREVIEW_CHARS: usize = 72;
@@ -1041,11 +1292,11 @@ impl PrumoApp {
                 .show(ui, |ui| {
                     ui.label("Provider");
                     ui.horizontal(|ui| {
-                        for t in [
-                            EditorTarget::Claude,
-                            EditorTarget::Antigravity,
-                            EditorTarget::Both,
-                        ] {
+                        for t in Provider::ALL
+                            .into_iter()
+                            .map(EditorTarget::One)
+                            .chain([EditorTarget::All])
+                        {
                             let enabled_opt = ed.editing.is_none() || ed.target == t;
                             ui.add_enabled_ui(enabled_opt, |ui| {
                                 if ui.selectable_label(ed.target == t, t.label()).clicked() {
@@ -1056,7 +1307,7 @@ impl PrumoApp {
                     });
                     ui.end_row();
 
-                    if ed.target.includes_claude() {
+                    if ed.target.includes(Provider::Claude) {
                         ui.label("Escopo (Claude)");
                         egui::ComboBox::from_id_salt("mcp_scope_combo")
                             .selected_text(ed.scope.label())
@@ -1136,15 +1387,9 @@ impl PrumoApp {
                             }
                         });
 
-                    if ed.transport_kind == TransportKind::Sse && ed.target.includes_agy() {
+                    for warning in editor_warnings(ed) {
                         ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(
-                                "Aviso: o Antigravity aceita apenas `stdio` e `http` (não `sse`).",
-                            )
-                            .size(11.5)
-                            .color(style::AMBER),
-                        );
+                        ui.label(RichText::new(warning).size(11.5).color(style::AMBER));
                     }
 
                     ui.add_space(8.0);
@@ -1240,7 +1485,7 @@ impl PrumoApp {
                                         Ok(transport) => {
                                             submit = Some((
                                                 vec![(name, transport)],
-                                                ed.target,
+                                                ed.target.providers(),
                                                 ed.scope,
                                                 ed.editing.clone(),
                                             ));
@@ -1269,7 +1514,7 @@ impl PrumoApp {
                                     } else {
                                         submit = Some((
                                             resolved,
-                                            ed.target,
+                                            ed.target.providers(),
                                             ed.scope,
                                             ed.editing.clone(),
                                         ));
@@ -1293,11 +1538,34 @@ impl PrumoApp {
 
         if cancel {
             self.mcp.editor = None;
-        } else if let Some((entries, target, scope, orig)) = submit {
+        } else if let Some((entries, targets, scope, orig)) = submit {
             self.mcp
-                .spawn_save(entries, target, scope, orig, cwd.to_path_buf(), ctx);
+                .spawn_save(entries, targets, scope, orig, cwd.to_path_buf(), ctx);
         }
     }
+}
+
+/// O que o destino escolhido não vai aceitar ou vai perder.
+fn editor_warnings(ed: &McpEditorState) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    let codex = ed.target.includes(Provider::Codex);
+    if ed.transport_kind == TransportKind::Sse {
+        if ed.target.includes(Provider::Antigravity) {
+            out.push("Aviso: o Antigravity aceita apenas `stdio` e `http` (não `sse`).");
+        }
+        if codex {
+            out.push("Aviso: o Codex não aceita `sse`.");
+        }
+    }
+    if codex && ed.transport_kind == TransportKind::Http {
+        out.push("Aviso: o Codex não aceita headers e pode abrir o navegador para o login.");
+    }
+    if matches!(ed.editing, Some((Provider::Codex, _, _))) {
+        out.push(
+            "Salvar regrava o servidor no Codex: prazos, filtros definidos à mão e comentários dos MCPs no config.toml se perdem.",
+        );
+    }
+    out
 }
 
 /// Altura da lista de servidores: o espaço que sobra na página, nunca menos que 200.

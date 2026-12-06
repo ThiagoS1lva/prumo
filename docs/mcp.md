@@ -2,12 +2,14 @@
 
 Planejamento para **visualizar, adicionar, editar, remover, habilitar/desabilitar, testar, autenticar e controlar por projeto** servidores MCP para os dois providers (**Claude Code** e **Antigravity**), mantendo a leveza do `egui`, a interoperabilidade com os CLIs oficiais e as regras de [`CLAUDE.md`](../CLAUDE.md).
 
+> **v0.11.0:** o **Codex** entrou como terceiro provider (`~/.codex/config.toml`, `codex mcp`), e os MCPs globais passaram a ser sincronizados entre os três. O que vale para o Codex, os limites de cópia e a sincronização estão em [`mcp-sync.md`](mcp-sync.md). Este documento registra o desenho original, com Claude e Antigravity; a tela hoje é `src/ui/mcp_page.rs`, nas Configurações.
+
 ## Decisões
 
 | Tema | Decisão |
 | --- | --- |
 | Fonte de verdade | **Nativo** nos providers (`claude mcp` e `agy mcp`), com leitura local rápida somente-leitura para a UI. Os CLIs e o Prumo usam as mesmas configurações. |
-| Sincronização entre providers | Ao criar um MCP no Prumo, o usuário pode escolher **Claude**, **Antigravity** ou **Ambos**. Na lista, há botão **"Copiar para o outro provider"** para espelhar servidores já cadastrados. |
+| Sincronização entre providers | Ao criar um MCP, o destino pode ser **Claude**, **Antigravity**, **Codex** ou **Todos**, e o menu da linha copia para quem não tem. A cópia automática está em [`mcp-sync.md`](mcp-sync.md). |
 | Controle por projeto (v1) | Incluído desde a primeira entrega: cada `ProjectConfig` no `config.toml` guarda overrides de MCPs desabilitados/habilitados naquele projeto (ex.: deixar um MCP de cliente ativo só no projeto dele, sem poluir o contexto dos outros). |
 | Ponto de entrada na UI | **Embaixo de "Contexto" no popover/card de Cotas** (`src/ui/usage_panel.rs`): lista compacta dos MCPs do provider/projeto atual com toggles rápidos, indicador de status e botão **"Gerenciar…"** que abre o modal completo (`src/ui/mcp_modal.rs`). |
 | Credenciais e segredos | **Nunca** ler ou copiar tokens OAuth dos providers. OAuth de MCPs remotos no Claude usa exclusivamente `claude mcp login <nome>` / `claude mcp logout <nome>`. Valores sensíveis em `env`/`headers` ficam mascarados por padrão na UI. |

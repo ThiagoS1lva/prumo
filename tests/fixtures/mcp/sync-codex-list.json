@@ -1,0 +1,98 @@
+[
+  {
+    "name": "com-header",
+    "enabled": true,
+    "disabled_reason": null,
+    "transport": {
+      "type": "streamable_http",
+      "url": "https://example.com/mcp",
+      "bearer_token_env_var": "TOKEN_DE_TESTE",
+      "http_headers": {
+        "X-Teste": "abc"
+      },
+      "env_http_headers": null,
+      "http_headers_helper": null
+    },
+    "startup_timeout_sec": null,
+    "tool_timeout_sec": null,
+    "auth_status": "bearer_token"
+  },
+  {
+    "name": "desligado",
+    "enabled": false,
+    "disabled_reason": null,
+    "transport": {
+      "type": "stdio",
+      "command": "cmd",
+      "args": [
+        "/c",
+        "echo"
+      ],
+      "env": null,
+      "env_vars": [],
+      "cwd": null
+    },
+    "startup_timeout_sec": null,
+    "tool_timeout_sec": 15.0,
+    "auth_status": "unsupported"
+  },
+  {
+    "name": "intocado",
+    "enabled": true,
+    "disabled_reason": null,
+    "transport": {
+      "type": "stdio",
+      "command": "cmd",
+      "args": [
+        "/c",
+        "echo"
+      ],
+      "env": null,
+      "env_vars": [
+        "VARIAVEL"
+      ],
+      "cwd": null
+    },
+    "startup_timeout_sec": 30.0,
+    "tool_timeout_sec": null,
+    "auth_status": "unsupported"
+  },
+  {
+    "name": "teste-http",
+    "enabled": true,
+    "disabled_reason": null,
+    "transport": {
+      "type": "streamable_http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "bearer_token_env_var": null,
+      "http_headers": null,
+      "env_http_headers": null,
+      "http_headers_helper": null
+    },
+    "startup_timeout_sec": null,
+    "tool_timeout_sec": null,
+    "auth_status": "unknown"
+  },
+  {
+    "name": "teste-stdio",
+    "enabled": true,
+    "disabled_reason": null,
+    "transport": {
+      "type": "stdio",
+      "command": "cmd",
+      "args": [
+        "/c",
+        "echo",
+        "um"
+      ],
+      "env": {
+        "CHAVE": "valor"
+      },
+      "env_vars": [],
+      "cwd": null
+    },
+    "startup_timeout_sec": null,
+    "tool_timeout_sec": null,
+    "auth_status": "unsupported"
+  }
+]

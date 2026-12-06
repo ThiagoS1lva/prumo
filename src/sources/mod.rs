@@ -21,6 +21,8 @@ pub mod files;
 pub mod git;
 pub mod github;
 pub mod mcp;
+pub mod mcp_apply;
+pub mod mcp_sync;
 pub mod probe;
 
 use std::fmt;
