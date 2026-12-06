@@ -305,6 +305,12 @@ impl PrumoApp {
                 ),
             };
             self.apply_project_mcp(&mut session);
+            // Pergunta ou plano que ficou pendente quando o processo morreu.
+            if thread.provider == Provider::Claude
+                && let Some(card) = crate::chat::pending::load(id, thread.last_activity)
+            {
+                session.approvals.push(card);
+            }
             session.draft = std::mem::take(&mut self.draft);
             if let Some((key, skill)) = self.draft_skill.take()
                 && key == id

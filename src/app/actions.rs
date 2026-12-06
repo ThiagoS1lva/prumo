@@ -454,7 +454,7 @@ impl PrumoApp {
                 }
                 Action::AnswerApproval(id, index, answer) => {
                     if let Some(c) = self.chats.get_mut(&id) {
-                        c.answer(index, answer);
+                        c.answer(index, answer, ctx);
                     }
                 }
                 Action::SetupCodexSandbox(id) => {

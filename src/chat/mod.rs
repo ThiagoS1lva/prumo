@@ -10,6 +10,7 @@ pub mod codex;
 #[allow(dead_code)] // Consumido pelo adaptador de chat nas etapas seguintes.
 pub mod codex_protocol;
 pub mod form;
+pub mod pending;
 pub mod process;
 pub mod protocol;
 pub mod request;

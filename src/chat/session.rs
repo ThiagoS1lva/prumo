@@ -14,6 +14,7 @@ use super::backend::{BackendEvent, ChatBackend, CodexAction, SessionConfig};
 use super::claude::ClaudeBackend;
 use super::codex::CodexBackend;
 use super::codex_protocol::SkillInvocation;
+use super::pending;
 use super::protocol::RateLimit;
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
@@ -359,13 +360,29 @@ impl ChatSession {
         }
     }
 
-    pub fn answer(&mut self, index: usize, answer: Answer) {
+    pub fn answer(&mut self, index: usize, answer: Answer, ctx: &egui::Context) {
         if index >= self.approvals.len() {
             return;
         }
         let approval = self.approvals.remove(index);
-        self.backend.answer_approval(approval, answer);
         self.last_activity = Instant::now();
+        if self.provider == Provider::Claude {
+            pending::clear(&self.id);
+        }
+        if approval.restored {
+            // O processo do pedido original morreu: a resposta segue como mensagem.
+            let text = pending::reply_text(&approval, answer);
+            self.send(
+                Outgoing {
+                    text,
+                    images: Vec::new(),
+                    skill: None,
+                },
+                ctx,
+            );
+            return;
+        }
+        self.backend.answer_approval(approval, answer);
     }
 
     pub fn setup_sandbox(&mut self) {
@@ -452,6 +469,9 @@ impl ChatSession {
             BackendEvent::StreamingDelta(t) => self.streaming.get_or_insert_default().push_str(&t),
             BackendEvent::StreamingClear => self.streaming = None,
             BackendEvent::Approval(approval) => {
+                if self.provider == Provider::Claude {
+                    pending::save(&self.id, &approval);
+                }
                 notices.push(Notice::NeedsApproval(approval.kind.waiting_text()));
                 self.approvals.push(approval);
             }
@@ -483,6 +503,9 @@ impl ChatSession {
             BackendEvent::TurnDone { failed, error } => {
                 self.running = false;
                 self.streaming = None;
+                if !self.approvals.is_empty() && self.provider == Provider::Claude {
+                    pending::clear(&self.id);
+                }
                 self.approvals.clear();
                 if let Some(err) = error {
                     self.error = Some(err);
@@ -638,6 +661,36 @@ mod tests {
         fn available_efforts(&self) -> Vec<SelectOption> {
             Vec::new()
         }
+    }
+
+    #[test]
+    fn cartao_restaurado_responde_como_mensagem_e_nao_ao_backend() {
+        let ctx = egui::Context::default();
+        let mut fake = FakeBackend::new();
+        fake.provider = Provider::Claude;
+        let mut session = ChatSession::new(
+            "sessao-restaurada".into(),
+            PathBuf::from("."),
+            false,
+            Box::new(fake),
+            None,
+            None,
+            "default".into(),
+        );
+        let mut card = Approval::request(
+            "restaurado".into(),
+            crate::chat::request::RequestKind::Plan("1. Fazer".into()),
+            "Plano".into(),
+        );
+        card.restored = true;
+        session.approvals.push(card);
+        session.answer(0, Answer::Allow, &ctx);
+        assert!(session.approvals.is_empty());
+        assert!(session.running, "a resposta iniciou um turno novo");
+        assert!(matches!(
+            session.items().last(),
+            Some(Item::User { text, .. }) if text == "Aprovo o plano. Pode seguir."
+        ));
     }
 
     #[test]

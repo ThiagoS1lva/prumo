@@ -28,6 +28,9 @@ pub struct Approval {
     pub can_allow_always: bool,
     /// O provider aceita um motivo textual ao negar.
     pub supports_reason: bool,
+    /// Cartão recuperado de uma sessão anterior (`chat::pending`): o pedido original não existe
+    /// mais, então a resposta vai como mensagem normal.
+    pub restored: bool,
 }
 
 impl Approval {
@@ -49,6 +52,7 @@ impl Approval {
             reason: String::new(),
             can_allow_always,
             supports_reason,
+            restored: false,
         }
     }
 
@@ -63,6 +67,7 @@ impl Approval {
             reason: String::new(),
             can_allow_always: false,
             supports_reason: true,
+            restored: false,
         }
     }
 }
