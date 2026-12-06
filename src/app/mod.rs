@@ -91,6 +91,8 @@ pub enum Action {
     ToggleFavoriteModel(String),
     /// Envia o rascunho do chat (ou cria a sessão a partir da transcrição).
     SendChat(String),
+    /// Botão "Compactar": roda o `/compact` sem perder o rascunho em edição.
+    CompactChat(String),
     AddQuote(String, Quote),
     RemoveQuote(String, usize),
     /// Arquivos soltos na conversa ou escolhidos no seletor.

@@ -56,6 +56,15 @@ impl PrumoApp {
                 {
                     self.side_pane = Some(crate::ui::side_pane::SidePane::Usage);
                 }
+                // Só com conversa existente e parada: o `/compact` precisa de um turno livre.
+                let can_compact = self.chats.get(id).is_some_and(|c| !c.is_new && !c.running);
+                if can_compact
+                    && chip(ui, "Compactar", &[])
+                        .on_hover_text("Compacta o histórico para liberar contexto (/compact)")
+                        .clicked()
+                {
+                    self.actions.push(Action::CompactChat(id.into()));
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(4.0);

@@ -407,6 +407,7 @@ impl PrumoApp {
                     self.save_config();
                 }
                 Action::SendChat(id) => self.send_chat(&id, ctx),
+                Action::CompactChat(id) => self.compact_chat(&id, ctx),
                 Action::AddQuote(id, quote) => {
                     if let Some(c) = self.chats.get_mut(&id) {
                         c.quotes.push(quote);

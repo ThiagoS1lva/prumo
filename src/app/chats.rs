@@ -123,6 +123,29 @@ impl PrumoApp {
         }
     }
 
+    /// Compacta a conversa pelo mesmo caminho do comando `/compact`, guardando o rascunho,
+    /// as citações e os anexos que o usuário estava montando (o envio os consumiria).
+    pub(super) fn compact_chat(&mut self, id: &str, ctx: &egui::Context) {
+        self.ensure_chat(id);
+        let Some(chat) = self.chats.get_mut(id) else {
+            return;
+        };
+        if chat.running || chat.is_new {
+            return;
+        }
+        let draft = std::mem::replace(&mut chat.draft, "/compact".into());
+        let skill = chat.draft_skill.take();
+        let quotes = std::mem::take(&mut chat.quotes);
+        let attachments = std::mem::take(&mut chat.attachments);
+        self.send_chat(id, ctx);
+        if let Some(chat) = self.chats.get_mut(id) {
+            chat.draft = draft;
+            chat.draft_skill = skill;
+            chat.quotes = quotes;
+            chat.attachments = attachments;
+        }
+    }
+
     /// Lista de anexos do compositor da conversa (da sessão, ou do app sem chat aberto).
     pub(crate) fn attachments_of(&self, id: &str) -> &[PendingAttachment] {
         match self.chats.get(id) {
