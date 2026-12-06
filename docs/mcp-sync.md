@@ -109,11 +109,11 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
 
 1. [x] **Verificações dos CLIs.** Script `scripts/mcp_cli_teste.py` que roda os três em pastas temporárias, confere a tabela de fatos, responde aos itens "a verificar" e confirma que as configurações reais não mudaram (hash antes e depois). Fixtures anonimizadas em `tests/fixtures/mcp/`.
    *`test: verifica os CLIs de MCP em pastas isoladas`*
-2. [ ] **Ler o Codex.** `Provider::Codex` na descoberta (`config.toml`, só leitura), com os campos próprios marcados como incompatíveis.
+2. [x] **Ler o Codex.** `read_codex_mcp_config` (`config.toml`, só leitura), com os campos próprios em `McpServer::non_portable`. Ainda **fora de `discover_all_local`**: a página trataria "Editar" de um servidor do Codex como gravação no Claude; entra na etapa 4.
    *`feat: lê os MCPs do Codex`*
 3. [ ] **Gerenciar o Codex.** `codex mcp add/remove`, recusando `add` sobre nome existente; caminho do binário por `codex_bin::find`; sucesso pela releitura; HTTP com prazo, porque o `add` bloqueia no OAuth.
    *`feat: adiciona e remove MCPs do Codex`*
-4. [ ] **Codex na página de MCPs.** Filtro, logos dos três na linha, destino "Todos" no formulário e no "Copiar para".
+4. [ ] **Codex na página de MCPs.** Entrar em `discover_all_local`, corrigir os caminhos que tratam o Codex como Claude, filtro, logos dos três na linha, destino "Todos" no formulário e no "Copiar para".
    *`feat: mostra o Codex na página de MCPs`*
 5. [ ] **Planejador.** `mcp_sync.rs`, função pura, com um teste por linha da tabela de situações, mais falha de leitura e idempotência.
    *`feat: planeja a sincronização de MCPs`*

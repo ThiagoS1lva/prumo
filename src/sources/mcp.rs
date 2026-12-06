@@ -1,9 +1,9 @@
 //! Descoberta, gerenciamento via CLI oficial e utilitários de servidores MCP
-//! (Claude Code e Antigravity).
+//! (Claude Code, Antigravity e Codex; o Codex, por enquanto, só leitura).
 //!
 //! Princípios (`docs/mcp.md` e `CLAUDE.md`):
 //! - Leitura local sempre em modo somente-leitura (`~/.claude.json`, `<cwd>/.mcp.json`,
-//!   `~/.gemini/config/mcp_config.json` e cache de ferramentas em `~/.gemini/antigravity-cli/mcp/`).
+//!   `~/.gemini/config/mcp_config.json`, `~/.codex/config.toml` e cache de ferramentas em `~/.gemini/antigravity-cli/mcp/`).
 //! - Mutações delegadas aos CLIs oficiais (`claude mcp ...` e `agy mcp ...`) com
 //!   `std::process::Command` e argumentos literais, nunca passando por shell.
 //! - Nunca lê nem toca em tokens OAuth dos providers.
@@ -201,6 +201,9 @@ pub struct McpServer {
     pub status: McpStatus,
     /// Ferramentas conhecidas/em cache (ex.: `~/.gemini/antigravity-cli/mcp/<nome>/*.json`).
     pub tools: Vec<String>,
+    /// Campos da configuração que só o provider de origem entende (hoje, só no Codex): com
+    /// algum aqui, o servidor não pode ser copiado para os outros sem perder o sentido.
+    pub non_portable: Vec<&'static str>,
 }
 
 /// Status ao vivo devolvido pelo `control_response` de `mcp_status` do Claude (`stream-json`).
@@ -355,6 +358,15 @@ pub fn agy_mcp_config_path() -> Option<PathBuf> {
     home_dir().map(|h| h.join(".gemini").join("config").join("mcp_config.json"))
 }
 
+/// Caminho do `config.toml` do Codex (respeitando `CODEX_HOME`).
+pub fn codex_config_path() -> Option<PathBuf> {
+    std::env::var_os("CODEX_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".codex")))
+        .map(|dir| dir.join("config.toml"))
+}
+
 /// Pastas onde o Antigravity guarda o cache de schemas das ferramentas de cada MCP.
 fn agy_mcp_cache_dirs() -> Vec<PathBuf> {
     let Some(home) = home_dir() else {
@@ -423,6 +435,7 @@ pub fn parse_claude_local_configs(
                             McpStatus::Disabled
                         },
                         tools: Vec::new(),
+                        non_portable: Vec::new(),
                     });
                 }
             }
@@ -458,6 +471,7 @@ pub fn parse_claude_local_configs(
                                 McpStatus::Disabled
                             },
                             tools: Vec::new(),
+                            non_portable: Vec::new(),
                         });
                     }
                 }
@@ -489,6 +503,7 @@ pub fn parse_claude_local_configs(
                         enabled,
                         status,
                         tools: Vec::new(),
+                        non_portable: Vec::new(),
                     });
                 }
             }
@@ -555,10 +570,86 @@ pub fn parse_agy_mcp_config(root: &Value) -> Vec<McpServer> {
                     McpStatus::Disabled
                 },
                 tools: Vec::new(),
+                non_portable: Vec::new(),
             });
         }
     }
     out
+}
+
+/// MCPs do `config.toml` do Codex.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodexMcpConfig {
+    pub servers: Vec<McpServer>,
+    /// Nomes presentes no arquivo, mas sem `command` nem `url`. Existem para o Codex: não
+    /// podem ser tratados como removidos nem sobrescritos.
+    pub unreadable: Vec<String>,
+}
+
+/// Lê os MCPs do Codex em modo somente-leitura. Arquivo ausente ou inválido é erro, e não uma
+/// lista vazia, para a sincronização não confundir falha de leitura com remoção.
+pub fn read_codex_mcp_config(path: &Path) -> anyhow::Result<CodexMcpConfig> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("ler {}", path.display()))?;
+    parse_codex_config(&text)
+}
+
+/// Interpreta a tabela `[mcp_servers.<nome>]` do `config.toml` do Codex.
+pub fn parse_codex_config(text: &str) -> anyhow::Result<CodexMcpConfig> {
+    // Sem repassar o erro do parser: ele cita o trecho do arquivo, que pode ter segredos.
+    let root: Value =
+        toml::from_str(text).map_err(|_| anyhow::anyhow!("config.toml do Codex inválido"))?;
+    let mut out = CodexMcpConfig::default();
+    let Some(section) = root.get("mcp_servers") else {
+        return Ok(out);
+    };
+    let Some(servers) = section.as_object() else {
+        bail!("`mcp_servers` do Codex não é uma tabela");
+    };
+    for (name, cfg) in servers {
+        let Some((mut transport, enabled)) = parse_server_entry(cfg) else {
+            out.unreadable.push(name.clone());
+            continue;
+        };
+        if let McpTransport::Http { headers, .. } = &mut transport {
+            *headers = parse_string_map(cfg.get("http_headers"));
+        }
+        out.servers.push(McpServer {
+            name: name.clone(),
+            provider: Provider::Codex,
+            scope: McpScope::User,
+            transport,
+            enabled,
+            status: if enabled {
+                McpStatus::Enabled
+            } else {
+                McpStatus::Disabled
+            },
+            tools: Vec::new(),
+            non_portable: codex_only_fields(cfg),
+        });
+    }
+    Ok(out)
+}
+
+/// Campos do Codex que mudam como o servidor sobe e não existem nos outros providers. Prazos e
+/// filtros de ferramentas ficam de fora: são preferências, o servidor funciona sem eles.
+fn codex_only_fields(cfg: &Value) -> Vec<&'static str> {
+    [
+        "bearer_token_env_var",
+        "cwd",
+        "env_http_headers",
+        "env_vars",
+        "http_headers_helper",
+    ]
+    .into_iter()
+    .filter(|key| match cfg.get(*key) {
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+        Some(Value::Null) | None => false,
+        Some(_) => true,
+    })
+    .collect()
 }
 
 fn read_agy_cached_tools(cache_dirs: &[PathBuf], server_name: &str) -> Vec<String> {
@@ -799,6 +890,7 @@ pub fn parse_agy_mcp_list(text: &str) -> Vec<McpServer> {
                 McpStatus::Disabled
             },
             tools: Vec::new(),
+            non_portable: Vec::new(),
         });
     }
     out
@@ -1197,6 +1289,78 @@ mod tests {
     }
 
     #[test]
+    fn le_fixture_do_config_do_codex() {
+        let raw = include_str!("../../tests/fixtures/mcp/sync-codex-config.toml");
+        let config = parse_codex_config(raw).unwrap();
+        assert!(config.unreadable.is_empty());
+        let get = |name: &str| config.servers.iter().find(|s| s.name == name).unwrap();
+        assert_eq!(config.servers.len(), 5);
+        assert!(config.servers.iter().all(|s| s.provider == Provider::Codex));
+
+        let stdio = get("teste-stdio");
+        assert_eq!(
+            stdio.transport,
+            McpTransport::Stdio {
+                command: "cmd".into(),
+                args: vec!["/c".into(), "echo".into(), "um".into()],
+                env: BTreeMap::from([("CHAVE".into(), "valor".into())]),
+            }
+        );
+        assert!(stdio.enabled && stdio.non_portable.is_empty());
+
+        // Prazos próprios não impedem a cópia; `env_vars` impede.
+        assert_eq!(get("intocado").non_portable, ["env_vars"]);
+        let off = get("desligado");
+        assert!(!off.enabled && off.non_portable.is_empty());
+        assert_eq!(off.status, McpStatus::Disabled);
+
+        let http = get("com-header");
+        assert_eq!(
+            http.transport,
+            McpTransport::Http {
+                url: "https://example.com/mcp".into(),
+                headers: BTreeMap::from([("X-Teste".into(), "abc".into())]),
+            }
+        );
+        assert_eq!(http.non_portable, ["bearer_token_env_var"]);
+    }
+
+    #[test]
+    fn config_do_codex_separa_falha_de_leitura_de_lista_vazia() {
+        assert_eq!(
+            parse_codex_config("model = \"x\"").unwrap(),
+            CodexMcpConfig::default()
+        );
+        let parcial = parse_codex_config("[mcp_servers.so-ligado]\nenabled = false").unwrap();
+        assert!(parcial.servers.is_empty());
+        assert_eq!(parcial.unreadable, ["so-ligado"]);
+
+        let erro =
+            parse_codex_config("[mcp_servers.a]\nenv = { TOKEN = \"segredo-abc").unwrap_err();
+        assert!(!format!("{erro:#}").contains("segredo-abc"));
+        assert!(parse_codex_config("mcp_servers = 1").is_err());
+        assert!(read_codex_mcp_config(Path::new("nao-existe/config.toml")).is_err());
+    }
+
+    /// Confere o leitor com o `config.toml` desta máquina, sem mostrar valores:
+    /// `cargo test codex_mcp_real -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn codex_mcp_real() {
+        let config = read_codex_mcp_config(&codex_config_path().unwrap()).unwrap();
+        for s in &config.servers {
+            println!(
+                "{} | {} | ativo: {} | só do Codex: {:?}",
+                s.name,
+                s.transport.kind_label(),
+                s.enabled,
+                s.non_portable
+            );
+        }
+        println!("sem command/url: {:?}", config.unreadable);
+    }
+
+    #[test]
     fn parse_fixture_agy_mcp_config() {
         let raw = include_str!("../../tests/fixtures/mcp/agy-mcp-config.json");
         let val: Value = serde_json::from_str(raw).unwrap();
@@ -1367,6 +1531,7 @@ mod tests {
                 enabled: true,
                 status: McpStatus::Enabled,
                 tools: Vec::new(),
+                non_portable: Vec::new(),
             },
             McpServer {
                 name: "outro".into(),
@@ -1379,6 +1544,7 @@ mod tests {
                 enabled: true,
                 status: McpStatus::Enabled,
                 tools: Vec::new(),
+                non_portable: Vec::new(),
             },
             McpServer {
                 name: "supa-app".into(),
@@ -1392,6 +1558,7 @@ mod tests {
                 enabled: false,
                 status: McpStatus::Disabled,
                 tools: Vec::new(),
+                non_portable: Vec::new(),
             },
         ];
 
