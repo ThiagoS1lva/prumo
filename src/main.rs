@@ -55,7 +55,6 @@ mod tests {
         const MAX_LINES: usize = 800;
         const LEGACY_CAPS: &[(&str, usize)] = &[
             ("src/app.rs", 3193),
-            ("src/sources/mcp.rs", 2187),
             ("src/sources/mcp_apply.rs", 1349),
             ("src/chat/acp.rs", 1270),
             ("src/sources/mcp_probe.rs", 1228),
