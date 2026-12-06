@@ -1,6 +1,6 @@
 //! Helpers puros de conversão de ações, entradas de usuário, políticas de sandbox e aprovações.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
@@ -25,66 +25,11 @@ pub(super) fn action_request(action: CodexAction, thread_id: &str) -> (&'static 
 pub(super) fn user_inputs(
     text: &str,
     images: &[Attachment],
-    cwd: &Path,
     temp_dirs: &mut Vec<PathBuf>,
     skill: Option<&SkillInvocation>,
 ) -> anyhow::Result<Vec<Value>> {
-    let mut inputs = Vec::new();
-    let mut text_start = 0;
-    let mut cursor = 0;
-    while cursor < text.len() {
-        if text[cursor..].starts_with('@')
-            && (cursor == 0
-                || text[..cursor]
-                    .chars()
-                    .next_back()
-                    .is_some_and(char::is_whitespace))
-        {
-            let start = cursor;
-            let (path_text, end) = if text[cursor..].starts_with("@\"") {
-                let from = cursor + 2;
-                if let Some(offset) = text[from..].find('"') {
-                    (&text[from..from + offset], from + offset + 1)
-                } else {
-                    cursor += 1;
-                    continue;
-                }
-            } else {
-                let from = cursor + 1;
-                let end = text[from..]
-                    .find(char::is_whitespace)
-                    .map_or(text.len(), |offset| from + offset);
-                (&text[from..end], end)
-            };
-            let path = PathBuf::from(path_text);
-            let path = if path.is_absolute() {
-                path
-            } else {
-                cwd.join(path)
-            };
-            if path.exists() {
-                if start > text_start {
-                    inputs.push(json!({"type":"text", "text": &text[text_start..start]}));
-                }
-                let name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path_text.to_owned());
-                inputs.push(json!({"type":"mention", "name": name, "path": path}));
-                cursor = end;
-                text_start = end;
-                continue;
-            }
-        }
-        cursor += text[cursor..]
-            .chars()
-            .next()
-            .expect("índice válido")
-            .len_utf8();
-    }
-    if text_start < text.len() || inputs.is_empty() {
-        inputs.push(json!({"type":"text", "text": &text[text_start..]}));
-    }
+    // O Codex recebe referências a arquivos locais no texto da mensagem.
+    let mut inputs = vec![json!({"type":"text", "text": text})];
     if let Some(skill) = skill {
         inputs.push(json!({"type":"skill", "name": skill.name, "path": skill.path}));
     }
@@ -143,7 +88,6 @@ pub(super) fn approval_key(id: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::{permission_policy, user_inputs};
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn modos_do_prumo_mapeiam_para_politica_e_sandbox_codex() {
@@ -183,29 +127,16 @@ mod tests {
     }
 
     #[test]
-    fn menção_existente_vira_user_input_mention_e_mantem_texto() {
-        let dir = std::env::temp_dir().join(format!(
-            "prumo-codex-mention-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("arquivo.rs"), "fn main() {}").unwrap();
-        let inputs = user_inputs(
-            "Veja @arquivo.rs por favor",
-            &[],
-            &dir,
-            &mut Vec::new(),
-            None,
-        )
-        .unwrap();
-        assert_eq!(inputs[0]["text"], "Veja ");
-        assert_eq!(inputs[1]["type"], "mention");
-        assert_eq!(inputs[1]["name"], "arquivo.rs");
-        assert_eq!(inputs[2]["text"], " por favor");
-        let _ = std::fs::remove_dir_all(dir);
+    fn menções_de_arquivos_permanecem_no_texto_enviado_ao_codex() {
+        use serde_json::json;
+
+        for text in [
+            "@CLAUDE.md",
+            r#"Compare @src/main.rs com @"docs/pasta com espaço/arquivo.md"."#,
+        ] {
+            let inputs = user_inputs(text, &[], &mut Vec::new(), None).unwrap();
+            assert_eq!(inputs, [json!({"type":"text", "text": text})]);
+        }
     }
 
     #[test]

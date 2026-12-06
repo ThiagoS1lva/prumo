@@ -209,7 +209,6 @@ impl CodexBackend {
         let input = user_inputs(
             text,
             images,
-            &cfg.cwd,
             &mut self.temp_image_dirs.0,
             cfg.skill.as_ref(),
         )?;

@@ -113,7 +113,7 @@ A troca de modo com o chat rodando vale a partir do próximo turno (`turn/start`
 5. **Transcrição somente leitura.** `codex_transcript.rs`: `thread/read` → `Item` (usuário, assistente, raciocínio, `commandExecution`/`fileChange`/`mcpToolCall`/`webSearch` como `Tool` com diff, compactação e erros como `Notice`), lido numa thread. Para detectar mudança de fora, compara o `updatedAt` (ou o mtime do `path`). Testes com uma fixture de `thread/read` capturada.
    *`feat: transcrição das conversas do Codex`*
 
-6. **Chat básico.** `chat/codex.rs` (`CodexBackend`): `thread/start` no primeiro envio, `thread/resume` nas existentes e `turn/start` com texto e menções (`@arquivo` → `mention`). Faz streaming de `agentMessage` e do raciocínio, monta os itens por `item/completed`, implementa `turn/interrupt`, `TurnDone` e erros, e encerra por ociosidade. O modo começa fixo em `plan` (somente leitura) até a etapa 7. O seletor "Nova conversa" passa a oferecer o Codex.
+6. **Chat básico.** `chat/codex.rs` (`CodexBackend`): `thread/start` no primeiro envio, `thread/resume` nas existentes e `turn/start` com o texto completo, incluindo caminhos inseridos com `@arquivo`. Faz streaming de `agentMessage` e do raciocínio, monta os itens por `item/completed`, implementa `turn/interrupt`, `TurnDone` e erros, e encerra por ociosidade. O modo começa fixo em `plan` (somente leitura) até a etapa 7. O seletor "Nova conversa" passa a oferecer o Codex.
    *`feat: chat do Codex (envio, streaming e interrupção)`*
 
 7. **Aprovações e modos.** Server requests de comando e de arquivo → `Approval` com diff; respostas conforme a tabela; os demais pedidos são recusados com mensagem. Os 4 modos mapeados, com troca por turno, checagem do `windowsSandbox/readiness` e aviso. Testes do mapeamento e do casamento de ids.
@@ -151,7 +151,7 @@ Digite `/` no início do rascunho para ver os comandos do Prumo e as skills habi
 ### 2. Invocar uma skill pelo compositor
 
 - Alimentar o menu existente em `src/ui/composer.rs` com o catálogo do projeto. Fazer busca por nome e descrição. Tab, Enter e clique completam o rascunho com `$nome-da-skill` e guardam o caminho do item escolhido. O envio continua sendo uma ação separada.
-- No envio, carregar a seleção junto com o rascunho e mantê-la se a mensagem entrar na fila. Emitir o marcador no texto e uma entrada `skill {name, path}` em `turn/start`, junto de texto, anexos e menções existentes. Se o usuário apagar ou alterar o marcador, descartar a seleção associada. Quando duas skills tiverem o mesmo nome, usar o caminho da opção escolhida e mostrar a pasta de origem no menu para distinguir as duas.
+- No envio, carregar a seleção junto com o rascunho e mantê-la se a mensagem entrar na fila. Emitir o marcador no texto e uma entrada `skill {name, path}` em `turn/start`, junto com o texto que contém as referências a arquivos e os anexos. Se o usuário apagar ou alterar o marcador, descartar a seleção associada. Quando duas skills tiverem o mesmo nome, usar o caminho da opção escolhida e mostrar a pasta de origem no menu para distinguir as duas.
 
 ### 3. Executar os primeiros comandos
 
