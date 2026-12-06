@@ -164,7 +164,8 @@ fn terminal_preserva_sessoes_ao_alternar_projetos_e_arquivos() {
         output.textures_delta.clear();
     };
     let wait_for = |app: &PrumoApp, project: &std::path::Path, marker: &str| {
-        let deadline = Instant::now() + Duration::from_secs(8);
+        // O PowerShell pode levar mais de 8 s para subir num runner frio do CI.
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !app.terminal_panel.test_contains(project, marker) {
             assert!(Instant::now() < deadline, "Saída esperada: {marker}");
             std::thread::sleep(Duration::from_millis(20));
