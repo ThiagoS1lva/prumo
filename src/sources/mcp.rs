@@ -1372,6 +1372,37 @@ fn codex_remove(
     Ok(())
 }
 
+/// Edita um servidor do Claude sem trocar nome nem escopo. O `add-json` recusa nome existente,
+/// então é remover e adicionar, devolvendo o anterior se o novo não entrar.
+pub fn replace_claude_server(
+    name: &str,
+    scope: McpScope,
+    new: &McpTransport,
+    old: &McpTransport,
+    cwd: &Path,
+) -> Result<(), SourceError> {
+    claude_add_json_args(name, scope, new).map_err(|e| SourceError::new(e.to_string()))?;
+    remove_server(Provider::Claude, name, scope, cwd)?;
+    add_or_restore(new, old, |transport| {
+        add_server(Provider::Claude, name, scope, transport, cwd)
+    })
+}
+
+fn add_or_restore(
+    new: &McpTransport,
+    old: &McpTransport,
+    mut add: impl FnMut(&McpTransport) -> Result<(), SourceError>,
+) -> Result<(), SourceError> {
+    let Err(mut error) = add(new) else {
+        return Ok(());
+    };
+    error.message = match add(old) {
+        Ok(()) => format!("{} (o servidor anterior foi mantido)", error.message),
+        Err(_) => format!("{} (e o anterior não pôde ser restaurado)", error.message),
+    };
+    Err(error)
+}
+
 pub fn set_agy_enabled(name: &str, enabled: bool, cwd: &Path) -> Result<(), SourceError> {
     let args = agy_toggle_args(name, enabled);
     run_cli("agy", &args, cwd, CLI_TIMEOUT)?;
@@ -1630,6 +1661,28 @@ mod tests {
         cli.remove("teste", cwd).unwrap();
         assert!(read_codex_mcp_config(&temp.0).unwrap().servers.is_empty());
         assert!(cli.remove("teste", cwd).is_err());
+    }
+
+    #[test]
+    fn edicao_no_claude_devolve_o_anterior_quando_o_novo_nao_entra() {
+        let server = |command: &str| McpTransport::Stdio {
+            command: command.into(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+        };
+        let (new, old) = (server("novo"), server("antigo"));
+        let mut added = Vec::new();
+        let result = add_or_restore(&new, &old, |t| {
+            added.push(t.clone());
+            if *t == new {
+                Err(SourceError::new("recusado"))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(result.unwrap_err().message.contains("anterior foi mantido"));
+        assert_eq!(added, [new.clone(), old.clone()]);
+        assert!(add_or_restore(&new, &old, |_| Ok(())).is_ok());
     }
 
     #[test]

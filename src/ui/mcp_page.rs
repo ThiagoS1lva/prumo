@@ -374,10 +374,18 @@ impl McpUiState {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         let refresh_cwd = Some(cwd.clone());
+        // O que o servidor editado tem hoje, para devolver se a troca falhar.
+        let original_transport = replace_original.as_ref().and_then(|(prov, sc, name)| {
+            self.servers
+                .iter()
+                .find(|s| s.provider == *prov && s.scope == *sc && s.name == *name)
+                .map(|s| s.transport.clone())
+        });
         std::thread::Builder::new()
             .name("mcp-save".into())
             .spawn(move || {
                 let run = || -> Result<String, SourceError> {
+                    let mut claude_in_place = None;
                     if let Some((orig_prov, orig_scope, orig_name)) = replace_original {
                         // Se renomeou ou mudou de escopo no Claude, remove o antigo primeiro.
                         let renamed = entries.len() == 1
@@ -385,12 +393,21 @@ impl McpUiState {
                                 || (orig_prov == Provider::Claude && scope != orig_scope));
                         if renamed {
                             let _ = mcp::remove_server(orig_prov, &orig_name, orig_scope, &cwd);
+                        } else if orig_prov == Provider::Claude {
+                            claude_in_place = original_transport;
                         }
                     }
                     let mut saved = 0usize;
                     for (name, transport) in &entries {
                         if target.includes_claude() {
-                            mcp::add_server(Provider::Claude, name, scope, transport, &cwd)?;
+                            match &claude_in_place {
+                                Some(old) => {
+                                    mcp::replace_claude_server(name, scope, transport, old, &cwd)?
+                                }
+                                None => {
+                                    mcp::add_server(Provider::Claude, name, scope, transport, &cwd)?
+                                }
+                            }
                             saved += 1;
                         }
                         if target.includes_agy() {
