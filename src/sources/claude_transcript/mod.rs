@@ -350,16 +350,26 @@ fn collect_results(v: &Value, results: &mut HashMap<String, ToolResult>) {
     let Some(blocks) = v.pointer("/message/content").and_then(Value::as_array) else {
         return;
     };
-    for b in blocks {
-        if b.get("type").and_then(Value::as_str) == Some("tool_result") {
-            results.insert(
-                str_field(b, "tool_use_id").to_string(),
-                ToolResult {
-                    text: truncate(strip_ansi(&result_text(b.get("content")))),
-                    is_error: b.get("is_error").and_then(Value::as_bool) == Some(true),
-                },
-            );
-        }
+    let tool_results = blocks
+        .iter()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"));
+    // O resultado estruturado vale para a linha toda: só serve quando ela tem um resultado só.
+    let extra = (tool_results.clone().count() == 1)
+        .then(|| v.get("toolUseResult").or_else(|| v.get("tool_use_result")))
+        .flatten();
+    for b in tool_results {
+        let is_error = b.get("is_error").and_then(Value::as_bool) == Some(true);
+        let friendly = extra
+            .filter(|_| !is_error)
+            .and_then(format::interaction_result);
+        results.insert(
+            str_field(b, "tool_use_id").to_string(),
+            ToolResult {
+                text: friendly
+                    .unwrap_or_else(|| truncate(strip_ansi(&result_text(b.get("content"))))),
+                is_error,
+            },
+        );
     }
 }
 

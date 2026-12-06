@@ -25,7 +25,20 @@ pub fn summarize(name: &str, input: &Value, cwd: &Path) -> String {
         "WebFetch" => format!("Abriu {}", s("url")),
         "Agent" | "Task" => format!("Subagente: {}", first_line(s("description"), 80)),
         "TodoWrite" => "Atualizou a lista de tarefas".into(),
-        "AskUserQuestion" => "Fez uma pergunta".into(),
+        "AskUserQuestion" => {
+            let questions = input.get("questions").and_then(Value::as_array);
+            let first = questions
+                .and_then(|q| q.first())
+                .and_then(|q| q.get("question"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            match questions.map_or(0, Vec::len) {
+                0 => "Fez uma pergunta".into(),
+                1 => format!("Perguntou: {}", first_line(first, 80)),
+                n => format!("Perguntou: {} (+{})", first_line(first, 70), n - 1),
+            }
+        }
+        "ExitPlanMode" => "Propôs um plano".into(),
         "Skill" => format!("Usou a skill `{}`", s("skill")),
         _ => match name.strip_prefix("mcp__") {
             Some(rest) => match rest.rsplit_once("__") {
@@ -43,8 +56,74 @@ pub fn format_input(name: &str, input: &Value) -> String {
     match name {
         "Bash" | "PowerShell" => s("command").unwrap_or_default().to_string(),
         "Agent" | "Task" => s("prompt").unwrap_or_default().to_string(),
+        "ExitPlanMode" => s("plan").unwrap_or_default().trim_end().to_string(),
+        "AskUserQuestion" => format_questions(input)
+            .unwrap_or_else(|| serde_json::to_string_pretty(input).unwrap_or_default()),
         _ => serde_json::to_string_pretty(input).unwrap_or_default(),
     }
+}
+
+/// Perguntas do `AskUserQuestion` em texto: a pergunta e as opções em lista.
+fn format_questions(input: &Value) -> Option<String> {
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let blocks: Vec<String> = input
+        .get("questions")?
+        .as_array()?
+        .iter()
+        .map(|q| {
+            let mut out = s(q, "question");
+            if q.get("multiSelect").and_then(Value::as_bool) == Some(true) {
+                out.push_str(" (várias)");
+            }
+            for o in q
+                .get("options")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let desc = s(o, "description");
+                out.push_str(&format!(
+                    "
+  - {}",
+                    s(o, "label")
+                ));
+                if !desc.is_empty() {
+                    out.push_str(&format!(" — {desc}"));
+                }
+            }
+            out
+        })
+        .collect();
+    (!blocks.is_empty()).then(|| {
+        blocks.join(
+            "
+
+",
+        )
+    })
+}
+
+/// Resultado legível do `toolUseResult` (JSONL) ou `tool_use_result` (stream) das ferramentas
+/// de interação: as respostas do `AskUserQuestion` e a aprovação do `ExitPlanMode`.
+pub(super) fn interaction_result(extra: &Value) -> Option<String> {
+    if let Some(answers) = extra.get("answers").and_then(Value::as_object) {
+        let lines: Vec<String> = answers
+            .iter()
+            .map(|(q, a)| format!("{q} → {}", a.as_str().unwrap_or("")))
+            .collect();
+        return Some(format!(
+            "Você respondeu:
+{}",
+            lines.join(
+                "
+"
+            )
+        ));
+    }
+    extra
+        .get("plan")
+        .is_some_and(Value::is_string)
+        .then(|| "Plano aprovado".to_string())
 }
 
 pub fn diff_for(name: &str, input: &Value) -> Option<Vec<DiffLine>> {

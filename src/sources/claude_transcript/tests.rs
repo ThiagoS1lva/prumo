@@ -321,3 +321,57 @@ fn transcricoes_reais() {
         .count();
     println!("{} sessões, {vazias} sem itens", files.len());
 }
+
+/// Ferramentas de uma captura real do stream-json passada pelo `Live` (linhas do chat ao vivo).
+fn live_tools(fixture: &str) -> Vec<Tool> {
+    let path = format!(
+        "{}/tests/fixtures/stream/{fixture}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut live = Live::new(Vec::new(), Path::new(CWD));
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let v: Value = serde_json::from_str(line).unwrap();
+        if matches!(v["type"].as_str(), Some("assistant" | "user")) {
+            live.push(&v);
+        }
+    }
+    live.items
+        .into_iter()
+        .filter_map(|i| match i {
+            Item::Tool(t) => Some(*t),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn pergunta_no_historico_mostra_opcoes_e_respostas() {
+    let tools = live_tools("pergunta.ndjson");
+    let ask = tools.iter().find(|t| t.name == "AskUserQuestion").unwrap();
+    assert_eq!(ask.summary, "Perguntou: Qual cor? (+1)");
+    assert!(
+        ask.input
+            .starts_with("Qual cor?\n  - Azul — Escolher a cor azul")
+    );
+    assert!(ask.input.contains("Quais frutas? (várias)"));
+    let result = ask.result.as_ref().unwrap();
+    assert_eq!(
+        result.text,
+        "Você respondeu:\nQual cor? → Verde\nQuais frutas? → Maçã, Pera"
+    );
+}
+
+#[test]
+fn plano_no_historico_mostra_texto_e_decisao() {
+    let tools = live_tools("plano.ndjson");
+    let plan = tools.iter().find(|t| t.name == "ExitPlanMode").unwrap();
+    assert_eq!(plan.summary, "Propôs um plano");
+    assert!(plan.input.starts_with("1. Criar o arquivo ola.txt"));
+    assert_eq!(plan.result.as_ref().unwrap().text, "Plano aprovado");
+
+    let tools = live_tools("plano-negado.ndjson");
+    let denied = tools.iter().find(|t| t.name == "ExitPlanMode").unwrap();
+    let result = denied.result.as_ref().unwrap();
+    assert!(result.is_error);
+    assert!(result.text.contains("continuar planejando"));
+}
