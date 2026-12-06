@@ -6,6 +6,7 @@
 mod chips;
 mod markdown;
 mod mention_menu;
+mod slash_links;
 mod slash_menu;
 
 use std::path::PathBuf;
@@ -268,12 +269,16 @@ impl PrumoApp {
                 } else {
                     format!("Escreva para o {}…", provider.label())
                 };
+                let slash_links = slash_links::SlashLinks {
+                    commands: &all_commands,
+                    anywhere: provider != Provider::Antigravity,
+                };
                 let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
                     let job = markdown_layout_job(
                         buf.as_str(),
                         wrap_width,
                         style::accent(ui),
-                        provider != Provider::Antigravity,
+                        &slash_links,
                     );
                     ui.fonts_mut(|f| f.layout_job(job))
                 };

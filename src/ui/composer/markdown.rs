@@ -7,6 +7,8 @@ use eframe::egui::{
 
 use crate::ui::style;
 
+use super::slash_links::{SlashLinks, linked_token_end};
+
 /// Converte bullets visuais (`• `) de volta para Markdown padrão (`- `) antes de enviar ao modelo.
 pub fn normalize_bullets_to_markdown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -79,13 +81,12 @@ pub(super) fn char_to_byte_index(s: &str, char_idx: usize) -> usize {
 /// Destaque de Markdown ao vivo para o `TextEdit`, preservando cada caractere 1-para-1 para não
 /// deslocar o cursor nem a seleção.
 ///
-/// `slash_anywhere` liga o destaque de `/skill` fora do começo da mensagem (o Antigravity só
-/// executa `/comando` no começo, então ali o destaque seria enganoso).
+/// `/comando` e `$skill` só ganham destaque quando existem em `links` (comandos reais do provider).
 pub(super) fn markdown_layout_job(
     text: &str,
     wrap_width: f32,
     accent_color: Color32,
-    slash_anywhere: bool,
+    links: &SlashLinks<'_>,
 ) -> LayoutJob {
     let mut job = LayoutJob {
         wrap: TextWrapping {
@@ -144,7 +145,7 @@ pub(super) fn markdown_layout_job(
         inline_code: &inline_code,
         accent: &accent,
         slash: &slash_fmt,
-        slash_anywhere,
+        links,
     };
 
     let mut in_fence = false;
@@ -153,22 +154,16 @@ pub(super) fn markdown_layout_job(
         let indent_len = chunk.len() - chunk.trim_start_matches([' ', '\t']).len();
         let trimmed = &chunk[indent_len..];
 
-        // Destaca `/comando` no início do texto (ignorando caminhos como `/usr/bin`).
+        // Destaca `/comando` (ou `$skill`) real no início do texto.
         if first_line {
             first_line = false;
-            if trimmed.starts_with('/') {
-                let token_end = trimmed
-                    .find(|c: char| c.is_whitespace())
-                    .unwrap_or(trimmed.len());
-                let token = &trimmed[..token_end];
-                if token.len() > 1 && !token[1..].contains(['/', '\\', ':']) {
-                    if indent_len > 0 {
-                        job.append(&chunk[..indent_len], 0.0, body.clone());
-                    }
-                    job.append(token, 0.0, slash_fmt.clone());
-                    append_inline_markdown(&trimmed[token_end..], &mut job, &formats);
-                    continue;
+            if let Some(end) = linked_token_end(chunk, indent_len, links, true) {
+                if indent_len > 0 {
+                    job.append(&chunk[..indent_len], 0.0, body.clone());
                 }
+                job.append(&chunk[indent_len..end], 0.0, slash_fmt.clone());
+                append_inline_markdown(&chunk[end..], &mut job, &formats);
+                continue;
             }
         }
 
@@ -260,7 +255,7 @@ struct InlineFormats<'a> {
     inline_code: &'a TextFormat,
     accent: &'a TextFormat,
     slash: &'a TextFormat,
-    slash_anywhere: bool,
+    links: &'a SlashLinks<'a>,
 }
 
 fn append_inline_markdown(chunk: &str, job: &mut LayoutJob, fmt: &InlineFormats<'_>) {
@@ -291,9 +286,8 @@ fn append_inline_markdown(chunk: &str, job: &mut LayoutJob, fmt: &InlineFormats<
             start = end;
             continue;
         }
-        if bytes[i] == b'/'
-            && fmt.slash_anywhere
-            && let Some(end) = slash_highlight_end(chunk, i)
+        if matches!(bytes[i], b'/' | b'$')
+            && let Some(end) = linked_token_end(chunk, i, fmt.links, false)
         {
             if i > start {
                 job.append(&chunk[start..i], 0.0, fmt.body.clone());
@@ -343,25 +337,6 @@ fn append_inline_markdown(chunk: &str, job: &mut LayoutJob, fmt: &InlineFormats<
     }
 }
 
-/// Devolve o fim (em bytes) de um `/comando` que começa em `slash_byte`: só depois de espaço ou
-/// no começo do trecho, e nunca caminhos (`/usr/bin`, `a/b`, `C:/x`) ou URLs.
-fn slash_highlight_end(chunk: &str, slash_byte: usize) -> Option<usize> {
-    if chunk[..slash_byte]
-        .chars()
-        .next_back()
-        .is_some_and(|prev| !prev.is_whitespace())
-    {
-        return None;
-    }
-    let after = &chunk[slash_byte + 1..];
-    let len = after.find(char::is_whitespace).unwrap_or(after.len());
-    let name = &after[..len];
-    if name.is_empty() || name.contains(['/', '\\', ':', '`', '*']) {
-        return None;
-    }
-    Some(slash_byte + 1 + len)
-}
-
 /// Devolve o índice final (em bytes) de uma menção `@caminho` ou `@"caminho com espaco"` em `chunk`.
 fn mention_highlight_end(chunk: &str, at_byte: usize) -> Option<usize> {
     let valid_boundary = match chunk[..at_byte].chars().next_back() {
@@ -400,7 +375,11 @@ mod tests {
     #[test]
     fn markdown_layouter_preserva_texto_exato() {
         let input = "# Título 😀\n• item com `codigo 🤔`, **negrito 🚀**, *italico*, @src/app.rs, @\"pasta com espaco/x.rs\" e email a@b.com\n```rust\nfn a() {}\n```\n";
-        let job = markdown_layout_job(input, 400.0, style::ACCENT_CLAUDE, true);
+        let links = SlashLinks {
+            commands: &[],
+            anywhere: true,
+        };
+        let job = markdown_layout_job(input, 400.0, style::ACCENT_CLAUDE, &links);
         assert_eq!(job.text, input);
         assert!(job.sections.len() >= 6);
 
@@ -415,30 +394,54 @@ mod tests {
         assert!(!accent_texts.iter().any(|t| t.contains("a@b.com")));
     }
 
-    #[test]
-    fn destaca_comando_barra_no_meio_do_texto_e_ignora_caminhos() {
-        let input = "use /plan agora, veja src/a.rs, /usr/bin e http://x.com\n```\n/clear\n```\n";
-        let job = markdown_layout_job(input, 400.0, style::ACCENT_CLAUDE, true);
+    fn accent_slashes(input: &str, links: &SlashLinks<'_>) -> Vec<String> {
+        let job = markdown_layout_job(input, 400.0, style::ACCENT_CLAUDE, links);
         assert_eq!(job.text, input);
-        let accent_texts: Vec<&str> = job
-            .sections
+        job.sections
             .iter()
             .filter(|s| s.format.color == style::ACCENT_CLAUDE)
-            .map(|s| &job.text[usize::from(s.byte_range.start)..usize::from(s.byte_range.end)])
-            .collect();
-        let slashes: Vec<_> = accent_texts.iter().filter(|t| t.starts_with('/')).collect();
-        assert_eq!(slashes, vec![&"/plan"]);
+            .map(|s| {
+                job.text[usize::from(s.byte_range.start)..usize::from(s.byte_range.end)].to_owned()
+            })
+            .filter(|t| t.starts_with(['/', '$']))
+            .collect()
     }
 
     #[test]
-    fn sem_slash_anywhere_so_destaca_no_comeco() {
-        let input = "use /plan agora";
-        let job = markdown_layout_job(input, 400.0, style::ACCENT_CLAUDE, false);
-        assert!(
-            job.sections
-                .iter()
-                .all(|s| s.format.color != style::ACCENT_CLAUDE)
-        );
+    fn destaca_so_comandos_reais_no_comeco_e_no_meio() {
+        let cmd = |name: &str, kind| crate::chat::session::SlashCommand {
+            name: name.into(),
+            description: String::new(),
+            argument_hint: None,
+            aliases: vec![],
+            kind,
+        };
+        let cmds = vec![
+            cmd("plan", crate::sources::commands::CommandKind::Builtin),
+            cmd("grill-me", crate::sources::commands::CommandKind::Skill),
+        ];
+        let links = SlashLinks {
+            commands: &cmds,
+            anywhere: true,
+        };
+        // Skill real no meio, comando nativo no meio, inexistente, caminho, URL e código ficam sem estilo.
+        let input = "use /grill-me, /plan, /nada, /usr/bin e http://x
+```
+/grill-me
+```
+";
+        assert_eq!(accent_slashes(input, &links), vec!["/grill-me"]);
+        // Comando nativo no começo ganha estilo.
+        assert_eq!(accent_slashes("/plan agora", &links), vec!["/plan"]);
+        // Comando inexistente no começo fica sem estilo.
+        assert!(accent_slashes("/nada agora", &links).is_empty());
+        // No Antigravity (`anywhere: false`) só vale no começo.
+        let agy = SlashLinks {
+            commands: &cmds,
+            anywhere: false,
+        };
+        assert!(accent_slashes("use /grill-me", &agy).is_empty());
+        assert_eq!(accent_slashes("/grill-me x", &agy), vec!["/grill-me"]);
     }
 
     #[test]
