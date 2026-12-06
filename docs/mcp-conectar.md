@@ -77,7 +77,7 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
    *`feat: adiciona o botão Conectar aos MCPs`*
 5. [x] **HTTP.** Teste pelo `curl.exe`, com servidor falso local, incluindo 401.
    *`feat: testa servidores MCP por HTTP`*
-6. [ ] **Autenticar no Codex.** `codex mcp login`, que abre o navegador: só com clique, prazo, encerrando apenas o `codex`; sucesso confirmado pelo `auth_status` de `codex mcp list --json`.
+6. [x] **Autenticar no Codex.** `codex mcp login`, que abre o navegador: só com clique, prazo, encerrando apenas o `codex`; sucesso confirmado pelo `auth_status` de `codex mcp list --json`.
    *`feat: autentica MCPs no Codex`*
 7. [ ] **Docs e versão.** `README.md`, `docs/PLANO.md`, `docs/mcp.md` e a próxima versão minor.
    *`docs: documenta o botão Conectar`*

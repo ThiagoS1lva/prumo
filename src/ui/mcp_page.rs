@@ -492,6 +492,10 @@ impl McpUiState {
                     self.busy = None;
                     match result {
                         Ok(()) => {
+                            // Um "pede login" de antes já não vale.
+                            self.tests.retain(|_, state| {
+                                !matches!(state, TestState::Done(ProbeResult::NeedsLogin))
+                            });
                             self.feedback = Some((ok_message, false));
                             self.editor = None;
                             self.confirm_remove = None;
@@ -675,6 +679,29 @@ impl McpUiState {
                 let res = mcp::claude_login(&name, &cwd).map(|_| ());
                 let _ = tx.send(McpTaskResult::Mutated {
                     ok_message: format!("Autenticação concluída para `{name}`."),
+                    result: res,
+                    refresh_cwd,
+                });
+                ctx.request_repaint();
+            })
+            .ok();
+    }
+
+    /// Abre o navegador do Codex e espera o login terminar.
+    pub fn spawn_codex_login(&mut self, name: String, cwd: PathBuf, ctx: &egui::Context) {
+        self.busy = Some(format!("Aguardando o login de `{name}` no Codex..."));
+        self.feedback = None;
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let refresh_cwd = Some(cwd.clone());
+        let codex_binary = self.codex_binary.clone();
+        std::thread::Builder::new()
+            .name("mcp-codex-login".into())
+            .spawn(move || {
+                let res = mcp::CodexCli::discover(codex_binary.as_deref())
+                    .and_then(|cli| cli.login(&name, &cwd));
+                let _ = tx.send(McpTaskResult::Mutated {
+                    ok_message: format!("Login de `{name}` concluído no Codex."),
                     result: res,
                     refresh_cwd,
                 });
@@ -1114,6 +1141,9 @@ impl PrumoApp {
             Some(RowAction::Login(name)) => {
                 self.mcp.spawn_claude_login(name, cwd.to_path_buf(), ctx);
             }
+            Some(RowAction::LoginCodex(name)) => {
+                self.mcp.spawn_codex_login(name, cwd.to_path_buf(), ctx);
+            }
             Some(RowAction::Logout(name)) => {
                 self.mcp.spawn_claude_logout(name, cwd.to_path_buf(), ctx);
             }
@@ -1323,18 +1353,28 @@ impl PrumoApp {
                 });
                 if let Some(state) = self.mcp.tests.get(&key) {
                     test_result_ui(ui, state);
-                    // Com o status "precisa autenticar", o botão já está na linha de cima.
+                    // No Claude com o status "precisa autenticar", o botão já está na linha de cima.
+                    let claude = is_claude_remote(s) && !matches!(status, McpStatus::NeedsAuth);
+                    let codex = s.provider == Provider::Codex
+                        && matches!(s.transport, McpTransport::Http { .. });
                     if matches!(state, TestState::Done(ProbeResult::NeedsLogin))
-                        && is_claude_remote(s)
-                        && !matches!(status, McpStatus::NeedsAuth)
+                        && (claude || codex)
                     {
                         ui.horizontal(|ui| {
                             ui.add_space(16.0);
+                            let (hint, next) = if codex {
+                                (
+                                    "Roda `codex mcp login` e abre o navegador",
+                                    RowAction::LoginCodex(s.name.clone()),
+                                )
+                            } else {
+                                ("Roda `claude mcp login`", RowAction::Login(s.name.clone()))
+                            };
                             if style::secondary_button(ui, RichText::new("Autenticar").size(12.0))
-                                .on_hover_text("Roda `claude mcp login`")
+                                .on_hover_text(hint)
                                 .clicked()
                             {
-                                action = Some(RowAction::Login(s.name.clone()));
+                                action = Some(next);
                             }
                         });
                     }
@@ -1351,6 +1391,7 @@ enum RowAction {
     ToggleAgy(String, bool),
     Remove(Provider, McpScope, String),
     Login(String),
+    LoginCodex(String),
     Logout(String),
     Test(McpServer),
     CancelTest(TestKey),
