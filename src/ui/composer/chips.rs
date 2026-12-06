@@ -9,6 +9,78 @@ use crate::app::{Action, PrumoApp};
 use crate::chat::{self, MODES};
 use crate::ui::{images, style, widgets};
 
+/// Entrada da faixa de anexos: id local, imagem pronta (se for imagem) e caminho (se for arquivo).
+pub(super) type StripEntry = (
+    u64,
+    Option<crate::chat::attachment::Attachment>,
+    Option<std::path::PathBuf>,
+);
+
+/// Chip de arquivo anexado: nome (truncado) e "x". Devolve `true` ao clicar em remover.
+fn file_chip(ui: &mut egui::Ui, id: &str, seq: u64, path: &std::path::Path) -> bool {
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into(),
+    );
+    let shown = if name.chars().count() > 28 {
+        format!("{}…", name.chars().take(27).collect::<String>())
+    } else {
+        name
+    };
+    let galley =
+        ui.painter()
+            .layout_no_wrap(shown, FontId::proportional(12.0), style::TEXT_PRIMARY);
+    let size = egui::vec2(galley.size().x + 40.0, 28.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    resp.on_hover_text(path.display().to_string());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(7), style::BG_PANEL);
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(7),
+        Stroke::new(1.0, style::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    widgets::paint_solar_icon(
+        ui,
+        widgets::SolarIcon::Paperclip,
+        Rect::from_center_size(
+            pos2(rect.left() + 13.0, rect.center().y),
+            egui::Vec2::splat(13.0),
+        ),
+        style::TEXT_MUTED,
+    );
+    ui.painter().galley(
+        pos2(rect.left() + 24.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        style::TEXT_PRIMARY,
+    );
+    let x_rect = Rect::from_center_size(
+        pos2(rect.right() - 11.0, rect.center().y),
+        egui::Vec2::splat(18.0),
+    );
+    let x_resp = ui
+        .interact(
+            x_rect,
+            ui.make_persistent_id(("remover_anexo", id, seq)),
+            Sense::click(),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("Remover arquivo");
+    ui.painter().text(
+        x_rect.center(),
+        Align2::CENTER_CENTER,
+        "x",
+        FontId::proportional(12.0),
+        if x_resp.hovered() {
+            style::TEXT_PRIMARY
+        } else {
+            style::TEXT_MUTED
+        },
+    );
+    x_resp.clicked()
+}
+
 impl PrumoApp {
     /// Chips abaixo do cartão: pasta do projeto, branch com o número de arquivos alterados e o
     /// anel do contexto (abre Cotas). À direita, a dica de teclado.
@@ -82,16 +154,23 @@ impl PrumoApp {
         });
     }
 
-    /// Miniaturas das imagens anexadas, com "x" para remover e indicador enquanto preparam.
+    /// Miniaturas das imagens anexadas (com "x" para remover e indicador enquanto preparam) e
+    /// chips com o nome dos outros arquivos.
     pub(super) fn attachment_strip(
         &mut self,
         ui: &mut egui::Ui,
         id: &str,
-        attachments: &[(u64, Option<crate::chat::attachment::Attachment>)],
+        attachments: &[StripEntry],
     ) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-            for (seq, ready) in attachments {
+            for (seq, ready, file) in attachments {
+                if let Some(path) = file {
+                    if file_chip(ui, id, *seq, path) {
+                        self.actions.push(Action::RemoveAttachment(id.into(), *seq));
+                    }
+                    continue;
+                }
                 let (rect, resp) =
                     ui.allocate_exact_size(egui::Vec2::splat(images::CHIP_THUMB), Sense::click());
                 match ready {

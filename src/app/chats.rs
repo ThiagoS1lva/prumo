@@ -96,22 +96,21 @@ impl PrumoApp {
             }
 
             // Imagem ainda em preparo: o botão já fica desligado, mas o Enter chega aqui.
-            if chat.attachments.iter().any(|a| a.ready.is_none()) {
+            if chat.attachments.iter().any(PendingAttachment::is_preparing) {
                 return;
             }
             let draft = crate::ui::composer::normalize_bullets_to_markdown(&std::mem::take(
                 &mut chat.draft,
             ));
             let quotes = std::mem::take(&mut chat.quotes);
-            let images = std::mem::take(&mut chat.attachments)
-                .into_iter()
-                .filter_map(|a| a.ready)
-                .collect();
+            let pending = std::mem::take(&mut chat.attachments);
+            let files: Vec<PathBuf> = pending.iter().filter_map(|a| a.file.clone()).collect();
+            let images = pending.into_iter().filter_map(|a| a.ready).collect();
             let skill = chat
                 .draft_skill
                 .take()
                 .filter(|skill| skill.matches_draft(&draft));
-            let text = Quote::compose(&quotes, &draft);
+            let text = attachment::with_files(Quote::compose(&quotes, &draft), &files);
             chat.send(
                 Outgoing {
                     text,
@@ -173,15 +172,20 @@ impl PrumoApp {
         pasted: Vec<Arc<egui::ColorImage>>,
         ctx: &egui::Context,
     ) {
-        if !self.chats.get(id).is_none_or(|c| c.supports_images()) {
-            self.notice("Este modelo não aceita imagens");
-            return;
-        }
-        let mut refused = Vec::new();
+        let images_ok = self.chats.get(id).is_none_or(|c| c.supports_images());
         let mut jobs: Vec<Box<dyn FnOnce() -> Result<Prepared, String> + Send>> = Vec::new();
+        let mut plain_files = Vec::new();
+        let mut refused = Vec::new();
+        let mut no_images = false;
         for path in files {
             if attachment::has_image_extension(&path) {
-                jobs.push(Box::new(move || attachment::prepare_file(&path)));
+                if images_ok {
+                    jobs.push(Box::new(move || attachment::prepare_file(&path)));
+                } else {
+                    no_images = true;
+                }
+            } else if path.is_file() {
+                plain_files.push(path);
             } else {
                 refused.push(
                     path.file_name()
@@ -191,16 +195,41 @@ impl PrumoApp {
             }
         }
         for image in pasted {
-            jobs.push(Box::new(move || attachment::prepare_color_image(&image)));
+            if images_ok {
+                jobs.push(Box::new(move || attachment::prepare_color_image(&image)));
+            } else {
+                no_images = true;
+            }
         }
         let room = attachment::MAX_PER_MESSAGE.saturating_sub(self.attachments_of(id).len());
-        let over = jobs.len() > room;
+        let over = jobs.len() + plain_files.len() > room;
+        let room = {
+            let take = plain_files.len().min(room);
+            for path in plain_files.into_iter().take(take) {
+                if self
+                    .attachments_of(id)
+                    .iter()
+                    .any(|a| a.file.as_ref() == Some(&path))
+                {
+                    continue;
+                }
+                self.attach_seq += 1;
+                let seq = self.attach_seq;
+                self.attachments_mut(id).push(PendingAttachment {
+                    id: seq,
+                    ready: None,
+                    file: Some(path),
+                });
+            }
+            room - take
+        };
         for job in jobs.into_iter().take(room) {
             self.attach_seq += 1;
             let seq = self.attach_seq;
             self.attachments_mut(id).push(PendingAttachment {
                 id: seq,
                 ready: None,
+                file: None,
             });
             let tx = self.attach_tx.clone();
             let ctx = ctx.clone();
@@ -213,12 +242,14 @@ impl PrumoApp {
         }
         if over {
             self.notice(format!(
-                "Até {} imagens por mensagem",
+                "Até {} anexos por mensagem",
                 attachment::MAX_PER_MESSAGE
             ));
+        } else if no_images {
+            self.notice("Este modelo não aceita imagens");
         } else if !refused.is_empty() {
             self.notice(format!(
-                "{}: formato não suportado (use PNG, JPEG, GIF ou WebP)",
+                "{}: só arquivos podem ser anexados (pastas não)",
                 refused.join(", ")
             ));
         }

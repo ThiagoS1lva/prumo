@@ -168,13 +168,13 @@ impl PrumoApp {
         }
         let supports_images = self.chats.get(id).is_none_or(|c| c.supports_images());
         // Cópia leve (o `Attachment` é um `Arc`): no máximo 10 por mensagem.
-        let attachments: Vec<(u64, Option<crate::chat::attachment::Attachment>)> = self
+        let attachments: Vec<chips::StripEntry> = self
             .attachments_of(id)
             .iter()
-            .map(|a| (a.id, a.ready.clone()))
+            .map(|a| (a.id, a.ready.clone(), a.file.clone()))
             .collect();
-        let preparing = attachments.iter().any(|(_, r)| r.is_none());
-        let has_images = attachments.iter().any(|(_, r)| r.is_some());
+        let preparing = self.attachments_of(id).iter().any(|a| a.is_preparing());
+        let has_images = !attachments.is_empty();
 
         let quotes_snapshot: Vec<crate::chat::session::Quote> = match self.chats.get(id) {
             Some(c) => c.quotes.clone(),
@@ -366,14 +366,12 @@ impl PrumoApp {
                 ui.add_space(6.0);
 
                 ui.horizontal(|ui| {
-                    if supports_images
-                        && style::icon_button(
-                            ui,
-                            widgets::SolarIcon::Paperclip,
-                            "Anexar imagens (ou cole com Ctrl+V, ou arraste para a conversa)",
-                        )
-                        .clicked()
-                    {
+                    let hint = if supports_images {
+                        "Anexar imagens e arquivos (ou cole com Ctrl+V, ou arraste para a conversa)"
+                    } else {
+                        "Anexar arquivos (este modelo não aceita imagens)"
+                    };
+                    if style::icon_button(ui, widgets::SolarIcon::Paperclip, hint).clicked() {
                         self.actions.push(Action::PickImages(id.into()));
                     }
                     mode_picker(ui, id, &mode, &mut self.actions);

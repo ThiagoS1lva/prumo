@@ -7,7 +7,7 @@
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use base64::Engine;
@@ -273,16 +273,67 @@ pub fn has_image_extension(path: &Path) -> bool {
         .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// Anexo do compositor: em preparo numa thread ou pronto para enviar.
+/// Anexo do compositor: imagem (em preparo numa thread ou pronta) ou arquivo qualquer, que
+/// segue por caminho.
 pub struct PendingAttachment {
     /// Identificador local, para casar o resultado da thread de preparo.
     pub id: u64,
     pub ready: Option<Attachment>,
+    /// Arquivo que não é imagem: vai como caminho no texto da mensagem, sem preparo.
+    pub file: Option<PathBuf>,
+}
+
+impl PendingAttachment {
+    /// Imagem ainda sendo decodificada (arquivos nunca ficam "em preparo").
+    pub fn is_preparing(&self) -> bool {
+        self.ready.is_none() && self.file.is_none()
+    }
+}
+
+/// Acrescenta ao texto a lista de arquivos anexados. O agente os lê pelos caminhos com as
+/// próprias ferramentas (o PDF, por exemplo, o `Read` do Claude abre direto).
+pub fn with_files(text: String, files: &[PathBuf]) -> String {
+    if files.is_empty() {
+        return text;
+    }
+    let list: Vec<String> = files.iter().map(|p| format!("- {}", p.display())).collect();
+    let block = format!(
+        "Arquivos anexados (leia pelos caminhos):\n{}",
+        list.join("\n")
+    );
+    if text.trim().is_empty() {
+        block
+    } else {
+        format!("{}\n\n{block}", text.trim_end())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arquivos_entram_como_lista_de_caminhos_no_fim() {
+        let files = [PathBuf::from("C:/docs/a.pdf"), PathBuf::from("b.csv")];
+        let out = with_files("resuma".into(), &files);
+        assert_eq!(
+            out,
+            "resuma\n\nArquivos anexados (leia pelos caminhos):\n- C:/docs/a.pdf\n- b.csv"
+        );
+        assert!(with_files(String::new(), &files).starts_with("Arquivos anexados"));
+        assert_eq!(with_files("oi".into(), &[]), "oi");
+        let preparando = PendingAttachment {
+            id: 1,
+            ready: None,
+            file: None,
+        };
+        let arquivo = PendingAttachment {
+            id: 2,
+            ready: None,
+            file: Some("x".into()),
+        };
+        assert!(preparando.is_preparing() && !arquivo.is_preparing());
+    }
     use image::{Rgb, RgbImage, Rgba, RgbaImage};
 
     fn png_bytes(img: DynamicImage) -> Vec<u8> {

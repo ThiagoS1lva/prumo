@@ -427,8 +427,9 @@ impl PrumoApp {
                         .name("seletor-imagens".into())
                         .spawn(move || {
                             let files = rfd::FileDialog::new()
-                                .set_title("Anexar imagens")
+                                .set_title("Anexar imagens e arquivos")
                                 .add_filter("Imagens", &attachment::EXTENSIONS)
+                                .add_filter("Todos os arquivos", &["*"])
                                 .pick_files()
                                 .unwrap_or_default();
                             if !files.is_empty() {

@@ -742,3 +742,37 @@ fn modal_de_uso_desenha_vazio_e_com_dados_sem_panico() {
     }
     assert!(app.actions.is_empty(), "o modal não deve fechar sozinho");
 }
+
+/// Arquivo que não é imagem entra como anexo por caminho (sem preparo); pasta é recusada e o
+/// mesmo arquivo não entra duas vezes.
+#[test]
+fn arquivo_comum_vira_anexo_por_caminho() {
+    use super::{PrumoApp, Workers};
+    use eframe::egui;
+
+    let ctx = egui::Context::default();
+    let (workers, _updates) = Workers::with_test_updates();
+    let mut app = PrumoApp::with_workers(
+        &ctx,
+        crate::config::Config::default(),
+        std::env::temp_dir(),
+        workers,
+    );
+    let dir = std::env::temp_dir().join(format!("prumo_anexo_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pdf = dir.join("relatorio.pdf");
+    std::fs::write(&pdf, b"%PDF-1.4").unwrap();
+
+    app.attach(
+        "novo",
+        vec![pdf.clone(), dir.clone(), pdf.clone()],
+        Vec::new(),
+        &ctx,
+    );
+    let list = app.attachments_of("novo");
+    assert_eq!(list.len(), 1, "a pasta é recusada e o duplicado ignorado");
+    assert_eq!(list[0].file.as_deref(), Some(pdf.as_path()));
+    assert!(!list[0].is_preparing());
+    assert!(app.attach_notice.is_some(), "a pasta gera aviso");
+    let _ = std::fs::remove_dir_all(&dir);
+}

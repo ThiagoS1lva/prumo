@@ -85,9 +85,9 @@ impl PrumoApp {
             egui::StrokeKind::Inside,
         );
         let text = if self.chats.get(id).is_none_or(|c| c.supports_images()) {
-            "Solte as imagens para anexar"
+            "Solte os arquivos para anexar"
         } else {
-            "Este modelo não aceita imagens"
+            "Solte os arquivos para anexar (imagens não são aceitas por este modelo)"
         };
         painter.text(
             rect.center(),
