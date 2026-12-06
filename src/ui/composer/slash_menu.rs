@@ -122,7 +122,7 @@ impl PrumoApp {
             && !pre_dismissed
             && let Some(trig) = &pre_trigger
         {
-            let matches = matches_for(all_commands, trig);
+            let matches = matches_for(all_commands, trig, provider);
             let dismiss_esc = (!matches.is_empty() || self.slash_menu.last_popup_rect.is_some())
                 && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
             if dismiss_esc {
@@ -236,7 +236,7 @@ impl PrumoApp {
         let was_open = self.slash_menu.last_popup_rect.take().is_some();
 
         if show_popup && let Some(trig) = post_trigger {
-            let matches = matches_for(all_commands, &trig);
+            let matches = matches_for(all_commands, &trig, provider);
             let mut catalog_status = None;
             if provider == Provider::Codex
                 && let Some(dir) = cwd
@@ -416,8 +416,16 @@ fn detect_slash_trigger(text: &str, cursor_chars: usize) -> Option<SlashTrigger>
 }
 
 /// Comandos oferecidos para o gatilho: no meio do texto só skills, porque os comandos nativos
-/// (`/plan`, `/compact`...) o provider só executa no começo da mensagem.
-fn matches_for<'a>(commands: &'a [SlashCommand], trig: &SlashTrigger) -> Vec<&'a SlashCommand> {
+/// (`/plan`, `/compact`...) o provider só executa no começo da mensagem. O Antigravity só aceita
+/// `/` no começo, então fora dele o menu não oferece nada.
+fn matches_for<'a>(
+    commands: &'a [SlashCommand],
+    trig: &SlashTrigger,
+    provider: Provider,
+) -> Vec<&'a SlashCommand> {
+    if !trig.at_start && provider == Provider::Antigravity {
+        return Vec::new();
+    }
     let mut found = filter_commands(commands, &trig.query);
     if !trig.at_start {
         found.retain(|command| command.kind != CommandKind::Builtin);
@@ -701,11 +709,14 @@ mod tests {
             cmd("planner", CommandKind::Skill),
         ];
         let start = detect_slash_trigger("/pl", 3).unwrap();
-        assert_eq!(matches_for(&cmds, &start).len(), 2);
+        assert_eq!(matches_for(&cmds, &start, Provider::Claude).len(), 2);
         let mid = detect_slash_trigger("usar /pl", 8).unwrap();
-        let found = matches_for(&cmds, &mid);
+        let found = matches_for(&cmds, &mid, Provider::Claude);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "planner");
+        // No Antigravity o menu não abre fora do começo, mas no começo segue igual.
+        assert!(matches_for(&cmds, &mid, Provider::Antigravity).is_empty());
+        assert_eq!(matches_for(&cmds, &start, Provider::Antigravity).len(), 2);
     }
 
     #[test]

@@ -269,7 +269,12 @@ impl PrumoApp {
                     format!("Escreva para o {}…", provider.label())
                 };
                 let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
-                    let job = markdown_layout_job(buf.as_str(), wrap_width, style::accent(ui));
+                    let job = markdown_layout_job(
+                        buf.as_str(),
+                        wrap_width,
+                        style::accent(ui),
+                        provider != Provider::Antigravity,
+                    );
                     ui.fonts_mut(|f| f.layout_job(job))
                 };
                 let mut output = egui::TextEdit::multiline(draft)

@@ -78,7 +78,15 @@ pub(super) fn char_to_byte_index(s: &str, char_idx: usize) -> usize {
 
 /// Destaque de Markdown ao vivo para o `TextEdit`, preservando cada caractere 1-para-1 para não
 /// deslocar o cursor nem a seleção.
-pub(super) fn markdown_layout_job(text: &str, wrap_width: f32, accent_color: Color32) -> LayoutJob {
+///
+/// `slash_anywhere` liga o destaque de `/skill` fora do começo da mensagem (o Antigravity só
+/// executa `/comando` no começo, então ali o destaque seria enganoso).
+pub(super) fn markdown_layout_job(
+    text: &str,
+    wrap_width: f32,
+    accent_color: Color32,
+    slash_anywhere: bool,
+) -> LayoutJob {
     let mut job = LayoutJob {
         wrap: TextWrapping {
             max_width: wrap_width,
@@ -136,6 +144,7 @@ pub(super) fn markdown_layout_job(text: &str, wrap_width: f32, accent_color: Col
         inline_code: &inline_code,
         accent: &accent,
         slash: &slash_fmt,
+        slash_anywhere,
     };
 
     let mut in_fence = false;
@@ -251,6 +260,7 @@ struct InlineFormats<'a> {
     inline_code: &'a TextFormat,
     accent: &'a TextFormat,
     slash: &'a TextFormat,
+    slash_anywhere: bool,
 }
 
 fn append_inline_markdown(chunk: &str, job: &mut LayoutJob, fmt: &InlineFormats<'_>) {
@@ -282,6 +292,7 @@ fn append_inline_markdown(chunk: &str, job: &mut LayoutJob, fmt: &InlineFormats<
             continue;
         }
         if bytes[i] == b'/'
+            && fmt.slash_anywhere
             && let Some(end) = slash_highlight_end(chunk, i)
         {
             if i > start {
@@ -389,7 +400,7 @@ mod tests {
     #[test]
     fn markdown_layouter_preserva_texto_exato() {
         let input = "# Título 😀\n• item com `codigo 🤔`, **negrito 🚀**, *italico*, @src/app.rs, @\"pasta com espaco/x.rs\" e email a@b.com\n```rust\nfn a() {}\n```\n";
-        let job = markdown_layout_job(input, 400.0, style::ACCENT_CLAUDE);
+        let job = markdown_layout_job(input, 400.0, style::ACCENT_CLAUDE, true);
         assert_eq!(job.text, input);
         assert!(job.sections.len() >= 6);
 
@@ -407,7 +418,7 @@ mod tests {
     #[test]
     fn destaca_comando_barra_no_meio_do_texto_e_ignora_caminhos() {
         let input = "use /plan agora, veja src/a.rs, /usr/bin e http://x.com\n```\n/clear\n```\n";
-        let job = markdown_layout_job(input, 400.0, style::ACCENT_CLAUDE);
+        let job = markdown_layout_job(input, 400.0, style::ACCENT_CLAUDE, true);
         assert_eq!(job.text, input);
         let accent_texts: Vec<&str> = job
             .sections
@@ -417,6 +428,17 @@ mod tests {
             .collect();
         let slashes: Vec<_> = accent_texts.iter().filter(|t| t.starts_with('/')).collect();
         assert_eq!(slashes, vec![&"/plan"]);
+    }
+
+    #[test]
+    fn sem_slash_anywhere_so_destaca_no_comeco() {
+        let input = "use /plan agora";
+        let job = markdown_layout_job(input, 400.0, style::ACCENT_CLAUDE, false);
+        assert!(
+            job.sections
+                .iter()
+                .all(|s| s.format.color != style::ACCENT_CLAUDE)
+        );
     }
 
     #[test]
