@@ -41,7 +41,7 @@ Sondados com chamadas **somente de leitura**, sem abrir conversa nem gastar cota
 - **Aprovações (`ServerRequest`, respondidas com o mesmo `id`):**
   - `item/commandExecution/requestApproval {itemId, command, cwd, reason}` → `{decision: "accept" | "acceptForSession" | "decline" | "cancel" | {acceptWithExecpolicyAmendment}}`.
   - `item/fileChange/requestApproval {itemId, reason, grantRoot}` → `{decision: "accept" | "acceptForSession" | "decline" | "cancel"}`; o diff vem do `fileChange` já recebido em `item/started`.
-  - Também existem `item/permissions/requestApproval`, `item/tool/requestUserInput` e `mcpServer/elicitation/request`: no começo, recusar com uma mensagem clara.
+  - Também existem `item/permissions/requestApproval` (vira cartão de permissão; Permitir sempre usa `scope: "session"`) e `item/tool/requestUserInput` (vira cartão de perguntas; a resposta é `answers[id].answers`). Os dois ficam em `chat/codex/requests.rs`. Método desconhecido recebe erro JSON-RPC `-32601`.
 - **Modelos:** `model/list` → `[{id, displayName, description, supportedReasoningEfforts: [{reasoningEffort, description}], defaultReasoningEffort, inputModalities: ["text", "image"], isDefault, hidden}]`. Hoje: `gpt-6.2-sol` (padrão) e `gpt-6.2-astra`, entre outros; esforços de `low` a `max`, mais `ultra`.
 - **Sandbox no Windows:** `windowsSandbox/readiness` e `windowsSandbox/setupStart` existem; `workspace-write` depende do sandbox do Windows estar configurado (o app desktop já o configurou nesta máquina).
 - **Terminal:** `codex resume <id>` (no cwd da conversa) retoma no TUI.

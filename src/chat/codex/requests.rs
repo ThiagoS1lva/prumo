@@ -1,0 +1,304 @@
+//! Pedidos do app-server do Codex ao usuário (`item/*/requestApproval`, `requestUserInput`)
+//! convertidos em cartões, e as respostas de volta, no formato do schema gerado por
+//! `codex app-server generate-json-schema`.
+
+use serde_json::{Value, json};
+
+use crate::chat::backend::{Answer, Approval};
+use crate::chat::request::{Question, QuestionOption, RequestKind};
+use crate::sources::claude_transcript::Item;
+
+/// Pedido do servidor esperando a resposta do usuário.
+pub(super) struct PendingRequest {
+    pub id: Value,
+    pub method: String,
+    pub params: Value,
+}
+
+/// Cartão para o pedido; `None` quando o Prumo não sabe responder a este método.
+pub(super) fn to_approval(
+    key: String,
+    method: &str,
+    params: &Value,
+    items: &[Item],
+) -> Option<Approval> {
+    match method {
+        "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
+            Some(tool_approval(key, method, params, items))
+        }
+        "item/permissions/requestApproval" => Some(permissions_approval(key, params)),
+        "item/tool/requestUserInput" => {
+            let questions = parse_questions(params);
+            if questions.is_empty() {
+                return None;
+            }
+            let summary = if questions.len() == 1 {
+                "Uma pergunta para você".to_string()
+            } else {
+                format!("{} perguntas para você", questions.len())
+            };
+            Some(Approval::request(
+                key,
+                RequestKind::Questions(questions),
+                summary,
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// Resultado JSON-RPC da resposta do usuário.
+pub(super) fn response(pending: &PendingRequest, approval: &Approval, answer: Answer) -> Value {
+    match pending.method.as_str() {
+        "item/permissions/requestApproval" => match answer {
+            Answer::Allow | Answer::Submit => {
+                json!({ "permissions": pending.params["permissions"], "scope": "turn" })
+            }
+            Answer::AllowAlways => {
+                json!({ "permissions": pending.params["permissions"], "scope": "session" })
+            }
+            Answer::Deny => json!({ "permissions": {} }),
+        },
+        "item/tool/requestUserInput" => {
+            let RequestKind::Questions(questions) = &approval.kind else {
+                return json!({ "answers": {} });
+            };
+            let refuse = matches!(answer, Answer::Deny);
+            let answers: serde_json::Map<String, Value> = questions
+                .iter()
+                .map(|q| {
+                    let list = if refuse { Vec::new() } else { q.answers() };
+                    (q.id.clone(), json!({ "answers": list }))
+                })
+                .collect();
+            json!({ "answers": answers })
+        }
+        _ => json!({ "decision": decision(answer) }),
+    }
+}
+
+fn decision(answer: Answer) -> &'static str {
+    match answer {
+        Answer::Allow | Answer::Submit => "accept",
+        Answer::AllowAlways => "acceptForSession",
+        Answer::Deny => "decline",
+    }
+}
+
+fn tool_approval(key: String, method: &str, params: &Value, items: &[Item]) -> Approval {
+    let item_id = params
+        .get("itemId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let tool = items.iter().find_map(|item| match item {
+        Item::Tool(tool) if tool.id == item_id => Some(tool.as_ref()),
+        _ => None,
+    });
+    let (summary, detail, diff) = if let Some(tool) = tool {
+        (tool.summary.clone(), tool.input.clone(), tool.diff.clone())
+    } else if method.contains("commandExecution") {
+        let command = params
+            .get("command")
+            .and_then(Value::as_str)
+            .unwrap_or("comando");
+        (
+            format!("Rodar `{}`", command.trim()),
+            command.to_owned(),
+            None,
+        )
+    } else {
+        (
+            "Editar arquivos".into(),
+            str_of(params, "reason").to_owned(),
+            None,
+        )
+    };
+    Approval::permission(key, summary, detail, diff, true, false)
+}
+
+/// Pedido de permissões extras do sandbox: pastas para ler ou gravar e acesso à rede.
+fn permissions_approval(key: String, params: &Value) -> Approval {
+    let perms = &params["permissions"];
+    let mut lines = Vec::new();
+    let fs = &perms["fileSystem"];
+    for (field, label) in [("read", "Ler"), ("write", "Gravar")] {
+        for path in fs[field].as_array().into_iter().flatten() {
+            if let Some(path) = path.as_str() {
+                lines.push(format!("{label} {path}"));
+            }
+        }
+    }
+    for entry in fs["entries"].as_array().into_iter().flatten() {
+        let access = match str_of(entry, "access") {
+            "read" => "Ler",
+            "write" => "Gravar",
+            "deny" => "Bloquear",
+            other => other,
+        };
+        let path = &entry["path"];
+        let target = match str_of(path, "type") {
+            "path" => str_of(path, "path").to_owned(),
+            "glob_pattern" => str_of(path, "pattern").to_owned(),
+            _ => path["value"]["kind"]
+                .as_str()
+                .unwrap_or("?")
+                .replace('_', " "),
+        };
+        lines.push(format!("{access} {target}"));
+    }
+    if perms["network"]["enabled"].as_bool() == Some(true) {
+        lines.push("Acessar a rede".into());
+    }
+    let summary = match str_of(params, "reason").trim() {
+        "" => "Pede permissões extras do sandbox".to_string(),
+        reason => format!("Pede permissões extras: {reason}"),
+    };
+    Approval::permission(key, summary, lines.join("\n"), None, true, false)
+}
+
+fn parse_questions(params: &Value) -> Vec<Question> {
+    params["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|q| {
+            let id = q.get("id")?.as_str()?.to_string();
+            let options: Vec<QuestionOption> = q["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|o| {
+                    Some(QuestionOption {
+                        label: o.get("label")?.as_str()?.to_string(),
+                        description: str_of(o, "description").to_string(),
+                    })
+                })
+                .collect();
+            let mut question = Question::new(
+                id,
+                str_of(q, "header").to_string(),
+                str_of(q, "question").to_string(),
+                options,
+            );
+            question.allow_other =
+                q["isOther"].as_bool() == Some(true) || question.options.is_empty();
+            question.secret = q["isSecret"].as_bool() == Some(true);
+            Some(question)
+        })
+        .collect()
+}
+
+fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pending(method: &str, params: Value) -> PendingRequest {
+        PendingRequest {
+            id: json!(7),
+            method: method.into(),
+            params,
+        }
+    }
+
+    fn user_input_params() -> Value {
+        json!({
+            "threadId": "t", "turnId": "u", "itemId": "i", "isBlocking": true,
+            "questions": [
+                {"id": "banco", "header": "Banco", "question": "Qual banco?", "isOther": true,
+                 "options": [{"label": "PostgreSQL", "description": "Relacional"},
+                             {"label": "SQLite", "description": "Arquivo local"}]},
+                {"id": "chave", "header": "Chave", "question": "Qual a chave da API?",
+                 "isSecret": true, "options": null},
+            ],
+        })
+    }
+
+    #[test]
+    fn request_user_input_vira_perguntas_e_responde_por_id() {
+        let p = pending("item/tool/requestUserInput", user_input_params());
+        let mut approval = to_approval("k".into(), &p.method, &p.params, &[]).unwrap();
+        let RequestKind::Questions(qs) = &mut approval.kind else {
+            panic!("esperava perguntas");
+        };
+        assert_eq!(approval.summary, "2 perguntas para você");
+        assert!(qs[0].allow_other && !qs[0].multi);
+        assert!(qs[1].allow_other && qs[1].secret && qs[1].options.is_empty());
+        qs[0].toggle(1);
+        qs[1].other = "abc123".into();
+        assert_eq!(
+            response(&p, &approval, Answer::Submit),
+            json!({"answers": {"banco": {"answers": ["SQLite"]}, "chave": {"answers": ["abc123"]}}})
+        );
+        assert_eq!(
+            response(&p, &approval, Answer::Deny),
+            json!({"answers": {"banco": {"answers": []}, "chave": {"answers": []}}})
+        );
+    }
+
+    #[test]
+    fn permissoes_extras_listam_pastas_e_rede() {
+        let p = pending(
+            "item/permissions/requestApproval",
+            json!({
+                "itemId": "i", "threadId": "t", "turnId": "u", "cwd": "C:/projeto",
+                "startedAtMs": 0, "reason": "instalar dependências",
+                "permissions": {
+                    "fileSystem": {"entries": [
+                        {"access": "write", "path": {"type": "path", "path": "C:/cache"}},
+                        {"access": "read", "path": {"type": "special", "value": {"kind": "project_roots"}}},
+                    ]},
+                    "network": {"enabled": true},
+                },
+            }),
+        );
+        let approval = to_approval("k".into(), &p.method, &p.params, &[]).unwrap();
+        assert_eq!(approval.kind, RequestKind::Permission);
+        assert_eq!(
+            approval.summary,
+            "Pede permissões extras: instalar dependências"
+        );
+        assert_eq!(
+            approval.detail,
+            "Gravar C:/cache\nLer project roots\nAcessar a rede"
+        );
+        assert_eq!(
+            response(&p, &approval, Answer::Allow),
+            json!({"permissions": p.params["permissions"], "scope": "turn"})
+        );
+        assert_eq!(
+            response(&p, &approval, Answer::AllowAlways)["scope"],
+            "session"
+        );
+        assert_eq!(
+            response(&p, &approval, Answer::Deny),
+            json!({"permissions": {}})
+        );
+    }
+
+    #[test]
+    fn comando_continua_com_decisao() {
+        let p = pending(
+            "item/commandExecution/requestApproval",
+            json!({"itemId": "x", "command": " cargo test "}),
+        );
+        let approval = to_approval("k".into(), &p.method, &p.params, &[]).unwrap();
+        assert_eq!(approval.summary, "Rodar `cargo test`");
+        assert_eq!(
+            response(&p, &approval, Answer::AllowAlways),
+            json!({"decision": "acceptForSession"})
+        );
+        assert_eq!(
+            response(&p, &approval, Answer::Deny),
+            json!({"decision": "decline"})
+        );
+    }
+
+    #[test]
+    fn metodo_desconhecido_nao_vira_cartao() {
+        assert!(to_approval("k".into(), "item/tool/call", &json!({}), &[]).is_none());
+    }
+}

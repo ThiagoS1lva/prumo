@@ -1,6 +1,7 @@
 //! Backend de chat Codex: um app-server exclusivo por conversa.
 
 mod helpers;
+mod requests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,9 +17,7 @@ use super::codex_protocol::ModelInfo;
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
 
-use helpers::{
-    SandboxPolicy, action_request, approval_decision, approval_key, permission_policy, user_inputs,
-};
+use helpers::{SandboxPolicy, action_request, approval_key, permission_policy, user_inputs};
 
 struct ConnectionResult {
     rpc: Option<crate::sources::codex_rpc::CodexRpc>,
@@ -56,7 +55,7 @@ pub struct CodexBackend {
     interrupt_pending: bool,
     turn_id: Option<String>,
     report_id: bool,
-    pending_approvals: HashMap<String, Value>,
+    pending_approvals: HashMap<String, requests::PendingRequest>,
     models: Vec<ModelInfo>,
     selected_model: Option<String>,
     selected_effort: Option<String>,
@@ -338,12 +337,12 @@ impl ChatBackend for CodexBackend {
         }
     }
     fn answer_approval(&mut self, approval: crate::chat::backend::Approval, answer: Answer) {
-        let Some(id) = self.pending_approvals.remove(&approval.id) else {
+        let Some(pending) = self.pending_approvals.remove(&approval.id) else {
             return;
         };
-        let decision = approval_decision(answer);
+        let result = requests::response(&pending, &approval, answer);
         if let Some(rpc) = &self.rpc {
-            let _ = rpc.respond(id, json!({"decision": decision}));
+            let _ = rpc.respond(pending.id, result);
         }
     }
     fn setup_sandbox(&mut self) -> anyhow::Result<()> {
@@ -577,54 +576,29 @@ impl ChatBackend for CodexBackend {
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 let params = &request["params"];
-                match method {
-                    "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
-                        let item_id = params
-                            .get("itemId")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        let is_command = method.contains("commandExecution");
-                        let tool = self.items.iter().find_map(|item| match item {
-                            Item::Tool(tool) if tool.id == item_id => Some(tool.as_ref()),
-                            _ => None,
-                        });
-                        let (summary, detail, diff) = if let Some(tool) = tool {
-                            (tool.summary.clone(), tool.input.clone(), tool.diff.clone())
-                        } else if is_command {
-                            let command = params
-                                .get("command")
-                                .and_then(Value::as_str)
-                                .unwrap_or("comando");
-                            (
-                                format!("Rodar `{}`", command.trim()),
-                                command.to_owned(),
-                                None,
-                            )
-                        } else {
-                            (
-                                "Editar arquivos".into(),
-                                params
-                                    .get("reason")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default()
-                                    .to_owned(),
-                                None,
-                            )
-                        };
-                        let key = approval_key(&id);
-                        self.pending_approvals.insert(key.clone(), id);
-                        out.push(BackendEvent::Approval(
-                            crate::chat::backend::Approval::permission(
-                                key, summary, detail, diff, true, false,
-                            ),
-                        ));
+                let key = approval_key(&id);
+                match requests::to_approval(key.clone(), method, params, &self.items) {
+                    Some(approval) => {
+                        self.pending_approvals.insert(
+                            key,
+                            requests::PendingRequest {
+                                id,
+                                method: method.to_owned(),
+                                params: params.clone(),
+                            },
+                        );
+                        out.push(BackendEvent::Approval(approval));
                     }
-                    _ => {
+                    None => {
                         self.items.push(Item::Notice {
                             text: "Pedido do Codex não suportado".into(),
                             detail: Some(format!("{method}: o Prumo recusou este pedido.")),
                         });
-                        let _ = rpc.respond(id, json!({"decision":"decline", "message":"Este tipo de pedido ainda não é suportado pelo Prumo."}));
+                        let _ = rpc.respond_error(
+                            id,
+                            -32601,
+                            "Este tipo de pedido ainda não é suportado pelo Prumo.",
+                        );
                     }
                 }
             }

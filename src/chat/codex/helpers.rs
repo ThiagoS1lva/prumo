@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::super::attachment::Attachment;
-use super::super::backend::{Answer, CodexAction};
+use super::super::backend::CodexAction;
 use super::super::codex_protocol::SkillInvocation;
 
 pub(super) fn action_request(action: CodexAction, thread_id: &str) -> (&'static str, Value) {
@@ -140,14 +140,6 @@ pub(super) fn approval_key(id: &Value) -> String {
     serde_json::to_string(id).unwrap_or_default()
 }
 
-pub(super) fn approval_decision(answer: Answer) -> &'static str {
-    match answer {
-        Answer::Allow => "accept",
-        Answer::AllowAlways => "acceptForSession",
-        Answer::Deny | Answer::Submit => "decline",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{permission_policy, user_inputs};
@@ -182,24 +174,12 @@ mod tests {
     }
 
     #[test]
-    fn respostas_de_aprovacao_preservam_id_jsonrpc_e_decisao() {
+    fn respostas_de_aprovacao_preservam_id_jsonrpc() {
         let original = serde_json::json!(42);
         let key = super::approval_key(&original);
         let mut pending = std::collections::HashMap::new();
         pending.insert(key.clone(), original.clone());
         assert_eq!(pending.remove(&key), Some(original));
-        assert_eq!(
-            super::approval_decision(crate::chat::backend::Answer::Allow),
-            "accept"
-        );
-        assert_eq!(
-            super::approval_decision(crate::chat::backend::Answer::AllowAlways),
-            "acceptForSession"
-        );
-        assert_eq!(
-            super::approval_decision(crate::chat::backend::Answer::Deny),
-            "decline"
-        );
     }
 
     #[test]
