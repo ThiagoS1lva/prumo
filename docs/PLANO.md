@@ -20,6 +20,7 @@
 | Escopo v0.2 | Chat do Claude dentro do app, para substituir o terminal no dia a dia (como o T3 Code). Integrado na release v0.3.0; detalhes na seção 10. |
 | Escopo v0.3 | Chat do Antigravity via `agy acp` ([`docs/v0.3.md`](v0.3.md)), refinamento de UI/UX ([`docs/v0.4.md`](v0.4.md)), autocomplete `/`, leitor lateral `.md`, Solar Icons, rolagem virtualizada e imagens no chat ([`docs/imagens.md`](imagens.md)). |
 | Escopo v0.4 | Integração com Git e GitHub via `git` e `gh`, em [`docs/github.md`](github.md): estado da branch na sidebar (feito), **aba "Alterações"** no painel lateral direito com os arquivos alterados (+/-, letra de estado) e o diff de cada um sem abrir o arquivo (só leitura), card de PR/CI, issues e ponte para o chat. |
+| Testar MCPs | Desde a v0.12.0, a página de MCPs tem o botão "Conectar" por linha, com clique e prazo de 120 s ([`mcp-conectar.md`](mcp-conectar.md)). |
 | MCPs compartilhados | Desde a v0.11.0, os MCPs globais são sincronizados entre Claude, Antigravity e Codex pelos CLIs oficiais ([`mcp-sync.md`](mcp-sync.md)). |
 | Worktrees | Não existem no Prumo (decisão, não pendência). |
 | **Credenciais** | **O Prumo nunca lê nem usa tokens OAuth.** Toda informação de cota vem dos binários oficiais (`claude`, `agy`). Os dois fornecedores proíbem usar o token da assinatura em ferramentas de terceiros, sob risco de suspensão da conta. |
@@ -66,6 +67,7 @@ src/
     mcp.rs               descoberta RO, CRUD via CLI (`claude mcp`/`agy mcp`/`codex mcp`), importador JSON e overrides por projeto
     mcp_sync.rs          planejador puro da sincronização de MCPs e o histórico
     mcp_apply.rs         executa o plano pelos CLIs, com releitura e cópia de segurança
+    mcp_probe.rs         testa um servidor MCP (processo local ou `curl` HTTP) e explica a falha
   ui/
     titlebar.rs      barra de título customizada (marca, breadcrumb, controles da janela)
     rail.rs          faixa de ícones (conversas, nova, alterações, GitHub, cotas, configurações)
@@ -285,7 +287,7 @@ Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atuali
 - **Login do Antigravity pelo Prumo:** o `agy` não tem subcomando `auth` (só o login do app). Hoje a página do Antigravity só orienta a entrar pelo app; se uma versão nova do `agy` trouxer `auth login`/`status`, ligar como no Claude (`src/ui/account.rs`).
 - **Tema claro.**
 - **Codex:** `/plan` com modo de colaboração, `turn/steer`, outros escopos de `/review` e blocos de subagentes seguem na seção "Depois" de [`codex.md`](codex.md). A v0.9.0 adicionou comandos `/` e skills, incluindo `/compact` e `/review` das alterações locais.
-- **Botão "Conectar" nos MCPs:** planejado em [`mcp-conectar.md`](mcp-conectar.md), ainda sem implementação.
+- **Botão "Conectar" nos MCPs:** o que ficou fora (SSE, "testar todos", login de MCP no Antigravity) está na seção "Depois" de [`mcp-conectar.md`](mcp-conectar.md).
 - **MCPs compartilhados:** o que ficou fora de [`mcp-sync.md`](mcp-sync.md) está na seção "Depois" de lá (OpenCode como destino, controle por projeto no Codex, headers HTTP no Codex e estado ligado/desligado).
 - **Arrastar e soltar para reordenar projetos** (hoje: "Mover para cima/baixo" no menu do projeto).
 - **Extras de configuração vistos na maquete da v0.5** ([`DESIGN.md`](DESIGN.md), seção 10): heatmap de uso por dia no painel de cotas, ordem manual da sidebar, aviso de turno concluído com o app em segundo plano, abrir a pasta de dados em "Sobre", ligar o GitHub em todos os projetos, excluir conversas arquivadas em lote e busca dentro das configurações.

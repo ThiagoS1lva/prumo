@@ -2,7 +2,7 @@
 
 Planejamento para **visualizar, adicionar, editar, remover, habilitar/desabilitar, testar, autenticar e controlar por projeto** servidores MCP para os dois providers (**Claude Code** e **Antigravity**), mantendo a leveza do `egui`, a interoperabilidade com os CLIs oficiais e as regras de [`CLAUDE.md`](../CLAUDE.md).
 
-> **v0.11.0:** o **Codex** entrou como terceiro provider (`~/.codex/config.toml`, `codex mcp`), e os MCPs globais passaram a ser sincronizados entre os três. O que vale para o Codex, os limites de cópia e a sincronização estão em [`mcp-sync.md`](mcp-sync.md). Este documento registra o desenho original, com Claude e Antigravity; a tela hoje é `src/ui/mcp_page.rs`, nas Configurações.
+> **v0.11.0:** o **Codex** entrou como terceiro provider (`~/.codex/config.toml`, `codex mcp`), e os MCPs globais passaram a ser sincronizados entre os três. O que vale para o Codex, os limites de cópia e a sincronização estão em [`mcp-sync.md`](mcp-sync.md); o botão **Conectar** (v0.12.0), que testa o servidor e explica a falha, em [`mcp-conectar.md`](mcp-conectar.md). Este documento registra o desenho original, com Claude e Antigravity; a tela hoje é `src/ui/mcp_page.rs`, nas Configurações.
 
 ## Decisões
 
