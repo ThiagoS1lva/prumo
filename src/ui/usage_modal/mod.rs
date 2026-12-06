@@ -30,27 +30,42 @@ use snapshot::{Cached, Query, Snapshot};
 /// Por quanto tempo a mensagem da exportação fica na tela.
 const NOTICE_TIME: Duration = Duration::from_secs(8);
 
-/// A janela semanal de cada agente com cota lida (Claude e Codex), para a projeção.
+/// A janela semanal de cada agente com cota lida, para a projeção. O Claude e o Codex têm um
+/// grupo só; o Antigravity tem um por família de modelos, e a janela leva o nome do grupo.
 fn weekly_quotas(usage: &HashMap<Provider, UsageState>) -> Vec<(Provider, UsageWindow)> {
-    [Provider::Claude, Provider::Codex]
-        .into_iter()
-        .filter_map(|provider| {
-            let Some(Ok(result)) = usage.get(&provider)?.result.as_ref() else {
-                return None;
-            };
-            let group = result
+    let mut out = Vec::new();
+    for provider in [Provider::Claude, Provider::Codex, Provider::Antigravity] {
+        let Some(Ok(result)) = usage.get(&provider).and_then(|u| u.result.as_ref()) else {
+            continue;
+        };
+        let groups: Vec<_> = if provider == Provider::Antigravity {
+            result.groups.iter().collect()
+        } else {
+            result
                 .groups
                 .iter()
                 .find(|g| g.name.is_none())
-                .or_else(|| result.groups.first())?;
+                .or_else(|| result.groups.first())
+                .into_iter()
+                .collect()
+        };
+        for group in groups {
             let weekly = group
                 .windows
                 .iter()
                 .find(|w| w.kind == WindowKind::Weekly && w.label == "Semanal")
-                .or_else(|| group.windows.iter().find(|w| w.kind == WindowKind::Weekly))?;
-            Some((provider, weekly.clone()))
-        })
-        .collect()
+                .or_else(|| group.windows.iter().find(|w| w.kind == WindowKind::Weekly));
+            let Some(weekly) = weekly else { continue };
+            let mut window = weekly.clone();
+            if provider == Provider::Antigravity
+                && let Some(name) = &group.name
+            {
+                window.label = format!("{name} · {}", window.label);
+            }
+            out.push((provider, window));
+        }
+    }
+    out
 }
 
 /// Abre o diálogo de salvar e grava o CSV do período mostrado. `None` se o usuário cancelou;
