@@ -38,7 +38,8 @@ Nunca ler `auth.json`, `.credentials.json` ou tokens OAuth.
 ## Estado
 
 - Fatias 1 a 5 prontas (dados, agregador, Codex, modal com gráfico, cartões e filtros). O modal abre pelo botão **Uso** do bloco de cotas da sidebar (seção 6.8 do `DESIGN.md`).
-- Falta: heatmap, quebra por projeto, ranking de conversas (fatia 6); projeção de cota, comparação e CSV (fatia 7).
+- Fatia 6 pronta: mapa de calor, quebra por projeto/modelo/agente e ranking de conversas.
+- Falta: projeção de cota, comparação entre períodos e CSV (fatia 7).
 
 ## Medições
 

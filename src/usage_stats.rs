@@ -6,16 +6,10 @@
 //! a hora repetida soma num bucket só e a pulada fica vazia (o Brasil não tem mais horário de
 //! verão, então não vale complicar).
 
-// Sem consumidor até o modal de uso (docs/tokens.md, fatia 5). Quando passar a ser usado, o
-// compilador avisa que a expectativa não se cumpriu: remova esta linha.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "o modal de uso ainda não existe")
-)]
-
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use chrono::{DateTime, Duration, NaiveDateTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDateTime, TimeZone, Timelike, Utc};
 
 use crate::model::{Provider, Tokens, UsageEvent};
 
@@ -62,6 +56,7 @@ pub struct Filter {
 }
 
 impl Filter {
+    #[cfg(test)]
     pub fn new(from: DateTime<Utc>, to: DateTime<Utc>) -> Self {
         Self {
             from,
@@ -215,11 +210,12 @@ pub fn total(events: &[UsageEvent], filter: &Filter) -> Sum {
     sum
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Dimension {
-    Provider,
+    #[default]
     Project,
     Model,
+    Provider,
 }
 
 /// Soma por provider, projeto ou modelo, do maior consumo de tokens para o menor.
@@ -245,6 +241,80 @@ pub fn breakdown(
             .then_with(|| a.0.cmp(&b.0))
     });
     out
+}
+
+/// Tokens por dia da semana (segunda = 0) e hora local, para o mapa de calor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heatmap {
+    pub cells: [[u64; 24]; 7],
+    pub max: u64,
+}
+
+pub fn heatmap<Tz: TimeZone>(events: &[UsageEvent], filter: &Filter, tz: &Tz) -> Heatmap {
+    let mut cells = [[0u64; 24]; 7];
+    for e in events.iter().filter(|e| filter.matches(e)) {
+        let local = e.at.with_timezone(tz);
+        cells[local.weekday().num_days_from_monday() as usize][local.hour() as usize] +=
+            e.tokens.total();
+    }
+    let max = cells.iter().flatten().copied().max().unwrap_or(0);
+    Heatmap { cells, max }
+}
+
+/// Uma conversa no ranking de consumo.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionRank {
+    pub provider: Provider,
+    pub session: Arc<str>,
+    pub project: Arc<str>,
+    /// Modelo que mais consumiu na conversa.
+    pub model: Arc<str>,
+    pub sum: Sum,
+}
+
+/// As `n` conversas que mais consumiram tokens na janela.
+pub fn top_sessions(events: &[UsageEvent], filter: &Filter, n: usize) -> Vec<SessionRank> {
+    struct Acc {
+        project: Arc<str>,
+        sum: Sum,
+        by_model: HashMap<Arc<str>, u64>,
+    }
+    let mut groups: HashMap<(Provider, Arc<str>), Acc> = HashMap::new();
+    for e in events.iter().filter(|e| filter.matches(e)) {
+        let acc = groups
+            .entry((e.provider, e.session.clone()))
+            .or_insert_with(|| Acc {
+                project: e.project.clone(),
+                sum: Sum::default(),
+                by_model: HashMap::new(),
+            });
+        acc.sum.add(e);
+        *acc.by_model.entry(e.model.clone()).or_default() += e.tokens.total();
+    }
+    let mut ranked: Vec<SessionRank> = groups
+        .into_iter()
+        .map(|((provider, session), acc)| SessionRank {
+            provider,
+            session,
+            project: acc.project,
+            model: acc
+                .by_model
+                .into_iter()
+                .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+                .map(|(m, _)| m)
+                .unwrap_or_else(|| Arc::from("")),
+            sum: acc.sum,
+        })
+        .collect();
+    ranked.sort_by(|a, b| {
+        b.sum
+            .tokens
+            .total()
+            .cmp(&a.sum.tokens.total())
+            .then_with(|| a.session.cmp(&b.session))
+    });
+    ranked.truncate(n);
+    ranked
 }
 
 #[cfg(test)]
@@ -416,6 +486,43 @@ mod tests {
         e.tokens.input = 10;
         let t = total(&[e], &Filter::new(utc(20, 0, 0), utc(21, 0, 0)));
         assert_eq!(t.cache_ratio(), Some(0.9));
+    }
+
+    #[test]
+    fn mapa_de_calor_usa_dia_da_semana_e_hora_locais() {
+        // 20/11/2026 é sexta. 01:30 UTC do dia 21 é 22:30 de sexta em Brasília.
+        let eventos = [
+            claude(utc(21, 1, 30), 7),
+            claude(utc(21, 1, 59), 3),
+            claude(utc(21, 15, 0), 5), // sábado 12h
+        ];
+        let f = Filter::new(utc(20, 0, 0), utc(22, 0, 0));
+        let h = heatmap(&eventos, &f, &brt());
+        assert_eq!(h.cells[4][22], 10, "sexta, 22h");
+        assert_eq!(h.cells[5][12], 5, "sábado, 12h");
+        assert_eq!(h.max, 10);
+        assert_eq!(heatmap(&[], &f, &brt()).max, 0);
+    }
+
+    #[test]
+    fn ranking_agrupa_por_conversa_e_traz_o_modelo_dominante() {
+        let mut a1 = evento(utc(20, 12, 0), Provider::Claude, "D:/a", "opus", 5);
+        a1.session = "conversa-a".into();
+        let mut a2 = evento(utc(20, 13, 0), Provider::Claude, "D:/a", "haiku", 1);
+        a2.session = "conversa-a".into();
+        let mut b = evento(utc(20, 14, 0), Provider::Codex, "D:/b", "gpt", 20);
+        b.session = "conversa-b".into();
+        let mut c = evento(utc(20, 14, 0), Provider::Claude, "D:/c", "opus", 2);
+        c.session = "conversa-c".into();
+        let f = Filter::new(utc(20, 0, 0), utc(21, 0, 0));
+        let r = top_sessions(&[a1, a2, b, c], &f, 2);
+        assert_eq!(r.len(), 2);
+        assert_eq!(&*r[0].session, "conversa-b");
+        assert_eq!(r[0].provider, Provider::Codex);
+        assert_eq!(&*r[1].session, "conversa-a");
+        assert_eq!(&*r[1].model, "opus");
+        assert_eq!(r[1].sum.responses, 2);
+        assert_eq!(r[1].sum.tokens.output, 6);
     }
 
     #[test]

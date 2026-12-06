@@ -4,6 +4,7 @@
 
 mod chart;
 mod fmt;
+mod panels;
 mod snapshot;
 
 use std::path::Path;
@@ -17,12 +18,13 @@ use eframe::egui::{
 };
 
 use crate::app::{Action, PrumoApp};
+use crate::model::Thread;
 use crate::model::{Provider, UsageEvent};
 use crate::projects;
 use crate::ui::settings::{select_width, settings_modal_size};
 use crate::ui::style;
 use crate::ui::widgets::{self, SolarIcon};
-use crate::usage_stats::{Granularity, change_percent};
+use crate::usage_stats::{Dimension, Granularity, change_percent};
 use snapshot::{Cached, Query, Snapshot};
 
 /// Estado do modal: aberto ou não, escolhas do usuário e o último resumo calculado.
@@ -30,6 +32,8 @@ use snapshot::{Cached, Query, Snapshot};
 pub struct UsageModal {
     pub open: bool,
     query: Query,
+    /// Aba da quebra "Onde foi o gasto".
+    breakdown: Dimension,
     cache: Option<Cached>,
 }
 
@@ -76,6 +80,7 @@ impl PrumoApp {
             .provider
             .map_or_else(|| style::accent_in(ctx), style::accent_of);
         let loading = !self.threads_loaded;
+        let threads = &self.threads;
         let mut close = false;
         let response = egui::Modal::new(egui::Id::unique("uso_tokens"))
             .backdrop_color(Color32::from_black_alpha(150))
@@ -109,7 +114,14 @@ impl PrumoApp {
                             .id_salt("uso_tokens_corpo")
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                body(ui, snapshot, &mut modal.query, accent, loading);
+                                body(
+                                    ui,
+                                    snapshot,
+                                    (&mut modal.query, &mut modal.breakdown),
+                                    threads,
+                                    accent,
+                                    loading,
+                                );
                             });
                     }
                 });
@@ -216,7 +228,7 @@ fn choices(
 }
 
 /// Caixa dos segmentos (Hora/Dia, períodos), como o `.seg` da maquete.
-fn seg_group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+pub(super) fn seg_group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(style::BG_BASE)
         .stroke(Stroke::new(1.0, style::BORDER))
@@ -230,7 +242,14 @@ fn seg_group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
         });
 }
 
-fn body(ui: &mut Ui, s: &Snapshot, query: &mut Query, accent: Color32, loading: bool) {
+fn body(
+    ui: &mut Ui,
+    s: &Snapshot,
+    (query, tab): (&mut Query, &mut Dimension),
+    threads: &[Thread],
+    accent: Color32,
+    loading: bool,
+) {
     ui.spacing_mut().item_spacing.y = 14.0;
     stat_cards(ui, s);
     card(ui, |ui| {
@@ -262,6 +281,23 @@ fn body(ui: &mut Ui, s: &Snapshot, query: &mut Query, accent: Color32, loading: 
             );
         }
     });
+    let gap = ui.spacing().item_spacing.y;
+    let (left, right) = (
+        (ui.available_width() - gap) * 0.56,
+        (ui.available_width() - gap) * 0.44,
+    );
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        ui.allocate_ui_with_layout(Vec2::new(left, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(left);
+            panels::heatmap_card(ui, &s.heatmap, s.heatmap_days, accent);
+        });
+        ui.allocate_ui_with_layout(Vec2::new(right, 0.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(right);
+            panels::breakdown_card(ui, tab, s.breakdown(*tab));
+        });
+    });
+    panels::ranking_card(ui, &s.sessions, threads);
     ui.horizontal(|ui| {
         let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
         ui.painter()
@@ -278,7 +314,7 @@ fn body(ui: &mut Ui, s: &Snapshot, query: &mut Query, accent: Color32, loading: 
 }
 
 /// Cartão `BG_SURFACE` com borda, como `.ucard2` da maquete.
-fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+pub(super) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
         .fill(style::BG_SURFACE)
         .stroke(Stroke::new(1.0, style::BORDER))

@@ -7,8 +7,12 @@ use chrono::{DateTime, TimeZone, Utc};
 
 use crate::model::{Provider, UsageEvent};
 use crate::usage_stats::{
-    Bucket, Filter, Granularity, Options, Sum, bucketize, options, previous_window, total, window,
+    Bucket, Dimension, Filter, Granularity, Heatmap, Options, SessionRank, Sum, breakdown,
+    bucketize, heatmap, options, previous_window, top_sessions, total, window,
 };
+
+/// Conversas no ranking.
+pub const SESSION_RANK_SIZE: usize = 5;
 
 /// O que o usuário escolheu nos controles do cabeçalho.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +75,12 @@ pub struct Snapshot {
     /// `false` quando o histórico lido não cobre o período anterior inteiro (o Claude Code apaga
     /// transcrições antigas): a variação seria enganosa.
     pub previous_is_complete: bool,
+    pub heatmap: Heatmap,
+    /// Dias que o mapa de calor cobre (no mínimo 7, mesmo com a janela menor).
+    pub heatmap_days: i64,
+    /// Quebra por projeto, modelo e agente, na ordem de `Dimension`.
+    pub breakdowns: [Vec<(String, Sum)>; 3],
+    pub sessions: Vec<SessionRank>,
     /// Projetos e modelos para os filtros (sem filtrar por eles, para poder trocar de escolha).
     pub options: Options,
 }
@@ -100,13 +110,23 @@ impl Snapshot {
         let (from, to) = window(now, query.granularity, query.count, tz);
         let filter = query.filter(from, to);
         let (pfrom, pto) = previous_window(from, to);
+        let heat_from = from.min(to - chrono::Duration::days(7));
         Self {
+            heatmap: heatmap(events, &query.filter(heat_from, to), tz),
+            heatmap_days: (to - heat_from).num_days(),
+            breakdowns: [Dimension::Project, Dimension::Model, Dimension::Provider]
+                .map(|d| breakdown(events, &filter, d)),
+            sessions: top_sessions(events, &filter, SESSION_RANK_SIZE),
             buckets: bucketize(events, &filter, query.granularity, tz),
             total: total(events, &filter),
             previous: total(events, &query.filter(pfrom, pto)),
             previous_is_complete: history_covers(events, &filter, pfrom),
             options: options(events, from, to, query.provider),
         }
+    }
+
+    pub fn breakdown(&self, dimension: Dimension) -> &[(String, Sum)] {
+        &self.breakdowns[dimension as usize]
     }
 
     pub fn is_empty(&self) -> bool {
@@ -188,6 +208,28 @@ mod tests {
         assert_eq!(s.buckets.len(), 2);
         assert_eq!(s.total.tokens.output, 150);
         assert_eq!(s.previous.tokens.output, 30);
+    }
+
+    #[test]
+    fn quebras_ficam_na_ordem_do_enum_dimension() {
+        let eventos = [evento(utc(20, 15), Provider::Codex, "D:/proj", 7)];
+        let s = Snapshot::build(&eventos, &Query::default(), utc(20, 18), &brt());
+        assert_eq!(s.breakdown(Dimension::Project)[0].0, "D:/proj");
+        assert_eq!(s.breakdown(Dimension::Model)[0].0, "m");
+        assert_eq!(s.breakdown(Dimension::Provider)[0].0, "Codex");
+        assert_eq!(s.sessions.len(), 1);
+        assert_eq!(s.heatmap.max, 7);
+    }
+
+    #[test]
+    fn mapa_de_calor_cobre_pelo_menos_sete_dias() {
+        let q = Query {
+            granularity: Granularity::Hour,
+            count: 24,
+            ..Query::default()
+        };
+        let s = Snapshot::build(&[], &q, utc(20, 18), &brt());
+        assert_eq!(s.heatmap_days, 7);
     }
 
     #[test]
