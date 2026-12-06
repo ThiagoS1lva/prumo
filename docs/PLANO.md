@@ -289,8 +289,9 @@ Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atuali
 - **Codex:** `/plan` com modo de colaboração, `turn/steer`, outros escopos de `/review` e blocos de subagentes seguem na seção "Depois" de [`codex.md`](codex.md). A v0.9.0 adicionou comandos `/` e skills, incluindo `/compact` e `/review` das alterações locais.
 - **Botão "Conectar" nos MCPs:** o que ficou fora (SSE, "testar todos", login de MCP no Antigravity) está na seção "Depois" de [`mcp-conectar.md`](mcp-conectar.md).
 - **MCPs compartilhados:** o que ficou fora de [`mcp-sync.md`](mcp-sync.md) está na seção "Depois" de lá (OpenCode como destino, controle por projeto no Codex, headers HTTP no Codex e estado ligado/desligado).
+- **Uso de tokens** ([`tokens.md`](tokens.md)): o que ficou fora do modal é sobrepor o período anterior ao gráfico (hoje só a variação nos cartões), abrir a conversa ao clicar no ranking, mostrar a atividade (passos) do Antigravity como série própria e preço do Codex para o US$. O índice em disco só entra se a leitura pesar com meses de histórico.
 - **Arrastar e soltar para reordenar projetos** (hoje: "Mover para cima/baixo" no menu do projeto).
-- **Extras de configuração vistos na maquete da v0.5** ([`DESIGN.md`](DESIGN.md), seção 10): heatmap de uso por dia no painel de cotas, ordem manual da sidebar, aviso de turno concluído com o app em segundo plano, abrir a pasta de dados em "Sobre", ligar o GitHub em todos os projetos, excluir conversas arquivadas em lote e busca dentro das configurações.
+- **Extras de configuração vistos na maquete da v0.5** ([`DESIGN.md`](DESIGN.md), seção 10): ordem manual da sidebar, aviso de turno concluído com o app em segundo plano, abrir a pasta de dados em "Sobre", ligar o GitHub em todos os projetos, excluir conversas arquivadas em lote e busca dentro das configurações.
 
 ## 10. v0.2: chat do Claude
 

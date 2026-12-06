@@ -7,9 +7,10 @@ mod fmt;
 mod panels;
 mod snapshot;
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use eframe::egui::{
@@ -17,15 +18,65 @@ use eframe::egui::{
     UiBuilder, Vec2, pos2,
 };
 
-use crate::app::{Action, PrumoApp};
-use crate::model::Thread;
-use crate::model::{Provider, UsageEvent};
+use crate::app::{Action, PrumoApp, UsageState};
+use crate::model::{Provider, Thread, UsageEvent, UsageWindow, WindowKind};
 use crate::projects;
 use crate::ui::settings::{select_width, settings_modal_size};
 use crate::ui::style;
 use crate::ui::widgets::{self, SolarIcon};
 use crate::usage_stats::{Dimension, Granularity, change_percent};
 use snapshot::{Cached, Query, Snapshot};
+
+/// Por quanto tempo a mensagem da exportação fica na tela.
+const NOTICE_TIME: Duration = Duration::from_secs(8);
+
+/// A janela semanal de cada agente com cota lida (Claude e Codex), para a projeção.
+fn weekly_quotas(usage: &HashMap<Provider, UsageState>) -> Vec<(Provider, UsageWindow)> {
+    [Provider::Claude, Provider::Codex]
+        .into_iter()
+        .filter_map(|provider| {
+            let Some(Ok(result)) = usage.get(&provider)?.result.as_ref() else {
+                return None;
+            };
+            let group = result
+                .groups
+                .iter()
+                .find(|g| g.name.is_none())
+                .or_else(|| result.groups.first())?;
+            let weekly = group
+                .windows
+                .iter()
+                .find(|w| w.kind == WindowKind::Weekly && w.label == "Semanal")
+                .or_else(|| group.windows.iter().find(|w| w.kind == WindowKind::Weekly))?;
+            Some((provider, weekly.clone()))
+        })
+        .collect()
+}
+
+/// Abre o diálogo de salvar e grava o CSV do período mostrado. `None` se o usuário cancelou;
+/// senão a mensagem e se deu certo.
+fn export_csv(snapshot: &Snapshot) -> Option<(String, bool)> {
+    let name = format!(
+        "uso-de-tokens-{}.csv",
+        chrono::Local::now().format("%Y-%m-%d")
+    );
+    let path: PathBuf = rfd::FileDialog::new()
+        .set_title("Exportar uso de tokens")
+        .set_file_name(name)
+        .add_filter("CSV", &["csv"])
+        .save_file()?;
+    Some(
+        match std::fs::write(&path, crate::usage_stats::to_csv(&snapshot.buckets)) {
+            Ok(()) => {
+                let file = path
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                (format!("CSV salvo em {file}"), true)
+            }
+            Err(e) => (format!("Não foi possível salvar o CSV: {e}"), false),
+        },
+    )
+}
 
 /// Estado do modal: aberto ou não, escolhas do usuário e o último resumo calculado.
 #[derive(Default)]
@@ -35,6 +86,8 @@ pub struct UsageModal {
     /// Aba da quebra "Onde foi o gasto".
     breakdown: Dimension,
     cache: Option<Cached>,
+    /// Resultado da última exportação (mensagem, deu certo, quando), mostrado por alguns segundos.
+    notice: Option<(String, bool, Instant)>,
 }
 
 impl UsageModal {
@@ -60,15 +113,17 @@ impl PrumoApp {
         let now = Utc::now();
         let mut modal = std::mem::take(&mut self.usage_modal);
         let generation = self.usage_generation;
+        let quotas = weekly_quotas(&self.usage);
         if !modal
             .cache
             .as_ref()
-            .is_some_and(|c| c.is_fresh(generation, &modal.query, now))
+            .is_some_and(|c| c.is_fresh(generation, &modal.query, &quotas, now))
         {
             modal.cache = Some(Cached::compute(
                 &self.usage_events,
                 generation,
                 &modal.query,
+                quotas,
                 now,
             ));
         }
@@ -82,6 +137,7 @@ impl PrumoApp {
         let loading = !self.threads_loaded;
         let threads = &self.threads;
         let mut close = false;
+        let mut export = false;
         let response = egui::Modal::new(egui::Id::unique("uso_tokens"))
             .backdrop_color(Color32::from_black_alpha(150))
             .frame(
@@ -107,7 +163,7 @@ impl PrumoApp {
                 );
                 ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
                     ui.set_clip_rect(rect);
-                    header(ui, &mut modal, rect);
+                    header(ui, &mut modal, rect, &mut export);
                     let snapshot = modal.cache.as_ref().map(|c| &c.snapshot);
                     if let Some(snapshot) = snapshot {
                         egui::ScrollArea::vertical()
@@ -126,6 +182,18 @@ impl PrumoApp {
                     }
                 });
             });
+        if export && let Some(cache) = &modal.cache {
+            modal.notice = export_csv(&cache.snapshot).map(|(m, ok)| (m, ok, Instant::now()));
+        }
+        if modal
+            .notice
+            .as_ref()
+            .is_some_and(|(_, _, at)| at.elapsed() > NOTICE_TIME)
+        {
+            modal.notice = None;
+        } else if modal.notice.is_some() {
+            ctx.request_repaint_after(NOTICE_TIME);
+        }
         self.usage_modal = modal;
         if close || response.should_close() {
             self.actions.push(Action::CloseUsage);
@@ -134,7 +202,7 @@ impl PrumoApp {
 }
 
 /// Título, frase de apoio e a barra de controles; termina com o divisor do cabeçalho.
-fn header(ui: &mut Ui, modal: &mut UsageModal, modal_rect: egui::Rect) {
+fn header(ui: &mut Ui, modal: &mut UsageModal, modal_rect: egui::Rect, export: &mut bool) {
     ui.label(
         RichText::new("Uso de tokens")
             .font(FontId::new(20.0, style::bold_family()))
@@ -170,6 +238,9 @@ fn header(ui: &mut Ui, modal: &mut UsageModal, modal_rect: egui::Rect) {
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if style::secondary_button(ui, "Exportar CSV").clicked() {
+                *export = true;
+            }
             let options = options.unwrap_or_default();
             let models = choices(
                 &options.models,
@@ -200,6 +271,11 @@ fn header(ui: &mut Ui, modal: &mut UsageModal, modal_rect: egui::Rect) {
         });
     });
     modal.query = query;
+    if let Some((message, ok, _)) = &modal.notice {
+        ui.add_space(6.0);
+        let color = if *ok { style::GREEN } else { style::RED };
+        ui.label(RichText::new(message).size(11.5).color(color));
+    }
 
     ui.add_space(12.0);
     ui.painter().hline(
@@ -298,6 +374,7 @@ fn body(
         });
     });
     panels::ranking_card(ui, &s.sessions, threads);
+    panels::projection_card(ui, &s.projections);
     ui.horizontal(|ui| {
         let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
         ui.painter()

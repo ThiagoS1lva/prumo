@@ -63,6 +63,58 @@ pub fn compute(window: &UsageWindow, now: DateTime<Utc>) -> Option<Pace> {
     Some(Pace { status, elapsed })
 }
 
+/// Janela sem folga para projetar: antes de 3% do tempo o ritmo médio ainda é ruído.
+const MIN_ELAPSED: f64 = 0.03;
+
+/// Projeção linear do uso de uma janela: mantido o ritmo médio desde o início dela, quando a
+/// cota chega a 100% (ou com quanto chega ao reset).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Projection {
+    pub used_percent: f64,
+    pub elapsed_percent: f64,
+    pub window_start: DateTime<Utc>,
+    pub resets_at: DateTime<Utc>,
+    /// Instante em que chega a 100%; `None` se chega ao reset abaixo disso (ou já passou de 100%).
+    pub exhausts_at: Option<DateTime<Utc>>,
+    /// % usado no reset, no ritmo médio.
+    pub at_reset_percent: f64,
+    /// A janela já está em 100% ou mais.
+    pub exhausted: bool,
+}
+
+/// `None` para janela não iniciada, sem reset, no começo da janela ou sem uso.
+pub fn project(window: &UsageWindow, now: DateTime<Utc>) -> Option<Projection> {
+    if window.not_started || window.used_percent <= 0.0 {
+        return None;
+    }
+    let resets_at = window.resets_at?;
+    let duration = window.kind.duration();
+    let window_start = resets_at - duration;
+    let elapsed = ((now - window_start).num_milliseconds() as f64
+        / duration.num_milliseconds() as f64)
+        .clamp(0.0, 1.0);
+    if elapsed < MIN_ELAPSED {
+        return None;
+    }
+    let used = window.used_percent;
+    let exhausted = used >= 100.0;
+    // Fração da janela em que o uso chega a 100% mantido o ritmo médio.
+    let full_at = 100.0 * elapsed / used;
+    let exhausts_at = (!exhausted && full_at < 1.0).then(|| {
+        window_start
+            + chrono::Duration::milliseconds((duration.num_milliseconds() as f64 * full_at) as i64)
+    });
+    Some(Projection {
+        used_percent: used,
+        elapsed_percent: elapsed * 100.0,
+        window_start,
+        resets_at,
+        exhausts_at,
+        at_reset_percent: used / elapsed,
+        exhausted,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +133,51 @@ mod tests {
             resets_at: Some(now() + resets_in),
             not_started: false,
         }
+    }
+
+    #[test]
+    fn projecao_acha_quando_a_cota_acaba_no_ritmo_medio() {
+        // 71% usado com 4 dos 7 dias decorridos (57,1%): chega a 100% em 4/0,71 = 5,63 dias.
+        let w = weekly(71.0, Duration::days(3));
+        let p = project(&w, now()).unwrap();
+        assert!((p.elapsed_percent - 57.14).abs() < 0.01);
+        let fim = p.exhausts_at.unwrap();
+        let dias = (fim - p.window_start).num_minutes() as f64 / 1440.0;
+        assert!((dias - 5.634).abs() < 0.01, "{dias}");
+        assert!(fim < p.resets_at);
+        assert!((p.at_reset_percent - 124.3).abs() < 0.1);
+    }
+
+    #[test]
+    fn projecao_sem_estouro_chega_ao_reset_abaixo_de_100() {
+        let w = weekly(30.0, Duration::days(3));
+        let p = project(&w, now()).unwrap();
+        assert_eq!(p.exhausts_at, None);
+        assert!((p.at_reset_percent - 52.5).abs() < 0.1);
+        assert!(!p.exhausted);
+    }
+
+    #[test]
+    fn projecao_nao_existe_sem_base_para_calcular() {
+        assert_eq!(project(&weekly(0.0, Duration::days(3)), now()), None);
+        // Quase no começo da janela.
+        assert_eq!(
+            project(&weekly(5.0, Duration::days(7) - Duration::hours(1)), now()),
+            None
+        );
+        let mut w = weekly(50.0, Duration::days(3));
+        w.not_started = true;
+        assert_eq!(project(&w, now()), None);
+        w.not_started = false;
+        w.resets_at = None;
+        assert_eq!(project(&w, now()), None);
+    }
+
+    #[test]
+    fn projecao_de_janela_ja_esgotada() {
+        let p = project(&weekly(100.0, Duration::days(3)), now()).unwrap();
+        assert!(p.exhausted);
+        assert_eq!(p.exhausts_at, None);
     }
 
     #[test]

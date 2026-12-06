@@ -243,6 +243,27 @@ pub fn breakdown(
     out
 }
 
+/// Os buckets como CSV (vírgula, ponto decimal, hora local): uma linha por hora ou dia.
+pub fn to_csv(buckets: &[Bucket]) -> String {
+    let mut out =
+        String::from("inicio,entrada,saida,cache_escrito,cache_lido,total,respostas,usd\n");
+    for b in buckets {
+        let t = b.sum.tokens;
+        out.push_str(&format!(
+            "{},{},{},{},{},{},{},{:.4}\n",
+            b.start.format("%Y-%m-%d %H:%M"),
+            t.input,
+            t.output,
+            t.cache_write,
+            t.cache_read,
+            t.total(),
+            b.sum.responses,
+            b.sum.usd
+        ));
+    }
+    out
+}
+
 /// Tokens por dia da semana (segunda = 0) e hora local, para o mapa de calor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heatmap {
@@ -486,6 +507,22 @@ mod tests {
         e.tokens.input = 10;
         let t = total(&[e], &Filter::new(utc(20, 0, 0), utc(21, 0, 0)));
         assert_eq!(t.cache_ratio(), Some(0.9));
+    }
+
+    #[test]
+    fn csv_traz_cabecalho_e_uma_linha_por_bucket() {
+        let mut e = claude(utc(20, 15, 0), 7);
+        e.tokens.input = 1;
+        e.tokens.cache_read = 100;
+        e.tokens.cache_write = 2;
+        e.usd = Some(1.5);
+        let f = Filter::new(utc(20, 3, 0), utc(21, 3, 0));
+        let b = bucketize(&[e], &f, Granularity::Day, &brt());
+        assert_eq!(
+            to_csv(&b),
+            "inicio,entrada,saida,cache_escrito,cache_lido,total,respostas,usd\n\
+             2026-11-20 00:00,1,7,2,100,110,1,1.5000\n"
+        );
     }
 
     #[test]

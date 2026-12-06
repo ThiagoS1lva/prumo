@@ -239,6 +239,8 @@ Modal com o mesmo tamanho e moldura das configurações (6.6), aberto pelo botã
 - **Mapa de calor** (hora do dia × dia da semana, no mínimo 7 dias), célula de 3 px de raio: `BG_ACTIVE` sem uso, e a assinatura cada vez mais forte conforme o uso (raiz quadrada, para o uso leve aparecer). Hover mostra "Qui, 14h: 12 M".
 - **Onde foi o gasto:** barras de participação (6 px, `TEXT_SECONDARY`) com o valor em mono; abas Projeto, Modelo e Agente; os grupos além do sexto viram "Outros (N)".
 - **Conversas que mais consumiram:** as 5 primeiras por tokens, com título, agente · projeto · modelo e as colunas Tokens, Respostas e US$ (mono, alinhadas à direita).
+- **Projeção da cota semanal:** uma linha por agente com cota lida (Claude e Codex): barra de 8 px com o usado, marca branca no ritmo esperado (âmbar acima do ritmo, vermelha a partir de 90%) e a frase "No ritmo médio desta janela a cota acaba *Ter 14:28*, cerca de *2d 4h* antes de resetar" (ou "você chega ao reset com cerca de *N%* usado"), mais o dia mais pesado da janela. É linear, sobre o ritmo médio desde o início da janela, e some até 3% dela decorrido. Os percentuais dizem "usado", ao contrário da sidebar, que mostra o que resta.
+- **Exportar CSV:** botão secundário à direita da barra de controles; abre o diálogo de salvar e grava as barras do período mostrado (vírgula, ponto decimal, hora local). O resultado aparece em verde ou vermelho sob a barra por 8 s.
 - **Antigravity** não expõe tokens: fica só a nota no rodapé, nunca um valor estimado.
 - **Vazio:** "Sem uso neste período com esses filtros." (ou "Lendo as conversas…" até a primeira leitura) no lugar do gráfico.
 

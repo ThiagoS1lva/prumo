@@ -1,12 +1,16 @@
 //! Painéis abaixo do gráfico: mapa de calor, quebra por dimensão e ranking de conversas.
 
+use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2,
 };
 
+use super::snapshot::QuotaProjection;
 use super::{card, fmt, seg_group};
 use crate::model::Thread;
+use crate::pace::Projection;
 use crate::projects;
+use crate::time_fmt;
 use crate::ui::style;
 use crate::ui::widgets;
 use crate::usage_stats::{Dimension, Heatmap, SessionRank, Sum};
@@ -363,6 +367,227 @@ fn rank_row(
             text,
             mono.clone(),
             style::TEXT_SECONDARY,
+        );
+    }
+}
+
+/// Um trecho de frase; o que está em destaque sai em negrito.
+type Piece = (String, bool);
+
+fn plain(text: &str) -> Piece {
+    (text.to_string(), false)
+}
+
+fn strong(text: impl Into<String>) -> Piece {
+    (text.into(), true)
+}
+
+/// Frase da projeção: quando a cota acaba (ou com quanto chega ao reset) e o dia mais pesado.
+fn describe<Tz: TimeZone>(
+    p: &Projection,
+    busiest: Option<(NaiveDate, f64)>,
+    now: DateTime<Utc>,
+    tz: &Tz,
+) -> Vec<Piece> {
+    let mut out = if p.exhausted {
+        vec![
+            plain("A cota desta janela já acabou; reseta em "),
+            strong(time_fmt::until(p.resets_at, now)),
+            plain("."),
+        ]
+    } else if let Some(at) = p.exhausts_at {
+        let local = at.with_timezone(tz).naive_local();
+        vec![
+            plain("No ritmo médio desta janela a cota acaba "),
+            strong(format!(
+                "{} {}",
+                fmt::weekday_short(local.weekday()),
+                local.format("%H:%M")
+            )),
+            plain(", cerca de "),
+            strong(time_fmt::until(p.resets_at, at)),
+            plain(" antes de resetar."),
+        ]
+    } else {
+        vec![
+            plain("No ritmo médio desta janela você chega ao reset com cerca de "),
+            strong(format!("{:.0}%", p.at_reset_percent)),
+            plain(" usado."),
+        ]
+    };
+    if let Some((day, share)) = busiest {
+        out.push(plain(" "));
+        out.push(strong(fmt::weekday_short(day.weekday())));
+        out.push(plain(&format!(
+            " foi o dia mais pesado ({share:.0}% dos tokens da janela)."
+        )));
+    }
+    out
+}
+
+fn rich_label(ui: &mut Ui, pieces: &[Piece]) {
+    use egui::text::{LayoutJob, TextFormat};
+    let mut job = LayoutJob::default();
+    for (text, bold) in pieces {
+        let (font, color) = if *bold {
+            (FontId::new(12.5, style::bold_family()), style::TEXT_PRIMARY)
+        } else {
+            (FontId::proportional(12.5), style::TEXT_SECONDARY)
+        };
+        job.append(text, 0.0, TextFormat::simple(font, color));
+    }
+    ui.add(egui::Label::new(job).wrap());
+}
+
+/// Projeção da cota semanal de cada agente que tem cota lida.
+pub fn projection_card(ui: &mut Ui, projections: &[QuotaProjection]) {
+    card(ui, |ui| {
+        card_title(ui, "Projeção da cota semanal");
+        ui.add_space(10.0);
+        if projections.is_empty() {
+            ui.label(
+                RichText::new(
+                    "Sem base para projetar: a janela semanal ainda não começou ou a cota não foi lida.",
+                )
+                .size(12.5)
+                .color(style::TEXT_MUTED),
+            );
+            return;
+        }
+        let now = Utc::now();
+        for (i, q) in projections.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(14.0);
+            }
+            projection_row(ui, q, now);
+        }
+    });
+}
+
+fn projection_row(ui: &mut Ui, q: &QuotaProjection, now: DateTime<Utc>) {
+    let p = &q.projection;
+    ui.horizontal(|ui| {
+        let (logo, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+        widgets::paint_logo(ui, q.provider, logo);
+        ui.label(
+            RichText::new(format!("{} · {}", q.provider.label(), q.label))
+                .size(12.5)
+                .color(style::TEXT_PRIMARY),
+        );
+    });
+    ui.add_space(6.0);
+    let bar_w = (ui.available_width() * 0.42).min(380.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 20.0;
+        ui.vertical(|ui| {
+            ui.set_width(bar_w);
+            let (rect, _) = ui.allocate_exact_size(vec2(bar_w, 8.0), Sense::hover());
+            let painter = ui.painter();
+            painter.rect_filled(rect, CornerRadius::same(4), style::BG_ACTIVE);
+            let color = if p.used_percent >= 90.0 {
+                style::RED
+            } else if p.used_percent > p.elapsed_percent + 5.0 {
+                style::AMBER
+            } else {
+                style::TEXT_SECONDARY
+            };
+            let at = |percent: f64| {
+                rect.left() + rect.width() * (percent as f32 / 100.0).clamp(0.0, 1.0)
+            };
+            let mut fill = rect;
+            fill.set_right(at(p.used_percent));
+            painter.rect_filled(fill, CornerRadius::same(4), color);
+            let tick = at(p.elapsed_percent);
+            painter.rect_filled(
+                Rect::from_min_max(
+                    pos2(tick - 1.0, rect.top() - 3.0),
+                    pos2(tick + 1.0, rect.bottom() + 3.0),
+                ),
+                CornerRadius::same(1),
+                style::TEXT_PRIMARY,
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("{:.0}% usado", p.used_percent))
+                        .size(11.0)
+                        .color(style::TEXT_MUTED),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("ritmo esperado {:.0}%", p.elapsed_percent))
+                            .size(11.0)
+                            .color(style::TEXT_MUTED),
+                    );
+                });
+            });
+        });
+        ui.vertical(|ui| {
+            rich_label(ui, &describe(p, q.busiest_day, now, &chrono::Local));
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{UsageWindow, WindowKind};
+    use chrono::{Duration, FixedOffset};
+
+    fn texto(p: &[Piece]) -> String {
+        p.iter().map(|(t, _)| t.as_str()).collect()
+    }
+
+    fn projecao(used: f64, resets_in: Duration, now: DateTime<Utc>) -> Projection {
+        let w = UsageWindow {
+            label: "Semanal".into(),
+            kind: WindowKind::Weekly,
+            used_percent: used,
+            resets_at: Some(now + resets_in),
+            not_started: false,
+        };
+        crate::pace::project(&w, now).unwrap()
+    }
+
+    fn agora() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 3, 15, 0, 0).unwrap()
+    }
+
+    fn brt() -> FixedOffset {
+        FixedOffset::west_opt(3 * 3600).unwrap()
+    }
+
+    #[test]
+    fn frase_quando_a_cota_acaba_antes_do_reset() {
+        let p = projecao(71.0, Duration::days(3), agora());
+        let quinta = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+        let frase = texto(&describe(&p, Some((quinta, 31.4)), agora(), &brt()));
+        assert!(
+            frase.starts_with("No ritmo médio desta janela a cota acaba "),
+            "{frase}"
+        );
+        assert!(frase.contains(" antes de resetar."), "{frase}");
+        assert!(
+            frase.ends_with("Qui foi o dia mais pesado (31% dos tokens da janela)."),
+            "{frase}"
+        );
+    }
+
+    #[test]
+    fn frase_quando_chega_ao_reset_abaixo_de_100() {
+        let p = projecao(30.0, Duration::days(3), agora());
+        assert_eq!(
+            texto(&describe(&p, None, agora(), &brt())),
+            "No ritmo médio desta janela você chega ao reset com cerca de 52% usado."
+        );
+    }
+
+    #[test]
+    fn frase_de_cota_esgotada() {
+        let p = projecao(100.0, Duration::days(3), agora());
+        assert_eq!(
+            texto(&describe(&p, None, agora(), &brt())),
+            "A cota desta janela já acabou; reseta em 3d 0h."
         );
     }
 }
