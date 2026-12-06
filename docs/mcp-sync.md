@@ -111,7 +111,7 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
    *`test: verifica os CLIs de MCP em pastas isoladas`*
 2. [x] **Ler o Codex.** `read_codex_mcp_config` (`config.toml`, só leitura), com os campos próprios em `McpServer::non_portable`. Ainda **fora de `discover_all_local`**: a página trataria "Editar" de um servidor do Codex como gravação no Claude; entra na etapa 4.
    *`feat: lê os MCPs do Codex`*
-3. [ ] **Gerenciar o Codex.** `codex mcp add/remove`, recusando `add` sobre nome existente; caminho do binário por `codex_bin::find`; sucesso pela releitura; HTTP com prazo, porque o `add` bloqueia no OAuth.
+3. [x] **Gerenciar o Codex.** `codex mcp add/remove`, recusando `add` sobre nome existente; caminho do binário por `codex_bin::find`; sucesso pela releitura; HTTP com prazo de 120 s, porque o `add` bloqueia no OAuth, encerrando só o `codex` (não a árvore, que pode incluir o navegador). Para a etapa 4: passar o `codex_binary` configurado, tratar `CodexAdd::LoginPending` e avisar que editar (remover + adicionar) perde os campos extras. Conferir com `cargo test codex_cli_isolado -- --ignored`.
    *`feat: adiciona e remove MCPs do Codex`*
 4. [ ] **Codex na página de MCPs.** Entrar em `discover_all_local`, corrigir os caminhos que tratam o Codex como Claude, filtro, logos dos três na linha, destino "Todos" no formulário e no "Copiar para".
    *`feat: mostra o Codex na página de MCPs`*

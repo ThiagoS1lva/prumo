@@ -1,10 +1,10 @@
 //! Descoberta, gerenciamento via CLI oficial e utilitários de servidores MCP
-//! (Claude Code, Antigravity e Codex; o Codex, por enquanto, só leitura).
+//! (Claude Code, Antigravity e Codex; o Codex ainda não aparece na página).
 //!
 //! Princípios (`docs/mcp.md` e `CLAUDE.md`):
 //! - Leitura local sempre em modo somente-leitura (`~/.claude.json`, `<cwd>/.mcp.json`,
 //!   `~/.gemini/config/mcp_config.json`, `~/.codex/config.toml` e cache de ferramentas em `~/.gemini/antigravity-cli/mcp/`).
-//! - Mutações delegadas aos CLIs oficiais (`claude mcp ...` e `agy mcp ...`) com
+//! - Mutações delegadas aos CLIs oficiais (`claude mcp`, `agy mcp` e `codex mcp`) com
 //!   `std::process::Command` e argumentos literais, nunca passando por shell.
 //! - Nunca lê nem toca em tokens OAuth dos providers.
 
@@ -18,13 +18,15 @@ use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::{SourceError, probe};
+use super::{SourceError, codex_bin, probe};
 use crate::model::Provider;
 
 /// Timeout padrão para comandos locais de CRUD (`add`, `remove`, `enable`, `disable`).
 const CLI_TIMEOUT: Duration = Duration::from_secs(20);
 /// Timeout maior para `claude mcp list` (faz health-check nos servidores) e `login`.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(35);
+/// Prazo do `add` HTTP no Codex, que com OAuth abre o navegador e espera o login.
+const CODEX_LOGIN_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McpTransport {
@@ -1156,7 +1158,9 @@ pub fn add_server(
             run_cli("agy", &args, cwd, CLI_TIMEOUT)?;
             Ok(())
         }
-        Provider::Codex => Err(SourceError::new("MCP do Codex ainda não está disponível")),
+        Provider::Codex => CodexCli::discover(None)?
+            .add(name, transport, cwd)
+            .map(|_| ()),
     }
 }
 
@@ -1177,8 +1181,195 @@ pub fn remove_server(
             run_cli("agy", &args, cwd, CLI_TIMEOUT)?;
             Ok(())
         }
-        Provider::Codex => Err(SourceError::new("MCP do Codex ainda não está disponível")),
+        Provider::Codex => CodexCli::discover(None)?.remove(name, cwd),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Codex: o `add` sobrescreve sem avisar, o `remove` de nome inexistente sai com código 0 e o
+// `add` HTTP pode ficar preso no login. Por isso a configuração é lida antes e depois.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexAdd {
+    Added,
+    /// Gravado, mas o login OAuth não terminou.
+    LoginPending,
+}
+
+/// O `codex` e o `config.toml` que ele vai alterar.
+#[derive(Debug, Clone)]
+pub struct CodexCli {
+    pub binary: PathBuf,
+    pub config: PathBuf,
+}
+
+impl CodexCli {
+    /// `configured` é o `codex_binary` do `config.toml` do Prumo.
+    pub fn discover(configured: Option<&Path>) -> Result<Self, SourceError> {
+        let binary = codex_bin::find(configured)
+            .ok_or_else(|| SourceError::new("`codex` não encontrado"))?;
+        let config =
+            codex_config_path().ok_or_else(|| SourceError::new("Pasta do Codex não encontrada"))?;
+        Ok(Self { binary, config })
+    }
+
+    /// Adiciona um servidor, recusando nome que já existe.
+    pub fn add(
+        &self,
+        name: &str,
+        transport: &McpTransport,
+        cwd: &Path,
+    ) -> Result<CodexAdd, SourceError> {
+        let (timeout, on_timeout) = match transport {
+            McpTransport::Stdio { .. } => (CLI_TIMEOUT, probe::OnTimeout::KillTree),
+            _ => (CODEX_LOGIN_TIMEOUT, probe::OnTimeout::KillProcess),
+        };
+        codex_add(&self.config, name, transport, |args| {
+            self.run(args, cwd, timeout, on_timeout)
+        })
+    }
+
+    pub fn remove(&self, name: &str, cwd: &Path) -> Result<(), SourceError> {
+        codex_remove(&self.config, name, |args| {
+            self.run(args, cwd, CLI_TIMEOUT, probe::OnTimeout::KillTree)
+        })
+    }
+
+    fn run(
+        &self,
+        args: &[String],
+        cwd: &Path,
+        timeout: Duration,
+        on_timeout: probe::OnTimeout,
+    ) -> Result<probe::ProbeOutput, probe::SpawnError> {
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        // `CODEX_HOME` explícito: o CLI altera o mesmo arquivo que o Prumo relê.
+        let envs: Vec<(&str, &std::ffi::OsStr)> = self
+            .config
+            .parent()
+            .map(|dir| ("CODEX_HOME", dir.as_os_str()))
+            .into_iter()
+            .collect();
+        let binary = self.binary.to_string_lossy();
+        probe::run_with(&binary, &refs, cwd, &envs, timeout, on_timeout)
+    }
+}
+
+/// Monta os argumentos de `codex mcp add`.
+pub fn codex_add_args(name: &str, transport: &McpTransport) -> anyhow::Result<Vec<String>> {
+    validate_codex_name(name)?;
+    let mut args = vec!["mcp".to_string(), "add".to_string(), name.to_string()];
+    match transport {
+        McpTransport::Stdio {
+            command,
+            args: cmd_args,
+            env,
+        } => {
+            if command.trim().is_empty() {
+                bail!("Informe o comando do servidor stdio");
+            }
+            for (k, v) in env {
+                if k.is_empty() || k.contains('=') {
+                    bail!("Variável de ambiente com nome inválido");
+                }
+                args.push("--env".into());
+                args.push(format!("{k}={v}"));
+            }
+            args.push("--".into());
+            args.push(command.clone());
+            args.extend(cmd_args.iter().cloned());
+        }
+        McpTransport::Http { url, headers } => {
+            if url.trim().is_empty() {
+                bail!("Informe a URL do servidor HTTP");
+            }
+            if !headers.is_empty() {
+                bail!("O Codex (`codex mcp add`) não aceita headers HTTP");
+            }
+            args.push("--url".into());
+            args.push(url.clone());
+        }
+        McpTransport::Sse { .. } => bail!("O Codex não aceita o transporte `sse`"),
+    }
+    Ok(args)
+}
+
+/// Mesma regra de nomes do CLI do Codex.
+fn validate_codex_name(name: &str) -> anyhow::Result<()> {
+    validate_server_name(name)?;
+    let ok = |c: char| c.is_ascii_alphanumeric() || "-_:@/.".contains(c);
+    if name.starts_with('-') || !name.chars().all(ok) {
+        bail!("No Codex, o nome usa letras sem acento, números e `- _ : @ / .`");
+    }
+    Ok(())
+}
+
+/// Configuração atual, com arquivo ausente valendo como vazia (o `add` o cria). Um arquivo
+/// inválido é erro: sem saber o que existe, não dá para escrever.
+fn codex_current(config: &Path) -> Result<CodexMcpConfig, SourceError> {
+    if !config.exists() {
+        return Ok(CodexMcpConfig::default());
+    }
+    read_codex_mcp_config(config).map_err(|e| SourceError::new(e.to_string()))
+}
+
+fn codex_has(config: &CodexMcpConfig, name: &str) -> bool {
+    config.servers.iter().any(|s| s.name == name) || config.unreadable.iter().any(|n| n == name)
+}
+
+/// Erro de um `codex mcp` que não fez o que devia. A saída vai só para o detalhe.
+fn codex_failure(message: &str, run: Result<probe::ProbeOutput, probe::SpawnError>) -> SourceError {
+    match run {
+        Ok(out) if !out.stderr.trim().is_empty() => SourceError::with_raw(message, out.stderr),
+        Ok(out) => SourceError::with_raw(message, out.stdout),
+        Err(e) => e.into_source_error("codex"),
+    }
+}
+
+fn codex_add(
+    config: &Path,
+    name: &str,
+    transport: &McpTransport,
+    run: impl FnOnce(&[String]) -> Result<probe::ProbeOutput, probe::SpawnError>,
+) -> Result<CodexAdd, SourceError> {
+    let args = codex_add_args(name, transport).map_err(|e| SourceError::new(e.to_string()))?;
+    if codex_has(&codex_current(config)?, name) {
+        return Err(SourceError::new(format!(
+            "O Codex já tem um servidor `{name}`"
+        )));
+    }
+    let result = run(&args);
+    let written = codex_current(config)?
+        .servers
+        .iter()
+        .any(|s| s.name == name && s.transport == *transport);
+    if !written {
+        return Err(codex_failure("O Codex não gravou o servidor", result));
+    }
+    match result {
+        Ok(out) if out.success => Ok(CodexAdd::Added),
+        _ if matches!(transport, McpTransport::Http { .. }) => Ok(CodexAdd::LoginPending),
+        _ => Ok(CodexAdd::Added),
+    }
+}
+
+fn codex_remove(
+    config: &Path,
+    name: &str,
+    run: impl FnOnce(&[String]) -> Result<probe::ProbeOutput, probe::SpawnError>,
+) -> Result<(), SourceError> {
+    validate_codex_name(name).map_err(|e| SourceError::new(e.to_string()))?;
+    if !codex_has(&codex_current(config)?, name) {
+        return Err(SourceError::new(format!(
+            "O Codex não tem um servidor `{name}`"
+        )));
+    }
+    let result = run(&["mcp".into(), "remove".into(), name.into()]);
+    if codex_has(&codex_current(config)?, name) {
+        return Err(codex_failure("O Codex não removeu o servidor", result));
+    }
+    Ok(())
 }
 
 pub fn set_agy_enabled(name: &str, enabled: bool, cwd: &Path) -> Result<(), SourceError> {
@@ -1286,6 +1477,159 @@ mod tests {
             }
         );
         assert_eq!(list[1].name, "supabase-app");
+    }
+
+    #[test]
+    fn monta_args_do_codex_add_e_recusa_o_que_ele_nao_aceita() {
+        let stdio = McpTransport::Stdio {
+            command: "cmd".into(),
+            args: vec!["/c".into(), "--flag".into()],
+            env: BTreeMap::from([("CHAVE".into(), "valor".into())]),
+        };
+        assert_eq!(
+            codex_add_args("meu.srv", &stdio).unwrap(),
+            [
+                "mcp",
+                "add",
+                "meu.srv",
+                "--env",
+                "CHAVE=valor",
+                "--",
+                "cmd",
+                "/c",
+                "--flag"
+            ]
+        );
+        for name in ["", "com espaço", "acentuação", "-flag"] {
+            assert!(codex_add_args(name, &stdio).is_err(), "{name}");
+        }
+        let http = |headers| McpTransport::Http {
+            url: "https://example.com/mcp".into(),
+            headers,
+        };
+        assert_eq!(
+            codex_add_args("h", &http(BTreeMap::new())).unwrap(),
+            ["mcp", "add", "h", "--url", "https://example.com/mcp"]
+        );
+        let with_header = http(BTreeMap::from([("X".into(), "1".into())]));
+        assert!(codex_add_args("h", &with_header).is_err());
+        let sse = McpTransport::Sse {
+            url: "https://example.com/sse".into(),
+            headers: BTreeMap::new(),
+        };
+        assert!(codex_add_args("s", &sse).is_err());
+    }
+
+    /// `config.toml` descartável.
+    struct TempConfig(PathBuf);
+
+    impl TempConfig {
+        fn new(tag: &str, text: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("prumo-codex-mcp-{tag}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("config.toml");
+            std::fs::write(&path, text).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempConfig {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.0.parent().unwrap());
+        }
+    }
+
+    fn exited(success: bool) -> Result<probe::ProbeOutput, probe::SpawnError> {
+        Ok(probe::ProbeOutput {
+            code: Some(i32::from(!success)),
+            success,
+            stdout: String::new(),
+            stderr: String::new(),
+        })
+    }
+
+    #[test]
+    fn codex_nao_escreve_sobre_nome_existente_nem_remove_o_que_nao_existe() {
+        let config = TempConfig::new(
+            "recusa",
+            "[mcp_servers.a]\ncommand = \"cmd\"\n[mcp_servers.b]\nenabled = false",
+        );
+        let stdio = McpTransport::Stdio {
+            command: "outro".into(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+        };
+        for name in ["a", "b"] {
+            assert!(codex_add(&config.0, name, &stdio, |_| panic!("não devia rodar")).is_err());
+        }
+        assert!(codex_remove(&config.0, "c", |_| panic!("não devia rodar")).is_err());
+
+        std::fs::write(&config.0, "isto não é toml").unwrap();
+        assert!(codex_add(&config.0, "c", &stdio, |_| panic!("não devia rodar")).is_err());
+    }
+
+    #[test]
+    fn codex_confirma_o_resultado_pela_releitura() {
+        let config = TempConfig::new("releitura", "");
+        let stdio = McpTransport::Stdio {
+            command: "cmd".into(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+        };
+        let http = McpTransport::Http {
+            url: "https://example.com/mcp".into(),
+            headers: BTreeMap::new(),
+        };
+        // Código 0 sem gravar é falha.
+        assert!(codex_add(&config.0, "a", &stdio, |_| exited(true)).is_err());
+        assert!(codex_remove_after_noop(&config.0).is_err());
+
+        // Gravado e preso no login: fica pendente, não é erro.
+        let pending = codex_add(&config.0, "h", &http, |_| {
+            std::fs::write(
+                &config.0,
+                "[mcp_servers.h]\nurl = \"https://example.com/mcp\"",
+            )
+            .unwrap();
+            Err(probe::SpawnError::Timeout(CODEX_LOGIN_TIMEOUT))
+        });
+        assert_eq!(pending.unwrap(), CodexAdd::LoginPending);
+    }
+
+    /// `remove` que sai com código 0 e deixa o servidor lá.
+    fn codex_remove_after_noop(config: &Path) -> Result<(), SourceError> {
+        std::fs::write(config, "[mcp_servers.x]\ncommand = \"cmd\"").unwrap();
+        let result = codex_remove(config, "x", |_| exited(true));
+        std::fs::write(config, "").unwrap();
+        result
+    }
+
+    /// Ciclo com o `codex` instalado, numa pasta temporária:
+    /// `cargo test codex_cli_isolado -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn codex_cli_isolado() {
+        let temp = TempConfig::new("cli", "");
+        let cli = CodexCli {
+            binary: codex_bin::find(None).expect("codex instalado"),
+            config: temp.0.clone(),
+        };
+        let cwd = temp.0.parent().unwrap();
+        let stdio = McpTransport::Stdio {
+            command: "cmd".into(),
+            args: vec!["/c".into(), "echo".into(), "com espaço".into()],
+            env: BTreeMap::from([("CHAVE".into(), "a=b c".into())]),
+        };
+        assert_eq!(cli.add("teste", &stdio, cwd).unwrap(), CodexAdd::Added);
+        assert_eq!(
+            read_codex_mcp_config(&temp.0).unwrap().servers[0].transport,
+            stdio
+        );
+        assert!(cli.add("teste", &stdio, cwd).is_err());
+        cli.remove("teste", cwd).unwrap();
+        assert!(read_codex_mcp_config(&temp.0).unwrap().servers.is_empty());
+        assert!(cli.remove("teste", cwd).is_err());
     }
 
     #[test]
