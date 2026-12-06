@@ -1,0 +1,521 @@
+//! Lista, filtros, barra de ações e renderização de cada linha da página de MCPs.
+
+use std::path::Path;
+use std::time::Duration;
+
+use eframe::egui::{self, CornerRadius, FontId, Margin, RichText, Sense, Stroke, Vec2};
+
+use crate::app::PrumoApp;
+use crate::model::Provider;
+use crate::sources::mcp::{self, McpScope, McpServer, McpStatus, McpTransport};
+use crate::sources::mcp_probe::{self, ProbeResult};
+use crate::ui::{style, widgets};
+
+use super::editor::McpEditorState;
+use super::state::{TestKey, TestState, can_test, test_key};
+use super::{command_preview, mcp_list_height, paint_status_dot, status_color};
+
+const COMMAND_PREVIEW_CHARS: usize = 72;
+const NAME_RESERVED: f32 = 440.0;
+
+impl PrumoApp {
+    pub(super) fn mcp_list_ui(&mut self, ui: &mut egui::Ui, cwd: &Path, ctx: &egui::Context) {
+        // Barra: busca, filtro por provider, reler, Verificar conexões e Novo.
+        let busy = self.mcp.busy.is_some();
+        let editing = self.mcp.editor.is_some();
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.mcp.search)
+                    .hint_text("Buscar por nome, comando ou URL")
+                    .desired_width((ui.available_width() - 480.0).max(120.0)),
+            );
+            ui.add_space(4.0);
+            for (opt, label) in [
+                (None, "Todos"),
+                (Some(Provider::Claude), "Claude"),
+                (Some(Provider::Antigravity), "Antigravity"),
+                (Some(Provider::Codex), "Codex"),
+            ] {
+                let active = self.mcp.filter_provider == opt;
+                if style::segment(ui, label, active).clicked() {
+                    self.mcp.filter_provider = opt;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if style::primary_button(ui, "Novo", !busy && !editing).clicked() {
+                    self.mcp.editor = Some(McpEditorState::new_empty(self.mcp.filter_provider));
+                    self.mcp.feedback = None;
+                }
+                if style::secondary_button(ui, "Verificar conexões")
+                    .on_hover_text("Roda `claude mcp list` em segundo plano para checar a saúde")
+                    .clicked()
+                    && !busy
+                {
+                    self.mcp.spawn_check_health(cwd.to_path_buf(), ctx);
+                }
+                if style::icon_button_small(ui, widgets::SolarIcon::Refresh, "Reler a lista")
+                    .clicked()
+                    && !busy
+                {
+                    self.mcp.request_refresh(self.selected_cwd(), ctx);
+                }
+            });
+        });
+        ui.add_space(8.0);
+
+        let query = self.mcp.search.trim().to_ascii_lowercase();
+        let filtered: Vec<McpServer> = self
+            .mcp
+            .servers
+            .iter()
+            .filter(|s| {
+                if let Some(p) = self.mcp.filter_provider
+                    && s.provider != p
+                {
+                    return false;
+                }
+                if query.is_empty() {
+                    return true;
+                }
+                s.name.to_ascii_lowercase().contains(&query)
+                    || s.transport.summary().to_ascii_lowercase().contains(&query)
+            })
+            .cloned()
+            .collect();
+
+        let mut action: Option<RowAction> = None;
+
+        // Altura fixa (o resto da página, que tem tamanho fixo): evita o bug clássico de
+        // `ScrollArea` com `auto_shrink` dentro de `egui::Modal` encolher ao filtrar 1 item e
+        // ficar travado ao voltar para Todos. O formulário entra no topo da mesma rolagem.
+        let list_height = mcp_list_height(ui.available_height());
+        egui::ScrollArea::vertical()
+            .id_salt(("mcp_modal_lista", self.mcp.filter_provider))
+            .min_scrolled_height(list_height)
+            .max_height(list_height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_min_height(list_height);
+                if self.mcp.editor.is_some() {
+                    egui::Frame::new()
+                        .fill(style::BG_SURFACE)
+                        .stroke(Stroke::new(1.0, style::accent_line(ui)))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::same(14))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            self.mcp_editor_ui(ui, cwd, ctx);
+                        });
+                    ui.add_space(10.0);
+                }
+                if self.mcp.sync.view.is_some() {
+                    self.mcp_sync_card(ui, ctx);
+                    ui.add_space(10.0);
+                }
+                if filtered.is_empty() {
+                    ui.label(
+                        RichText::new(if self.mcp.servers.is_empty() {
+                            "Nenhum servidor MCP encontrado. Clique em \"Novo\" para adicionar."
+                        } else {
+                            "Nenhum servidor MCP corresponde ao filtro."
+                        })
+                        .color(style::TEXT_MUTED),
+                    );
+                    return;
+                }
+                style::card_frame()
+                    .inner_margin(Margin::symmetric(0, 2))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        for (i, s) in filtered.iter().enumerate() {
+                            if i > 0 {
+                                let r = ui.available_rect_before_wrap();
+                                ui.painter().hline(
+                                    r.x_range(),
+                                    r.top(),
+                                    Stroke::new(1.0, style::BORDER),
+                                );
+                            }
+                            ui.push_id(
+                                ("mcp_linha", s.provider, s.scope.claude_flag(), &s.name),
+                                |ui| {
+                                    if let Some(a) = self.mcp_row(ui, s) {
+                                        action = Some(a);
+                                    }
+                                },
+                            );
+                        }
+                    });
+            });
+
+        // O teste não escreve em nada: vale mesmo com outra operação em andamento.
+        match &action {
+            Some(RowAction::Test(s)) => {
+                self.mcp.spawn_test(s.clone(), cwd.to_path_buf(), ctx);
+                return;
+            }
+            Some(RowAction::CancelTest(key)) => {
+                self.mcp.cancel_test(key);
+                return;
+            }
+            _ => {}
+        }
+        let busy = self.mcp.busy.is_some();
+        match action {
+            _ if busy => {}
+            Some(RowAction::Test(_) | RowAction::CancelTest(_)) => {}
+            None => {}
+            Some(RowAction::Edit(s)) => {
+                self.mcp.editor = Some(McpEditorState::from_server(&s));
+                self.mcp.feedback = None;
+            }
+            Some(RowAction::Copy(s, targets)) => {
+                self.mcp.spawn_save(
+                    vec![(s.name, s.transport)],
+                    targets,
+                    McpScope::User,
+                    None,
+                    cwd.to_path_buf(),
+                    ctx,
+                );
+            }
+            Some(RowAction::ToggleAgy(name, enabled)) => {
+                self.mcp
+                    .spawn_agy_toggle(name, enabled, cwd.to_path_buf(), ctx);
+            }
+            Some(RowAction::Remove(prov, scope, name)) => {
+                self.mcp
+                    .spawn_remove(prov, scope, name, cwd.to_path_buf(), ctx);
+            }
+            Some(RowAction::Login(name)) => {
+                self.mcp.spawn_claude_login(name, cwd.to_path_buf(), ctx);
+            }
+            Some(RowAction::LoginCodex(name)) => {
+                self.mcp.spawn_codex_login(name, cwd.to_path_buf(), ctx);
+            }
+            Some(RowAction::Logout(name)) => {
+                self.mcp.spawn_claude_logout(name, cwd.to_path_buf(), ctx);
+            }
+        }
+    }
+
+    /// Linha de um servidor: ponto de status, nome em mono, pílulas, logos dos três providers
+    /// (apagado em quem não tem um servidor com o mesmo nome) e, à direita,
+    /// Autenticar quando falta, o toggle (Antigravity) e o menu ⋯. Embaixo, o comando cortado:
+    /// os argumentos podem ter chaves de API, então ele inteiro só aparece no hover e o `env`
+    /// nunca aparece.
+    fn mcp_row(&mut self, ui: &mut egui::Ui, s: &McpServer) -> Option<RowAction> {
+        let status = self.mcp.effective_status(s).clone();
+        let status_tip = match &status {
+            McpStatus::Error(err) => format!("Erro: {err}"),
+            other => other.label().to_string(),
+        };
+        // Quem tem um servidor com este nome, e para quem falta copiar.
+        let (has, missing): (Vec<Provider>, Vec<Provider>) =
+            Provider::ALL.into_iter().partition(|p| {
+                *p == s.provider
+                    || self
+                        .mcp
+                        .servers
+                        .iter()
+                        .any(|o| o.provider == *p && o.name == s.name)
+            });
+        let mut action = None;
+
+        egui::Frame::new()
+            .inner_margin(Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    paint_status_dot(ui, status_color(&status), &status_tip);
+                    // O nome é cortado: comprido, ele empurraria a linha para fora do modal.
+                    let name_width = (ui.available_width() - NAME_RESERVED).max(80.0);
+                    ui.scope(|ui| {
+                        ui.set_max_width(name_width);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&s.name)
+                                    .font(FontId::new(13.0, egui::FontFamily::Monospace))
+                                    .color(style::TEXT_PRIMARY),
+                            )
+                            .truncate(),
+                        );
+                    });
+                    style::pill(ui, s.transport.kind_label(), style::TEXT_SECONDARY);
+                    if s.scope != McpScope::User {
+                        style::pill(ui, s.scope.label(), style::TEXT_MUTED);
+                    }
+                    match &status {
+                        McpStatus::Error(_) => {
+                            style::pill(ui, "Erro", style::RED).on_hover_text(&status_tip);
+                        }
+                        McpStatus::NeedsAuth => {
+                            style::pill(ui, "Precisa autenticar", style::AMBER);
+                        }
+                        _ => {}
+                    }
+                    if !s.tools.is_empty() {
+                        ui.label(
+                            RichText::new(format!("{} tools", s.tools.len()))
+                                .size(11.5)
+                                .color(style::TEXT_MUTED),
+                        )
+                        .on_hover_text(s.tools.join("\n"));
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let confirming = self.mcp.confirm_remove.as_ref()
+                            == Some(&(s.provider, s.scope, s.name.clone()));
+                        if confirming {
+                            if style::ghost_button_small(ui, "Cancelar").clicked() {
+                                self.mcp.confirm_remove = None;
+                            }
+                            if style::danger_button(ui, "Remover").clicked() {
+                                action =
+                                    Some(RowAction::Remove(s.provider, s.scope, s.name.clone()));
+                            }
+                            return;
+                        }
+
+                        let more =
+                            style::icon_button_small(ui, widgets::SolarIcon::More, "Mais ações");
+                        egui::Popup::menu(&more).show(|ui| {
+                            ui.set_min_width(180.0);
+                            let blocked = mcp::edit_block_reason(s);
+                            let edit =
+                                ui.add_enabled(blocked.is_none(), egui::Button::new("Editar"));
+                            if let Some(reason) = blocked {
+                                edit.on_disabled_hover_text(reason);
+                            } else if edit.clicked() {
+                                action = Some(RowAction::Edit(s.clone()));
+                            }
+                            let mut copyable = Vec::new();
+                            for &target in &missing {
+                                let blocked = mcp::copy_block_reason(s, target);
+                                let label = format!("Copiar para o {}", target.label());
+                                let button =
+                                    ui.add_enabled(blocked.is_none(), egui::Button::new(label));
+                                if let Some(reason) = blocked {
+                                    button.on_disabled_hover_text(reason);
+                                    continue;
+                                }
+                                copyable.push(target);
+                                if button.on_hover_text(copy_hint(s, target)).clicked() {
+                                    action = Some(RowAction::Copy(s.clone(), vec![target]));
+                                }
+                            }
+                            if copyable.len() > 1 && ui.button("Copiar para todos").clicked() {
+                                action = Some(RowAction::Copy(s.clone(), copyable));
+                            }
+                            if is_claude_remote(s)
+                                && ui
+                                    .button("Sair da conta")
+                                    .on_hover_text("Limpa as credenciais OAuth deste MCP")
+                                    .clicked()
+                            {
+                                action = Some(RowAction::Logout(s.name.clone()));
+                            }
+                            ui.separator();
+                            if ui
+                                .button(RichText::new("Remover").color(style::RED))
+                                .clicked()
+                            {
+                                self.mcp.confirm_remove =
+                                    Some((s.provider, s.scope, s.name.clone()));
+                            }
+                        });
+
+                        if s.provider == Provider::Antigravity {
+                            let mut on = s.enabled;
+                            if style::toggle(ui, &mut on)
+                                .on_hover_text(if s.enabled { "Desligar" } else { "Ligar" })
+                                .changed()
+                            {
+                                action = Some(RowAction::ToggleAgy(s.name.clone(), on));
+                            }
+                        }
+                        if is_claude_remote(s)
+                            && matches!(status, McpStatus::NeedsAuth)
+                            && style::secondary_button(ui, RichText::new("Autenticar").size(12.0))
+                                .on_hover_text("Roda `claude mcp login`")
+                                .clicked()
+                        {
+                            action = Some(RowAction::Login(s.name.clone()));
+                        }
+
+                        // De trás para a frente: o layout aqui é da direita para a esquerda.
+                        for p in Provider::ALL.into_iter().rev() {
+                            let lit = has.contains(&p);
+                            let (rect, resp) =
+                                ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
+                            if lit {
+                                widgets::paint_logo(ui, p, rect);
+                            } else {
+                                ui.scope(|ui| {
+                                    ui.set_opacity(0.25);
+                                    widgets::paint_logo(ui, p, rect);
+                                });
+                            }
+                            resp.on_hover_text(if lit {
+                                format!("Cadastrado no {}", p.label())
+                            } else {
+                                format!("Não está no {}", p.label())
+                            });
+                        }
+                    });
+                });
+                // Segredos mascarados também no hover.
+                let summary = mcp::mask_command(&s.transport.summary());
+                let key = test_key(s);
+                let running = matches!(self.mcp.tests.get(&key), Some(TestState::Running { .. }));
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if running {
+                            if style::ghost_button_small(ui, "Cancelar").clicked() {
+                                action = Some(RowAction::CancelTest(key.clone()));
+                            }
+                        } else if can_test(s)
+                            && style::ghost_button_small(ui, "Conectar")
+                                .on_hover_text(
+                                    "Inicia o servidor com esta configuração e mostra se responde",
+                                )
+                                .clicked()
+                        {
+                            action = Some(RowAction::Test(s.clone()));
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(command_preview(&summary, COMMAND_PREVIEW_CHARS))
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(style::TEXT_MUTED),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(summary);
+                        });
+                    });
+                });
+                if let Some(state) = self.mcp.tests.get(&key) {
+                    test_result_ui(ui, state);
+                    // No Claude com o status "precisa autenticar", o botão já está na linha de cima.
+                    let claude = is_claude_remote(s) && !matches!(status, McpStatus::NeedsAuth);
+                    let codex = s.provider == Provider::Codex
+                        && matches!(s.transport, McpTransport::Http { .. });
+                    if matches!(state, TestState::Done(ProbeResult::NeedsLogin))
+                        && (claude || codex)
+                    {
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            let (hint, next) = if codex {
+                                (
+                                    "Roda `codex mcp login` e abre o navegador",
+                                    RowAction::LoginCodex(s.name.clone()),
+                                )
+                            } else {
+                                ("Roda `claude mcp login`", RowAction::Login(s.name.clone()))
+                            };
+                            if style::secondary_button(ui, RichText::new("Autenticar").size(12.0))
+                                .on_hover_text(hint)
+                                .clicked()
+                            {
+                                action = Some(next);
+                            }
+                        });
+                    }
+                }
+            });
+        action
+    }
+}
+
+/// O que um clique numa linha de servidor pede.
+enum RowAction {
+    Edit(McpServer),
+    Copy(McpServer, Vec<Provider>),
+    ToggleAgy(String, bool),
+    Remove(Provider, McpScope, String),
+    Login(String),
+    LoginCodex(String),
+    Logout(String),
+    Test(McpServer),
+    CancelTest(TestKey),
+}
+
+fn test_result_ui(ui: &mut egui::Ui, state: &TestState) {
+    let line = |ui: &mut egui::Ui, text: String, color: egui::Color32| {
+        ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            ui.add(egui::Label::new(RichText::new(text).size(11.5).color(color)).wrap());
+        });
+    };
+    match state {
+        TestState::Running { since, .. } => {
+            line(
+                ui,
+                format!("Conectando… {} s", since.elapsed().as_secs()),
+                style::TEXT_MUTED,
+            );
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
+        TestState::Done(ProbeResult::Connected { tools }) => {
+            let text = match tools {
+                Some(1) => "Conectado · 1 ferramenta".into(),
+                Some(n) => format!("Conectado · {n} ferramentas"),
+                None => "Conectado".into(),
+            };
+            line(ui, text, style::GREEN);
+        }
+        TestState::Done(ProbeResult::NeedsLogin) => {
+            line(
+                ui,
+                "Pede login ou a chave não foi aceita. O Prumo não usa o login do provider: se \
+                 você já entrou por lá, ele continua valendo."
+                    .into(),
+                style::AMBER,
+            );
+        }
+        TestState::Done(ProbeResult::NotTested(reason)) => {
+            line(ui, format!("Não testado: {reason}."), style::AMBER);
+        }
+        TestState::Done(ProbeResult::Failed(failure)) => {
+            line(ui, mcp_probe::describe(failure), style::RED);
+            if !failure.output.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(failure.output.join("\n"))
+                                .monospace()
+                                .size(11.0)
+                                .color(style::TEXT_MUTED),
+                        )
+                        .wrap(),
+                    );
+                });
+            }
+        }
+        TestState::Done(ProbeResult::Cancelled) => {}
+    }
+}
+
+/// Servidor remoto (HTTP/SSE) do Claude: os que têm login OAuth pelo `claude mcp login`.
+fn is_claude_remote(s: &McpServer) -> bool {
+    s.provider == Provider::Claude
+        && matches!(
+            s.transport,
+            McpTransport::Http { .. } | McpTransport::Sse { .. }
+        )
+}
+
+fn copy_hint(s: &McpServer, target: Provider) -> String {
+    let mut hint = format!("Cadastra uma cópia deste servidor no {}", target.label());
+    if target == Provider::Codex && matches!(s.transport, McpTransport::Http { .. }) {
+        hint.push_str(". Pode abrir o navegador para o login");
+    }
+    hint
+}
