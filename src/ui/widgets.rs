@@ -432,14 +432,19 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
     if status == RowStatus::Running {
         // Ponto pulsante: só pede quadros enquanto o turno roda.
         let t = ui.input(|i| i.time) as f32;
-        let pulse = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.4).sin();
+        let pulse = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.0).sin();
         let c = icon_rect.center();
+        // Halo que se expande até a borda do ícone e some, mais o núcleo respirando.
         ui.painter().circle_filled(
             c,
-            3.0 + 2.5 * pulse,
-            accent.gamma_multiply(0.25 * (1.0 - pulse)),
+            3.0 + 4.0 * pulse,
+            accent.gamma_multiply(0.55 * (1.0 - pulse)),
         );
-        ui.painter().circle_filled(c, 3.5, accent);
+        ui.painter().circle_filled(
+            c,
+            3.0 + 1.0 * pulse,
+            accent.gamma_multiply(0.7 + 0.3 * pulse),
+        );
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(33));
     } else {
