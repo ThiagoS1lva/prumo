@@ -2,7 +2,8 @@
 //!
 //! Os arquivos somam centenas de MB, então cada linha é filtrada por texto antes de virar JSON, e
 //! o resultado fica em cache por (mtime, tamanho). Registros usados:
-//! - `custom-title`: título gerado pelo Claude (vale o último);
+//! - `custom-title` (título dado pelo usuário) e `ai-title` (gerado e refeito pelo Claude): vale
+//!   o último dos dois no arquivo;
 //! - `cost-state`: `totalCostUSD` acumulado da sessão (vale o último), usado só quando não há
 //!   `usage` por resposta;
 //! - `user`/`assistant`: `cwd`, `timestamp`, primeira mensagem, `message.model` e `message.usage`.
@@ -207,8 +208,17 @@ pub fn parse_file(id: &str, mut reader: impl BufRead, modified: DateTime<Utc>) -
         let line = String::from_utf8_lossy(&buf);
         let line = line.trim_end();
 
-        if line.starts_with(r#"{"type":"custom-title""#) {
-            if let Some(t) = json_str(line, "customTitle") {
+        // `custom-title` (renomeado pelo usuário) e `ai-title` (gerado e refeito pelo Claude
+        // conforme a conversa avança): vale o que aparece por último no arquivo.
+        let title_key = if line.starts_with(r#"{"type":"custom-title""#) {
+            Some("customTitle")
+        } else if line.starts_with(r#"{"type":"ai-title""#) {
+            Some("aiTitle")
+        } else {
+            None
+        };
+        if let Some(key) = title_key {
+            if let Some(t) = json_str(line, key) {
                 let t = t.trim();
                 if !t.is_empty() {
                     title = Some(t.to_string());
@@ -424,6 +434,21 @@ mod tests {
             .collect();
         let t = parse_session("s1", sem_titulo.as_bytes(), mtime()).unwrap();
         assert_eq!(t.title, "/grill-me como deixar a tropa realista?");
+    }
+
+    #[test]
+    fn ai_title_mais_recente_vence_a_primeira_mensagem() {
+        let com_ai: String = SESSAO
+            .lines()
+            .filter(|l| !l.contains("custom-title"))
+            .chain([
+                r#"{"type":"ai-title","aiTitle":"Primeiro título","sessionId":"s1"}"#,
+                r#"{"type":"ai-title","aiTitle":"Título refeito","sessionId":"s1"}"#,
+            ])
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let t = parse_session("s1", com_ai.as_bytes(), mtime()).unwrap();
+        assert_eq!(t.title, "Título refeito");
     }
 
     #[test]
