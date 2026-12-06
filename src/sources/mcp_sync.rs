@@ -780,18 +780,13 @@ mod tests {
     #[test]
     #[ignore]
     fn plano_real() {
-        use crate::sources::mcp;
-        let codex = mcp::read_codex_mcp_config(&mcp::codex_config_path().unwrap()).unwrap();
-        let read = [
-            (Claude, mcp::discover_claude_local(None), Vec::new()),
-            (Agy, mcp::discover_agy_local(), Vec::new()),
-            (Codex, codex.servers, codex.unreadable),
-        ]
-        .map(|(provider, servers, unreadable)| ProviderMcps {
-            provider,
-            servers,
-            unreadable,
-        });
+        use crate::sources::mcp_apply::{Providers, SystemProviders};
+        let state = SyncState::default();
+        let read = SystemProviders::discover(None).unwrap().read(&state);
+        println!(
+            "lidos: {:?}",
+            read.iter().map(|p| p.provider).collect::<Vec<_>>()
+        );
         for action in plan(&read, &SyncState::default()) {
             println!("{action:?}");
         }

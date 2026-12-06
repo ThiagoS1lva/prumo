@@ -84,9 +84,10 @@ O Prumo guarda o último estado sincronizado em `%LOCALAPPDATA%\prumo\mcp\sync.j
 
 ### Proteções
 
-- **Falha de leitura não é remoção.** Arquivo ausente, ilegível, pela metade ou CLI não instalado tiram aquele provider do ciclo; nada é proposto a partir dele.
+- **Falha de leitura não é remoção.** Arquivo ausente, ilegível, pela metade ou CLI não instalado tiram aquele provider do ciclo; nada é proposto a partir dele. Exceção: sem arquivo (ou vazio), um provider instalado e que o histórico nunca viu conta como vazio, para poder receber a primeira cópia.
 - **Reler o destino logo antes de cada `add`.** Se o nome apareceu, vira conflito (o `agy` e o Codex sobrescreveriam).
-- **Atualização aprovada:** cópia de segurança do arquivo de destino antes; no Claude é `remove` + `add-json`, restaurando se o segundo falhar.
+- **Cópia de segurança** antes da primeira escrita em cada provider, em `%LOCALAPPDATA%\prumo\mcp\backup` (as 5 últimas). Do Claude vai só o bloco `mcpServers`: o resto do `~/.claude.json` tem dados da conta.
+- **Atualização aprovada:** no Claude é `remove` + `add-json`, restaurando se o segundo falhar.
 - **Falha parcial:** o histórico só registra o que foi confirmado relendo o destino. Cópia pendente não segura o registro do que já existe, para uma remoção virar pergunta em vez de o servidor voltar.
 - **Sem laço:** rodar de novo sobre o resultado não gera ação.
 - **Fora da thread da UI**, e o `~/.claude.json` muda o tempo todo: comparar só a parte de MCPs, sem adiar a leitura a cada evento (veja a armadilha do `.git/index` no `CLAUDE.md`).
@@ -98,6 +99,7 @@ src/
   sources/
     mcp.rs         Leitura e CLI do Codex, ao lado dos outros dois.
     mcp_sync.rs    Planejador puro (configurações + histórico -> ações) e o histórico.
+    mcp_apply.rs   Executa as ações (releitura, cópia de segurança, CLIs) e grava o histórico.
   worker.rs        Observa os três arquivos e executa as ações.
   ui/
     mcp_page.rs    Filtro do Codex, revisão da sincronização e perguntas pendentes.
@@ -117,7 +119,7 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
    *`feat: mostra o Codex na página de MCPs`*
 5. [x] **Planejador.** `mcp_sync.rs`, função pura, com um teste por linha da tabela de situações, mais falha de leitura e idempotência. Fluxo para a etapa 6: `plan` → executar → reler → `plan` e `record`. Quem falha na leitura fica fora da lista (Claude e `agy` ainda precisam de leitura que devolva erro, como a do Codex). As respostas do usuário são `ignore`, `dismiss_duplicate`, `keep_different` e `keep_removal`; `approved` é marcado pelo executor.
    *`feat: planeja a sincronização de MCPs`*
-6. [ ] **Execução e histórico.** Aplicar ações com releitura, cópia de segurança e `sync.json`; testes com executor falso, incluindo falha parcial.
+6. [x] **Execução e histórico.** Aplicar ações com releitura, cópia de segurança e `sync.json`; testes com executor falso, incluindo falha parcial. Em `mcp_apply.rs`: `run_automatic`, `approve`, `add_one` e `decide`, sobre a trait `Providers` (`SystemProviders` é a real, com caminhos e ambiente trocáveis). Quem chama carrega e salva o histórico (`load_state`/`save_state`).
    *`feat: aplica a sincronização de MCPs`*
 7. [ ] **Um caso real.** Um MCP `stdio` de teste, do Claude para os outros dois, primeiro em pastas isoladas e depois nas reais com cópia de segurança e remoção no fim. Só seguir se passar.
    *`test: sincroniza um MCP de ponta a ponta`*
