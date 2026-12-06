@@ -53,11 +53,7 @@ mod tests {
     #[test]
     fn arquivos_em_src_respeitam_limite_de_linhas() {
         const MAX_LINES: usize = 800;
-        const LEGACY_CAPS: &[(&str, usize)] = &[
-            ("src/app.rs", 3193),
-            ("src/chat/codex.rs", 911),
-            ("src/sources/mcp_sync.rs", 808),
-        ];
+        const LEGACY_CAPS: &[(&str, usize)] = &[("src/app.rs", 3193)];
 
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut dirs = vec![root.join("src")];
