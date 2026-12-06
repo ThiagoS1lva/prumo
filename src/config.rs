@@ -154,6 +154,11 @@ impl Default for Config {
 
 /// `%APPDATA%\prumo`.
 pub fn config_dir() -> Option<PathBuf> {
+    // Nos testes, nunca a pasta real: testes de UI que mexem na config a regravavam, e a lista
+    // de projetos do usuário sumia a cada `cargo test`.
+    #[cfg(test)]
+    return Some(std::env::temp_dir().join("prumo-teste-config"));
+    #[cfg(not(test))]
     directories::BaseDirs::new().map(|b| b.config_dir().join("prumo"))
 }
 
