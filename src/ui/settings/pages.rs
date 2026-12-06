@@ -605,6 +605,39 @@ impl PrumoApp {
                 control(ui);
                 ui.add_space(8.0);
             }
+            for (title, button, path) in [
+                (
+                    "Pasta de configuração",
+                    "Abrir pasta de configuração",
+                    crate::config::config_dir(),
+                ),
+                (
+                    "Pasta de dados locais",
+                    "Abrir pasta de dados locais",
+                    crate::config::data_dir(),
+                ),
+            ] {
+                divider(ui);
+                let desc = path.as_ref().map(|p| p.to_string_lossy());
+                let mut control = |ui: &mut Ui| {
+                    ui.add_enabled_ui(path.is_some(), |ui| {
+                        if style::secondary_button(ui, button).clicked()
+                            && let Some(path) = &path
+                        {
+                            self.actions.push(Action::OpenOrCreateFolder(path.clone()));
+                        }
+                    });
+                };
+                let desc = desc.as_deref().unwrap_or("Pasta indisponível");
+                if ui.available_width() >= 400.0 {
+                    row(ui, title, Some(desc), control);
+                } else {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(desc).size(12.0).color(style::TEXT_MUTED));
+                    control(ui);
+                    ui.add_space(8.0);
+                }
+            }
         });
     }
 }

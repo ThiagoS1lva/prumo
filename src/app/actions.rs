@@ -586,6 +586,12 @@ impl PrumoApp {
                 Action::OpenFolder(path) => {
                     self.status = crate::terminal::open_folder(&path).err();
                 }
+                Action::OpenOrCreateFolder(path) => {
+                    self.status = std::fs::create_dir_all(&path)
+                        .map_err(|e| format!("Não foi possível criar a pasta: {e}"))
+                        .and_then(|()| crate::terminal::open_folder(&path))
+                        .err();
+                }
                 Action::RefreshUsage => self.workers.refresh_usage(),
                 Action::ToggleNotifications => {
                     self.config.notifications = !self.config.notifications;

@@ -162,11 +162,19 @@ pub fn config_dir() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|b| b.config_dir().join("prumo"))
 }
 
+/// `%LOCALAPPDATA%\prumo`.
+pub fn data_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    return Some(std::env::temp_dir().join("prumo-teste-dados"));
+    #[cfg(not(test))]
+    directories::BaseDirs::new().map(|b| b.data_local_dir().join("prumo"))
+}
+
 /// `%LOCALAPPDATA%\prumo\sonda`: pasta onde rodam as sondagens de `/usage`. A sondagem do Claude
 /// usa `--no-session-persistence`, mas a pasta continua ignorada na sidebar por segurança.
 pub fn probe_dir() -> PathBuf {
-    let dir = directories::BaseDirs::new()
-        .map(|b| b.data_local_dir().join("prumo").join("sonda"))
+    let dir = data_dir()
+        .map(|dir| dir.join("sonda"))
         .unwrap_or_else(|| std::env::temp_dir().join("prumo-sonda"));
     let _ = std::fs::create_dir_all(&dir);
     dir

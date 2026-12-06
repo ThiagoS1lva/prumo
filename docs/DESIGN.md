@@ -212,7 +212,7 @@ Regras:
 - **Página:** título Display, frase de apoio em `TEXT_MUTED` e grupos.
   - Cada grupo é um cartão `BG_SURFACE` com linhas: título e descrição à esquerda, controle à direita.
   - Mudanças são salvas na hora, sem botão Salvar.
-- **Sobre o Prumo:** mostra a versão em uso e o estado da busca. O indicador âmbar na engrenagem sinaliza uma versão disponível e abre Sobre. "Procurar atualizações" verifica, "Baixar atualização" inicia o download e "Reiniciar para atualizar" aplica o pacote. Uma cópia sem atualizador oferece "Ver versões no GitHub".
+- **Sobre o Prumo:** mostra a versão em uso, o estado da busca e os caminhos de configuração e de dados locais. O indicador âmbar na engrenagem sinaliza uma versão disponível e abre Sobre. "Procurar atualizações" verifica, "Baixar atualização" inicia o download e "Reiniciar para atualizar" aplica o pacote. Uma cópia sem atualizador oferece "Ver versões no GitHub". Cada caminho tem um botão para abrir a pasta no Explorer.
 - **Conta** (primeiro grupo das páginas Claude e Antigravity):
   - **Claude:** uma linha com o estado (`claude auth status`): "Conectado" com e-mail e plano e o botão Sair (secundário), ou "Desconectado" com Entrar (primário). Se as cotas acusarem falta de login, o título vira "Sessão expirada" e aparece "Entrar de novo" (primário). Entrar abre o `claude auth login` num console próprio; enquanto espera, uma linha com spinner; no fim, o resultado em `GREEN`/`RED`.
   - **Antigravity:** só a orientação de entrar pelo app Antigravity (o `agy` não tem `auth`).

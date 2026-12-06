@@ -129,6 +129,7 @@ pub enum Action {
     ReloadChat(String),
     IgnoreOutsideChange(String),
     OpenFolder(PathBuf),
+    OpenOrCreateFolder(PathBuf),
     /// Abre ou fecha o painel "Alterações" (`None`: projeto da conversa selecionada).
     ToggleChanges(Option<PathBuf>),
     /// Abre o painel "Alterações" no projeto (sem alternar).
