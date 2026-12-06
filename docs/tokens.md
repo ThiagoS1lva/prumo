@@ -38,6 +38,7 @@ Nunca ler `auth.json`, `.credentials.json` ou tokens OAuth.
 ## Medições
 
 - 06/12/2026: leitura completa do Claude (95 sessões, 6.193 respostas) em 1,8 s no build debug. O índice em disco (fatia 8) só entra se o agregador ou o Codex mudarem esse quadro.
+- 06/12/2026: Codex, 1.674 turnos em 0,3 s. A soma de `last_token_usage` difere em 0,9% da soma dos totais finais por arquivo, só por um arquivo de conversa bifurcada (total herdado no 1º evento). Somar `last_token_usage` é o correto.
 
 ## Em aberto
 

@@ -14,6 +14,7 @@ pub mod codex_bin;
 #[allow(dead_code)] // Integrado ao backend de chat na etapa 6.
 pub mod codex_rpc;
 pub mod codex_sessions;
+pub mod codex_tokens;
 pub mod codex_transcript;
 pub mod codex_usage;
 pub mod commands;
@@ -125,6 +126,15 @@ mod dados_reais {
                 t.title
             );
         }
+        let inicio = std::time::Instant::now();
+        let codex =
+            codex_tokens::CodexTokenCache::default().scan(&codex_tokens::codex_dir().unwrap());
+        let tokens: u64 = codex.iter().map(|e| e.tokens.total()).sum();
+        println!(
+            "codex: {} turnos com tokens ({tokens} no total), em {:?}",
+            codex.len(),
+            inicio.elapsed()
+        );
         let sonda = crate::config::probe_dir();
         println!("claude /usage: {:#?}", claude_usage::fetch(&sonda));
         println!("agy /usage: {:#?}", agy_usage::fetch(&sonda));
