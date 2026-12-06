@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
@@ -22,7 +23,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::claude_cost::{self, Usage};
-use crate::model::{CostEvent, Provider, Thread};
+use crate::model::{Provider, Thread, UsageEvent};
 
 /// `CLAUDE_CONFIG_DIR` ou `~/.claude`.
 pub fn claude_dir() -> Option<PathBuf> {
@@ -36,7 +37,7 @@ pub fn claude_dir() -> Option<PathBuf> {
 #[derive(Debug, Default)]
 pub struct ClaudeScan {
     pub threads: Vec<Thread>,
-    pub costs: Vec<CostEvent>,
+    pub costs: Vec<UsageEvent>,
 }
 
 #[derive(Default)]
@@ -56,7 +57,7 @@ struct CacheEntry {
 #[derive(Debug, Default)]
 pub struct ParsedFile {
     pub thread: Option<Thread>,
-    pub costs: Vec<CostEvent>,
+    pub costs: Vec<UsageEvent>,
 }
 
 impl ClaudeSessionCache {
@@ -93,10 +94,17 @@ impl ClaudeSessionCache {
         let mut subagent_cost: HashMap<&str, f64> = HashMap::new();
         let mut costs = Vec::new();
         for e in self.entries.values() {
-            costs.extend_from_slice(&e.parsed.costs);
             if let Some(parent) = &e.parent {
                 *subagent_cost.entry(parent.as_str()).or_default() +=
-                    e.parsed.costs.iter().map(|c| c.usd).sum::<f64>();
+                    e.parsed.costs.iter().filter_map(|c| c.usd).sum::<f64>();
+                // Subagente soma na conversa da sessão-mãe.
+                let session: Arc<str> = Arc::from(parent.as_str());
+                costs.extend(e.parsed.costs.iter().cloned().map(|mut c| {
+                    c.session = session.clone();
+                    c
+                }));
+            } else {
+                costs.extend_from_slice(&e.parsed.costs);
             }
         }
         let threads = self
@@ -185,7 +193,9 @@ pub fn parse_file(id: &str, mut reader: impl BufRead, modified: DateTime<Utc>) -
     let mut first_prompt: Option<String> = None;
     let mut model: Option<String> = None;
     // Gasto por resposta, deduplicado (a última linha de cada resposta vence).
-    let mut costs: HashMap<String, CostEvent> = HashMap::new();
+    let mut costs: HashMap<String, UsageEvent> = HashMap::new();
+    let session: Arc<str> = Arc::from(id);
+    let mut model_arc: Option<Arc<str>> = None;
 
     let mut buf = Vec::new();
     loop {
@@ -229,17 +239,41 @@ pub fn parse_file(id: &str, mut reader: impl BufRead, modified: DateTime<Utc>) -
             && let Some(m) = msg.model
             && !m.starts_with('<')
         {
-            if let (Some(usage), Some(at)) = (&msg.usage, a.timestamp)
-                && let Some(usd) = claude_cost::message_cost(&m, usage)
-            {
+            if let (Some(usage), Some(at)) = (&msg.usage, a.timestamp) {
+                let model_arc = match &model_arc {
+                    Some(arc) if **arc == *m => arc.clone(),
+                    _ => {
+                        let arc: Arc<str> = Arc::from(m.as_str());
+                        model_arc = Some(arc.clone());
+                        arc
+                    }
+                };
                 let key = a.request_id.or(msg.id).unwrap_or_else(|| at.to_rfc3339());
-                costs.insert(key, CostEvent { at, usd });
+                costs.insert(
+                    key,
+                    UsageEvent {
+                        at,
+                        provider: Provider::Claude,
+                        usd: claude_cost::message_cost(&m, usage),
+                        tokens: usage.tokens(),
+                        model: model_arc,
+                        session: session.clone(),
+                        project: Arc::from(""),
+                    },
+                );
             }
             model = Some(m);
         }
     }
 
-    let costs: Vec<CostEvent> = costs.into_values().collect();
+    let mut costs: Vec<UsageEvent> = costs.into_values().collect();
+    costs.sort_by_key(|c| c.at);
+    if let Some(cwd) = &cwd {
+        let project: Arc<str> = Arc::from(cwd.to_string_lossy().as_ref());
+        for c in &mut costs {
+            c.project = project.clone();
+        }
+    }
     let Some(cwd) = cwd else {
         return ParsedFile {
             thread: None,
@@ -247,7 +281,7 @@ pub fn parse_file(id: &str, mut reader: impl BufRead, modified: DateTime<Utc>) -
         };
     };
     // Gasto da sessão: a soma por resposta; sem `usage`, o `cost-state` do próprio Claude.
-    let cost_usd = if costs.is_empty() {
+    let cost_usd = if costs.iter().all(|c| c.usd.is_none()) {
         last_cost_line.and_then(|l| {
             serde_json::from_str::<Value>(&l)
                 .ok()?
@@ -255,7 +289,7 @@ pub fn parse_file(id: &str, mut reader: impl BufRead, modified: DateTime<Utc>) -
                 .as_f64()
         })
     } else {
-        Some(costs.iter().map(|c| c.usd).sum())
+        Some(costs.iter().filter_map(|c| c.usd).sum())
     };
     let parse_ts = |s: &str| DateTime::parse_from_rfc3339(s).ok().map(|d| d.to_utc());
 
@@ -423,8 +457,49 @@ mod tests {
         let parsed = parse_file("s", texto.as_bytes(), mtime());
         assert_eq!(parsed.costs.len(), 2);
         // 300 mil tokens de saída do Sonnet a $10/MTok = $3.
-        let total: f64 = parsed.costs.iter().map(|c| c.usd).sum();
+        let total: f64 = parsed.costs.iter().filter_map(|c| c.usd).sum();
         assert!((total - 3.0).abs() < 1e-9, "{total}");
         assert_eq!(parsed.thread.unwrap().cost_usd, Some(total));
+    }
+
+    #[test]
+    fn evento_traz_tokens_modelo_sessao_e_projeto() {
+        let linha = r#"{"parentUuid":"x","type":"assistant","requestId":"r1","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":20,"cache_read_input_tokens":300,"cache_creation_input_tokens":40,"cache_creation":{"ephemeral_5m_input_tokens":15,"ephemeral_1h_input_tokens":25}}},"timestamp":"2026-11-20T10:05:00.000Z","cwd":"D:/projeto-exemplo","sessionId":"s"}"#;
+        let parsed = parse_file("sessao-1", linha.as_bytes(), mtime());
+        let [e] = parsed.costs.as_slice() else {
+            panic!("esperava 1 evento");
+        };
+        assert_eq!(
+            (
+                e.tokens.input,
+                e.tokens.output,
+                e.tokens.cache_read,
+                e.tokens.cache_write
+            ),
+            (10, 20, 300, 40)
+        );
+        assert_eq!(&*e.model, "claude-opus-5-5");
+        assert_eq!(&*e.session, "sessao-1");
+        assert_eq!(&*e.project, "D:/projeto-exemplo");
+        assert_eq!(e.provider, Provider::Claude);
+        assert!(e.usd.is_some());
+    }
+
+    #[test]
+    fn modelo_sem_preco_vira_evento_sem_usd_e_usa_o_cost_state() {
+        let linhas = [
+            r#"{"type":"cost-state","totalCostUSD":1.5}"#,
+            r#"{"parentUuid":"x","type":"assistant","requestId":"r1","message":{"id":"m1","model":"modelo-desconhecido","usage":{"input_tokens":5,"output_tokens":6}},"timestamp":"2026-11-20T10:05:00.000Z","cwd":"D:/x","sessionId":"s"}"#,
+        ]
+        .join("
+");
+        let parsed = parse_file("s", linhas.as_bytes(), mtime());
+        assert_eq!(parsed.costs.len(), 1);
+        assert_eq!(parsed.costs[0].usd, None);
+        assert_eq!(
+            parsed.costs[0].tokens.input + parsed.costs[0].tokens.output,
+            11
+        );
+        assert_eq!(parsed.thread.unwrap().cost_usd, Some(1.5));
     }
 }

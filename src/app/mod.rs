@@ -18,7 +18,7 @@ use eframe::egui;
 use crate::chat::attachment::{PendingAttachment, Prepared};
 use crate::chat::session::{ChatSession, Quote, SlashCommand};
 use crate::config::Config;
-use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
+use crate::model::{Provider, ProviderUsage, Thread, UsageEvent};
 use crate::projects::{self, ProjectView, Suggestion};
 use crate::sources::SourceError;
 use crate::worker::Workers;
@@ -204,7 +204,7 @@ pub struct PrumoApp {
     pub config: Config,
     workers: Workers,
     pub threads: Vec<Thread>,
-    pub claude_costs: Vec<CostEvent>,
+    pub claude_costs: Vec<UsageEvent>,
     pub antigravity_error: Option<SourceError>,
     pub codex_error: Option<SourceError>,
     pub(crate) codex_models: Vec<crate::chat::codex_protocol::ModelInfo>,

@@ -68,12 +68,30 @@ pub struct CacheCreation {
     pub ephemeral_1h_input_tokens: u64,
 }
 
+impl Usage {
+    /// Escrita de cache em dois TTLs (5 min, 1 h); sem o detalhe, tudo conta como 5 min.
+    fn cache_writes(&self) -> (u64, u64) {
+        match &self.cache_creation {
+            Some(c) => (c.ephemeral_5m_input_tokens, c.ephemeral_1h_input_tokens),
+            None => (self.cache_creation_input_tokens, 0),
+        }
+    }
+
+    /// Tokens por tipo de cobrança.
+    pub fn tokens(&self) -> crate::model::Tokens {
+        let (w5, w1) = self.cache_writes();
+        crate::model::Tokens {
+            input: self.input_tokens,
+            output: self.output_tokens,
+            cache_read: self.cache_read_input_tokens,
+            cache_write: w5 + w1,
+        }
+    }
+}
+
 /// Custo em US$ de uma resposta. `None` para modelos sem preço conhecido (ex.: `<synthetic>`).
 pub fn message_cost(model: &str, usage: &Usage) -> Option<f64> {
-    let (write_5m, write_1h) = match &usage.cache_creation {
-        Some(c) => (c.ephemeral_5m_input_tokens, c.ephemeral_1h_input_tokens),
-        None => (usage.cache_creation_input_tokens, 0),
-    };
+    let (write_5m, write_1h) = usage.cache_writes();
     let prompt = usage.input_tokens + usage.cache_read_input_tokens + write_5m + write_1h;
     let p = price_for(model, prompt)?;
     let per_token = |tokens: u64, price_per_mtok: f64| tokens as f64 * price_per_mtok / 1e6;

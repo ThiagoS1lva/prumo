@@ -14,7 +14,7 @@ use eframe::egui;
 use notify::Watcher;
 
 use crate::chat::codex_protocol::{ModelInfo, SkillInfo};
-use crate::model::{CostEvent, Provider, ProviderUsage, Thread};
+use crate::model::{Provider, ProviderUsage, Thread, UsageEvent};
 use crate::sources::commands::{self, SlashCommand};
 use crate::sources::git::{GitChanges, GitStatus};
 use crate::sources::github::{GithubError, GithubSnapshot};
@@ -30,7 +30,7 @@ pub enum Update {
     Threads {
         claude: Vec<Thread>,
         /// Gasto de cada resposta do Claude (com subagentes), para somar por janela.
-        claude_costs: Vec<CostEvent>,
+        claude_costs: Vec<UsageEvent>,
         antigravity: Result<Vec<Thread>, SourceError>,
         codex: Result<Vec<Thread>, SourceError>,
     },

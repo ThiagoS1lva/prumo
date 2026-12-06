@@ -1,6 +1,7 @@
 //! Tipos de domínio compartilhados entre as fontes de dados e a UI.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 
@@ -58,16 +59,38 @@ pub struct Thread {
     pub cost_usd: Option<f64>,
 }
 
-/// Gasto estimado de uma resposta do Claude, no instante em que ela aconteceu.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CostEvent {
+/// Tokens de uma resposta, separados pelo tipo de cobrança.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Tokens {
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+}
+
+/// Uso de uma resposta de um agente, no instante em que ela aconteceu. Alimenta o pace das cotas
+/// (`usd`) e o visualizador de uso de tokens.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageEvent {
     pub at: DateTime<Utc>,
-    pub usd: f64,
+    pub provider: Provider,
+    /// Gasto equivalente em API; `None` quando o modelo não tem preço conhecido.
+    pub usd: Option<f64>,
+    pub tokens: Tokens,
+    pub model: Arc<str>,
+    /// Conversa de origem (a sessão-mãe, no caso de subagentes).
+    pub session: Arc<str>,
+    /// Pasta de trabalho (`cwd`); vazia quando o arquivo não a registra.
+    pub project: Arc<str>,
 }
 
 /// Soma o gasto a partir de `since`.
-pub fn cost_since(events: &[CostEvent], since: DateTime<Utc>) -> f64 {
-    events.iter().filter(|e| e.at >= since).map(|e| e.usd).sum()
+pub fn cost_since(events: &[UsageEvent], since: DateTime<Utc>) -> f64 {
+    events
+        .iter()
+        .filter(|e| e.at >= since)
+        .filter_map(|e| e.usd)
+        .sum()
 }
 
 impl Thread {
