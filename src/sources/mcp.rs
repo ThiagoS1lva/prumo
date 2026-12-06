@@ -1303,6 +1303,23 @@ impl CodexCli {
         })
     }
 
+    /// `codex mcp login`, que abre o navegador e espera o login terminar. Só com clique do
+    /// usuário. No prazo, encerra o `codex` e deixa o navegador em paz.
+    pub fn login(&self, name: &str, cwd: &Path) -> Result<(), SourceError> {
+        codex_login(name, |args| {
+            if args[1] == "login" {
+                self.run(
+                    args,
+                    cwd,
+                    CODEX_LOGIN_TIMEOUT,
+                    probe::OnTimeout::KillProcess,
+                )
+            } else {
+                self.run(args, cwd, CLI_TIMEOUT, probe::OnTimeout::KillTree)
+            }
+        })
+    }
+
     fn run(
         &self,
         args: &[String],
@@ -1419,6 +1436,41 @@ fn codex_add(
         Ok(out) if out.success => Ok(CodexAdd::Added),
         _ if matches!(transport, McpTransport::Http { .. }) => Ok(CodexAdd::LoginPending),
         _ => Ok(CodexAdd::Added),
+    }
+}
+
+/// O `auth_status` de um servidor na saída de `codex mcp list --json`.
+fn codex_auth_status(list: &str, name: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(list).ok()?;
+    value
+        .as_array()?
+        .iter()
+        .find(|server| server["name"] == name)?["auth_status"]
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Roda o login e confere pelo `auth_status`: o código de saída não basta.
+fn codex_login(
+    name: &str,
+    mut run: impl FnMut(&[String]) -> Result<probe::ProbeOutput, probe::SpawnError>,
+) -> Result<(), SourceError> {
+    validate_codex_name(name).map_err(|e| SourceError::new(e.to_string()))?;
+    let login = run(&["mcp".into(), "login".into(), name.into()]);
+    let listed = run(&["mcp".into(), "list".into(), "--json".into()]);
+    let status = listed
+        .as_ref()
+        .ok()
+        .and_then(|out| codex_auth_status(&out.stdout, name));
+    let succeeded = login.as_ref().is_ok_and(|out| out.success);
+    match status.as_deref() {
+        // Sem login, mesmo que o comando tenha saído com código 0.
+        Some("not_logged_in") => Err(codex_failure("O login no Codex não foi concluído", login)),
+        // Já logado: vale mesmo se o `codex` foi encerrado no prazo, depois do login.
+        Some(status) if !matches!(status, "unknown" | "unsupported") => Ok(()),
+        // Sem como saber pelo status: vale o código de saída.
+        _ if succeeded => Ok(()),
+        _ => Err(codex_failure("O login no Codex não foi concluído", login)),
     }
 }
 
@@ -1646,6 +1698,45 @@ mod tests {
             stdout: String::new(),
             stderr: String::new(),
         })
+    }
+
+    fn listed(status: &str) -> Result<probe::ProbeOutput, probe::SpawnError> {
+        Ok(probe::ProbeOutput {
+            code: Some(0),
+            success: true,
+            stdout: format!(
+                r#"[{{"name": "outro", "auth_status": "unsupported"}},
+                    {{"name": "remoto", "auth_status": "{status}"}}]"#
+            ),
+            stderr: String::new(),
+        })
+    }
+
+    #[test]
+    fn login_do_codex_so_vale_se_o_status_deixa_de_ser_not_logged_in() {
+        let run = |login_ok: bool, status: &'static str| {
+            codex_login("remoto", move |args| {
+                if args[1] == "login" {
+                    exited(login_ok)
+                } else {
+                    listed(status)
+                }
+            })
+        };
+        assert!(run(true, "o_auth").is_ok());
+        assert!(run(true, "not_logged_in").is_err());
+        // O navegador pode ter sido fechado antes do fim: o status é quem decide.
+        assert!(run(false, "o_auth").is_ok());
+        assert!(run(false, "not_logged_in").is_err());
+        assert!(run(false, "unknown").is_err());
+        assert_eq!(
+            codex_auth_status(&listed("o_auth").unwrap().stdout, "remoto").as_deref(),
+            Some("o_auth")
+        );
+        assert_eq!(codex_auth_status("não é json", "remoto"), None);
+        assert_eq!(codex_auth_status("[]", "remoto"), None);
+        let invalid = codex_login("-x", |_| panic!("não devia rodar"));
+        assert!(invalid.is_err());
     }
 
     #[test]

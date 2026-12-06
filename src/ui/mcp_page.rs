@@ -3,6 +3,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Margin, RichText, Sense, Stroke, Vec2};
@@ -12,6 +15,8 @@ use crate::model::Provider;
 use crate::sources::SourceError;
 use crate::sources::mcp::{self, McpScope, McpServer, McpStatus, McpTransport};
 use crate::sources::mcp_apply;
+use crate::sources::mcp_probe::{self, ProbeResult};
+use crate::sources::mcp_sync::fingerprint;
 use crate::ui::mcp_sync_card::{self, SyncOp, SyncUi, SyncView};
 use crate::ui::{style, widgets};
 
@@ -212,11 +217,42 @@ pub enum McpTaskResult {
     },
     HealthChecked(Result<Vec<(String, McpStatus)>, SourceError>),
     Synced(Box<SyncView>),
+    Tested {
+        key: TestKey,
+        result: ProbeResult,
+    },
     Mutated {
         ok_message: String,
         result: Result<(), SourceError>,
         refresh_cwd: Option<PathBuf>,
     },
+}
+
+/// Linhas com a mesma configuração dividem o resultado, de qualquer provider. O segundo campo
+/// separa o que só o Codex ou só o Claude interpretam.
+pub type TestKey = (u64, String);
+
+fn test_key(server: &McpServer) -> TestKey {
+    let mut variant = server.non_portable.join(",");
+    if server.provider == Provider::Claude && format!("{:?}", server.transport).contains("${") {
+        variant.push_str("claude");
+    }
+    (fingerprint(&server.transport), variant)
+}
+
+pub enum TestState {
+    Running {
+        since: Instant,
+        cancel: Arc<AtomicBool>,
+    },
+    Done(ProbeResult),
+}
+
+/// Sem botão: SSE e o `.mcp.json` que o Claude ainda não aprovou (testar executaria um comando
+/// vindo do repositório).
+fn can_test(server: &McpServer) -> bool {
+    !matches!(server.transport, McpTransport::Sse { .. })
+        && !(server.scope == McpScope::Project && !server.enabled)
 }
 
 pub struct McpUiState {
@@ -235,6 +271,8 @@ pub struct McpUiState {
     /// Status obtidos pelo último "Verificar conexões" (`claude mcp list`), indexados por nome.
     pub health_overrides: HashMap<String, McpStatus>,
     pub sync: SyncUi,
+    /// Testes do botão "Conectar", só na memória. Não bloqueiam a página.
+    pub tests: HashMap<TestKey, TestState>,
     /// Mudança vista pelo observador, ainda não aplicada à página.
     external: Option<Option<Box<SyncView>>>,
     tx: Sender<McpTaskResult>,
@@ -261,6 +299,7 @@ impl Default for McpUiState {
                 stale: true,
                 ..Default::default()
             },
+            tests: HashMap::new(),
             external: None,
             tx,
             rx,
@@ -313,6 +352,51 @@ impl McpUiState {
         // Um aviso sem resultado não apaga um resultado ainda não aplicado.
         if view.is_some() || self.external.is_none() {
             self.external = Some(view);
+        }
+    }
+
+    /// Começa o teste de um servidor, se não houver um igual rodando.
+    pub fn spawn_test(&mut self, server: McpServer, cwd: PathBuf, ctx: &egui::Context) {
+        let key = test_key(&server);
+        if !can_test(&server) || matches!(self.tests.get(&key), Some(TestState::Running { .. })) {
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.tests.insert(
+            key.clone(),
+            TestState::Running {
+                since: Instant::now(),
+                cancel: cancel.clone(),
+            },
+        );
+        // Nos testes, nunca executar os servidores configurados.
+        if cfg!(test) {
+            return;
+        }
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let failed = key.clone();
+        let spawned = std::thread::Builder::new()
+            .name("mcp-connect".into())
+            .spawn(move || {
+                let result = mcp_probe::test_server(&server, &cwd, &cancel);
+                let _ = tx.send(McpTaskResult::Tested { key, result });
+                ctx.request_repaint();
+            });
+        if spawned.is_err() {
+            self.tests.remove(&failed);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_result(&mut self, server: &McpServer, result: ProbeResult) {
+        self.tests.insert(test_key(server), TestState::Done(result));
+    }
+
+    /// Pede para o teste parar; a linha sai quando a thread confirmar.
+    pub fn cancel_test(&mut self, key: &TestKey) {
+        if let Some(TestState::Running { cancel, .. }) = self.tests.get(key) {
+            cancel.store(true, Ordering::Relaxed);
         }
     }
 
@@ -374,6 +458,13 @@ impl McpUiState {
                     }
                     self.sync.view = Some(*view);
                 }
+                McpTaskResult::Tested { key, result } => {
+                    if result == ProbeResult::Cancelled {
+                        self.tests.remove(&key);
+                    } else {
+                        self.tests.insert(key, TestState::Done(result));
+                    }
+                }
                 McpTaskResult::HealthChecked(res) => {
                     self.busy = None;
                     match res {
@@ -401,6 +492,10 @@ impl McpUiState {
                     self.busy = None;
                     match result {
                         Ok(()) => {
+                            // Um "pede login" de antes já não vale.
+                            self.tests.retain(|_, state| {
+                                !matches!(state, TestState::Done(ProbeResult::NeedsLogin))
+                            });
                             self.feedback = Some((ok_message, false));
                             self.editor = None;
                             self.confirm_remove = None;
@@ -584,6 +679,29 @@ impl McpUiState {
                 let res = mcp::claude_login(&name, &cwd).map(|_| ());
                 let _ = tx.send(McpTaskResult::Mutated {
                     ok_message: format!("Autenticação concluída para `{name}`."),
+                    result: res,
+                    refresh_cwd,
+                });
+                ctx.request_repaint();
+            })
+            .ok();
+    }
+
+    /// Abre o navegador do Codex e espera o login terminar.
+    pub fn spawn_codex_login(&mut self, name: String, cwd: PathBuf, ctx: &egui::Context) {
+        self.busy = Some(format!("Aguardando o login de `{name}` no Codex..."));
+        self.feedback = None;
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let refresh_cwd = Some(cwd.clone());
+        let codex_binary = self.codex_binary.clone();
+        std::thread::Builder::new()
+            .name("mcp-codex-login".into())
+            .spawn(move || {
+                let res = mcp::CodexCli::discover(codex_binary.as_deref())
+                    .and_then(|cli| cli.login(&name, &cwd));
+                let _ = tx.send(McpTaskResult::Mutated {
+                    ok_message: format!("Login de `{name}` concluído no Codex."),
                     result: res,
                     refresh_cwd,
                 });
@@ -981,9 +1099,22 @@ impl PrumoApp {
                     });
             });
 
+        // O teste não escreve em nada: vale mesmo com outra operação em andamento.
+        match &action {
+            Some(RowAction::Test(s)) => {
+                self.mcp.spawn_test(s.clone(), cwd.to_path_buf(), ctx);
+                return;
+            }
+            Some(RowAction::CancelTest(key)) => {
+                self.mcp.cancel_test(key);
+                return;
+            }
+            _ => {}
+        }
         let busy = self.mcp.busy.is_some();
         match action {
             _ if busy => {}
+            Some(RowAction::Test(_) | RowAction::CancelTest(_)) => {}
             None => {}
             Some(RowAction::Edit(s)) => {
                 self.mcp.editor = Some(McpEditorState::from_server(&s));
@@ -1009,6 +1140,9 @@ impl PrumoApp {
             }
             Some(RowAction::Login(name)) => {
                 self.mcp.spawn_claude_login(name, cwd.to_path_buf(), ctx);
+            }
+            Some(RowAction::LoginCodex(name)) => {
+                self.mcp.spawn_codex_login(name, cwd.to_path_buf(), ctx);
             }
             Some(RowAction::Logout(name)) => {
                 self.mcp.spawn_claude_logout(name, cwd.to_path_buf(), ctx);
@@ -1184,17 +1318,67 @@ impl PrumoApp {
                 });
                 // Segredos mascarados também no hover.
                 let summary = mcp::mask_command(&s.transport.summary());
+                let key = test_key(s);
+                let running = matches!(self.mcp.tests.get(&key), Some(TestState::Running { .. }));
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     ui.add_space(16.0);
-                    ui.label(
-                        RichText::new(command_preview(&summary, COMMAND_PREVIEW_CHARS))
-                            .monospace()
-                            .size(11.5)
-                            .color(style::TEXT_MUTED),
-                    )
-                    .on_hover_text(summary);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if running {
+                            if style::ghost_button_small(ui, "Cancelar").clicked() {
+                                action = Some(RowAction::CancelTest(key.clone()));
+                            }
+                        } else if can_test(s)
+                            && style::ghost_button_small(ui, "Conectar")
+                                .on_hover_text(
+                                    "Inicia o servidor com esta configuração e mostra se responde",
+                                )
+                                .clicked()
+                        {
+                            action = Some(RowAction::Test(s.clone()));
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(command_preview(&summary, COMMAND_PREVIEW_CHARS))
+                                        .monospace()
+                                        .size(11.5)
+                                        .color(style::TEXT_MUTED),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(summary);
+                        });
+                    });
                 });
+                if let Some(state) = self.mcp.tests.get(&key) {
+                    test_result_ui(ui, state);
+                    // No Claude com o status "precisa autenticar", o botão já está na linha de cima.
+                    let claude = is_claude_remote(s) && !matches!(status, McpStatus::NeedsAuth);
+                    let codex = s.provider == Provider::Codex
+                        && matches!(s.transport, McpTransport::Http { .. });
+                    if matches!(state, TestState::Done(ProbeResult::NeedsLogin))
+                        && (claude || codex)
+                    {
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            let (hint, next) = if codex {
+                                (
+                                    "Roda `codex mcp login` e abre o navegador",
+                                    RowAction::LoginCodex(s.name.clone()),
+                                )
+                            } else {
+                                ("Roda `claude mcp login`", RowAction::Login(s.name.clone()))
+                            };
+                            if style::secondary_button(ui, RichText::new("Autenticar").size(12.0))
+                                .on_hover_text(hint)
+                                .clicked()
+                            {
+                                action = Some(next);
+                            }
+                        });
+                    }
+                }
             });
         action
     }
@@ -1207,7 +1391,67 @@ enum RowAction {
     ToggleAgy(String, bool),
     Remove(Provider, McpScope, String),
     Login(String),
+    LoginCodex(String),
     Logout(String),
+    Test(McpServer),
+    CancelTest(TestKey),
+}
+
+fn test_result_ui(ui: &mut egui::Ui, state: &TestState) {
+    let line = |ui: &mut egui::Ui, text: String, color: egui::Color32| {
+        ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            ui.add(egui::Label::new(RichText::new(text).size(11.5).color(color)).wrap());
+        });
+    };
+    match state {
+        TestState::Running { since, .. } => {
+            line(
+                ui,
+                format!("Conectando… {} s", since.elapsed().as_secs()),
+                style::TEXT_MUTED,
+            );
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
+        TestState::Done(ProbeResult::Connected { tools }) => {
+            let text = match tools {
+                Some(1) => "Conectado · 1 ferramenta".into(),
+                Some(n) => format!("Conectado · {n} ferramentas"),
+                None => "Conectado".into(),
+            };
+            line(ui, text, style::GREEN);
+        }
+        TestState::Done(ProbeResult::NeedsLogin) => {
+            line(
+                ui,
+                "Pede login ou a chave não foi aceita. O Prumo não usa o login do provider: se \
+                 você já entrou por lá, ele continua valendo."
+                    .into(),
+                style::AMBER,
+            );
+        }
+        TestState::Done(ProbeResult::NotTested(reason)) => {
+            line(ui, format!("Não testado: {reason}."), style::AMBER);
+        }
+        TestState::Done(ProbeResult::Failed(failure)) => {
+            line(ui, mcp_probe::describe(failure), style::RED);
+            if !failure.output.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(failure.output.join("\n"))
+                                .monospace()
+                                .size(11.0)
+                                .color(style::TEXT_MUTED),
+                        )
+                        .wrap(),
+                    );
+                });
+            }
+        }
+        TestState::Done(ProbeResult::Cancelled) => {}
+    }
 }
 
 /// Servidor remoto (HTTP/SSE) do Claude: os que têm login OAuth pelo `claude mcp login`.
@@ -1601,5 +1845,66 @@ mod tests {
             split_args(r#"-y @pkg/mcp --path "C:\Meus Projetos\app""#),
             vec!["-y", "@pkg/mcp", "--path", r"C:\Meus Projetos\app"]
         );
+    }
+
+    #[test]
+    fn botao_conectar_so_onde_o_teste_faz_sentido_e_nao_executa_nos_testes() {
+        use super::{McpTaskResult, McpUiState, TestState, can_test, test_key};
+        use crate::model::Provider;
+        use crate::sources::mcp::{McpScope, McpServer, McpStatus, McpTransport};
+        use crate::sources::mcp_probe::ProbeResult;
+        use eframe::egui;
+        let server = |provider, scope, enabled, transport| McpServer {
+            name: "s".into(),
+            provider,
+            scope,
+            transport,
+            enabled,
+            status: McpStatus::Enabled,
+            tools: Vec::new(),
+            non_portable: Vec::new(),
+        };
+        let stdio = McpTransport::Stdio {
+            command: "npx".into(),
+            args: vec!["pacote".into()],
+            env: Default::default(),
+        };
+        let sse = McpTransport::Sse {
+            url: "https://example.com/sse".into(),
+            headers: Default::default(),
+        };
+        let claude = server(Provider::Claude, McpScope::User, true, stdio.clone());
+        let codex = server(Provider::Codex, McpScope::User, false, stdio.clone());
+        assert!(can_test(&claude) && can_test(&codex));
+        assert!(!can_test(&server(
+            Provider::Claude,
+            McpScope::User,
+            true,
+            sse
+        )));
+        assert!(!can_test(&server(
+            Provider::Claude,
+            McpScope::Project,
+            false,
+            stdio
+        )));
+        assert_eq!(test_key(&claude), test_key(&codex));
+
+        let mut state = McpUiState::default();
+        let ctx = egui::Context::default();
+        state.spawn_test(claude.clone(), std::env::temp_dir(), &ctx);
+        let key = test_key(&claude);
+        assert!(matches!(
+            state.tests.get(&key),
+            Some(TestState::Running { .. })
+        ));
+        assert!(state.busy.is_none());
+        state.cancel_test(&key);
+        let _ = state.tx.send(McpTaskResult::Tested {
+            key: key.clone(),
+            result: ProbeResult::Cancelled,
+        });
+        state.poll(&ctx);
+        assert!(state.tests.is_empty());
     }
 }
