@@ -101,6 +101,9 @@ pub struct AcpBackend {
     chunk_buf: String,
     /// Imagens do bloco de usuário em aberto (histórico do `session/load`).
     chunk_images: Vec<Attachment>,
+    /// Imagens do histórico lidas do banco da conversa em outra thread (o `session/load` só
+    /// devolve o texto); chegam depois do `HistoryLoaded`.
+    history_images: Option<std::sync::mpsc::Receiver<Vec<Vec<Attachment>>>>,
     pending_approvals: HashMap<String, PendingApproval>,
     /// Lista dinâmica de modelos-base e níveis de raciocínio vinda de `configOptions`.
     models: Vec<(String, String)>,
@@ -164,6 +167,7 @@ impl AcpBackend {
             chunk_kind: None,
             chunk_buf: String::new(),
             chunk_images: Vec::new(),
+            history_images: None,
             pending_approvals: HashMap::new(),
             models: DEFAULT_AGY_MODELS
                 .iter()
@@ -191,6 +195,27 @@ impl AcpBackend {
         self.process = Some(proc);
         self.phase = Phase::Initializing { init_id };
         Ok(())
+    }
+
+    /// Lê em outra thread as imagens das mensagens antigas (só leitura do banco da conversa).
+    fn load_history_images(&mut self) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (paths, id) = (self.db_paths.clone(), self.session_id.clone());
+        std::thread::spawn(move || {
+            let Some(steps) = crate::sources::agy_images::user_message_images(&paths, &id) else {
+                return;
+            };
+            let steps = steps
+                .into_iter()
+                .map(|imgs| {
+                    imgs.into_iter()
+                        .filter_map(Attachment::from_bytes)
+                        .collect()
+                })
+                .collect();
+            let _ = tx.send(steps);
+        });
+        self.history_images = Some(rx);
     }
 
     /// Fecha o bloco de chunks em aberto e o grava em `self.items`.
@@ -562,6 +587,7 @@ impl AcpBackend {
                 self.phase = Phase::Ready;
                 self.reapply_settings();
                 if is_load {
+                    self.load_history_images();
                     out.push(BackendEvent::HistoryLoaded { error: None });
                 }
                 if let Some((text, images)) = self.pending_prompt.take()
@@ -619,4 +645,26 @@ impl AcpBackend {
             });
         }
     }
+}
+
+/// Anexa as imagens de cada mensagem do usuário, na ordem. Só aplica quando o número de
+/// mensagens bate com o de passos do banco: sem isso a ordem não prova a correspondência.
+pub(super) fn apply_history_images(items: &mut [Item], steps: Vec<Vec<Attachment>>) -> bool {
+    let users = items
+        .iter()
+        .filter(|i| matches!(i, Item::User { .. }))
+        .count();
+    if users != steps.len() || steps.iter().all(Vec::is_empty) {
+        return false;
+    }
+    let mut steps = steps.into_iter();
+    for item in items.iter_mut() {
+        if let Item::User { images, .. } = item {
+            let found = steps.next().unwrap_or_default();
+            if images.is_empty() {
+                *images = found;
+            }
+        }
+    }
+    true
 }

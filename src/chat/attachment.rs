@@ -85,6 +85,20 @@ impl Attachment {
         Some(Self::new(mime, bytes, width, height))
     }
 
+    /// Imagem PNG ou JPEG lida do disco (histórico), sem recodificar.
+    pub fn from_bytes(bytes: Vec<u8>) -> Option<Self> {
+        let reader = ImageReader::new(Cursor::new(&bytes))
+            .with_guessed_format()
+            .ok()?;
+        let mime = match reader.format()? {
+            ImageFormat::Png => "image/png",
+            ImageFormat::Jpeg => "image/jpeg",
+            _ => return None,
+        };
+        let (width, height) = reader.into_dimensions().ok().unwrap_or((0, 0));
+        Some(Self::new(mime, bytes, width, height))
+    }
+
     pub fn base64(&self) -> String {
         base64::engine::general_purpose::STANDARD.encode(&self.data)
     }

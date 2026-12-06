@@ -198,6 +198,16 @@ impl ChatBackend for AcpBackend {
 
     fn poll(&mut self) -> Vec<BackendEvent> {
         let mut out = Vec::new();
+        if let Some(rx) = &self.history_images {
+            match rx.try_recv() {
+                Ok(steps) => {
+                    self.history_images = None;
+                    super::apply_history_images(&mut self.items, steps);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.history_images = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
         while let Some(p) = &self.process {
             let Ok(incoming) = p.rx.try_recv() else {
                 break;

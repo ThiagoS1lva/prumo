@@ -311,3 +311,37 @@ fn pedido_desconhecido_vira_aviso() {
             if text == "Pedido do Antigravity não suportado" && d.starts_with("session/elicitation")
     )));
 }
+
+fn png_minimo() -> Attachment {
+    let mut bytes = Vec::new();
+    image::RgbaImage::new(2, 2)
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    Attachment::from_bytes(bytes).unwrap()
+}
+
+#[test]
+fn imagens_do_historico_entram_na_mensagem_certa() {
+    let user = |t: &str| Item::User {
+        text: t.into(),
+        images: Vec::new(),
+    };
+    let mut items = vec![user("a"), Item::Assistant { text: "r".into() }, user("b")];
+    let img = png_minimo();
+    assert!(super::apply_history_images(
+        &mut items,
+        vec![Vec::new(), vec![img.clone()]]
+    ));
+    assert!(matches!(&items[0], Item::User { images, .. } if images.is_empty()));
+    assert!(matches!(&items[2], Item::User { images, .. } if images == std::slice::from_ref(&img)));
+    // Número de mensagens diferente do de passos: não adivinha.
+    let mut items = vec![user("a")];
+    assert!(!super::apply_history_images(
+        &mut items,
+        vec![vec![], vec![img]]
+    ));
+    assert!(matches!(&items[0], Item::User { images, .. } if images.is_empty()));
+}
