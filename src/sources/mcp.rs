@@ -1,5 +1,5 @@
 //! Descoberta, gerenciamento via CLI oficial e utilitários de servidores MCP
-//! (Claude Code, Antigravity e Codex; o Codex ainda não aparece na página).
+//! (Claude Code, Antigravity e Codex).
 //!
 //! Princípios (`docs/mcp.md` e `CLAUDE.md`):
 //! - Leitura local sempre em modo somente-leitura (`~/.claude.json`, `<cwd>/.mcp.json`,
@@ -380,15 +380,15 @@ fn agy_mcp_cache_dirs() -> Vec<PathBuf> {
     ]
 }
 
-/// Descobre todos os MCPs configurados localmente (Claude + Antigravity) sem abrir processos.
+/// Descobre todos os MCPs configurados localmente (os três providers) sem abrir processos.
 pub fn discover_all_local(cwd: Option<&Path>) -> Vec<McpServer> {
     let mut out = Vec::new();
     out.extend(discover_claude_local(cwd));
     out.extend(discover_agy_local());
+    out.extend(discover_codex_local());
     out.sort_by(|a, b| {
-        let pa = matches!(a.provider, Provider::Antigravity);
-        let pb = matches!(b.provider, Provider::Antigravity);
-        pa.cmp(&pb).then_with(|| {
+        let rank = |p: Provider| PROVIDERS.iter().position(|x| *x == p);
+        rank(a.provider).cmp(&rank(b.provider)).then_with(|| {
             a.name
                 .to_ascii_lowercase()
                 .cmp(&b.name.to_ascii_lowercase())
@@ -577,6 +577,59 @@ pub fn parse_agy_mcp_config(root: &Value) -> Vec<McpServer> {
         }
     }
     out
+}
+
+/// MCPs do Codex para a UI: sem arquivo ou com arquivo inválido, nenhum.
+pub fn discover_codex_local() -> Vec<McpServer> {
+    codex_config_path()
+        .and_then(|path| read_codex_mcp_config(&path).ok())
+        .map(|config| config.servers)
+        .unwrap_or_default()
+}
+
+/// Ordem dos providers na UI.
+pub const PROVIDERS: [Provider; 3] = [Provider::Claude, Provider::Antigravity, Provider::Codex];
+
+/// Por que este transporte não pode ser cadastrado no provider.
+pub fn unsupported_reason(transport: &McpTransport, target: Provider) -> Option<&'static str> {
+    match (transport, target) {
+        (McpTransport::Sse { .. }, Provider::Antigravity) => {
+            Some("O Antigravity não aceita o transporte `sse`")
+        }
+        (McpTransport::Sse { .. }, Provider::Codex) => {
+            Some("O Codex não aceita o transporte `sse`")
+        }
+        (McpTransport::Http { headers, .. }, Provider::Codex) if !headers.is_empty() => {
+            Some("O `codex mcp add` não aceita headers HTTP")
+        }
+        _ => None,
+    }
+}
+
+/// Por que o servidor não pode ser copiado para o provider.
+pub fn copy_block_reason(server: &McpServer, target: Provider) -> Option<String> {
+    if !server.non_portable.is_empty() {
+        return Some(format!(
+            "Usa campos que só o Codex entende: {}",
+            server.non_portable.join(", ")
+        ));
+    }
+    unsupported_reason(&server.transport, target).map(str::to_string)
+}
+
+/// Por que o Prumo não edita este servidor: regravar pelo CLI perderia parte dele.
+pub fn edit_block_reason(server: &McpServer) -> Option<&'static str> {
+    if server.provider != Provider::Codex {
+        None
+    } else if !server.enabled {
+        Some("Desativado no Codex: regravar o reativaria. Edite o config.toml")
+    } else if !server.non_portable.is_empty()
+        || unsupported_reason(&server.transport, Provider::Codex).is_some()
+    {
+        Some("Tem campos que o `codex mcp add` não grava. Edite o config.toml")
+    } else {
+        None
+    }
 }
 
 /// MCPs do `config.toml` do Codex.
@@ -1225,7 +1278,24 @@ impl CodexCli {
             McpTransport::Stdio { .. } => (CLI_TIMEOUT, probe::OnTimeout::KillTree),
             _ => (CODEX_LOGIN_TIMEOUT, probe::OnTimeout::KillProcess),
         };
-        codex_add(&self.config, name, transport, |args| {
+        codex_add(&self.config, name, transport, false, |args| {
+            self.run(args, cwd, timeout, on_timeout)
+        })
+    }
+
+    /// Regrava um servidor que já existe (o `add` do Codex sobrescreve). Só para edição pedida
+    /// pelo usuário; prazos e filtros de ferramentas definidos à mão se perdem.
+    pub fn replace(
+        &self,
+        name: &str,
+        transport: &McpTransport,
+        cwd: &Path,
+    ) -> Result<CodexAdd, SourceError> {
+        let (timeout, on_timeout) = match transport {
+            McpTransport::Stdio { .. } => (CLI_TIMEOUT, probe::OnTimeout::KillTree),
+            _ => (CODEX_LOGIN_TIMEOUT, probe::OnTimeout::KillProcess),
+        };
+        codex_add(&self.config, name, transport, true, |args| {
             self.run(args, cwd, timeout, on_timeout)
         })
     }
@@ -1331,10 +1401,11 @@ fn codex_add(
     config: &Path,
     name: &str,
     transport: &McpTransport,
+    overwrite: bool,
     run: impl FnOnce(&[String]) -> Result<probe::ProbeOutput, probe::SpawnError>,
 ) -> Result<CodexAdd, SourceError> {
     let args = codex_add_args(name, transport).map_err(|e| SourceError::new(e.to_string()))?;
-    if codex_has(&codex_current(config)?, name) {
+    if codex_has(&codex_current(config)?, name) && !overwrite {
         return Err(SourceError::new(format!(
             "O Codex já tem um servidor `{name}`"
         )));
@@ -1592,12 +1663,17 @@ mod tests {
             env: BTreeMap::new(),
         };
         for name in ["a", "b"] {
-            assert!(codex_add(&config.0, name, &stdio, |_| panic!("não devia rodar")).is_err());
+            assert!(
+                codex_add(&config.0, name, &stdio, false, |_| panic!(
+                    "não devia rodar"
+                ))
+                .is_err()
+            );
         }
         assert!(codex_remove(&config.0, "c", |_| panic!("não devia rodar")).is_err());
 
         std::fs::write(&config.0, "isto não é toml").unwrap();
-        assert!(codex_add(&config.0, "c", &stdio, |_| panic!("não devia rodar")).is_err());
+        assert!(codex_add(&config.0, "c", &stdio, false, |_| panic!("não devia rodar")).is_err());
     }
 
     #[test]
@@ -1613,11 +1689,11 @@ mod tests {
             headers: BTreeMap::new(),
         };
         // Código 0 sem gravar é falha.
-        assert!(codex_add(&config.0, "a", &stdio, |_| exited(true)).is_err());
+        assert!(codex_add(&config.0, "a", &stdio, false, |_| exited(true)).is_err());
         assert!(codex_remove_after_noop(&config.0).is_err());
 
         // Gravado e preso no login: fica pendente, não é erro.
-        let pending = codex_add(&config.0, "h", &http, |_| {
+        let pending = codex_add(&config.0, "h", &http, false, |_| {
             std::fs::write(
                 &config.0,
                 "[mcp_servers.h]\nurl = \"https://example.com/mcp\"",
@@ -1683,6 +1759,36 @@ mod tests {
         assert!(result.unwrap_err().message.contains("anterior foi mantido"));
         assert_eq!(added, [new.clone(), old.clone()]);
         assert!(add_or_restore(&new, &old, |_| Ok(())).is_ok());
+    }
+
+    #[test]
+    fn diz_o_que_nao_da_para_copiar_nem_editar() {
+        let raw = include_str!("../../tests/fixtures/mcp/sync-codex-config.toml");
+        let config = parse_codex_config(raw).unwrap();
+        let get = |name: &str| config.servers.iter().find(|s| s.name == name).unwrap();
+        let ok = get("teste-stdio");
+        assert!(
+            PROVIDERS
+                .iter()
+                .all(|p| copy_block_reason(ok, *p).is_none())
+        );
+        assert!(edit_block_reason(ok).is_none());
+        assert!(copy_block_reason(get("intocado"), Provider::Claude).is_some());
+        assert!(edit_block_reason(get("intocado")).is_some());
+        assert!(edit_block_reason(get("desligado")).is_some());
+
+        let sse = McpTransport::Sse {
+            url: "https://example.com/sse".into(),
+            headers: BTreeMap::new(),
+        };
+        assert!(unsupported_reason(&sse, Provider::Claude).is_none());
+        assert!(unsupported_reason(&sse, Provider::Antigravity).is_some());
+        let header = McpTransport::Http {
+            url: "https://example.com/mcp".into(),
+            headers: BTreeMap::from([("X".into(), "1".into())]),
+        };
+        assert!(unsupported_reason(&header, Provider::Antigravity).is_none());
+        assert!(unsupported_reason(&header, Provider::Codex).is_some());
     }
 
     #[test]

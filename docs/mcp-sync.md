@@ -113,7 +113,7 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
    *`feat: lê os MCPs do Codex`*
 3. [x] **Gerenciar o Codex.** `codex mcp add/remove`, recusando `add` sobre nome existente; caminho do binário por `codex_bin::find`; sucesso pela releitura; HTTP com prazo de 120 s, porque o `add` bloqueia no OAuth, encerrando só o `codex` (não a árvore, que pode incluir o navegador). Para a etapa 4: passar o `codex_binary` configurado, tratar `CodexAdd::LoginPending` e avisar que editar (remover + adicionar) perde os campos extras. Conferir com `cargo test codex_cli_isolado -- --ignored`.
    *`feat: adiciona e remove MCPs do Codex`*
-4. [ ] **Codex na página de MCPs.** Entrar em `discover_all_local`, corrigir os caminhos que tratam o Codex como Claude, filtro, logos dos três na linha, destino "Todos" no formulário e no "Copiar para".
+4. [x] **Codex na página de MCPs.** Codex em `discover_all_local`, filtro, três logos por linha, destino "Todos" e "Copiar para". Edição de servidor do Codex só quando o `codex mcp add` consegue regravar tudo (`edit_block_reason`). No painel de cotas, os do Codex aparecem sem toggle.
    *`feat: mostra o Codex na página de MCPs`*
 5. [ ] **Planejador.** `mcp_sync.rs`, função pura, com um teste por linha da tabela de situações, mais falha de leitura e idempotência.
    *`feat: planeja a sincronização de MCPs`*

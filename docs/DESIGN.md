@@ -212,7 +212,10 @@ Regras:
   - **Antigravity:** só a orientação de entrar pelo app Antigravity (o `agy` não tem `auth`).
 - **Erro de login fora das configurações:** no cartão de cotas e no erro do chat, a mensagem em `RED` ganha embaixo o botão secundário "Entrar no Claude"/"Entrar no Antigravity", que abre a página do provider.
 - **Servidores MCP** é uma página do modal, não mais um modal separado (`mcp_modal.rs` vira página).
-  - **Barra:** busca, segmentado Todos/Claude/Antigravity, Verificar conexões (secundário) e Novo (primário).
+  - **Barra:** busca, segmentado Todos/Claude/Antigravity/Codex, Verificar conexões (secundário) e Novo (primário).
+  - **Linha:** três logos (Claude, Antigravity, Codex), apagado quando o provider não tem um servidor com aquele nome.
+  - **Menu ⋯:** "Copiar para o …" só para quem não tem o servidor, e "Copiar para todos" quando faltam dois. O que não dá para copiar ou editar fica desabilitado, com o motivo no hover.
+  - **Destino do formulário:** Claude, Antigravity, Codex ou Todos. Avisos em `AMBER` para o que o Codex ou o Antigravity não aceitam.
   - **Formulário de novo servidor:** abre como cartão no topo da lista, com o segmentado Formulário/Colar JSON.
   - **Cada linha:** ponto de status, nome em mono, pílula do transporte, pílula de problema ("precisa autenticar", "falhou ao conectar"), comando ou URL em mono `TEXT_MUTED`, logos dos providers (apagados onde não está ativo), toggle e menu ⋯. "Autenticar" aparece como botão secundário na própria linha.
 - **Confirmações** (excluir conversas, fechar com turno rodando): modal pequeno de 400 px, por cima do de configurações. Título, texto e as ações Cancelar (ghost) e a ação final (destrutiva sólida).

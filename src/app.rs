@@ -2517,6 +2517,54 @@ mod tests {
     use eframe::egui;
 
     #[cfg(windows)]
+    /// A página com um servidor de cada provider não pode passar da largura que recebeu: um filho
+    /// largo estica o `Ui` e empurra o resto para fora do modal. 676 é a largura do corpo na
+    /// janela padrão (1100 px) e 548 na de 900 px.
+    #[test]
+    fn pagina_cabe_na_largura_do_modal() {
+        use super::{PrumoApp, Workers};
+        use crate::sources::mcp::{self, McpScope, McpServer, McpStatus, McpTransport};
+        use eframe::egui;
+
+        let ctx = egui::Context::default();
+        let (workers, _updates) = Workers::with_test_updates();
+        let config = crate::config::Config::default();
+        let mut app = PrumoApp::with_workers(&ctx, config, std::env::temp_dir(), workers);
+        app.mcp.loaded = true;
+        app.mcp.servers = mcp::PROVIDERS
+            .into_iter()
+            .map(|provider| McpServer {
+                name: format!("servidor-com-um-nome-bem-comprido-{}", provider.label()),
+                provider,
+                scope: McpScope::Project,
+                transport: McpTransport::Stdio {
+                    command: "npx.cmd".into(),
+                    args: vec!["x".repeat(300)],
+                    env: Default::default(),
+                },
+                enabled: true,
+                status: McpStatus::NeedsAuth,
+                tools: vec!["a".into()],
+                non_portable: Vec::new(),
+            })
+            .collect();
+
+        for width in [676.0_f32, 548.0] {
+            let mut used = 0.0;
+            for _ in 0..3 {
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    let body = egui::Rect::from_min_size(egui::Pos2::ZERO, [width, 600.0].into());
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
+                    let ctx = child.ctx().clone();
+                    app.mcp_page(&mut child, &ctx);
+                    used = child.min_rect().width();
+                });
+                out.textures_delta.clear();
+            }
+            assert!(used <= width + 1.0, "largura {width}: usou {used}");
+        }
+    }
+
     #[test]
     fn terminal_preserva_sessoes_ao_alternar_projetos_e_arquivos() {
         use super::{Action, Config, Provider, PrumoApp, Workers};

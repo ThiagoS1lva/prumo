@@ -208,7 +208,7 @@ impl PrumoApp {
                             self.config.is_agy_mcp_enabled_for_project(cwd, &s.name)
                         })
                 }
-                Provider::Codex => false,
+                Provider::Codex => s.enabled,
             })
             .count();
 
@@ -282,7 +282,7 @@ impl PrumoApp {
                                     self.config.is_agy_mcp_enabled_for_project(cwd, &s.name)
                                 })
                         }
-                        Provider::Codex => false,
+                        Provider::Codex => s.enabled,
                     };
                     let project_only_agy = s.provider == Provider::Antigravity
                         && !s.enabled
@@ -307,6 +307,9 @@ impl PrumoApp {
                     if !s.tools.is_empty() {
                         tip.push_str(&format!("\n{} ferramenta(s) em cache", s.tools.len()));
                     }
+                    if s.provider == Provider::Codex {
+                        tip.push_str("\nNo Codex ainda não há controle por projeto.");
+                    }
                     if s.provider == Provider::Antigravity && s.enabled {
                         tip.push_str(
                             "\nAtivo globalmente no Antigravity (desmarcar desativa globalmente para permitir uso só por projeto).",
@@ -321,6 +324,7 @@ impl PrumoApp {
                         ui.spacing_mut().item_spacing.x = 5.0;
                         let mut checked = is_active;
                         let can_toggle = !busy
+                            && s.provider != Provider::Codex
                             && (selected_cwd.is_some() || s.provider == Provider::Antigravity)
                             && !(s.provider == Provider::Claude && !s.enabled);
                         let cb = ui
