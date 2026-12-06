@@ -1,0 +1,40 @@
+# Uso de tokens (visualizador)
+
+Modal "Uso de tokens" com gráficos de consumo por hora, dia, projeto, modelo e provider. Escopo "C" aprovado: unificado (Claude, Codex e Antigravity), com custo equivalente em US$, heatmap, ranking de conversas, projeção de cota, comparação de períodos e exportação CSV.
+
+## Fontes de dados (sondadas em 06/12/2026, só leitura)
+
+| Provider | Fonte | Granularidade | Observação |
+|---|---|---|---|
+| Claude | `~/.claude/projects/**/*.jsonl` (`message.usage`) | por resposta, com `timestamp`, modelo e `cwd` | Deduplicar por `requestId`; subagentes somam na sessão-mãe. Já lido por `claude_sessions.rs`. |
+| Codex | `~/.codex/sessions/AAAA/MM/DD/rollout-*.jsonl`, evento `token_count` (`last_token_usage`) | por turno, com timestamp | Eventos com `info: null` existem (só cota): ignorar. Sem preço conhecido: mostrar só tokens. |
+| Antigravity | `conversation_summaries.db` | só `step_count` por conversa | **Não há tokens.** Aparece como "atividade (passos)", rotulada assim; nunca estimar tokens. |
+
+Nunca ler `auth.json`, `.credentials.json` ou tokens OAuth.
+
+## Contrato
+
+- **Objetivo:** ver quanto, quando, em qual projeto e em qual modelo os tokens foram gastos, em hora e dia (fuso local), para todos os providers.
+- **Limites:** só leitura dos dados dos providers; arquivos `.rs` em `src/` com até 800 linhas; strings em PT-BR; nada pesado na thread da UI (leitura e agregação em thread própria); sem dependência nova (gráficos desenhados com o `painter`); visual segue o `DESIGN.md` e a maquete.
+- **Pronto significa:**
+  - soma de tokens e US$ por dia bate com o `cost-state` nas amostras reais;
+  - resposta repetida no JSONL (mesmo `requestId`) conta uma vez;
+  - "por hora" e "por dia" usam a hora local (teste de fronteira de dia);
+  - o modal abre sem travar a UI com meses de histórico (benchmark `dados_reais` com teto de tempo);
+  - Antigravity nunca mostra token inventado.
+- **Como verificar:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`; testes do agregador; teste `dados_reais` ignorado que mede o tempo de indexação.
+
+## Fatias (cada uma é um commit que deixa o repo verde)
+
+1. `docs: plano do visualizador de uso de tokens` (este arquivo).
+2. `feat(usage): eventos de uso do Claude com tokens, modelo, sessão e projeto` — `CostEvent` vira `UsageEvent`.
+3. `feat(usage): agregador por hora e dia (fuso local) com filtros` — módulo puro, só testes.
+4. `feat(usage): eventos de tokens do Codex` — parser dos rollouts com fixture anonimizada.
+5. `feat(ui): modal de uso de tokens com gráfico de barras` — seção no `DESIGN.md` e maquete antes; entrada do modal ainda a definir.
+6. `feat(ui): heatmap hora × dia da semana e ranking de conversas`.
+7. `feat(usage): projeção de fim de cota, comparação de períodos e CSV`.
+8. Se o benchmark pedir: índice incremental em disco.
+
+## Em aberto
+
+- Onde abre o modal (candidatos: botão no bloco de cotas da sidebar, item no menu da barra de título, atalho). Decidir antes da fatia 5.
