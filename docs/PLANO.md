@@ -275,7 +275,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atualizada.
 
-- **Imagens antigas no histórico do Antigravity:** o `session/load` não as devolve. Investigar se ficam em `~/.gemini/*/conversations/<id>.db` (só leitura) ou se uma versão nova do `agy` passa a mandar `user_message_chunk` de imagem (o parse já aceita).
+- **Imagens antigas do Antigravity, o que ficou fora (feito em 06/12/2026):** só as imagens das mensagens do usuário (PNG/JPEG) são recuperadas, casando por ordem com os passos `step_type = 14`; se as contagens divergirem, nada é anexado. As imagens de ferramentas (`step_type = 132`) e o conteúdo WebP não entram. O formato do banco é privado: se uma versão do `agy` mudar, o histórico volta só com o texto.
 - **Anexar outros arquivos e edição de imagem:** PDF e outros arquivos, colar arquivo copiado no Explorer (`CF_HDROP`) e editar ou recortar a imagem antes de enviar.
 - **Testes manuais de imagens na UI:** conferir pendências em [`docs/imagens.md`](imagens.md) (Ferramenta de Captura, Explorer, "Copiar imagem" do navegador).
 - **Ler o `transcript.jsonl` do CLI do Antigravity** como atalho rápido ao abrir conversas antigas (sem esperar o `session/load`).
