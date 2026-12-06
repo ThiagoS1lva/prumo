@@ -1,7 +1,9 @@
 name: CI
 
 on:
+  # Só branches: o push de uma tag vX.Y.Z (release) apontaria para o mesmo commit já testado.
   push:
+    branches: ["**"]
   pull_request:
 
 jobs:
