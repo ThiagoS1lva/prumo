@@ -1074,8 +1074,12 @@ mod tests {
             println!("pulado: defina PRUMO_MCP_REAL=1");
             return;
         }
-        let system = SystemProviders::discover(None).unwrap();
+        let mut system = SystemProviders::discover(None).unwrap();
         std::fs::create_dir_all(&system.cwd).unwrap();
+        // Os passos manuais do cenário não passam pelo executor: copiar os três antes de tudo.
+        for provider in Provider::ALL {
+            system.backup(provider).unwrap();
+        }
         println!("cópias de segurança em {}", system.backup_dir.display());
         full_cycle(&mut Only(system));
     }
