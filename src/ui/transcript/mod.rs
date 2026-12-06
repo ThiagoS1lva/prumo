@@ -8,6 +8,7 @@ mod layout;
 mod live;
 mod markdown;
 mod quote;
+mod request_card;
 
 use std::sync::Arc;
 

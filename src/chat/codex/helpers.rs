@@ -144,7 +144,7 @@ pub(super) fn approval_decision(answer: Answer) -> &'static str {
     match answer {
         Answer::Allow => "accept",
         Answer::AllowAlways => "acceptForSession",
-        Answer::Deny => "decline",
+        Answer::Deny | Answer::Submit => "decline",
     }
 }
 

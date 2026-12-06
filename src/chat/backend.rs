@@ -7,15 +7,18 @@ use eframe::egui;
 
 use super::attachment::Attachment;
 use super::protocol::RateLimit;
+pub use super::request::RequestKind;
 use crate::model::Provider;
 use crate::sources::claude_transcript::{DiffLine, Item};
 pub use crate::sources::commands::SlashCommand;
 use crate::sources::mcp::LiveMcpStatus;
 
-/// Aprovação esperando resposta do usuário, já com o resumo e o diff para o cartão.
+/// Pedido esperando resposta do usuário (permissão, pergunta...), já com o resumo e o diff para o
+/// cartão. As escolhas feitas no cartão ficam no `kind` e voltam ao adaptador na resposta.
 pub struct Approval {
     /// Identificador opaco usado pelo adaptador para casar a resposta com o pedido original.
     pub id: String,
+    pub kind: RequestKind,
     pub summary: String,
     pub detail: String,
     pub diff: Option<Vec<DiffLine>>,
@@ -27,6 +30,43 @@ pub struct Approval {
     pub supports_reason: bool,
 }
 
+impl Approval {
+    /// Pedido de permissão para usar uma ferramenta.
+    pub fn permission(
+        id: String,
+        summary: String,
+        detail: String,
+        diff: Option<Vec<DiffLine>>,
+        can_allow_always: bool,
+        supports_reason: bool,
+    ) -> Self {
+        Self {
+            id,
+            kind: RequestKind::Permission,
+            summary,
+            detail,
+            diff,
+            reason: String::new(),
+            can_allow_always,
+            supports_reason,
+        }
+    }
+
+    /// Pedido que não é permissão de ferramenta (pergunta, plano...).
+    pub fn request(id: String, kind: RequestKind, summary: String) -> Self {
+        Self {
+            id,
+            kind,
+            summary,
+            detail: String::new(),
+            diff: None,
+            reason: String::new(),
+            can_allow_always: false,
+            supports_reason: true,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum CodexAction {
     Compact,
@@ -36,7 +76,10 @@ pub enum CodexAction {
 pub enum Answer {
     Allow,
     AllowAlways,
+    /// Nega (ou recusa responder), com o motivo opcional em `Approval::reason`.
     Deny,
+    /// Envia as escolhas feitas no cartão (respostas das perguntas).
+    Submit,
 }
 
 /// Opção de seletor (modelo ou esforço) exibida no compositor.
@@ -146,7 +189,8 @@ pub trait ChatBackend {
 
     fn interrupt(&mut self);
 
-    fn answer_approval(&mut self, approval_id: &str, answer: Answer, reason: &str);
+    /// Responde ao pedido. Recebe o pedido inteiro, com as escolhas feitas no cartão.
+    fn answer_approval(&mut self, approval: Approval, answer: Answer);
 
     /// Inicia configuração do sandbox do Windows quando o provider oferece suporte.
     fn setup_sandbox(&mut self) -> anyhow::Result<()> {

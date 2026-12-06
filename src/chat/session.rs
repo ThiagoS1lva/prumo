@@ -361,8 +361,7 @@ impl ChatSession {
             return;
         }
         let approval = self.approvals.remove(index);
-        self.backend
-            .answer_approval(&approval.id, answer, &approval.reason);
+        self.backend.answer_approval(approval, answer);
         self.last_activity = Instant::now();
     }
 
@@ -612,8 +611,8 @@ mod tests {
             Ok(())
         }
         fn interrupt(&mut self) {}
-        fn answer_approval(&mut self, approval_id: &str, _answer: Answer, reason: &str) {
-            self.answered.push((approval_id.into(), reason.into()));
+        fn answer_approval(&mut self, approval: Approval, _answer: Answer) {
+            self.answered.push((approval.id, approval.reason));
         }
         fn set_mode(&mut self, _mode: &str, _running: bool) {}
         fn set_model_effort(

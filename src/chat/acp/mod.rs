@@ -399,15 +399,14 @@ impl AcpBackend {
                 reject_once,
             },
         );
-        out.push(BackendEvent::Approval(Approval {
+        out.push(BackendEvent::Approval(Approval::permission(
             id,
             summary,
             detail,
             diff,
-            reason: String::new(),
             can_allow_always,
-            supports_reason: false,
-        }));
+            false,
+        )));
     }
 
     fn handle_update(&mut self, upd: Update, out: &mut Vec<BackendEvent>) {

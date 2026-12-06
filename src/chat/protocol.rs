@@ -232,6 +232,19 @@ pub fn deny(req: &PermissionRequest, reason: &str) -> String {
     } else {
         format!("O usuário negou o uso desta ferramenta: {}", reason.trim())
     };
+    deny_with_message(req, &message)
+}
+
+/// Aprova com a entrada trocada (ex.: `AskUserQuestion` com as `answers`).
+pub fn allow_with_input(req: &PermissionRequest, input: Value) -> String {
+    control_response(
+        &req.request_id,
+        json!({ "behavior": "allow", "updatedInput": input }),
+    )
+}
+
+/// Nega com a mensagem exata que o agente vai ler.
+pub fn deny_with_message(req: &PermissionRequest, message: &str) -> String {
     control_response(
         &req.request_id,
         json!({ "behavior": "deny", "message": message }),

@@ -337,8 +337,8 @@ impl ChatBackend for CodexBackend {
             );
         }
     }
-    fn answer_approval(&mut self, approval_id: &str, answer: Answer, _reason: &str) {
-        let Some(id) = self.pending_approvals.remove(approval_id) else {
+    fn answer_approval(&mut self, approval: crate::chat::backend::Approval, answer: Answer) {
+        let Some(id) = self.pending_approvals.remove(&approval.id) else {
             return;
         };
         let decision = approval_decision(answer);
@@ -613,15 +613,11 @@ impl ChatBackend for CodexBackend {
                         };
                         let key = approval_key(&id);
                         self.pending_approvals.insert(key.clone(), id);
-                        out.push(BackendEvent::Approval(crate::chat::backend::Approval {
-                            id: key,
-                            summary,
-                            detail,
-                            diff,
-                            reason: String::new(),
-                            can_allow_always: true,
-                            supports_reason: false,
-                        }));
+                        out.push(BackendEvent::Approval(
+                            crate::chat::backend::Approval::permission(
+                                key, summary, detail, diff, true, false,
+                            ),
+                        ));
                     }
                     _ => {
                         self.items.push(Item::Notice {

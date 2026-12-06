@@ -8,7 +8,7 @@ use serde_json::json;
 use super::super::acp_protocol::{self, to_acp_mode};
 use super::super::attachment::Attachment;
 use super::super::backend::{
-    Answer, BackendEvent, ChatBackend, SelectOption, SessionConfig, SlashCommand,
+    Answer, Approval, BackendEvent, ChatBackend, SelectOption, SessionConfig, SlashCommand,
 };
 use super::process::AcpIncoming;
 use super::{AcpBackend, Phase};
@@ -87,14 +87,14 @@ impl ChatBackend for AcpBackend {
         }
     }
 
-    fn answer_approval(&mut self, approval_id: &str, answer: Answer, _reason: &str) {
-        let Some(pending) = self.pending_approvals.remove(approval_id) else {
+    fn answer_approval(&mut self, approval: Approval, answer: Answer) {
+        let Some(pending) = self.pending_approvals.remove(&approval.id) else {
             return;
         };
         let option = match answer {
             Answer::Allow => pending.allow_once.or(pending.allow_always),
             Answer::AllowAlways => pending.allow_always.or(pending.allow_once),
-            Answer::Deny => pending.reject_once,
+            Answer::Deny | Answer::Submit => pending.reject_once,
         };
         let line = match option {
             Some(opt_id) => acp_protocol::permission_selected(&pending.rpc_id, &opt_id),

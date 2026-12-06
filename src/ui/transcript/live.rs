@@ -6,13 +6,13 @@ use eframe::egui::{self, Color32, RichText};
 use egui_commonmark::CommonMarkCache;
 
 use crate::app::Action;
-use crate::chat::session::{Answer, ChatSession};
+use crate::chat::session::ChatSession;
 use crate::model::Provider;
-use crate::ui::{md_viewer, style, widgets};
+use crate::ui::{md_viewer, style};
 
 use super::ASSISTANT_FG;
-use super::items::{code_block, diff_ui, summary_job};
 use super::markdown::preserve_chat_line_breaks;
+use super::request_card;
 
 pub(super) fn live_ui(
     ui: &mut egui::Ui,
@@ -34,73 +34,11 @@ pub(super) fn live_ui(
         });
     }
 
+    let provider = chat.provider;
     for (index, approval) in chat.approvals.iter_mut().enumerate() {
         ui.add_space(10.0);
         ui.push_id(("aprovacao", index), |ui| {
-            egui::Frame::new()
-                .fill(style::accent_soft(ui))
-                .stroke(egui::Stroke::new(1.0, style::accent_line(ui)))
-                .corner_radius(12)
-                .inner_margin(14)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                        widgets::paint_logo(ui, chat.provider, rect);
-                        ui.label(
-                            RichText::new(format!("O {} pede permissão", chat.provider.label()))
-                                .color(style::accent(ui))
-                                .strong(),
-                        );
-                    });
-                    ui.add_space(4.0);
-                    ui.label(summary_job(ui, &approval.summary, style::TEXT_PRIMARY));
-                    ui.add_space(8.0);
-                    match &approval.diff {
-                        Some(diff) => diff_ui(ui, diff),
-                        None => code_block(ui, "pedido", &approval.detail),
-                    }
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if approval.supports_reason {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut approval.reason)
-                                    .hint_text("Motivo (opcional, ao negar)")
-                                    .desired_width((ui.available_width() - 330.0).max(120.0)),
-                            );
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if style::primary_button(ui, "Permitir", true).clicked() {
-                                actions.push(Action::AnswerApproval(
-                                    id.into(),
-                                    index,
-                                    Answer::Allow,
-                                ));
-                            }
-                            if approval.can_allow_always
-                                && style::secondary_button(ui, "Permitir sempre")
-                                    .on_hover_text(
-                                        "Aplica a regra sugerida pelo agente só nesta conversa",
-                                    )
-                                    .clicked()
-                            {
-                                actions.push(Action::AnswerApproval(
-                                    id.into(),
-                                    index,
-                                    Answer::AllowAlways,
-                                ));
-                            }
-                            if style::danger_ghost_button(ui, "Negar").clicked() {
-                                actions.push(Action::AnswerApproval(
-                                    id.into(),
-                                    index,
-                                    Answer::Deny,
-                                ));
-                            }
-                        });
-                    });
-                });
+            request_card::request_card(ui, id, provider, index, approval, actions);
         });
     }
 

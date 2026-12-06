@@ -245,6 +245,18 @@ svg{display:block;flex:none}
 .perm .cmd{font-family:var(--mono);font-size:12.5px;background:var(--bg-base);border:1px solid var(--border);border-radius:var(--r-sm);padding:8px 10px;color:var(--text)}
 .perm .acts{display:flex;align-items:center;gap:6px}
 .perm .acts .input{flex:1;height:28px}
+.perm .q{display:flex;flex-direction:column;gap:4px}
+.perm .q .qh{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text);font-weight:600}
+.perm .q .tag{font-family:var(--mono);font-size:11px;font-weight:400;color:var(--text-2);border:1px solid var(--border-strong);border-radius:4px;padding:0 5px;line-height:17px}
+.perm .qopt{display:flex;align-items:flex-start;gap:9px;padding:6px 8px;border-radius:var(--r-sm)}
+.perm .qopt:hover{background:var(--bg-hover)}
+.perm .qopt .mk{width:14px;height:14px;margin-top:2px;border:1.5px solid var(--border-strong);border-radius:50%;flex:none}
+.perm .qopt.multi .mk{border-radius:4px}
+.perm .qopt.on .mk{border-color:var(--accent);background:radial-gradient(var(--accent) 45%,transparent 50%)}
+.perm .qopt.multi.on .mk{background:var(--accent)}
+.perm .qopt .l{font-size:13px;color:var(--text)}
+.perm .qopt .d{font-size:12px;color:var(--text-2)}
+.perm .qopt .kbd{margin-left:auto}
 .working{display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--text-2);padding:2px 0}
 .working .sp{flex:1}
 .shimmer{background:linear-gradient(90deg,var(--text-3) 0%,var(--text) 50%,var(--text-3) 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sh 2.2s linear infinite}
@@ -707,6 +719,26 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
               <button class="btn danger-ghost">Negar</button>
               <button class="btn secondary">Permitir sempre nesta conversa</button>
               <button class="btn primary">Permitir</button>
+            </div>
+          </div>
+
+          <div class="perm">
+            <div class="h"><span data-agent-show="claude">Claude</span><span data-agent-show="agy" class="hide">Antigravity</span>&nbsp;tem 2 perguntas</div>
+            <div class="q">
+              <div class="qh"><span class="tag">Banco</span>Qual banco de dados?</div>
+              <div class="qopt on"><span class="mk"></span><div><div class="l">PostgreSQL</div><div class="d">Relacional, já usado no projeto</div></div><span class="kbd">1</span></div>
+              <div class="qopt"><span class="mk"></span><div><div class="l">SQLite</div><div class="d">Arquivo local, sem servidor</div></div><span class="kbd">2</span></div>
+              <div class="input"><input placeholder="Outra resposta…"></div>
+            </div>
+            <div class="q">
+              <div class="qh"><span class="tag">Extras</span>O que incluir?</div>
+              <div class="qopt multi on"><span class="mk"></span><div><div class="l">Testes</div></div><span class="kbd">1</span></div>
+              <div class="qopt multi"><span class="mk"></span><div><div class="l">Migração</div></div><span class="kbd">2</span></div>
+            </div>
+            <div class="acts">
+              <div class="input"><input placeholder="Motivo (opcional, ao não responder)"></div>
+              <button class="btn ghost">Não responder</button>
+              <button class="btn primary">Responder</button>
             </div>
           </div>
 

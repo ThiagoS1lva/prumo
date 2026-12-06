@@ -5,11 +5,13 @@ pub mod acp_protocol;
 pub mod attachment;
 pub mod backend;
 pub mod claude;
+pub mod claude_request;
 pub mod codex;
 #[allow(dead_code)] // Consumido pelo adaptador de chat nas etapas seguintes.
 pub mod codex_protocol;
 pub mod process;
 pub mod protocol;
+pub mod request;
 pub mod session;
 
 /// Modelos do seletor: `None` é o padrão do Claude Code (sem `--model`).

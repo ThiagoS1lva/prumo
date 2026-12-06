@@ -13,6 +13,7 @@ use super::attachment::Attachment;
 use super::backend::{
     Answer, Approval, BackendEvent, ChatBackend, SelectOption, SessionConfig, SlashCommand,
 };
+use super::claude_request;
 use super::process::{ClaudeProcess, Incoming, Options};
 use super::protocol::{self, Event, PermissionRequest};
 use super::{EFFORTS, MODELS};
@@ -137,20 +138,9 @@ impl ClaudeBackend {
             }
             Event::User(v) => self.live.push(&v),
             Event::Permission(req) => {
-                let summary = claude_transcript::summarize(&req.tool_name, &req.input, &self.cwd);
-                let detail = claude_transcript::format_input(&req.tool_name, &req.input);
-                let diff = claude_transcript::diff_for(&req.tool_name, &req.input);
-                let id = req.request_id.clone();
-                self.pending_approvals.insert(id.clone(), req);
-                out.push(BackendEvent::Approval(Approval {
-                    id,
-                    summary,
-                    detail,
-                    diff,
-                    reason: String::new(),
-                    can_allow_always: true,
-                    supports_reason: true,
-                }));
+                let approval = claude_request::to_approval(&req, &self.cwd);
+                self.pending_approvals.insert(approval.id.clone(), req);
+                out.push(BackendEvent::Approval(approval));
             }
             Event::ControlResponse {
                 request_id,
@@ -307,15 +297,11 @@ impl ChatBackend for ClaudeBackend {
         }
     }
 
-    fn answer_approval(&mut self, approval_id: &str, answer: Answer, reason: &str) {
-        let Some(req) = self.pending_approvals.remove(approval_id) else {
+    fn answer_approval(&mut self, approval: Approval, answer: Answer) {
+        let Some(req) = self.pending_approvals.remove(&approval.id) else {
             return;
         };
-        let line = match answer {
-            Answer::Allow => protocol::allow(&req, false),
-            Answer::AllowAlways => protocol::allow(&req, true),
-            Answer::Deny => protocol::deny(&req, reason),
-        };
+        let line = claude_request::answer_line(&req, &approval, answer);
         if let Some(p) = &mut self.process {
             let _ = p.send(&line);
         }
