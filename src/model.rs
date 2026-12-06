@@ -68,6 +68,21 @@ pub struct Tokens {
     pub cache_write: u64,
 }
 
+impl Tokens {
+    pub fn total(&self) -> u64 {
+        self.input + self.output + self.cache_read + self.cache_write
+    }
+}
+
+impl std::ops::AddAssign for Tokens {
+    fn add_assign(&mut self, o: Self) {
+        self.input += o.input;
+        self.output += o.output;
+        self.cache_read += o.cache_read;
+        self.cache_write += o.cache_write;
+    }
+}
+
 /// Uso de uma resposta de um agente, no instante em que ela aconteceu. Alimenta o pace das cotas
 /// (`usd`) e o visualizador de uso de tokens.
 #[derive(Debug, Clone, PartialEq)]

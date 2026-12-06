@@ -15,6 +15,7 @@ mod time_fmt;
 mod transcript;
 mod ui;
 mod updater;
+mod usage_stats;
 mod worker;
 
 use eframe::egui;
