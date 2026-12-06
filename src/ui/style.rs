@@ -652,17 +652,26 @@ mod tests {
     /// use `ghost_button` (docs/DESIGN.md, seção 6.1).
     #[test]
     fn ui_sem_links_soltos_de_acao() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
+        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui")];
         let proibidos = [concat!("ui", ".link("), concat!("Hyper", "link::")];
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            let text = std::fs::read_to_string(&path).unwrap();
-            for p in proibidos {
-                assert!(
-                    !text.contains(p),
-                    "{} usa {p}; troque por style::ghost_button",
-                    path.display()
-                );
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for p in proibidos {
+                    assert!(
+                        !text.contains(p),
+                        "{} usa {p}; troque por style::ghost_button",
+                        path.display()
+                    );
+                }
             }
         }
     }

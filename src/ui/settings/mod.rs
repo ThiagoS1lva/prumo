@@ -1,0 +1,486 @@
+//! Modal de configurações: navegação à esquerda e uma página por assunto (docs/DESIGN.md,
+//! seção 6.6). Tamanho fixo, proporcional à janela; cada mudança é salva na hora.
+
+mod pages;
+
+use eframe::egui::{
+    self, Color32, CornerRadius, CursorIcon, FontId, Margin, Rect, RichText, Sense, Stroke, Ui,
+    UiBuilder, Vec2, pos2,
+};
+
+use crate::app::{Action, PrumoApp};
+use crate::model::Provider;
+use crate::ui::style;
+use crate::ui::widgets::{self, SolarIcon};
+
+const NAV_WIDTH: f32 = 232.0;
+
+/// Página do modal de configurações.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsPage {
+    #[default]
+    Geral,
+    Avisos,
+    Cotas,
+    Claude,
+    Antigravity,
+    Codex,
+    Mcp,
+    Github,
+    Sobre,
+}
+
+/// Ícone da navegação: um Solar Icon ou o logo de um provider.
+enum NavIcon {
+    Solar(SolarIcon),
+    Logo(Provider),
+}
+
+impl SettingsPage {
+    /// Página de um provider (onde fica a conta dele).
+    pub fn for_provider(provider: Provider) -> Self {
+        match provider {
+            Provider::Claude => SettingsPage::Claude,
+            Provider::Antigravity => SettingsPage::Antigravity,
+            Provider::Codex => SettingsPage::Codex,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            SettingsPage::Geral => "Geral",
+            SettingsPage::Avisos => "Avisos",
+            SettingsPage::Cotas => "Cotas",
+            SettingsPage::Claude => "Claude",
+            SettingsPage::Antigravity => "Antigravity",
+            SettingsPage::Codex => "Codex",
+            SettingsPage::Mcp => "Servidores MCP",
+            SettingsPage::Github => "GitHub",
+            SettingsPage::Sobre => "Sobre o Prumo",
+        }
+    }
+
+    fn icon(self) -> NavIcon {
+        match self {
+            SettingsPage::Geral => NavIcon::Solar(SolarIcon::Settings),
+            SettingsPage::Avisos => NavIcon::Solar(SolarIcon::Bell),
+            SettingsPage::Cotas => NavIcon::Solar(SolarIcon::Gauge),
+            SettingsPage::Claude => NavIcon::Logo(Provider::Claude),
+            SettingsPage::Antigravity => NavIcon::Logo(Provider::Antigravity),
+            SettingsPage::Codex => NavIcon::Logo(Provider::Codex),
+            SettingsPage::Mcp => NavIcon::Solar(SolarIcon::Plug),
+            SettingsPage::Github => NavIcon::Solar(SolarIcon::Github),
+            SettingsPage::Sobre => NavIcon::Solar(SolarIcon::Info),
+        }
+    }
+}
+
+/// Grupos da navegação, na ordem do DESIGN.md.
+const NAV: [(&str, &[SettingsPage]); 4] = [
+    (
+        "App",
+        &[
+            SettingsPage::Geral,
+            SettingsPage::Avisos,
+            SettingsPage::Cotas,
+        ],
+    ),
+    (
+        "Agentes",
+        &[
+            SettingsPage::Claude,
+            SettingsPage::Antigravity,
+            SettingsPage::Codex,
+            SettingsPage::Mcp,
+        ],
+    ),
+    ("Integrações", &[SettingsPage::Github]),
+    ("Outros", &[SettingsPage::Sobre]),
+];
+
+/// Tamanho do modal: `min(980, largura − 48)` × `min(680, altura − 48)`. Não depende da página.
+pub fn settings_modal_size(screen: Vec2) -> Vec2 {
+    Vec2::new(
+        (screen.x - 48.0).clamp(320.0, 980.0),
+        (screen.y - 48.0).clamp(280.0, 680.0),
+    )
+}
+
+/// Título Display e frase de apoio de uma página.
+pub fn page_title(ui: &mut Ui, title: &str, subtitle: &str) {
+    ui.vertical(|ui| {
+        ui.label(
+            RichText::new(title)
+                .font(FontId::new(20.0, style::bold_family()))
+                .color(style::TEXT_PRIMARY),
+        );
+        ui.add_space(2.0);
+        ui.label(RichText::new(subtitle).size(12.5).color(style::TEXT_MUTED));
+    });
+}
+
+/// Cartão de um grupo de linhas.
+fn group(ui: &mut Ui, title: Option<&str>, content: impl FnOnce(&mut Ui)) {
+    if let Some(title) = title {
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(title)
+                .font(FontId::new(11.5, style::bold_family()))
+                .color(style::TEXT_MUTED),
+        );
+        ui.add_space(4.0);
+    }
+    egui::Frame::new()
+        .fill(style::BG_SURFACE)
+        .stroke(Stroke::new(1.0, style::BORDER))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(16, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            content(ui);
+        });
+    ui.add_space(12.0);
+}
+
+/// Linha de configuração: título e descrição à esquerda, controle à direita.
+fn row(ui: &mut Ui, title: &str, desc: Option<&str>, control: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(48.0);
+        let text_w = (ui.available_width() - 240.0).max(160.0);
+        ui.vertical(|ui| {
+            ui.set_width(text_w);
+            ui.add_space(8.0);
+            ui.label(RichText::new(title).size(13.5).color(style::TEXT_PRIMARY));
+            if let Some(desc) = desc {
+                ui.add(
+                    egui::Label::new(RichText::new(desc).size(12.0).color(style::TEXT_MUTED))
+                        .wrap(),
+                );
+            }
+            ui.add_space(8.0);
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+    });
+}
+
+fn row_text(ui: &mut Ui, title: &str, desc: Option<&str>, value: &mut String) -> egui::Response {
+    let mut response = None;
+    row(ui, title, desc, |ui| {
+        response = Some(ui.add(egui::TextEdit::singleline(value).desired_width(230.0)))
+    });
+    response.expect("row text field")
+}
+
+fn divider(ui: &mut Ui) {
+    let rect = ui.available_rect_before_wrap();
+    let y = ui.cursor().top();
+    ui.painter()
+        .hline(rect.x_range(), y, Stroke::new(1.0, style::BORDER));
+}
+
+/// Lista de escolha com a aparência de botão secundário (ComboBox do egui).
+fn select<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    id: &str,
+    current: &T,
+    options: &[(T, String)],
+) -> Option<T> {
+    let text = options
+        .iter()
+        .find(|(v, _)| v == current)
+        .map_or_else(String::new, |(_, l)| l.clone());
+    let mut chosen = None;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(text)
+        .width(180.0)
+        .show_ui(ui, |ui| {
+            for (value, label) in options {
+                if ui.selectable_label(value == current, label).clicked() {
+                    chosen = Some(value.clone());
+                }
+            }
+        });
+    chosen
+}
+
+impl PrumoApp {
+    pub(crate) fn settings(&mut self, ctx: &egui::Context) {
+        let size = settings_modal_size(ctx.content_rect().size());
+        let page = self.settings_page;
+        let mut close = false;
+        let response = egui::Modal::new(egui::Id::unique("configuracoes"))
+            .backdrop_color(Color32::from_black_alpha(150))
+            .frame(
+                egui::Frame::new()
+                    .fill(style::BG_PANEL)
+                    .stroke(Stroke::new(1.0, style::BORDER_STRONG))
+                    .corner_radius(CornerRadius::same(14)),
+            )
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                let nav = Rect::from_min_size(rect.min, Vec2::new(NAV_WIDTH, rect.height()));
+                let content = Rect::from_min_max(pos2(nav.right(), rect.top()), rect.max);
+                ui.painter().rect_filled(
+                    nav,
+                    CornerRadius {
+                        nw: 14,
+                        sw: 14,
+                        ne: 0,
+                        se: 0,
+                    },
+                    style::BG_BASE,
+                );
+                ui.painter()
+                    .vline(nav.right(), nav.y_range(), Stroke::new(1.0, style::BORDER));
+
+                ui.scope_builder(UiBuilder::new().max_rect(nav.shrink(12.0)), |ui| {
+                    self.settings_nav(ui);
+                });
+
+                let close_rect = Rect::from_min_size(
+                    pos2(content.right() - 40.0, content.top() + 12.0),
+                    Vec2::splat(28.0),
+                );
+                ui.scope_builder(UiBuilder::new().max_rect(close_rect), |ui| {
+                    if style::icon_button(ui, SolarIcon::Close, "Fechar (Esc)").clicked() {
+                        close = true;
+                    }
+                });
+
+                let body = Rect::from_min_max(
+                    pos2(content.left() + 36.0, content.top() + 28.0),
+                    pos2(content.right() - 36.0, content.bottom() - 20.0),
+                );
+                ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+                    ui.set_clip_rect(body.expand(4.0));
+                    if page == SettingsPage::Mcp {
+                        self.mcp_page(ui, ctx);
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .id_salt(("pagina_config", page as u8))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.settings_page_ui(ui, page));
+                    }
+                });
+            });
+        if close || response.should_close() {
+            self.actions.push(Action::CloseSettings);
+        }
+    }
+
+    fn settings_nav(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Configurações")
+                    .font(FontId::new(14.0, style::bold_family()))
+                    .color(style::TEXT_PRIMARY),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                style::kbd(ui, "Ctrl ,");
+            });
+        });
+        ui.add_space(10.0);
+        let mcp_total = self.mcp.servers.len();
+        for (title, pages) in NAV {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(title)
+                    .font(FontId::new(11.5, style::bold_family()))
+                    .color(style::TEXT_MUTED),
+            );
+            ui.add_space(2.0);
+            for &page in pages {
+                let count = (page == SettingsPage::Mcp && mcp_total > 0).then_some(mcp_total);
+                if nav_item(ui, page, self.settings_page == page, count).clicked() {
+                    self.settings_page = page;
+                }
+            }
+        }
+    }
+
+    fn settings_page_ui(&mut self, ui: &mut Ui, page: SettingsPage) {
+        ui.set_width(ui.available_width());
+        match page {
+            SettingsPage::Geral => self.page_general(ui),
+            SettingsPage::Avisos => self.page_notifications(ui),
+            SettingsPage::Cotas => self.page_usage(ui),
+            SettingsPage::Claude => self.page_claude(ui),
+            SettingsPage::Antigravity => self.page_agy(ui),
+            SettingsPage::Codex => self.page_codex(ui),
+            SettingsPage::Github => self.page_github(ui),
+            SettingsPage::Sobre => self.page_about(ui),
+            // A página de MCP tem rolagem própria (veja `settings`).
+            SettingsPage::Mcp => {}
+        }
+    }
+}
+
+/// Item da navegação: ícone, nome e contador opcional; ativo em `BG_SURFACE`.
+fn nav_item(ui: &mut Ui, page: SettingsPage, active: bool, count: Option<usize>) -> egui::Response {
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        let fill = if active {
+            style::BG_SURFACE
+        } else if resp.hovered() {
+            style::BG_HOVER
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+        let icon_rect =
+            Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), Vec2::splat(15.0));
+        let color = if active || resp.hovered() {
+            style::TEXT_PRIMARY
+        } else {
+            style::TEXT_SECONDARY
+        };
+        match page.icon() {
+            NavIcon::Solar(icon) => widgets::paint_solar_icon(ui, icon, icon_rect, color),
+            NavIcon::Logo(p) => widgets::paint_logo(ui, p, icon_rect.shrink(1.0)),
+        }
+        ui.painter().text(
+            pos2(rect.left() + 32.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            page.label(),
+            FontId::proportional(13.0),
+            color,
+        );
+        if let Some(n) = count {
+            ui.painter().text(
+                pos2(rect.right() - 10.0, rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                n.to_string(),
+                FontId::monospace(11.0),
+                style::TEXT_MUTED,
+            );
+        }
+    }
+    resp
+}
+
+impl PrumoApp {
+    /// Confirmação ao fechar com conversas rodando ou terminais abertos.
+    pub(crate) fn close_dialog(&mut self, ctx: &egui::Context) {
+        let running = self.running_chats();
+        let terminals = self.terminal_panel.open_count();
+        let dialog = egui::Modal::new(egui::Id::unique("fechar")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            ui.heading("Fechar o Prumo?");
+            ui.add_space(8.0);
+            match running {
+                0 => {}
+                1 => {
+                    ui.label("1 conversa em andamento será interrompida.");
+                }
+                n => {
+                    ui.label(format!("{n} conversas em andamento serão interrompidas."));
+                }
+            }
+            match terminals {
+                0 => {}
+                1 => {
+                    ui.label("1 terminal aberto será encerrado.");
+                }
+                n => {
+                    ui.label(format!("{n} terminais abertos serão encerrados."));
+                }
+            }
+            ui.add_space(12.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if style::danger_button(ui, "Fechar").clicked() {
+                    self.actions.push(Action::ConfirmClose);
+                }
+                if style::ghost_button(ui, RichText::new("Cancelar").color(style::TEXT_SECONDARY))
+                    .clicked()
+                {
+                    self.actions.push(Action::CancelClose);
+                }
+            });
+        });
+        if dialog.should_close() {
+            self.actions.push(Action::CancelClose);
+        }
+    }
+
+    /// Confirmação ao excluir uma ou mais conversas da lista do Prumo.
+    pub(crate) fn delete_dialog(&mut self, ctx: &egui::Context) {
+        let count = self.confirm_delete.as_ref().map_or(0, Vec::len);
+        if count == 0 {
+            return;
+        }
+        let resp = egui::Modal::new(egui::Id::unique("excluir_conversas")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            let title = if count == 1 {
+                "Excluir 1 conversa?".to_string()
+            } else {
+                format!("Excluir {count} conversas?")
+            };
+            ui.heading(title);
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(
+                    "Elas serão removidas da lista do Prumo. Os arquivos originais do Claude/Antigravity não são alterados.",
+                )
+                .color(style::TEXT_SECONDARY),
+            );
+            ui.add_space(14.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if style::danger_button(ui, "Excluir").clicked() {
+                    self.actions.push(Action::ConfirmDeleteThreads);
+                }
+                if style::ghost_button(ui, RichText::new("Cancelar").color(style::TEXT_SECONDARY)).clicked() {
+                    self.actions.push(Action::CancelDeleteThreads);
+                }
+            });
+        });
+        if resp.should_close() {
+            self.actions.push(Action::CancelDeleteThreads);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tamanho_do_modal_segue_a_janela_e_nao_a_pagina() {
+        assert_eq!(
+            settings_modal_size(Vec2::new(1600.0, 1000.0)),
+            Vec2::new(980.0, 680.0)
+        );
+        // Janela pequena (1100 × 720, a padrão): cabe com 24 px de folga em cada lado.
+        assert_eq!(
+            settings_modal_size(Vec2::new(1100.0, 720.0)),
+            Vec2::new(980.0, 672.0)
+        );
+        assert_eq!(
+            settings_modal_size(Vec2::new(900.0, 600.0)),
+            Vec2::new(852.0, 552.0)
+        );
+    }
+
+    #[test]
+    fn toda_pagina_aparece_na_navegacao() {
+        let all = [
+            SettingsPage::Geral,
+            SettingsPage::Avisos,
+            SettingsPage::Cotas,
+            SettingsPage::Claude,
+            SettingsPage::Antigravity,
+            SettingsPage::Codex,
+            SettingsPage::Mcp,
+            SettingsPage::Github,
+            SettingsPage::Sobre,
+        ];
+        for page in all {
+            assert_eq!(
+                NAV.iter().filter(|(_, ps)| ps.contains(&page)).count(),
+                1,
+                "{page:?}"
+            );
+        }
+    }
+}

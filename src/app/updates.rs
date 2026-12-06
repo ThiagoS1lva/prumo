@@ -1,0 +1,555 @@
+//! Drenagem de updates dos workers em segundo plano e polling de chats, anexos e índices.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use chrono::Utc;
+use eframe::egui;
+
+use crate::chat::session::{Notice, Quote, SlashCommand};
+use crate::model::{Provider, ProviderUsage};
+use crate::projects;
+use crate::sources::commands;
+use crate::worker::Update;
+
+use super::{CodexSkillCatalog, FILE_INDEX_TTL, FileIndexEntry, GitEntry, PrumoApp};
+
+impl PrumoApp {
+    pub(super) fn drain_updates(&mut self) {
+        let mut regroup = false;
+        while let Ok(update) = self.workers.updates.try_recv() {
+            match update {
+                Update::Threads {
+                    claude,
+                    claude_costs,
+                    antigravity,
+                    codex,
+                } => {
+                    let previous_codex: Vec<_> = self
+                        .threads
+                        .iter()
+                        .filter(|thread| thread.provider == Provider::Codex)
+                        .cloned()
+                        .collect();
+                    self.threads = claude;
+                    self.claude_costs = claude_costs;
+                    match antigravity {
+                        Ok(list) => {
+                            self.threads.extend(list);
+                            self.antigravity_error = None;
+                        }
+                        Err(e) => self.antigravity_error = Some(e),
+                    }
+                    match codex {
+                        Ok(list) => {
+                            self.threads.extend(list);
+                            self.codex_error = None;
+                        }
+                        Err(error) => {
+                            self.threads.extend(previous_codex);
+                            self.codex_error = Some(error);
+                        }
+                    }
+                    self.threads_loaded = true;
+                    regroup = true;
+                }
+                Update::CodexModels { binary, models } => {
+                    if binary == self.config.codex_binary {
+                        self.codex_models = models;
+                    }
+                }
+                Update::CodexSkills {
+                    cwd,
+                    request_id,
+                    result,
+                } => {
+                    if matches!(self.codex_skills.get(&cwd), Some(CodexSkillCatalog::Loading(id)) if *id == request_id)
+                    {
+                        let catalog = match result {
+                            Ok(skills) => CodexSkillCatalog::Ready(
+                                skills
+                                    .into_iter()
+                                    .map(|skill| SlashCommand {
+                                        description: skill.description,
+                                        name: skill.name.clone(),
+                                        argument_hint: None,
+                                        aliases: Vec::new(),
+                                        kind: commands::CommandKind::CodexSkill(
+                                            crate::chat::codex_protocol::SkillInvocation {
+                                                name: skill.name,
+                                                path: skill.path,
+                                            },
+                                        ),
+                                    })
+                                    .collect(),
+                            ),
+                            Err(error) => CodexSkillCatalog::Failed(error),
+                        };
+                        self.codex_skills.insert(cwd, catalog);
+                    }
+                }
+                Update::CodexSkillsChanged => {
+                    self.codex_skills
+                        .retain(|_, catalog| matches!(catalog, CodexSkillCatalog::Loading(_)));
+                }
+                Update::Mcp(view) => {
+                    if self.config.notifications
+                        && let Some((body, failed)) =
+                            view.as_deref().and_then(crate::ui::mcp_sync_card::feedback)
+                    {
+                        let title = if failed {
+                            "Falha ao sincronizar os MCPs"
+                        } else {
+                            "MCPs sincronizados"
+                        };
+                        crate::alerts::show(
+                            &self.toast_app_id,
+                            crate::alerts::Alert {
+                                title: title.into(),
+                                body,
+                            },
+                        );
+                    }
+                    self.mcp.on_watched(view);
+                }
+                Update::AppUpdateState(state) => self.app_update = state,
+                Update::UsageStarted(provider) => {
+                    self.usage.entry(provider).or_default().loading = true;
+                }
+                Update::Usage {
+                    provider,
+                    result,
+                    at,
+                } => {
+                    if let Ok(usage) = &result {
+                        // O rastreador observa sempre (para não acumular avisos velhos), mas só
+                        // notifica com a opção ligada.
+                        for alert in self.alerts.observe(provider, usage, at) {
+                            if self.config.notifications {
+                                crate::alerts::show(&self.toast_app_id, alert);
+                            }
+                        }
+                    }
+                    let state = self.usage.entry(provider).or_default();
+                    state.loading = false;
+                    state.result = Some(result);
+                    state.at = Some(at);
+                }
+                Update::Git { path, result, at } => {
+                    if self.changes.project.as_ref() == Some(&path) {
+                        match &result {
+                            Ok(None) => self.changes.set_not_a_repo(at),
+                            Err(e) => self.changes.apply(Err(e.clone()), at),
+                            Ok(Some(_)) => {}
+                        }
+                    }
+                    // Se `ahead` caiu a 0 na mesma branch, houve `git push`: agenda consulta de CI.
+                    if let Ok(Some(new_st)) = &result
+                        && new_st.ahead == 0
+                        && let Some(prev_st) = self.git.get(&path).and_then(GitEntry::status)
+                        && prev_st.ahead > 0
+                        && prev_st.branch == new_st.branch
+                        && self.config.is_github_enabled_for(&path)
+                    {
+                        self.workers
+                            .notify_git_push(path.clone(), new_st.branch.clone());
+                    }
+                    self.git.insert(path, GitEntry { result, at });
+                }
+                Update::GitChanges { path, result, at } => {
+                    if self.changes.project.as_ref() == Some(&path) {
+                        self.changes.apply(result, at);
+                    }
+                }
+                Update::GithubStarted(path) => {
+                    self.github.entry(path).or_default().loading = true;
+                }
+                Update::Github { path, result, at } => {
+                    if let Ok(snap) = &result {
+                        let name = projects::project_name(&path);
+                        for alert in self.github_alerts.observe(&path, &name, snap) {
+                            if self.config.notifications {
+                                crate::alerts::show(&self.toast_app_id, alert);
+                            }
+                        }
+                    }
+                    let state = self.github.entry(path).or_default();
+                    state.loading = false;
+                    state.result = Some(result);
+                    state.at = Some(at);
+                }
+                Update::Commands {
+                    provider,
+                    cwd,
+                    commands,
+                } => {
+                    self.cache_commands(provider, cwd, commands);
+                }
+            }
+        }
+        if regroup {
+            self.regroup();
+        }
+    }
+
+    pub(super) fn poll_attachments(&mut self, ctx: &egui::Context) {
+        let picked: Vec<_> = self.picked_rx.try_iter().collect();
+        for (id, files) in picked {
+            self.attach(&id, files, Vec::new(), ctx);
+        }
+        let done: Vec<_> = self.attach_rx.try_iter().collect();
+        let mut errors = Vec::new();
+        for (seq, result) in done {
+            let list = std::iter::once(&mut self.attachments)
+                .chain(self.chats.values_mut().map(|c| &mut c.attachments))
+                .find(|l| l.iter().any(|a| a.id == seq));
+            // Removido pelo usuário antes de ficar pronto.
+            let Some(list) = list else {
+                continue;
+            };
+            match result {
+                Ok(prepared) => {
+                    self.images
+                        .insert_thumb(ctx, prepared.attachment.key, prepared.thumb);
+                    if let Some(a) = list.iter_mut().find(|a| a.id == seq) {
+                        a.ready = Some(prepared.attachment);
+                    }
+                }
+                Err(e) => {
+                    list.retain(|a| a.id != seq);
+                    errors.push(e);
+                }
+            }
+        }
+        if let Some(e) = errors.pop() {
+            self.notice(e);
+        }
+        if self
+            .attach_notice
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(6))
+        {
+            self.attach_notice = None;
+        }
+    }
+
+    /// Recebe listagens de arquivos concluídas em segundo plano.
+    pub(super) fn poll_file_index(&mut self, ctx: &egui::Context) {
+        let done: Vec<_> = self.file_index_rx.try_iter().collect();
+        if done.is_empty() {
+            return;
+        }
+        for (dir, files) in done {
+            self.file_index.insert(
+                dir,
+                FileIndexEntry {
+                    files: std::sync::Arc::new(files),
+                    loading: false,
+                    at: Some(Instant::now()),
+                },
+            );
+        }
+        ctx.request_repaint();
+    }
+
+    /// Garante que a lista de arquivos do projeto `dir` esteja em cache ou sendo carregada em fundo.
+    pub fn ensure_project_files(
+        &mut self,
+        dir: &std::path::Path,
+        ctx: &egui::Context,
+    ) -> (
+        std::sync::Arc<Vec<crate::sources::files::ProjectFile>>,
+        bool,
+    ) {
+        let needs_refresh = match self.file_index.get(dir) {
+            None => true,
+            Some(entry) => {
+                !entry.loading && entry.at.is_some_and(|at| at.elapsed() >= FILE_INDEX_TTL)
+            }
+        };
+        if needs_refresh {
+            let prev_files = self
+                .file_index
+                .get(dir)
+                .map(|e| e.files.clone())
+                .unwrap_or_default();
+            let prev_at = self.file_index.get(dir).and_then(|e| e.at);
+            self.file_index.insert(
+                dir.to_path_buf(),
+                FileIndexEntry {
+                    files: prev_files,
+                    loading: true,
+                    at: prev_at,
+                },
+            );
+            let tx = self.file_index_tx.clone();
+            let dir_buf = dir.to_path_buf();
+            let ctx = ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name("files".into())
+                .spawn(move || {
+                    let files = crate::sources::files::list_project_files(&dir_buf);
+                    let _ = tx.send((dir_buf, files));
+                    ctx.request_repaint();
+                });
+        }
+        let entry = self
+            .file_index
+            .get(dir)
+            .expect("entrada recém-inserida no file_index");
+        (entry.files.clone(), entry.loading)
+    }
+
+    /// Caminhos com alteração local no Git para desempate no popup `@`, quando disponíveis.
+    pub fn changed_files_for(&self, dir: &std::path::Path) -> Option<HashSet<String>> {
+        if self.changes.project.as_deref() != Some(dir) {
+            return None;
+        }
+        let data = self.changes.data.as_ref()?;
+        Some(data.worktree.iter().map(|f| f.path.clone()).collect())
+    }
+
+    /// Recebe logs de falha do CI e URLs resolvidas do GitHub em segundo plano.
+    pub(super) fn poll_gh_bridge(&mut self, ctx: &egui::Context) {
+        let logs: Vec<_> = self.gh_log_rx.try_iter().collect();
+        for item in logs {
+            if self.gh_log_loading == Some(item.run_id) {
+                self.gh_log_loading = None;
+            }
+            let prompt = format!(
+                "O CI falhou em `{}` na branch `{}` (run #{}). Investigue e corrija:",
+                item.workflow, item.branch, item.run_id
+            );
+            match item.result {
+                Ok(log) if !log.trim().is_empty() => {
+                    let quote = Quote {
+                        text: log,
+                        comment: format!("Log do CI: {}", item.url),
+                    };
+                    self.prefill_chat(item.project, prompt, Some(quote));
+                }
+                Ok(_) => {
+                    self.prefill_chat(item.project, format!("{prompt}\n{}", item.url), None);
+                }
+                Err(e) => {
+                    self.status = Some(format!("Erro ao baixar log do CI: {}", e.message()));
+                    self.prefill_chat(item.project, format!("{prompt}\n{}", item.url), None);
+                }
+            }
+        }
+        let urls: Vec<_> = self.gh_open_rx.try_iter().collect();
+        for res in urls {
+            match res {
+                Ok(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
+                Err(msg) => self.status = Some(msg),
+            }
+        }
+    }
+
+    /// Lê os eventos dos chats, avisa (toast, ponto azul, cotas) e encerra processos parados.
+    pub(super) fn poll_chats(&mut self, ctx: &egui::Context) {
+        let focused = ctx.input(|i| i.focused);
+        let idle = Duration::from_secs(self.config.idle_minutes.max(1) * 60);
+        let selected = self.selected.as_ref().map(|(_, id)| id.clone());
+        let mut toasts: Vec<(String, String)> = Vec::new();
+        let mut rate_limits = Vec::new();
+        let mut live_usage = Vec::new();
+        let mut live_commands: Vec<(Provider, PathBuf, Vec<SlashCommand>)> = Vec::new();
+        let mut live_mcp_status = Vec::new();
+        let mut agy_turn_done = false;
+        // O agente provavelmente mexeu nos arquivos: relê o Git das pastas destes chats.
+        let mut git_turns: Vec<PathBuf> = Vec::new();
+        let mut rekey: Vec<(String, String, Provider)> = Vec::new();
+        for (id, chat) in &mut self.chats {
+            let visible = focused && selected.as_deref() == Some(id.as_str());
+            let provider = chat.provider.label();
+            for notice in chat.poll(ctx) {
+                match notice {
+                    Notice::TurnDone { failed } => {
+                        git_turns.push(chat.cwd.clone());
+                        if chat.provider == Provider::Antigravity {
+                            agy_turn_done = true;
+                        }
+                        if !visible {
+                            chat.unseen = true;
+                            let title = if failed {
+                                format!("{provider} parou com erro")
+                            } else {
+                                format!("{provider} terminou")
+                            };
+                            toasts.push((title, chat.id.clone()));
+                        }
+                    }
+                    Notice::NeedsApproval => {
+                        if !visible {
+                            toasts.push((format!("{provider} pede aprovação"), chat.id.clone()));
+                        }
+                    }
+                    Notice::RateLimit(rl) => rate_limits.push(rl),
+                    Notice::Usage(provider, usage) => live_usage.push((provider, usage)),
+                    Notice::Commands(cmds) => {
+                        live_commands.push((chat.provider, chat.cwd.clone(), cmds));
+                    }
+                    Notice::McpStatus(list) => live_mcp_status.push(list),
+                }
+            }
+            if visible {
+                chat.unseen = false;
+            }
+            chat.reap_idle(idle);
+            chat.check_outside();
+            if chat.id != *id {
+                rekey.push((id.clone(), chat.id.clone(), chat.provider));
+            }
+        }
+        for (old_id, new_id, provider) in rekey {
+            if let Some(chat) = self.chats.remove(&old_id) {
+                self.chats.insert(new_id.clone(), chat);
+            }
+            if self.selected.as_ref() == Some(&(provider, old_id)) {
+                self.selected = Some((provider, new_id));
+            }
+        }
+        if agy_turn_done {
+            self.workers.notify_agy_turn_done();
+        }
+        for cwd in git_turns {
+            self.workers.refresh_git(cwd);
+        }
+        if self.config.notifications && !focused {
+            for (title, id) in toasts {
+                let body = self
+                    .threads
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.title.clone())
+                    .or_else(|| self.chats.get(&id).and_then(|c| c.title.clone()))
+                    .unwrap_or_else(|| "Nova conversa".into());
+                crate::alerts::show(&self.toast_app_id, crate::alerts::Alert { title, body });
+            }
+        }
+        for rl in rate_limits {
+            self.apply_rate_limit(rl);
+        }
+        for (provider, usage) in live_usage {
+            self.apply_live_usage(provider, usage);
+        }
+        for (provider, cwd, cmds) in live_commands {
+            self.cache_commands(provider, Some(cwd), cmds);
+        }
+        for list in live_mcp_status {
+            self.mcp.apply_live_claude_status(list);
+        }
+        // Com chat aberto, um quadro por segundo mantém a checagem de "alterada fora" e a
+        // inatividade em dia sem depender do watcher de arquivos.
+        if !self.chats.is_empty() {
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+    }
+
+    /// Atualiza as janelas de 5h e semanal do Claude com o evento de rate limit do chat.
+    fn apply_rate_limit(&mut self, rl: crate::chat::protocol::RateLimit) {
+        let Some(state) = self.usage.get_mut(&Provider::Claude) else {
+            return;
+        };
+        let Some(Ok(usage)) = &mut state.result else {
+            return;
+        };
+        crate::model::apply_rate_limit(usage, rl.five_hour, rl.seven_day);
+        let now = Utc::now();
+        state.at = Some(now);
+        let usage = usage.clone();
+        for alert in self.alerts.observe(Provider::Claude, &usage, now) {
+            if self.config.notifications {
+                crate::alerts::show(&self.toast_app_id, alert);
+            }
+        }
+    }
+
+    fn apply_live_usage(&mut self, provider: Provider, usage: ProviderUsage) {
+        let now = Utc::now();
+        let state = self.usage.entry(provider).or_default();
+        state.result = Some(Ok(usage.clone()));
+        state.at = Some(now);
+        for alert in self.alerts.observe(provider, &usage, now) {
+            if self.config.notifications {
+                crate::alerts::show(&self.toast_app_id, alert);
+            }
+        }
+    }
+
+    fn cache_commands(
+        &mut self,
+        provider: Provider,
+        cwd: Option<PathBuf>,
+        cmds: Vec<SlashCommand>,
+    ) {
+        if cmds.is_empty() {
+            return;
+        }
+        if let Some(dir) = cwd {
+            self.command_cache
+                .insert((provider, Some(dir)), cmds.clone());
+            self.command_cache.entry((provider, None)).or_insert(cmds);
+        } else {
+            self.command_cache.insert((provider, None), cmds);
+        }
+    }
+
+    pub(crate) fn request_codex_skills(&mut self, cwd: &std::path::Path, retry: bool) {
+        match self.codex_skills.get(cwd) {
+            None => {}
+            Some(CodexSkillCatalog::Failed(_)) if retry => {}
+            _ => return,
+        }
+        self.codex_skills_request_id += 1;
+        let id = self.codex_skills_request_id;
+        self.codex_skills
+            .insert(cwd.to_owned(), CodexSkillCatalog::Loading(id));
+        self.workers.load_codex_skills(cwd.to_owned(), id);
+    }
+
+    /// Comandos `/` e skills disponíveis para a conversa atual: prioriza a lista viva da sessão,
+    /// depois o cache do harness/probe (mesclado com skills do projeto) e, por fim, o scan local.
+    pub(crate) fn commands_for(
+        &mut self,
+        id: &str,
+        provider: Provider,
+        cwd: Option<&std::path::Path>,
+    ) -> Vec<SlashCommand> {
+        if provider == Provider::Codex {
+            let mut commands = commands::local_commands(provider, None);
+            if let Some(cwd) = cwd {
+                self.request_codex_skills(cwd, false);
+                if let Some(CodexSkillCatalog::Ready(skills)) = self.codex_skills.get(cwd) {
+                    commands.extend_from_slice(skills);
+                }
+            }
+            return commands;
+        }
+
+        if let Some(chat) = self.chats.get(id) {
+            let live = chat.available_commands();
+            if !live.is_empty() {
+                return live.to_vec();
+            }
+        }
+        let cwd_key = cwd.map(std::path::Path::to_path_buf);
+        if let Some(cached) = self.command_cache.get(&(provider, cwd_key.clone())) {
+            return cached.clone();
+        }
+        if let Some(global) = self.command_cache.get(&(provider, None)).cloned() {
+            let merged = commands::merge_project_skills(provider, &global, cwd);
+            if let Some(dir) = cwd_key {
+                self.command_cache
+                    .insert((provider, Some(dir)), merged.clone());
+            }
+            return merged;
+        }
+        self.local_command_cache
+            .entry((provider, cwd_key))
+            .or_insert_with(|| commands::local_commands(provider, cwd))
+            .clone()
+    }
+}

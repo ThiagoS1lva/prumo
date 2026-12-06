@@ -1,0 +1,257 @@
+//! Implementação da trait `ChatBackend` para o adaptador `AcpBackend`.
+
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use serde_json::json;
+
+use super::super::acp_protocol::{self, to_acp_mode};
+use super::super::attachment::Attachment;
+use super::super::backend::{
+    Answer, BackendEvent, ChatBackend, SelectOption, SessionConfig, SlashCommand,
+};
+use super::process::AcpIncoming;
+use super::{AcpBackend, Phase};
+use crate::model::Provider;
+use crate::sources::agy_sessions;
+use crate::sources::claude_transcript::Item;
+
+impl ChatBackend for AcpBackend {
+    fn provider(&self) -> Provider {
+        Provider::Antigravity
+    }
+
+    fn is_alive(&self) -> bool {
+        self.process.is_some()
+    }
+
+    fn items(&self) -> &[Item] {
+        &self.items
+    }
+
+    fn push_user_message(&mut self, text: String, images: Vec<Attachment>) {
+        self.items.push(Item::User { text, images });
+    }
+
+    fn start_load(&mut self, cfg: &SessionConfig, ctx: &egui::Context) -> anyhow::Result<()> {
+        self.session_id = cfg.session_id.clone();
+        self.cwd = cfg.cwd.clone();
+        self.is_new = false;
+        self.model = cfg.model.clone();
+        self.effort = cfg.effort.clone();
+        self.mode = cfg.mode.clone();
+        self.mcp_enabled = cfg.mcp_enabled.clone();
+        if self.process.is_none() {
+            self.spawn_and_init(ctx)?;
+        }
+        Ok(())
+    }
+
+    fn send_turn(
+        &mut self,
+        text: &str,
+        images: &[Attachment],
+        cfg: &SessionConfig,
+        ctx: &egui::Context,
+    ) -> anyhow::Result<()> {
+        self.cwd = cfg.cwd.clone();
+        self.model = cfg.model.clone();
+        self.effort = cfg.effort.clone();
+        self.mode = cfg.mode.clone();
+        self.mcp_enabled = cfg.mcp_enabled.clone();
+        if self.restart_pending {
+            self.shutdown();
+            self.restart_pending = false;
+        }
+        if self.process.is_none() {
+            self.pending_prompt = Some((text.to_string(), images.to_vec()));
+            self.spawn_and_init(ctx)?;
+            return Ok(());
+        }
+        match self.phase {
+            Phase::Ready => self
+                .send_prompt_now(text, images)
+                .map_err(|e| anyhow::anyhow!("Não foi possível enviar a mensagem: {e}")),
+            _ => {
+                self.pending_prompt = Some((text.to_string(), images.to_vec()));
+                Ok(())
+            }
+        }
+    }
+
+    fn interrupt(&mut self) {
+        if let Some(p) = &mut self.process
+            && self.phase == Phase::Ready
+        {
+            let _ = p.notify("session/cancel", json!({ "sessionId": self.session_id }));
+        }
+    }
+
+    fn answer_approval(&mut self, approval_id: &str, answer: Answer, _reason: &str) {
+        let Some(pending) = self.pending_approvals.remove(approval_id) else {
+            return;
+        };
+        let option = match answer {
+            Answer::Allow => pending.allow_once.or(pending.allow_always),
+            Answer::AllowAlways => pending.allow_always.or(pending.allow_once),
+            Answer::Deny => pending.reject_once,
+        };
+        let line = match option {
+            Some(opt_id) => acp_protocol::permission_selected(&pending.rpc_id, &opt_id),
+            None => acp_protocol::permission_cancelled(&pending.rpc_id),
+        };
+        if let Some(p) = &mut self.process {
+            let _ = p.send_raw(&line);
+        }
+    }
+
+    fn set_mode(&mut self, mode: &str, running: bool) {
+        let want_skip = mode == "bypassPermissions";
+        self.mode = mode.to_string();
+        if want_skip != self.skip_permissions {
+            // Entrar ou sair de Acesso total exige reabrir o processo com/sem flag.
+            if self.process.is_some() {
+                if running {
+                    self.restart_pending = true;
+                } else {
+                    self.shutdown();
+                }
+            }
+            return;
+        }
+        if !want_skip
+            && self.phase == Phase::Ready
+            && let Some(p) = &mut self.process
+        {
+            let _ = p.request(
+                "session/set_mode",
+                json!({
+                    "sessionId": self.session_id,
+                    "modeId": to_acp_mode(mode),
+                }),
+            );
+        }
+    }
+
+    fn set_model_effort(&mut self, model: Option<&str>, effort: Option<&str>, _running: bool) {
+        self.model = model.map(str::to_string);
+        self.effort = effort.map(str::to_string);
+        if self.phase != Phase::Ready {
+            return;
+        }
+        let Some(p) = &mut self.process else {
+            return;
+        };
+        if let Some(m) = &self.model {
+            let _ = p.request(
+                "session/set_config_option",
+                json!({
+                    "sessionId": self.session_id,
+                    "configId": "model",
+                    "value": m,
+                }),
+            );
+        }
+        if let Some(e) = &self.effort {
+            let _ = p.request(
+                "session/set_config_option",
+                json!({
+                    "sessionId": self.session_id,
+                    "configId": "thought_level",
+                    "value": e,
+                }),
+            );
+        }
+    }
+
+    fn set_mcp_overrides(&mut self, _disabled: &[String], enabled: &[String], running: bool) {
+        if self.mcp_enabled == enabled {
+            return;
+        }
+        self.mcp_enabled = enabled.to_vec();
+        if self.process.is_some() {
+            if running {
+                self.restart_pending = true;
+            } else {
+                self.shutdown();
+            }
+        }
+    }
+
+    fn shutdown(&mut self) {
+        self.process = None;
+        self.phase = Phase::Idle;
+        self.prompt_id = None;
+        self.pending_prompt = None;
+        self.pending_approvals.clear();
+        self.chunk_kind = None;
+        self.chunk_buf.clear();
+    }
+
+    fn poll(&mut self) -> Vec<BackendEvent> {
+        let mut out = Vec::new();
+        while let Some(p) = &self.process {
+            let Ok(incoming) = p.rx.try_recv() else {
+                break;
+            };
+            match incoming {
+                AcpIncoming::Message(msg) => self.handle_message(*msg, &mut out),
+                AcpIncoming::Exited(stderr) => {
+                    self.shutdown();
+                    out.push(BackendEvent::Exited(stderr));
+                }
+            }
+        }
+        out
+    }
+
+    fn check_outside(&mut self, busy: bool) -> bool {
+        if self.is_new || self.last_check.elapsed() < Duration::from_secs(2) {
+            return false;
+        }
+        self.last_check = Instant::now();
+        let Some(modified) = agy_sessions::last_modified_time(&self.db_paths, &self.session_id)
+        else {
+            return false;
+        };
+        let changed = self
+            .known_modified
+            .as_deref()
+            .is_some_and(|prev| !busy && prev != modified);
+        self.known_modified = Some(modified);
+        changed
+    }
+
+    fn available_models(&self) -> Vec<SelectOption> {
+        let mut out = vec![SelectOption {
+            value: None,
+            label: "Padrão do Antigravity".into(),
+        }];
+        out.extend(self.models.iter().map(|(v, l)| SelectOption {
+            value: Some(v.clone()),
+            label: l.clone(),
+        }));
+        out
+    }
+
+    fn available_efforts(&self) -> Vec<SelectOption> {
+        let mut out = vec![SelectOption {
+            value: None,
+            label: "Padrão".into(),
+        }];
+        out.extend(self.efforts.iter().map(|(v, l)| SelectOption {
+            value: Some(v.clone()),
+            label: l.clone(),
+        }));
+        out
+    }
+
+    fn supports_images(&self) -> bool {
+        // Antes do handshake não se sabe; as versões atuais do `agy` aceitam.
+        self.image_support != Some(false)
+    }
+
+    fn available_commands(&self) -> &[SlashCommand] {
+        &self.commands
+    }
+}

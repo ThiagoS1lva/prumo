@@ -1,0 +1,373 @@
+//! Painel principal de uma conversa do Claude: cabeçalho compacto, transcrição e, embaixo, o
+//! compositor do chat. Sem chat aberto, a transcrição vem do JSONL; com chat, da sessão ao vivo.
+
+mod empty_state;
+mod items;
+mod jump_bottom;
+mod layout;
+mod live;
+mod markdown;
+mod quote;
+
+use std::sync::Arc;
+
+use eframe::egui::{self, Color32, RichText};
+
+use crate::app::{Action, PrumoApp};
+use crate::model::{Provider, Thread};
+use crate::projects::project_name;
+use crate::sources::claude_transcript::Item;
+use crate::time_fmt;
+use crate::ui::{style, widgets};
+
+use empty_state::empty_new_chat;
+use jump_bottom::{
+    JUMP_BOTTOM_THRESHOLD, ScrollJumpState, jump_to_bottom_button, update_jump_state,
+};
+pub use layout::TranscriptLayout;
+use layout::items_ui;
+use live::live_ui;
+pub(crate) use markdown::preserve_chat_line_breaks;
+
+/// Mensagens mostradas antes de "Mostrar anteriores", para conversas longas não pesarem.
+const RECENT_ITEMS: usize = 150;
+/// Largura máxima da coluna de leitura.
+const COLUMN_WIDTH: f32 = 740.0;
+
+const ASSISTANT_FG: Color32 = Color32::from_gray(232);
+
+impl PrumoApp {
+    pub(crate) fn conversation(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
+        let area = ui.max_rect();
+        self.drop_target(ui.ctx(), id, area);
+        self.conversation_header(ui, id, thread);
+        ui.separator();
+
+        egui::Panel::bottom(("compositor", id))
+            .resizable(false)
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8)))
+            .show(ui, |ui| column(ui, |ui| self.composer(ui, id)));
+
+        egui::CentralPanel::no_frame().show(ui, |ui| self.conversation_body(ui, id, thread));
+    }
+
+    /// Arquivos arrastados sobre a janela: realce da conversa e, ao soltar, anexa ao compositor.
+    fn drop_target(&mut self, ctx: &egui::Context, id: &str, area: egui::Rect) {
+        let (hovering, dropped) = ctx.input(|i| {
+            (
+                !i.raw.hovered_files.is_empty(),
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .map(|f| f.path().to_path_buf())
+                    .collect::<Vec<_>>(),
+            )
+        });
+        if !dropped.is_empty() {
+            self.actions.push(Action::AttachFiles(id.into(), dropped));
+        }
+        if !hovering {
+            return;
+        }
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("soltar_imagens"),
+        ));
+        let rect = area.shrink(8.0);
+        painter.rect_filled(rect, 12, style::BG_BASE.gamma_multiply(0.82));
+        painter.rect_stroke(
+            rect,
+            12,
+            egui::Stroke::new(1.5, style::accent_in(ctx)),
+            egui::StrokeKind::Inside,
+        );
+        let text = if self.chats.get(id).is_none_or(|c| c.supports_images()) {
+            "Solte as imagens para anexar"
+        } else {
+            "Este modelo não aceita imagens"
+        };
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(16.0),
+            style::TEXT_PRIMARY,
+        );
+    }
+
+    fn conversation_body(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
+        self.transcript_rect = Some(ui.max_rect());
+        let show_thinking = self.config.show_thinking;
+        let start = self.new_chat_start(id);
+        let Self {
+            chats,
+            transcript,
+            markdown,
+            transcript_layout,
+            actions,
+            images,
+            ..
+        } = self;
+
+        // Com chat aberto, a sessão é a fonte; sem chat, o JSONL lido pelo `Transcript`. Nada de
+        // copiar os itens: isso roda a cada quadro e uma conversa longa tem milhares deles.
+        let chat = chats.get_mut(id);
+        let cwd = chat
+            .as_deref()
+            .map(|c| c.cwd.clone())
+            .or_else(|| thread.map(|t| t.cwd.clone()));
+        let loaded: Option<Arc<Vec<Item>>> = match (&chat, thread) {
+            (Some(chat), _) => {
+                if chat.loading && chat.items().is_empty() {
+                    centered_loading(ui);
+                    return;
+                }
+                None
+            }
+            (None, Some(thread)) => {
+                let Some(t) = transcript.as_mut() else {
+                    return;
+                };
+                t.refresh(thread, ui.ctx());
+                match &t.items {
+                    None => {
+                        centered_loading(ui);
+                        return;
+                    }
+                    Some(Err(e)) => {
+                        ui.colored_label(style::RED, e);
+                        return;
+                    }
+                    Some(Ok(items)) => Some(Arc::clone(items)),
+                }
+            }
+            (None, None) => None,
+        };
+        let show_all = transcript.as_ref().is_some_and(|t| t.show_all);
+        // Com texto selecionado, desenha tudo: o egui desfaz a seleção quando o rótulo de uma
+        // das pontas some do quadro, e a citação depende dela.
+        let virtualize = !ui
+            .ctx()
+            .plugin::<egui::text_selection::LabelSelectionState>()
+            .lock()
+            .has_selection();
+
+        let mut want_all = false;
+        let jump_id = ui.make_persistent_id(("jump_bottom", id));
+        let scroll_requested = ui.ctx().data_mut(|d| {
+            let state = d.get_temp_mut_or_default::<ScrollJumpState>(jump_id);
+            std::mem::take(&mut state.scroll_requested)
+        });
+        let mut content_marker = (0usize, 0usize);
+        let scroll_out = egui::ScrollArea::vertical()
+            .id_salt(("transcricao", id))
+            .auto_shrink([false, false])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                column(ui, |ui| {
+                    let items: &[Item] = match (&loaded, chat.as_deref()) {
+                        (Some(items), _) => items,
+                        (None, Some(chat)) => chat.items(),
+                        (None, None) => &[],
+                    };
+                    let streaming_len = chat
+                        .as_deref()
+                        .and_then(|c| c.streaming.as_deref())
+                        .map_or(0, str::len);
+                    content_marker = (items.len(), streaming_len);
+                    let visible: Vec<&Item> = items
+                        .iter()
+                        .filter(|i| show_thinking || !matches!(i, Item::Thinking { .. }))
+                        .collect();
+                    let hidden = if show_all {
+                        0
+                    } else {
+                        visible.len().saturating_sub(RECENT_ITEMS)
+                    };
+
+                    ui.add_space(8.0);
+                    if visible.is_empty()
+                        && chat
+                            .as_ref()
+                            .is_none_or(|c| !c.running && c.pending_send.is_none())
+                    {
+                        if let Some(chat) = chat.as_deref()
+                            && chat.is_new
+                        {
+                            empty_new_chat(ui, id, chat, start.as_ref(), actions);
+                        } else {
+                            ui.add_space(32.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new("Escreva abaixo para começar a conversa.")
+                                        .color(style::TEXT_MUTED),
+                                );
+                            });
+                        }
+                    }
+                    if hidden > 0
+                        && style::ghost_button_small(ui, &format!("Mostrar {hidden} anteriores"))
+                            .clicked()
+                    {
+                        want_all = true;
+                    }
+                    transcript_layout.prepare(id, show_thinking, ui.available_width());
+                    // Agente agindo agora (rodando e sem texto chegando): o último grupo de
+                    // ações mostra no cabeçalho o que está em andamento.
+                    let live = loaded.is_none()
+                        && chat.as_deref().is_some_and(|c| {
+                            c.running && c.streaming.as_deref().is_none_or(str::is_empty)
+                        });
+                    items_ui(
+                        ui,
+                        &visible,
+                        hidden,
+                        transcript_layout,
+                        virtualize,
+                        live,
+                        markdown,
+                        images,
+                        cwd.as_deref(),
+                        id,
+                    );
+                    if let Some(chat) = chat {
+                        live_ui(ui, id, chat, markdown, actions, cwd.as_deref());
+                    }
+                    ui.add_space(16.0);
+                    let (_, bottom_rect) = ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
+                    if scroll_requested {
+                        ui.scroll_to_rect(bottom_rect, Some(egui::Align::BOTTOM));
+                    }
+                });
+            });
+        let max_scroll_y = (scroll_out.content_size.y - scroll_out.inner_rect.height()).max(0.0);
+        let distance_from_bottom = (max_scroll_y - scroll_out.state.clamped_offset().y).max(0.0);
+        let jump_state = update_jump_state(ui.ctx(), jump_id, distance_from_bottom, content_marker);
+        if distance_from_bottom > JUMP_BOTTOM_THRESHOLD
+            && jump_to_bottom_button(ui, id, scroll_out.inner_rect, jump_state.has_new).clicked()
+        {
+            ui.ctx().data_mut(|d| {
+                let state = d.get_temp_mut_or_default::<ScrollJumpState>(jump_id);
+                state.scroll_requested = true;
+                state.has_new = false;
+            });
+            ui.ctx().request_repaint();
+        }
+        if want_all && let Some(t) = transcript {
+            t.show_all = true;
+        }
+    }
+
+    fn conversation_header(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
+        let provider = thread
+            .map(|t| t.provider)
+            .or_else(|| self.chats.get(id).map(|c| c.provider))
+            .unwrap_or(Provider::Claude);
+        let cwd = thread
+            .map(|t| t.cwd.clone())
+            .or_else(|| self.chats.get(id).map(|c| c.cwd.clone()))
+            .unwrap_or_default();
+        let title = thread
+            .map(|t| t.title.as_str())
+            .or_else(|| self.chats.get(id).and_then(|c| c.title.as_deref()))
+            .unwrap_or("Nova conversa");
+        let key = format!("{}:{id}", provider.slug());
+        let pinned = self.config.pinned.contains(&key);
+        let archived = self.config.archived.contains(&key);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::Image::new(widgets::logo(provider))
+                    .fit_to_exact_size(egui::Vec2::splat(18.0)),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if thread.is_some() {
+                    if style::ghost_button(
+                        ui,
+                        RichText::new(if archived { "Desarquivar" } else { "Arquivar" })
+                            .size(12.5)
+                            .color(style::TEXT_SECONDARY),
+                    )
+                    .clicked()
+                    {
+                        self.actions.push(Action::ToggleArchive(key.clone()));
+                    }
+                    if style::ghost_button(
+                        ui,
+                        RichText::new(if pinned { "Desafixar" } else { "Fixar" })
+                            .size(12.5)
+                            .color(style::TEXT_SECONDARY),
+                    )
+                    .clicked()
+                    {
+                        self.actions.push(Action::TogglePin(key.clone()));
+                    }
+                }
+                // O título ocupa o que sobra, alinhado à esquerda.
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(title).strong().size(15.0)).truncate());
+                });
+            });
+        });
+
+        let project = self
+            .views
+            .iter()
+            .find(|v| v.threads.iter().any(|t| t.id == id))
+            .map(|v| v.name.clone())
+            .unwrap_or_else(|| project_name(&cwd));
+        let mut parts = vec![project];
+        let chat = self.chats.get(id);
+        if let Some(model) = chat
+            .and_then(|c| c.active_model.clone())
+            .or_else(|| thread.and_then(|t| t.model.clone()))
+        {
+            parts.push(model);
+        }
+        if let Some(cost) = thread.and_then(|t| t.cost_usd) {
+            parts.push(widgets::usd(cost));
+        }
+        if let Some(thread) = thread {
+            parts.push(time_fmt::full_local(thread.last_activity));
+        }
+        let loading = chat.is_none() && self.transcript.as_ref().is_some_and(|t| t.loading);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(parts.join("  ·  ")).weak().small())
+                .on_hover_text(format!(
+                    "Pasta: {}\nID: {id}{}",
+                    cwd.display(),
+                    thread
+                        .and_then(|t| t.created_at)
+                        .map(|c| format!("\nCriada em {}", time_fmt::full_local(c)))
+                        .unwrap_or_default()
+                ));
+            if loading {
+                ui.spinner();
+            }
+        });
+    }
+}
+
+fn centered_loading(ui: &mut egui::Ui) {
+    ui.centered_and_justified(|ui| {
+        ui.vertical_centered(|ui| {
+            ui.add(egui::Spinner::new().size(20.0));
+            ui.add_space(6.0);
+            ui.label(RichText::new("Lendo a conversa…").color(style::TEXT_SECONDARY));
+        });
+    });
+}
+
+/// Coluna central de leitura, com no máximo `COLUMN_WIDTH`.
+fn column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let width = ui.available_width();
+    let col = width.min(COLUMN_WIDTH);
+    ui.horizontal(|ui| {
+        ui.add_space(((width - col) / 2.0).max(0.0));
+        ui.vertical(|ui| {
+            ui.set_width(col);
+            ui.set_max_width(col);
+            add(ui);
+        });
+    });
+}

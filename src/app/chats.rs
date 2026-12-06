@@ -1,0 +1,341 @@
+//! Envio de mensagens, gerenciamento de anexos e ciclo de vida das sessões de chat.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use eframe::egui;
+
+use crate::chat::attachment::{self, PendingAttachment, Prepared};
+use crate::chat::session::{ChatSession, Outgoing, Quote};
+use crate::model::Provider;
+use crate::projects;
+
+use super::PrumoApp;
+
+impl PrumoApp {
+    pub(super) fn send_chat(&mut self, id: &str, ctx: &egui::Context) {
+        let draft_raw = match self.chats.get(id) {
+            Some(c) => c.draft.clone(),
+            None => self.draft.clone(),
+        };
+        let trimmed = draft_raw.trim();
+        let (command, arguments) = trimmed
+            .split_once(char::is_whitespace)
+            .unwrap_or((trimmed, ""));
+        if command == "/artifact" {
+            let filter = Some(arguments.trim()).filter(|arg| !arg.is_empty());
+            if let Some(c) = self.chats.get_mut(id) {
+                c.draft.clear();
+                c.draft_skill = None;
+            } else {
+                self.draft.clear();
+                self.draft_skill = None;
+            }
+            let artifacts = crate::ui::md_viewer::conversation_artifacts(id);
+            if !artifacts.is_empty() {
+                self.md_viewer.open_artifacts(artifacts, filter);
+            } else if let Some(q) = filter
+                && let Some(path) = crate::ui::md_viewer::resolve_markdown_url(
+                    q,
+                    self.active_cwd(id).as_deref(),
+                    Some(id),
+                )
+            {
+                self.md_viewer.open_file(path);
+            } else {
+                self.status = Some("Esta conversa ainda não tem artefatos .md.".into());
+                return;
+            }
+            self.bring_markdown_to_front();
+            ctx.request_repaint();
+            return;
+        }
+
+        self.ensure_chat(id);
+        if let Some(chat) = self.chats.get_mut(id) {
+            if chat.provider == Provider::Codex {
+                use crate::chat::backend::CodexAction;
+                if matches!(command, "/skills" | "/model" | "/compact" | "/review")
+                    && !arguments.trim().is_empty()
+                {
+                    chat.error = Some(format!("Use {command} sem argumentos."));
+                    return;
+                }
+                let consumed = match command {
+                    "/skills" => {
+                        self.open_codex_skills = Some(id.into());
+                        chat.draft = "/".into();
+                        chat.draft_skill = None;
+                        ctx.request_repaint();
+                        return;
+                    }
+                    "/model" => {
+                        self.open_chat_model_picker = Some(id.into());
+                        ctx.request_repaint();
+                        true
+                    }
+                    "/compact" | "/review" => {
+                        let action = if command == "/compact" {
+                            CodexAction::Compact
+                        } else {
+                            CodexAction::Review
+                        };
+                        if !chat.run_codex_action(action, ctx) {
+                            return;
+                        }
+                        true
+                    }
+                    _ => false,
+                };
+                if consumed {
+                    chat.draft.clear();
+                    chat.draft_skill = None;
+                    return;
+                }
+            }
+
+            // Imagem ainda em preparo: o botão já fica desligado, mas o Enter chega aqui.
+            if chat.attachments.iter().any(|a| a.ready.is_none()) {
+                return;
+            }
+            let draft = crate::ui::composer::normalize_bullets_to_markdown(&std::mem::take(
+                &mut chat.draft,
+            ));
+            let quotes = std::mem::take(&mut chat.quotes);
+            let images = std::mem::take(&mut chat.attachments)
+                .into_iter()
+                .filter_map(|a| a.ready)
+                .collect();
+            let skill = chat
+                .draft_skill
+                .take()
+                .filter(|skill| skill.matches_draft(&draft));
+            let text = Quote::compose(&quotes, &draft);
+            chat.send(
+                Outgoing {
+                    text,
+                    images,
+                    skill,
+                },
+                ctx,
+            );
+        }
+    }
+
+    /// Lista de anexos do compositor da conversa (da sessão, ou do app sem chat aberto).
+    pub(crate) fn attachments_of(&self, id: &str) -> &[PendingAttachment] {
+        match self.chats.get(id) {
+            Some(c) => &c.attachments,
+            None => &self.attachments,
+        }
+    }
+
+    pub(super) fn attachments_mut(&mut self, id: &str) -> &mut Vec<PendingAttachment> {
+        match self.chats.get_mut(id) {
+            Some(c) => &mut c.attachments,
+            None => &mut self.attachments,
+        }
+    }
+
+    pub(super) fn notice(&mut self, text: impl Into<String>) {
+        self.attach_notice = Some((text.into(), Instant::now()));
+    }
+
+    /// Começa a preparar as imagens numa thread cada; a miniatura aparece quando ficar pronta.
+    pub(super) fn attach(
+        &mut self,
+        id: &str,
+        files: Vec<PathBuf>,
+        pasted: Vec<Arc<egui::ColorImage>>,
+        ctx: &egui::Context,
+    ) {
+        if !self.chats.get(id).is_none_or(|c| c.supports_images()) {
+            self.notice("Este modelo não aceita imagens");
+            return;
+        }
+        let mut refused = Vec::new();
+        let mut jobs: Vec<Box<dyn FnOnce() -> Result<Prepared, String> + Send>> = Vec::new();
+        for path in files {
+            if attachment::has_image_extension(&path) {
+                jobs.push(Box::new(move || attachment::prepare_file(&path)));
+            } else {
+                refused.push(
+                    path.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                );
+            }
+        }
+        for image in pasted {
+            jobs.push(Box::new(move || attachment::prepare_color_image(&image)));
+        }
+        let room = attachment::MAX_PER_MESSAGE.saturating_sub(self.attachments_of(id).len());
+        let over = jobs.len() > room;
+        for job in jobs.into_iter().take(room) {
+            self.attach_seq += 1;
+            let seq = self.attach_seq;
+            self.attachments_mut(id).push(PendingAttachment {
+                id: seq,
+                ready: None,
+            });
+            let tx = self.attach_tx.clone();
+            let ctx = ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name("anexo".into())
+                .spawn(move || {
+                    let _ = tx.send((seq, job()));
+                    ctx.request_repaint();
+                });
+        }
+        if over {
+            self.notice(format!(
+                "Até {} imagens por mensagem",
+                attachment::MAX_PER_MESSAGE
+            ));
+        } else if !refused.is_empty() {
+            self.notice(format!(
+                "{}: formato não suportado (use PNG, JPEG, GIF ou WebP)",
+                refused.join(", ")
+            ));
+        }
+    }
+
+    pub(super) fn apply_project_mcp(&self, session: &mut ChatSession) {
+        if let Some(proj) = self.config.find_project(&session.cwd) {
+            session.mcp_disabled = proj.mcp_disabled.clone();
+            session.mcp_enabled = proj.mcp_enabled.clone();
+        }
+    }
+
+    pub(super) fn ensure_chat(&mut self, id: &str) {
+        if !self.chats.contains_key(id) {
+            let Some(thread) = self.threads.iter().find(|t| t.id == id).cloned() else {
+                return;
+            };
+            let history = self
+                .transcript
+                .as_ref()
+                .filter(|t| t.id == id)
+                .and_then(|t| t.items.as_ref())
+                .and_then(|r| r.as_ref().ok())
+                .map(|items| items.as_ref().clone())
+                .unwrap_or_default();
+            let mut session = match thread.provider {
+                Provider::Claude => ChatSession::new_claude(
+                    id.to_string(),
+                    thread.cwd.clone(),
+                    false,
+                    history,
+                    self.config.model.clone(),
+                    self.config.effort.clone(),
+                    self.config.permission_mode.clone(),
+                ),
+                Provider::Codex => ChatSession::new_codex(
+                    id.to_string(),
+                    thread.cwd.clone(),
+                    false,
+                    history,
+                    thread.model.clone().or(self.config.codex_model.clone()),
+                    self.config.codex_effort.clone(),
+                    self.config.codex_permission_mode.clone(),
+                    self.config.codex_binary.clone(),
+                ),
+                Provider::Antigravity => ChatSession::new_antigravity(
+                    id.to_string(),
+                    thread.cwd.clone(),
+                    false,
+                    self.config.agy_model.clone(),
+                    self.config.agy_effort.clone(),
+                    self.config.agy_permission_mode.clone(),
+                ),
+            };
+            self.apply_project_mcp(&mut session);
+            session.draft = std::mem::take(&mut self.draft);
+            if let Some((key, skill)) = self.draft_skill.take()
+                && key == id
+                && session.provider == Provider::Codex
+            {
+                session.draft_skill = Some(skill);
+            }
+            session.quotes = std::mem::take(&mut self.quotes);
+            session.attachments = std::mem::take(&mut self.attachments);
+            self.chats.insert(id.to_string(), session);
+        }
+    }
+
+    /// Abre uma conversa nova (ainda sem sessão do provider) no projeto e a seleciona.
+    pub(super) fn new_chat(&mut self, provider: Provider, cwd: PathBuf) -> String {
+        self.md_viewer.close();
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut session = match provider {
+            Provider::Claude => ChatSession::new_claude(
+                id.clone(),
+                cwd,
+                true,
+                Vec::new(),
+                self.config.model.clone(),
+                self.config.effort.clone(),
+                self.config.permission_mode.clone(),
+            ),
+            Provider::Antigravity => ChatSession::new_antigravity(
+                id.clone(),
+                cwd,
+                true,
+                self.config.agy_model.clone(),
+                self.config.agy_effort.clone(),
+                self.config.agy_permission_mode.clone(),
+            ),
+            Provider::Codex => ChatSession::new_codex(
+                id.clone(),
+                cwd,
+                true,
+                Vec::new(),
+                self.config.codex_model.clone(),
+                self.config.codex_effort.clone(),
+                self.config.codex_permission_mode.clone(),
+                self.config.codex_binary.clone(),
+            ),
+        };
+        self.apply_project_mcp(&mut session);
+        self.chats.insert(id.clone(), session);
+        self.selected = Some((provider, id.clone()));
+        if self.config.last_provider != provider {
+            self.config.last_provider = provider;
+            self.save_config();
+        }
+        id
+    }
+
+    pub(super) fn prefill_chat(&mut self, project: PathBuf, text: String, quote: Option<Quote>) {
+        let project_key = projects::norm(&project);
+        let target = self
+            .selected
+            .as_ref()
+            .map(|(_, id)| id.clone())
+            .filter(|id| {
+                self.active_cwd(id)
+                    .is_some_and(|cwd| projects::is_within(&projects::norm(&cwd), &project_key))
+            });
+        let id = match target {
+            Some(id) => id,
+            None => self.new_chat(self.config.last_provider, project),
+        };
+        let (draft, quotes) = match self.chats.get_mut(&id) {
+            Some(c) => (&mut c.draft, &mut c.quotes),
+            None => (&mut self.draft, &mut self.quotes),
+        };
+        let text = text.trim();
+        if !text.is_empty() {
+            if draft.trim().is_empty() {
+                *draft = text.to_string();
+            } else {
+                draft.push_str("\n\n");
+                draft.push_str(text);
+            }
+        }
+        if let Some(q) = quote {
+            quotes.push(q);
+        }
+    }
+}

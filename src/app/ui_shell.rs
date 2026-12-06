@@ -1,0 +1,437 @@
+//! Loop principal de desenho (`eframe::App`), layout, atalhos globais e seleção de citação.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use eframe::egui;
+
+use crate::chat::session::ChatSession;
+use crate::model::Provider;
+
+use super::{Action, PrumoApp};
+
+impl PrumoApp {
+    fn intercept_markdown_links(&mut self, ctx: &egui::Context) {
+        let active_id = self.selected.as_ref().map(|(_, id)| id.clone());
+        let active_cwd = active_id.as_deref().and_then(|id| self.active_cwd(id));
+        let mut open_md: Option<PathBuf> = None;
+        ctx.output_mut(|o| {
+            o.commands.retain(|cmd| {
+                if let egui::OutputCommand::OpenUrl(open) = cmd
+                    && let Some(path) = crate::ui::md_viewer::resolve_markdown_url(
+                        &open.url,
+                        active_cwd.as_deref(),
+                        active_id.as_deref(),
+                    )
+                {
+                    open_md = Some(path);
+                    return false;
+                }
+                true
+            });
+        });
+        if let Some(path) = open_md {
+            self.md_viewer.open_file(path);
+            self.bring_markdown_to_front();
+            ctx.request_repaint();
+        }
+    }
+
+    pub(super) fn bring_markdown_to_front(&mut self) {
+        self.changes.show_markdown = true;
+        self.side_pane = Some(crate::ui::side_pane::SidePane::Files);
+    }
+}
+
+impl eframe::App for PrumoApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.drain_updates();
+        let ctx = ui.ctx().clone();
+        self.sync_github_worker(&ctx);
+        self.poll_chats(&ctx);
+        self.images.poll(&ctx);
+        self.poll_attachments(&ctx);
+        self.poll_gh_bridge(&ctx);
+        self.poll_file_index(&ctx);
+        self.mcp.poll(&ctx);
+        if self.account.poll(&ctx) {
+            self.workers.refresh_usage();
+        }
+        if self.codex_account.poll(&ctx) {
+            self.codex_skills.clear();
+            self.workers.refresh_usage();
+        }
+        crate::ui::style::set_active_provider(
+            ui,
+            crate::ui::style::active_provider(
+                self.selected.as_ref().map(|(p, _)| *p),
+                self.config.last_provider,
+            ),
+        );
+
+        // Fechar com chat rodando ou terminal aberto pede confirmação.
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.allow_close
+            && (self.running_chats() > 0 || self.terminal_panel.open_count() > 0)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm_close = true;
+        }
+        self.side_pane = crate::ui::side_pane::follow_files(
+            self.side_pane,
+            self.files_open_before,
+            (self.changes.open, self.md_viewer.open),
+        );
+        self.files_open_before = (self.changes.open, self.md_viewer.open);
+        if self.side_pane != Some(crate::ui::side_pane::SidePane::Terminal) {
+            self.terminal_panel.hide(&ctx);
+        }
+        self.global_shortcuts(&ctx, self.projects_sidebar_fits(ui.available_width()));
+
+        self.titlebar(ui);
+
+        // Moldura: faixa de ícones sobre o fundo, e sidebar, conversa e painel lateral como
+        // cartões com `GAP` entre eles (veja docs/DESIGN.md, seção 5).
+        use crate::ui::style::{BG_BASE, GAP, panel_frame};
+        let gap = GAP as i8;
+        let workspace_width = ui.available_width();
+        let projects_fit = self.projects_sidebar_fits(workspace_width);
+        egui::Panel::left("faixa")
+            .exact_size(crate::ui::rail::RAIL_WIDTH)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(BG_BASE))
+            .show(ui, |ui| self.rail(ui, projects_fit));
+
+        // Em janelas estreitas o painel direito ocupa temporariamente o espaço da lista.
+        let show_projects = self.show_sidebar && self.projects_sidebar_fits(workspace_width);
+        if show_projects {
+            let reserve_pane = if self.side_pane.is_some() {
+                MIN_SIDE_PANE
+            } else {
+                0.0
+            };
+            let sidebar_max =
+                (ui.available_width() - MIN_CENTER - reserve_pane).clamp(MIN_SIDEBAR, 480.0);
+            egui::Panel::left("sidebar")
+                .resizable(true)
+                .default_size(264.0)
+                .size_range(MIN_SIDEBAR..=sidebar_max)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
+                    left: 0,
+                    right: gap,
+                    top: 0,
+                    bottom: gap,
+                }))
+                .show(ui, |ui| {
+                    panel_frame()
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_min_size(ui.available_size());
+                            self.sidebar(ui);
+                        });
+                });
+        }
+
+        // Um só painel lateral, declarado antes da conversa para ficar na extrema direita.
+        let pane = self.side_pane;
+        if let Some(pane) = pane {
+            use crate::ui::side_pane::SidePane;
+            egui::Panel::right("painel_lateral")
+                .resizable(true)
+                .default_size(400.0)
+                .size_range(
+                    MIN_SIDE_PANE..=(ui.available_width() - MIN_CENTER).clamp(MIN_SIDE_PANE, 780.0),
+                )
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
+                    left: gap,
+                    right: gap,
+                    top: 0,
+                    bottom: gap,
+                }))
+                .show(ui, |ui| {
+                    panel_frame()
+                        .inner_margin(egui::Margin::symmetric(14, 12))
+                        .show(ui, |ui| {
+                            ui.set_min_size(ui.available_size());
+                            self.side_pane_toolbar(ui, 0.0);
+                            match pane {
+                                SidePane::Files => self.side_panel(ui),
+                                SidePane::Github => self.github_panel(ui),
+                                SidePane::Usage => self.usage_panel(ui),
+                                SidePane::Terminal => {
+                                    let project = self.current_project();
+                                    let interactive = !self.settings_open
+                                        && !self.confirm_close
+                                        && self.confirm_delete.is_none()
+                                        && !self.allow_close;
+                                    self.terminal_panel.show(ui, project, interactive);
+                                }
+                            }
+                        });
+                });
+        }
+
+        // Modais: o último mostrado no quadro fica por cima e recebe o Esc. As confirmações vêm
+        // depois das configurações para aparecer sobre elas.
+        if self.settings_open {
+            self.settings(ui.ctx());
+        }
+        if !self.confirm_close && self.confirm_delete.is_none() {
+            self.terminal_panel.stop_dialog(&ctx);
+        }
+        if self.confirm_close {
+            self.close_dialog(&ctx);
+        }
+        if self.confirm_delete.is_some() {
+            self.delete_dialog(&ctx);
+        }
+
+        self.transcript_rect = None;
+        let central = egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
+            left: if show_projects { 0 } else { 2 },
+            right: if pane.is_some() { 0 } else { gap },
+            top: 0,
+            bottom: gap,
+        });
+        egui::CentralPanel::default().frame(central).show(ui, |ui| {
+            panel_frame()
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    if pane.is_none() {
+                        // Mesmo alinhamento de quando a barra está dentro do painel direito.
+                        ui.add_space(4.0);
+                        self.side_pane_toolbar(ui, 6.0);
+                    }
+                    self.central(ui, &ctx);
+                });
+        });
+
+        self.images.viewer_ui(&ctx);
+        self.intercept_markdown_links(&ctx);
+        self.check_quote_selection(&ctx);
+        self.quote_popover(&ctx);
+
+        self.apply_actions(&ctx);
+        // Os tempos relativos ("26m", "reseta em 2d 17h") andam sozinhos.
+        ui.ctx().request_repaint_after(Duration::from_secs(30));
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.terminal_panel.shutdown();
+    }
+}
+
+const MIN_CENTER: f32 = 380.0;
+const MIN_SIDE_PANE: f32 = 320.0;
+const MIN_SIDEBAR: f32 = 220.0;
+
+impl PrumoApp {
+    fn projects_sidebar_fits(&self, workspace_width: f32) -> bool {
+        self.side_pane.is_none()
+            || workspace_width
+                >= crate::ui::rail::RAIL_WIDTH + MIN_SIDEBAR + MIN_CENTER + MIN_SIDE_PANE
+    }
+
+    pub(crate) fn toggle_projects_sidebar(&mut self, projects_fit: bool) {
+        if projects_fit {
+            self.show_sidebar = !self.show_sidebar;
+        } else {
+            self.show_sidebar = true;
+            self.side_pane = None;
+        }
+    }
+
+    /// Conteúdo do cartão central: a conversa selecionada ou a tela inicial.
+    fn central(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let thread = self.selected_thread().cloned();
+        match self.selected.clone() {
+            Some((Provider::Claude, id)) if thread.is_some() || self.chats.contains_key(&id) => {
+                if let Some(thread) = &thread
+                    && self.transcript.as_ref().is_none_or(|t| t.id != thread.id)
+                {
+                    self.transcript = Some(crate::transcript::Transcript::new(
+                        thread,
+                        self.config.codex_binary.clone(),
+                    ));
+                }
+                self.conversation(ui, &id, thread.as_ref());
+            }
+            Some((Provider::Antigravity, id))
+                if thread.is_some() || self.chats.contains_key(&id) =>
+            {
+                if !self.chats.contains_key(&id)
+                    && let Some(thread) = &thread
+                {
+                    let mut session = ChatSession::new_antigravity(
+                        id.clone(),
+                        thread.cwd.clone(),
+                        false,
+                        self.config.agy_model.clone(),
+                        self.config.agy_effort.clone(),
+                        self.config.agy_permission_mode.clone(),
+                    );
+                    self.apply_project_mcp(&mut session);
+                    session.start_load(ctx);
+                    self.chats.insert(id.clone(), session);
+                }
+                self.conversation(ui, &id, thread.as_ref());
+            }
+            Some((Provider::Codex, id)) if thread.is_some() || self.chats.contains_key(&id) => {
+                if let Some(thread) = &thread
+                    && self.transcript.as_ref().is_none_or(|t| t.id != thread.id)
+                {
+                    self.transcript = Some(crate::transcript::Transcript::new(
+                        thread,
+                        self.config.codex_binary.clone(),
+                    ));
+                }
+                self.conversation(ui, &id, thread.as_ref());
+            }
+            _ => self.detail(ui),
+        }
+    }
+
+    /// Atalhos que valem com qualquer painel aberto ou fechado.
+    fn global_shortcuts(&mut self, ctx: &egui::Context, projects_fit: bool) {
+        if self.confirm_close
+            || self.terminal_panel.confirming_stop()
+            || (!self.settings_open && self.terminal_panel.has_focus(ctx))
+        {
+            return;
+        }
+        let (ctrl_b, ctrl_n, ctrl_comma, ctrl_f, ctrl_shift_g) = ctx.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::B),
+                i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::N),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma),
+                i.modifiers.command && i.key_pressed(egui::Key::F),
+                i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::G,
+                ),
+            )
+        });
+        if ctrl_b {
+            self.toggle_projects_sidebar(projects_fit);
+        }
+        // A busca fica na sidebar: Ctrl+F com ela escondida mostra e foca (no `search_box`).
+        if ctrl_f {
+            self.show_sidebar = true;
+            if !projects_fit {
+                self.side_pane = None;
+            }
+        }
+        if ctrl_n && let Some(cwd) = self.new_chat_cwd() {
+            self.actions
+                .push(Action::NewChat(self.config.last_provider, cwd));
+        }
+        if ctrl_comma {
+            self.actions.push(Action::OpenSettings(None));
+        }
+        if ctrl_shift_g {
+            self.actions.push(Action::ToggleChanges(None));
+        }
+    }
+}
+
+/// Texto selecionado ao soltar o mouse, com posição final e origem do arraste.
+pub struct SettledSelection {
+    pub text: String,
+    pub pos: egui::Pos2,
+    pub origin: Option<egui::Pos2>,
+}
+
+pub type SelectionSink = std::sync::Arc<std::sync::Mutex<Option<SettledSelection>>>;
+
+/// Distância mínima em pixels de arraste para abrir o popover de "Citar" (evita clique simples).
+const QUOTE_MIN_DRAG_PX: f32 = 6.0;
+
+/// Plugin registrado depois do `LabelSelectionState` para capturar `TextSelectionSettled`
+/// somente quando houve arraste real do mouse (clicar + arrastar).
+pub(super) struct QuoteSelectionPlugin {
+    sink: SelectionSink,
+    drag_start: Option<egui::Pos2>,
+    max_drag_dist: f32,
+}
+
+impl QuoteSelectionPlugin {
+    pub(super) fn new(sink: SelectionSink) -> Self {
+        Self {
+            sink,
+            drag_start: None,
+            max_drag_dist: 0.0,
+        }
+    }
+}
+
+impl egui::Plugin for QuoteSelectionPlugin {
+    fn debug_name(&self) -> &'static str {
+        "PrumoQuoteSelection"
+    }
+
+    fn on_end_pass(&mut self, ui: &mut egui::Ui) {
+        let (pressed, down, released, pointer_pos, origin) = ui.ctx().input(|i| {
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.pointer.primary_released(),
+                i.pointer.interact_pos().or(i.pointer.latest_pos()),
+                i.pointer.press_origin(),
+            )
+        });
+
+        if pressed {
+            self.drag_start = pointer_pos;
+            self.max_drag_dist = 0.0;
+        }
+        if (down || released)
+            && let (Some(start), Some(cur)) = (self.drag_start, pointer_pos)
+        {
+            self.max_drag_dist = self.max_drag_dist.max(start.distance(cur));
+        }
+
+        let settled = ui.ctx().output(|o| {
+            o.commands.iter().rev().find_map(|cmd| match cmd {
+                egui::OutputCommand::TextSelectionSettled(s) => Some(s.clone()),
+                _ => None,
+            })
+        });
+        if let Some(text) = settled
+            && !text.trim().is_empty()
+            && self.max_drag_dist >= QUOTE_MIN_DRAG_PX
+            && let Some(pos) = pointer_pos
+        {
+            *self.sink.lock().unwrap() = Some(SettledSelection {
+                text,
+                pos,
+                origin: self.drag_start.or(origin),
+            });
+            ui.ctx().request_repaint();
+        }
+
+        if released || (!down && !pressed) {
+            self.drag_start = None;
+            self.max_drag_dist = 0.0;
+        }
+    }
+}
+
+/// Devolve o intervalo inclusivo de chaves entre `anchor` e `target` dentro de `ordered`.
+pub(super) fn select_range(ordered: &[String], anchor: Option<&str>, target: &str) -> Vec<String> {
+    let Some(t_idx) = ordered.iter().position(|k| k == target) else {
+        return vec![target.to_string()];
+    };
+    let a_idx = anchor
+        .and_then(|a| ordered.iter().position(|k| k == a))
+        .unwrap_or(t_idx);
+    let (lo, hi) = if a_idx <= t_idx {
+        (a_idx, t_idx)
+    } else {
+        (t_idx, a_idx)
+    };
+    ordered[lo..=hi].to_vec()
+}
