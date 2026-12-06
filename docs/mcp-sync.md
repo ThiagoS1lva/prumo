@@ -87,7 +87,7 @@ O Prumo guarda o último estado sincronizado em `%LOCALAPPDATA%\prumo\mcp\sync.j
 - **Falha de leitura não é remoção.** Arquivo ausente, ilegível, pela metade ou CLI não instalado tiram aquele provider do ciclo; nada é proposto a partir dele.
 - **Reler o destino logo antes de cada `add`.** Se o nome apareceu, vira conflito (o `agy` e o Codex sobrescreveriam).
 - **Atualização aprovada:** cópia de segurança do arquivo de destino antes; no Claude é `remove` + `add-json`, restaurando se o segundo falhar.
-- **Falha parcial:** o histórico só registra o que foi confirmado relendo o destino.
+- **Falha parcial:** o histórico só registra o que foi confirmado relendo o destino. Cópia pendente não segura o registro do que já existe, para uma remoção virar pergunta em vez de o servidor voltar.
 - **Sem laço:** rodar de novo sobre o resultado não gera ação.
 - **Fora da thread da UI**, e o `~/.claude.json` muda o tempo todo: comparar só a parte de MCPs, sem adiar a leitura a cada evento (veja a armadilha do `.git/index` no `CLAUDE.md`).
 
@@ -115,7 +115,7 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
    *`feat: adiciona e remove MCPs do Codex`*
 4. [x] **Codex na página de MCPs.** Codex em `discover_all_local`, filtro, três logos por linha, destino "Todos" e "Copiar para". Edição de servidor do Codex só quando o `codex mcp add` consegue regravar tudo (`edit_block_reason`). No painel de cotas, os do Codex aparecem sem toggle.
    *`feat: mostra o Codex na página de MCPs`*
-5. [ ] **Planejador.** `mcp_sync.rs`, função pura, com um teste por linha da tabela de situações, mais falha de leitura e idempotência.
+5. [x] **Planejador.** `mcp_sync.rs`, função pura, com um teste por linha da tabela de situações, mais falha de leitura e idempotência. Fluxo para a etapa 6: `plan` → executar → reler → `plan` e `record`. Quem falha na leitura fica fora da lista (Claude e `agy` ainda precisam de leitura que devolva erro, como a do Codex). As respostas do usuário são `ignore`, `dismiss_duplicate`, `keep_different` e `keep_removal`; `approved` é marcado pelo executor.
    *`feat: planeja a sincronização de MCPs`*
 6. [ ] **Execução e histórico.** Aplicar ações com releitura, cópia de segurança e `sync.json`; testes com executor falso, incluindo falha parcial.
    *`feat: aplica a sincronização de MCPs`*
