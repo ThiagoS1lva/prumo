@@ -9,7 +9,7 @@ Um MCP global instalado no **Claude Code**, no **Antigravity** ou no **Codex** p
 | Escopo | Sincronização automática entre as configurações nativas. Sem proxy ou hub: os MCPs continuam funcionando com o Prumo fechado. |
 | Quando sincroniza | Com o Prumo aberto: ao iniciar e quando a lista de MCPs de um provider muda. O que mudou com o app fechado é visto na próxima abertura. |
 | Primeira sincronização | **Inclui os MCPs que já existem**, mas mostra o que vai fazer e espera a aprovação. Nada é gravado antes disso. |
-| MCP novo (depois da primeira) | Replicado automaticamente, com aviso do que foi feito. Exceção: HTTP para o Codex espera um clique, porque pode abrir o navegador. |
+| MCP novo (depois da primeira) | Replicado automaticamente, com aviso do que foi feito. Dá para desligar no cartão "Sincronização". Exceção: HTTP para o Codex espera um clique, porque pode abrir o navegador. |
 | Remoção | **Sempre perguntar.** Opções: remover dos outros, manter nos outros ou restaurar onde foi removido. |
 | Edição | Também pergunta antes de aplicar nos outros (mesmo risco da remoção). |
 | Conflito | Mesmo nome com configuração diferente nunca é sobrescrito sozinho: o usuário escolhe qual vale, ou mantém as diferentes. |
@@ -130,7 +130,7 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
 9. [x] **Automático.** Observar os três arquivos no worker e replicar os novos, só depois da primeira sincronização aprovada. HTTP para o Codex vira pendência com botão. O worker `mcp` olha as pastas (e relê a cada 60 s), compara só a parte de MCPs (`mcp_apply::watched`) e divide a trava `write_lock` com as escritas da página.
    *`feat: sincroniza MCPs automaticamente`*
 10. [ ] **Interruptor, docs e versão.** Dois commits.
-    - [ ] Ligar e desligar a cópia automática no cartão "Sincronização", depois da primeira aprovação. Desligada, o observador não escreve nos providers, e "Sincronizar agora" continua valendo. A escolha fica no `sync.json`, ligada por padrão, sem refazer a aprovação. Antes, a maquete e o `docs/DESIGN.md`; teste com o provider falso.
+    - [x] Ligar e desligar a cópia automática no cartão "Sincronização", depois da primeira aprovação. Desligada, o observador não escreve nos providers, e "Sincronizar agora" continua valendo. A escolha fica no `sync.json`, ligada por padrão, sem refazer a aprovação. Antes, a maquete e o `docs/DESIGN.md`; teste com o provider falso.
       *`feat: permite desligar a sincronização automática de MCPs`*
     - [ ] `README.md`, `docs/PLANO.md`, `docs/mcp.md` e versão nova (minor).
       *`docs: documenta os MCPs compartilhados`*

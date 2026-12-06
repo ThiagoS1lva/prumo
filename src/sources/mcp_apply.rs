@@ -61,6 +61,8 @@ pub enum Decision {
     Unignore { name: String },
     /// Não são o mesmo servidor.
     NotDuplicate { first: String, second: String },
+    /// Liga ou desliga a cópia automática. Ligar copia o que está pendente.
+    SetAutomatic(bool),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -81,17 +83,7 @@ pub fn refresh(providers: &mut impl Providers, state: &mut SyncState) -> SyncRep
 /// Copia o que dispensa o usuário. Antes da primeira aprovação, não escreve nada.
 pub fn run_automatic(providers: &mut impl Providers, state: &mut SyncState) -> SyncReport {
     let mut run = Run::new(providers, state);
-    for action in run.plan() {
-        if let SyncAction::Add {
-            name,
-            from,
-            to,
-            automatic: true,
-        } = action
-        {
-            run.attempt(&name, to, |run| run.copy(&name, from, to));
-        }
-    }
+    run.copy_automatic();
     run.finish()
 }
 
@@ -178,6 +170,12 @@ pub fn decide(
             run.state.ignored.remove(name);
         }
         Decision::NotDuplicate { first, second } => run.state.dismiss_duplicate(first, second),
+        Decision::SetAutomatic(on) => {
+            run.state.auto_off = !on;
+            if *on {
+                run.copy_automatic();
+            }
+        }
     }
     run.finish()
 }
@@ -213,7 +211,8 @@ fn signature(read: &[ProviderMcps]) -> Signature {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Watched {
     Unchanged,
-    /// Os MCPs mudaram, mas a primeira sincronização ainda não foi aprovada.
+    /// Os MCPs mudaram, mas nada é automático: falta a primeira aprovação, ou o usuário
+    /// desligou.
     Changed,
     Synced(SyncReport),
 }
@@ -231,7 +230,7 @@ pub fn watched(
         return Watched::Unchanged;
     }
     *last = Some(now);
-    if !state.approved {
+    if !state.approved || state.auto_off {
         return Watched::Changed;
     }
     Watched::Synced(run_automatic(providers, state))
@@ -287,6 +286,21 @@ impl<'a, P: Providers> Run<'a, P> {
     fn plan(&mut self) -> Vec<SyncAction> {
         let read = self.read();
         plan(&read, self.state)
+    }
+
+    /// As cópias que o plano marca como dispensando o usuário.
+    fn copy_automatic(&mut self) {
+        for action in self.plan() {
+            if let SyncAction::Add {
+                name,
+                from,
+                to,
+                automatic: true,
+            } = action
+            {
+                self.attempt(&name, to, |run| run.copy(&name, from, to));
+            }
+        }
     }
 
     fn holders(&mut self, name: &str) -> Vec<McpServer> {
@@ -920,6 +934,30 @@ mod tests {
                 .iter()
                 .any(|a| matches!(a, SyncAction::Removed { name, .. } if name == "a"))
         );
+    }
+
+    #[test]
+    fn desligado_o_observador_nao_escreve_e_ligar_copia_o_pendente() {
+        let (mut fake, mut state) = synced();
+        let mut last = None;
+        let off = Decision::SetAutomatic(false);
+        decide(&mut fake, &mut state, &off);
+        fake.servers.push(server(Claude, "b", stdio("v2")));
+        assert_eq!(watched(&mut fake, &mut state, &mut last), Watched::Changed);
+        assert!(fake.writes.is_empty());
+
+        // O clique continua valendo com o interruptor desligado.
+        let report = run_automatic(&mut fake, &mut state);
+        assert_eq!(report.done.len(), 2);
+
+        fake.servers.push(server(Claude, "c", stdio("v3")));
+        fake.writes.clear();
+        refresh(&mut fake, &mut state);
+        assert!(fake.writes.is_empty());
+        let report = decide(&mut fake, &mut state, &Decision::SetAutomatic(true));
+        assert!(!state.auto_off);
+        assert_eq!(report.done.len(), 2);
+        assert_eq!(fake.writes, ["add antigravity c", "add codex c"]);
     }
 
     #[test]

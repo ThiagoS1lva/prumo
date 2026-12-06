@@ -33,6 +33,8 @@ pub struct ProviderMcps {
 pub struct SyncState {
     /// A primeira sincronização foi aprovada; sem isso nada é automático.
     pub approved: bool,
+    /// O usuário desligou a cópia automática; as cópias passam a esperar um clique.
+    pub auto_off: bool,
     pub servers: BTreeMap<String, History>,
     /// Nomes que o usuário tirou da sincronização.
     pub ignored: BTreeSet<String>,

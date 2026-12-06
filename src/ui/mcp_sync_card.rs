@@ -32,6 +32,7 @@ pub enum SyncOp {
 #[derive(Debug, Clone, Default)]
 pub struct SyncView {
     pub approved: bool,
+    pub auto_off: bool,
     pub ignored: Vec<String>,
     pub read: Vec<ProviderMcps>,
     pub report: SyncReport,
@@ -111,6 +112,7 @@ fn view_of(
 ) -> SyncView {
     SyncView {
         approved: state.approved,
+        auto_off: state.auto_off,
         ignored: state.ignored.iter().cloned().collect(),
         read: providers.read(state),
         report,
@@ -578,8 +580,8 @@ pub fn card(ui: &mut egui::Ui, sync: &mut SyncUi, busy: bool) -> Option<SyncOp> 
             if !view.approved {
                 note(
                     ui,
-                    "Nada é copiado até você aprovar. Depois, os MCPs novos são copiados sozinhos. \
-                     Cada provider passará a subir os servidores que receber, e o Codex apaga os \
+                    "Nada é copiado até você aprovar. Depois, os MCPs novos são copiados sozinhos \
+                     (dá para desligar). Cada provider passará a subir os servidores que receber, e o Codex apaga os \
                      comentários dos MCPs no config.toml.",
                     style::TEXT_SECONDARY,
                 );
@@ -590,12 +592,32 @@ pub fn card(ui: &mut egui::Ui, sync: &mut SyncUi, busy: bool) -> Option<SyncOp> 
                         style::TEXT_MUTED,
                     );
                 }
-            } else if list.is_empty() {
-                note(
-                    ui,
-                    "Tudo sincronizado. MCPs novos são copiados sozinhos.",
-                    style::TEXT_MUTED,
+            } else {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Copiar os MCPs novos sozinho")
+                            .size(12.0)
+                            .color(style::TEXT_SECONDARY),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut on = !view.auto_off;
+                        ui.add_enabled_ui(!busy, |ui| {
+                            if style::toggle(ui, &mut on).changed() {
+                                op = Some(SyncOp::Decide(Decision::SetAutomatic(on)));
+                            }
+                        });
+                    });
+                });
+                let pending = list.iter().any(
+                    |i| matches!(i, Item::Copy { targets, .. } if targets.iter().any(|t| t.1)),
                 );
+                if view.auto_off && pending {
+                    note(ui, "Ligar copia o que está pendente.", style::TEXT_MUTED);
+                }
+                if list.is_empty() {
+                    note(ui, "Tudo sincronizado.", style::TEXT_MUTED);
+                }
             }
             for item in &list {
                 ui.add_space(6.0);
