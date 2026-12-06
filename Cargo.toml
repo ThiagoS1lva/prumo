@@ -8,6 +8,7 @@ license = "MIT"
 
 [dependencies]
 anyhow = "1.0.105"
+arboard = { version = "3.7", default-features = false }
 base64 = "0.23.1"
 chrono = { version = "0.4.45", features = ["serde"] }
 crossbeam-channel = "0.5.17"
@@ -38,6 +39,7 @@ toml = "1.2.3"
 uuid = { version = "1", features = ["v4"] }
 velopack = "1.2.161"
 vt100 = "0.18.1"
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse"] }
 
 [profile.release]
 codegen-units = 1

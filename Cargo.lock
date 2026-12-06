@@ -2862,6 +2862,7 @@ name = "prumo"
 version = "0.15.0"
 dependencies = [
  "anyhow",
+ "arboard",
  "base64",
  "chrono",
  "crossbeam-channel",
@@ -2885,6 +2886,7 @@ dependencies = [
  "uuid",
  "velopack",
  "vt100",
+ "windows-sys 0.61.2",
  "winresource",
 ]
 

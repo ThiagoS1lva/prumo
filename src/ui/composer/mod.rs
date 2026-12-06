@@ -4,6 +4,7 @@
 //! Enter envia, Shift+Enter quebra a linha, Esc interrompe.
 
 mod chips;
+mod clipboard_files;
 mod markdown;
 mod mention_menu;
 mod slash_links;
@@ -152,8 +153,17 @@ impl PrumoApp {
                     })
                     .collect()
             });
+            let pasted_something = !pasted.is_empty()
+                || ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
             for img in pasted {
                 self.actions.push(Action::AttachPasted(id.into(), img));
+            }
+            // Arquivos copiados no Explorer: o egui não gera evento para eles.
+            if clipboard_files::paste_shortcut_pressed(ui, id) && !pasted_something {
+                let files = clipboard_files::clipboard_files();
+                if !files.is_empty() {
+                    self.actions.push(Action::AttachFiles(id.into(), files));
+                }
             }
         }
         let supports_images = self.chats.get(id).is_none_or(|c| c.supports_images());

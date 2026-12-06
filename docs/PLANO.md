@@ -276,7 +276,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atualizada.
 
 - **Imagens antigas do Antigravity, o que ficou fora (feito em 06/12/2026):** só as imagens das mensagens do usuário (PNG/JPEG) são recuperadas, casando por ordem com os passos `step_type = 14`; se as contagens divergirem, nada é anexado. As imagens de ferramentas (`step_type = 132`) e o conteúdo WebP não entram. O formato do banco é privado: se uma versão do `agy` mudar, o histórico volta só com o texto.
-- **Anexar outros arquivos e edição de imagem:** PDF e outros arquivos, colar arquivo copiado no Explorer (`CF_HDROP`) e editar ou recortar a imagem antes de enviar.
+- **Anexar outros arquivos e edição de imagem:** PDF e outros arquivos e editar ou recortar a imagem antes de enviar. Colar arquivo copiado no Explorer (`CF_HDROP`) já funciona para imagens (`composer/clipboard_files.rs`: o egui descarta o Ctrl+V sem texto nem imagem, então o atalho é detectado por `GetAsyncKeyState` e a lista vem do `arboard`); falta o teste manual.
 - **Testes manuais de imagens na UI:** conferir pendências em [`docs/imagens.md`](imagens.md) (Ferramenta de Captura, Explorer, "Copiar imagem" do navegador).
 - **Ler o `transcript.jsonl` do CLI do Antigravity** como atalho rápido ao abrir conversas antigas (sem esperar o `session/load`).
 - **Plano B da cota do Claude:** o pedido de controle "usage" via `stream-json`, o mesmo que o Agent SDK usa. Dá dados estruturados, mas a API é marcada como experimental.

@@ -24,7 +24,7 @@ Implementado na **v0.3.8** para os dois chats, o do Claude e o do Antigravity (p
 | Fila | A fila de mensagens (`ChatSession::queue`) passa a guardar texto + imagens; a linha da fila mostra "+N imagens". |
 | Antigravity sem suporte | Se uma versão do `agy` deixar de anunciar `promptCapabilities.image`, o clipe some e colar/soltar mostra "Este modelo não aceita imagens". |
 | Histórico | Miniaturas também nas mensagens antigas, lidas do base64 do JSONL (Claude). No Antigravity, o `session/load` não devolve a imagem (captura real); o Prumo a lê, só para leitura, de `~/.gemini/<pasta>/conversations/<id>.db` (`sources::agy_images`: `steps` com `step_type = 14`, PNG/JPEG no protobuf em `step_payload`, campos `19 → 9 → 2`) e a anexa às mensagens do usuário na ordem. Só aplica se o número de mensagens bater com o de passos; senão volta só o texto. |
-| Fora do escopo | PDF e outros arquivos, colar arquivo copiado no Explorer (`CF_HDROP`), editar ou recortar a imagem. Ficam em "Depois". |
+| Fora do escopo | PDF e outros arquivos, editar ou recortar a imagem. Ficam em "Depois". Colar imagem copiada no Explorer (`CF_HDROP`) vale desde a v0.15: o egui descarta esse Ctrl+V sem evento, então `composer/clipboard_files.rs` detecta o atalho pelo teclado e lê a lista pelo `arboard`. |
 
 ## Arquitetura (como ficou)
 
