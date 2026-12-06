@@ -99,7 +99,7 @@ impl PrumoApp {
                 if self.mcp.editor.is_some() {
                     egui::Frame::new()
                         .fill(style::BG_SURFACE)
-                        .stroke(Stroke::new(1.0, style::accent_line(ui)))
+                        .stroke(Stroke::new(1.0, style::prumo_line()))
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(Margin::same(14))
                         .show(ui, |ui| {

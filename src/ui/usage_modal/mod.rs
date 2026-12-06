@@ -130,10 +130,8 @@ impl PrumoApp {
         // A janela anda com o relógio: reabre o cálculo no próximo minuto.
         ctx.request_repaint_after(Duration::from_secs(30));
 
-        let accent = modal
-            .query
-            .provider
-            .map_or_else(|| style::accent_in(ctx), style::accent_of);
+        // O modal é do app, não de um agente: usa a cor do Prumo (não puxa para um provider).
+        let accent = style::PRUMO;
         let loading = !self.threads_loaded;
         let threads = &self.threads;
         let mut close = false;

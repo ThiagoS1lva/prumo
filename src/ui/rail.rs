@@ -227,7 +227,7 @@ fn navigation_button(
                 Vec2::new(16.0, 2.0),
             )
         };
-        painter.rect_filled(bar, CornerRadius::same(1), style::accent(ui));
+        painter.rect_filled(bar, CornerRadius::same(1), style::PRUMO);
     }
     let color = if active || resp.hovered() || resp.has_focus() {
         style::TEXT_PRIMARY

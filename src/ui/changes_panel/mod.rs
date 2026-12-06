@@ -281,7 +281,7 @@ impl PrumoApp {
             return;
         }
         let painter = ui.painter().clone();
-        let accent = style::accent(ui);
+        let accent = style::PRUMO;
         let cy = rect.center().y;
         match row {
             Row::Section(index) => {

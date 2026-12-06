@@ -6,7 +6,8 @@ Guia do visual do Prumo a partir da v0.5: princípios, tokens, layout, component
 
 1. **Cinza neutro, sem tom.** Fundos e bordas não puxam para o azul nem para o quente. O azul-acinzentado da v0.4 era o que dava a cara de "tema escuro genérico".
 2. **Cor tem função.** A interface é branca e cinza. Cor só aparece para:
-   - **assinatura, que segue o agente da conversa** (terracota no Claude, azul no Antigravity): foco, seleção, item ativo, toggles ligados e o indicador de "respondendo". O Prumo não tem cor própria; a cor diz com quem você está falando;
+   - **assinatura, que segue o agente da conversa** (terracota no Claude, azul no Antigravity, lilás no Codex): foco do compositor, seleção de texto, links, linha da conversa e o indicador de "respondendo". A cor diz com quem você está falando;
+   - **cor do Prumo** (`PRUMO`, o âmbar do ícone): o destaque de tudo que **não é status e não depende do provider**: barra do ícone ativo, interruptores ligados, painéis de Alterações e de MCP, e o modal de uso;
    - **status**: verde, âmbar e vermelho para sucesso, atenção e erro;
    - **identidade do provider**: os logos do Claude e do Antigravity.
 3. **O botão principal é claro**, com texto escuro. A cor de assinatura não é a cor dos botões.
@@ -35,6 +36,7 @@ Constantes em `src/ui/style.rs`. Os nomes novos substituem os da v0.4.
 | `ACCENT_CLAUDE` | `#CF6B47` | Assinatura nas conversas do Claude (terracota) |
 | `ACCENT_ANTIGRAVITY` | `#3F88FC` | Assinatura nas conversas do Antigravity (azul do logo) |
 | `ACCENT_CODEX` | `#9B87F5` | Assinatura nas conversas do Codex (lilás) |
+| `PRUMO` | `#F59E0B` | Cor do Prumo (âmbar do ícone, `assets/icon.png`): destaque independente do provider. `prumo_line()` é ela a 45% (borda do editor de MCP). Fixa: não muda com o agente |
 | `accent(provider)` | uma das três cores acima | A assinatura em uso; nunca use as constantes direto nos widgets |
 | `accent_soft(provider)` | assinatura a 14% | Fundo de itens com assinatura (Planejar ligado, cartão de permissão, seleção múltipla). A seleção de texto usa a assinatura a 35%, com o texto em `TEXT_PRIMARY` |
 | `accent_line(provider)` | assinatura a 45% | Borda com assinatura (permissão, anel de foco, sublinhado de link) |
@@ -46,7 +48,7 @@ Constantes em `src/ui/style.rs`. Os nomes novos substituem os da v0.4.
 Regras:
 
 - **Fundos de status** usam a cor a 8% com borda a 25% (pílulas, linhas de diff a 8%).
-- **Qual assinatura vale:** a do provider da conversa aberta. Sem conversa aberta (nova conversa, configurações), vale a do agente escolhido no segmentado da nova conversa ou, se não houver, a do provider padrão das configurações. Trocar o agente na nova conversa troca a cor na hora.
+- **Qual assinatura vale:** a do provider da conversa aberta. Sem conversa aberta (nova conversa, configurações), vale a do agente escolhido no segmentado da nova conversa ou, se não houver, a do provider padrão das configurações. Trocar o agente na nova conversa troca a cor na hora. A assinatura vale só para o que depende do provider; o resto (rail, configurações, Alterações, MCP, modal de Uso) usa `PRUMO`, que não muda.
 - **A assinatura não aparece em mais de 2 ou 3 lugares por tela.** Se ela começar a se espalhar, troque por `TEXT_PRIMARY`. Vale em dobro para o azul, que chama mais atenção que a terracota em fundos tingidos.
 - **Status e cotas não seguem o agente.** Verde, âmbar e vermelho são fixos; as barras de cota e de contexto usam `TEXT_SECONDARY` (ou âmbar e vermelho pelo ritmo) e se identificam pelo logo do provider.
 - **A terracota é parecida com o laranja do logo do Claude (`#D97757`), e o azul vem do logo do Antigravity.** É intencional: a assinatura reforça o agente.
@@ -130,7 +132,7 @@ Regras:
 | Destrutivo | Texto `RED` (ghost) ou fundo `RED` (no botão final de confirmação) | Negar, Excluir |
 
 - **Segmentado:** trilho `BG_BASE` com borda; o segmento ativo em `BG_ACTIVE`. Use para Esforço, Puro/Estilizado, filtros e o provider.
-- **Toggle** (30×18): desligado em `BG_ACTIVE`; ligado na assinatura, com a bolinha branca.
+- **Toggle** (30×18): desligado em `BG_ACTIVE`; ligado em `PRUMO`, com a bolinha branca.
 - **Select:** parece um botão secundário com uma seta à direita.
 - **Input:** fundo `BG_BASE`, borda `BORDER`; no foco, borda `accent_line` e um anel de 3 px em `accent_soft`.
 - **Pílula:** 20 px de altura, raio total. Neutra, de status ou de assinatura (ex.: "Rascunho").
@@ -235,8 +237,8 @@ Modal com o mesmo tamanho e moldura das configurações (6.6), aberto pelo botã
 
 - **Cabeçalho:** título Display, frase de apoio e uma barra de controles: segmentado Hora/Dia, segmentado do período (Hora: 24, 48 e 72 h; Dia: 7, 30 e 90 dias) e, à direita, os selects de agente, projeto e modelo. Trocar Hora/Dia reinicia o período.
 - **Cartões de total (4):** Tokens, Custo equivalente (US$; "—" sem preço conhecido, como no Codex), Respostas e Cache reaproveitado. Cada um mostra a variação sobre o período anterior de mesmo tamanho (mais uso em âmbar, menos em verde) **só quando o histórico lido cobre esse período** nos agentes com uso; senão, "sem histórico do período anterior" (o Claude Code apaga transcrições com cerca de 30 dias).
-- **Gráfico de barras empilhadas** desenhado com o `painter`, em cartão `BG_SURFACE`: cache lido `#34343A`, cache escrito `#5A5A60`, entrada `TEXT_SECONDARY` e saída na assinatura (a única cor). Eixo Y com 4 divisões de passo redondo, rótulos em mono; eixo X com um rótulo a cada N barras. Passar o mouse destaca a coluna, apaga as outras (35%) e abre um popover com o detalhe e o total. O segmentado **Tudo / Sem cache lido** (padrão Tudo) tira o cache lido das barras, porque ele costuma ser mais de 90% dos tokens e achata o resto.
-- **Mapa de calor** (hora do dia × dia da semana, no mínimo 7 dias), célula de 3 px de raio: `BG_ACTIVE` sem uso, e a assinatura cada vez mais forte conforme o uso (raiz quadrada, para o uso leve aparecer). Hover mostra "Qui, 14h: 12 M".
+- **Gráfico de barras empilhadas** desenhado com o `painter`, em cartão `BG_SURFACE`: cache lido `#34343A`, cache escrito `#5A5A60`, entrada `TEXT_SECONDARY` e saída em `PRUMO` (a única cor). Eixo Y com 4 divisões de passo redondo, rótulos em mono; eixo X com um rótulo a cada N barras. Passar o mouse destaca a coluna, apaga as outras (35%) e abre um popover com o detalhe e o total. O segmentado **Tudo / Sem cache lido** (padrão Tudo) tira o cache lido das barras, porque ele costuma ser mais de 90% dos tokens e achata o resto.
+- **Mapa de calor** (hora do dia × dia da semana, no mínimo 7 dias), célula de 3 px de raio: `BG_ACTIVE` sem uso, e `PRUMO` cada vez mais forte conforme o uso (raiz quadrada, para o uso leve aparecer). Hover mostra "Qui, 14h: 12 M".
 - **Onde foi o gasto:** barras de participação (6 px, `TEXT_SECONDARY`) com o valor em mono; abas Projeto, Modelo e Agente; os grupos além do sexto viram "Outros (N)".
 - **Conversas que mais consumiram:** as 5 primeiras por tokens, com título, agente · projeto · modelo e as colunas Tokens, Respostas e US$ (mono, alinhadas à direita).
 - **Projeção da cota semanal:** uma linha por agente com cota lida (Claude e Codex): barra de 8 px com o usado, marca branca no ritmo esperado (âmbar acima do ritmo, vermelha a partir de 90%) e a frase "No ritmo médio desta janela a cota acaba *Ter 14:28*, cerca de *2d 4h* antes de resetar" (ou "você chega ao reset com cerca de *N%* usado"), mais o dia mais pesado da janela. É linear, sobre o ritmo médio desde o início da janela, e some até 3% dela decorrido. Os percentuais dizem "usado", ao contrário da sidebar, que mostra o que resta.

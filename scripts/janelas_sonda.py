@@ -83,10 +83,15 @@ def ao_mostrar(_h, _ev, hwnd, id_obj, _id_child, _thr, _ms):
             return
     titulo = ctypes.create_unicode_buffer(256)
     user32.GetWindowTextW(hwnd, titulo, 256)
-    achados.append(
-        f"+{time.time() - inicio:5.2f}s classe={cls.value} pid={pid.value} "
-        f"exe={nome_processo(pid.value)} ppid={pai(pid.value)} titulo={titulo.value!r}"
+    ppid = pai(pid.value)
+    linha = (
+        f"{time.strftime('%H:%M:%S')} +{time.time() - inicio:5.2f}s classe={cls.value} "
+        f"pid={pid.value} exe={nome_processo(pid.value)} ppid={ppid} "
+        f"pai={nome_processo(int(ppid)) if ppid.isdigit() else '?'} titulo={titulo.value!r}"
     )
+    achados.append(linha)
+    # Imediato: uma observação cortada no meio não pode perder o que já viu.
+    print("JANELA", linha, flush=True)
 
 
 def main():

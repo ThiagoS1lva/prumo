@@ -29,6 +29,11 @@ pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xED, 0xED, 0xED);
 pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0xA1, 0xA1, 0xA6);
 pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x6B, 0x6B, 0x70);
 
+/// Cor do Prumo (o âmbar do ícone, `assets/icon.png`): destaque do que **não depende do provider**
+/// e não é status (barra do ícone ativo, interruptores, painéis de Alterações e MCP, modal de
+/// uso). A assinatura do agente fica para o que é da conversa. Status usa verde/âmbar/vermelho.
+pub const PRUMO: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
+
 // Assinatura por agente: nos widgets use `accent(ui)`, nunca as constantes direto.
 pub const ACCENT_CLAUDE: Color32 = Color32::from_rgb(0xCF, 0x6B, 0x47);
 pub const ACCENT_ANTIGRAVITY: Color32 = Color32::from_rgb(0x3F, 0x88, 0xFC);
@@ -67,6 +72,11 @@ pub fn accent_line_of(provider: Provider) -> Color32 {
 /// A assinatura a 14%: fundo de itens com assinatura (seleção múltipla, Planejar ligado).
 pub fn accent_soft_of(provider: Provider) -> Color32 {
     with_alpha(accent_of(provider), 0.14)
+}
+
+/// `PRUMO` a 45%: bordas com a cor do Prumo (editor de MCP aberto).
+pub fn prumo_line() -> Color32 {
+    with_alpha(PRUMO, 0.45)
 }
 
 /// Fundo de status: a cor a 8% (pílulas, avisos).
@@ -544,7 +554,7 @@ pub fn segment(ui: &mut Ui, label: &str, active: bool) -> Response {
     ui.add(button).on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// Interruptor (30×18) pintado com o `painter`: desligado em `BG_ACTIVE`, ligado na assinatura.
+/// Interruptor (30×18) pintado com o `painter`: desligado em `BG_ACTIVE`, ligado no âmbar do Prumo.
 /// Devolve a resposta com `changed()` quando o valor muda.
 pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     let size = egui::vec2(30.0, 18.0);
@@ -559,7 +569,7 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     }
     if ui.is_rect_visible(rect) {
         let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
-        let track = lerp_color(BG_ACTIVE, accent(ui), t);
+        let track = lerp_color(BG_ACTIVE, PRUMO, t);
         let track = if enabled {
             track
         } else {
@@ -607,6 +617,13 @@ pub fn pill(ui: &mut Ui, text: &str, color: Color32) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cor_do_prumo_e_o_ambar_do_icone() {
+        assert_eq!(PRUMO, Color32::from_rgb(245, 158, 11));
+        assert_eq!(prumo_line().a(), 115);
+        assert_ne!(PRUMO, ACCENT_CLAUDE);
+    }
 
     #[test]
     fn assinatura_por_provider() {
