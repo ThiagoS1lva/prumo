@@ -39,6 +39,7 @@ struct WindowState {
 
 impl AlertTracker {
     /// Registra uma leitura de cota e devolve os avisos novos.
+    #[allow(dead_code)]
     pub fn observe(
         &mut self,
         provider: Provider,
@@ -144,6 +145,7 @@ pub struct GithubAlertTracker {
 }
 
 impl GithubAlertTracker {
+    #[allow(dead_code)]
     pub fn observe(
         &mut self,
         project_path: &Path,

@@ -617,11 +617,13 @@ impl PrumoApp {
 }
 
 /// "1 arquivo" / "N arquivos".
+#[allow(dead_code)]
 pub fn files_label(n: u32) -> String {
     files_label_for(Language::PtBr, n)
 }
 
 /// "1 arquivo" / "N arquivos" (ou "1 file" / "N files").
+#[allow(dead_code)]
 pub fn files_label_for(lang: Language, n: u32) -> String {
     i18n::files_label(lang, n)
 }

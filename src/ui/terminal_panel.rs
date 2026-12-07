@@ -80,6 +80,7 @@ impl TerminalPanel {
         self.confirm_stop.is_some()
     }
 
+    #[allow(dead_code)]
     pub fn stop_dialog(&mut self, ctx: &egui::Context) {
         self.stop_dialog_for(ctx, Language::PtBr);
     }
@@ -118,6 +119,7 @@ impl TerminalPanel {
         }
     }
 
+    #[allow(dead_code)]
     pub fn show(&mut self, ui: &mut Ui, project: Option<PathBuf>, interactive: bool) {
         self.show_for(ui, project, interactive, Language::PtBr);
     }

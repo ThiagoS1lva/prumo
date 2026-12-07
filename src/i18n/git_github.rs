@@ -80,6 +80,7 @@ pub fn run_tip_full(
     }
 }
 
+#[allow(dead_code)]
 pub fn files_label(lang: Language, n: u32) -> String {
     match lang {
         Language::PtBr => {

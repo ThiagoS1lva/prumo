@@ -200,6 +200,7 @@ pub(super) fn shown_output(output: &[String], secrets: &[String]) -> Vec<String>
 }
 
 /// A falha em uma frase.
+#[allow(dead_code)]
 pub fn describe(failure: &Failure) -> String {
     describe_for(failure, Language::PtBr)
 }

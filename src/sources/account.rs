@@ -69,6 +69,7 @@ impl ClaudeAuthStatus {
     }
 }
 
+#[allow(dead_code)]
 pub fn parse_claude_status(json: &str) -> Result<ClaudeAuthStatus, SourceError> {
     parse_claude_status_for(Language::PtBr, json)
 }

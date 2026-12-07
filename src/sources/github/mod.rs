@@ -56,6 +56,7 @@ pub enum ReviewDecision {
 }
 
 impl ReviewDecision {
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         self.label_for(Language::PtBr)
     }
@@ -95,6 +96,7 @@ impl CheckSummary {
     }
 
     /// Resumo compacto em PT-BR, ex.: "8/9 ok · 1 falhou".
+    #[allow(dead_code)]
     pub fn summary(&self) -> Option<String> {
         self.summary_for(Language::PtBr)
     }

@@ -273,6 +273,7 @@ impl ChangeKind {
         }
     }
 
+    #[allow(dead_code)]
     pub fn describe(self) -> &'static str {
         self.describe_for(Language::PtBr)
     }

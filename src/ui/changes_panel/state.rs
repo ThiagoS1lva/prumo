@@ -293,6 +293,7 @@ pub(super) fn quote_text(path: &str, diff: &FileDiff, start: usize, end: usize) 
 }
 
 /// Pedido de commit para o agente, com a lista dos arquivos.
+#[allow(dead_code)]
 pub fn commit_request(files: &[ChangedFile]) -> String {
     commit_request_for(Language::PtBr, files)
 }
