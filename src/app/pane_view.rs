@@ -6,7 +6,7 @@ use eframe::egui;
 use crate::model::Provider;
 use crate::ui::{style, widgets};
 
-use super::panes::{DropZone, ThreadDrag, drop_zone, zone_rect};
+use super::panes::{Dir, DropZone, Side, ThreadDrag, can_split_rect, drop_zone, zone_rect};
 use super::{Action, PrumoApp};
 
 /// Altura da faixa com o botão de fechar no alto de cada painel.
@@ -21,6 +21,7 @@ impl PrumoApp {
         } else {
             self.draw_split(ui, ctx, area)
         };
+        self.workspace.set_rects(&rects);
         self.drag_overlay(ctx, &rects);
     }
 
@@ -32,9 +33,9 @@ impl PrumoApp {
         area: egui::Rect,
     ) -> Vec<(usize, egui::Rect)> {
         let base = ui.scope_id().with("paineis");
-        let rects = self
-            .workspace
-            .arrange(area, base, &mut |id, handle| divider(ui, id, handle));
+        let rects = self.workspace.arrange(area, base, &mut |id, handle, dir| {
+            divider(ui, id, handle, dir)
+        });
         let pressed = ctx.input(|i| {
             i.pointer
                 .primary_pressed()
@@ -85,6 +86,37 @@ impl PrumoApp {
         rects
     }
 
+    /// `Ctrl+Alt+setas` leva o foco ao painel vizinho (e ao compositor dele); `Ctrl+Shift+W`
+    /// fecha o painel em foco quando há mais de um.
+    pub(super) fn pane_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.workspace.pane_count() < 2 {
+            return;
+        }
+        let nav = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
+        let side = ctx.input_mut(|i| {
+            [
+                (egui::Key::ArrowLeft, Side::Left),
+                (egui::Key::ArrowRight, Side::Right),
+                (egui::Key::ArrowUp, Side::Up),
+                (egui::Key::ArrowDown, Side::Down),
+            ]
+            .into_iter()
+            .find(|(key, _)| i.consume_key(nav, *key))
+            .map(|(_, side)| side)
+        });
+        if let Some(side) = side
+            && self.workspace.focus_toward(side).is_some()
+            && let Some((_, id)) = self.selected().cloned()
+        {
+            crate::ui::transcript::request_keys::focus_composer(ctx, &id);
+        }
+        let close = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        if ctx.input_mut(|i| i.consume_key(close, egui::Key::W)) {
+            self.actions
+                .push(Action::ClosePane(self.workspace.focused_index()));
+        }
+    }
+
     /// Todos os painéis têm conversa e trabalham na mesma pasta (o risco é dois agentes editarem
     /// os mesmos arquivos).
     pub(super) fn panes_share_folder(&self) -> bool {
@@ -126,8 +158,13 @@ impl PrumoApp {
                 _ if already_open => "Ir para a conversa aberta",
                 DropZone::Left => "Abrir à esquerda",
                 DropZone::Right => "Abrir à direita",
+                DropZone::Top => "Abrir acima",
+                DropZone::Bottom => "Abrir abaixo",
                 DropZone::Center if self.workspace.panes()[idx].conversation.is_none() => {
                     "Abrir aqui"
+                }
+                DropZone::Center if !can_split_rect(rect, self.workspace.can_split()) => {
+                    "Substituir (sem espaço para dividir)"
                 }
                 DropZone::Center => "Substituir esta conversa",
             };
@@ -230,20 +267,34 @@ fn pane_bar(ui: &mut egui::Ui, shared_folder: bool) -> bool {
     close
 }
 
-/// Alça entre dois painéis: devolve quanto o usuário a arrastou na horizontal neste quadro.
-fn divider(ui: &egui::Ui, id: egui::Id, handle: egui::Rect) -> f32 {
+/// Alça entre dois painéis: devolve quanto o usuário a arrastou neste quadro, ao longo da
+/// direção da divisão (horizontal para painéis lado a lado, vertical para empilhados).
+fn divider(ui: &egui::Ui, id: egui::Id, handle: egui::Rect, dir: Dir) -> f32 {
+    let (cursor, line) = match dir {
+        Dir::Row => (
+            egui::CursorIcon::ResizeHorizontal,
+            egui::vec2(2.0, handle.height()),
+        ),
+        Dir::Column => (
+            egui::CursorIcon::ResizeVertical,
+            egui::vec2(handle.width(), 2.0),
+        ),
+    };
     let resp = ui
         .interact(handle, id, egui::Sense::drag())
-        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        .on_hover_cursor(cursor);
     if resp.hovered() || resp.dragged() {
         ui.painter().rect_filled(
-            egui::Rect::from_center_size(handle.center(), egui::vec2(2.0, handle.height())),
+            egui::Rect::from_center_size(handle.center(), line),
             1,
             style::BORDER_STRONG,
         );
     }
     if resp.dragged() {
-        resp.drag_delta().x
+        match dir {
+            Dir::Row => resp.drag_delta().x,
+            Dir::Column => resp.drag_delta().y,
+        }
     } else {
         0.0
     }

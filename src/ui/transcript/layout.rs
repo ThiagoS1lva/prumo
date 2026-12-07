@@ -458,7 +458,9 @@ mod bench {
 
     /// Mede o custo por quadro de rolar uma conversa longa real (0 tokens; só lê o JSONL).
     /// `PRUMO_BENCH_JSONL` escolhe o arquivo (padrão: o maior em `~/.claude/projects`) e
-    /// `PRUMO_BENCH_OLD=1` desliga a virtualização para comparar.
+    /// `PRUMO_BENCH_OLD=1` desliga a virtualização para comparar. `PRUMO_BENCH_PANES=N` (1 a 4)
+    /// mostra a mesma conversa em N áreas ao mesmo tempo, cada uma com a sua rolagem e o seu cache
+    /// (a grade de painéis da v0.17).
     /// `cargo test --release bench_rolagem -- --ignored --nocapture`
     #[test]
     #[ignore]
@@ -472,18 +474,28 @@ mod bench {
         let hidden = visible.len().saturating_sub(RECENT_ITEMS);
         let virtualize = std::env::var_os("PRUMO_BENCH_OLD").is_none();
         let ctx = egui::Context::default();
-        let mut cache = CommonMarkCache::default();
+        let panes: usize = std::env::var("PRUMO_BENCH_PANES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1usize)
+            .clamp(1, 4);
+        let screen = egui::vec2(1200.0, 900.0);
+        let (cols, rows) = match panes {
+            1 => (1, 1),
+            2 => (2, 1),
+            _ => (2, 2),
+        };
+        let mut caches: Vec<CommonMarkCache> =
+            (0..panes).map(|_| CommonMarkCache::default()).collect();
+        let mut layouts: Vec<TranscriptLayout> =
+            (0..panes).map(|_| TranscriptLayout::default()).collect();
         let mut images = ImageCache::default();
-        let mut layout = TranscriptLayout::default();
         let mut altura = 0.0;
         let mut frame = |dy: f32| {
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1200.0, 900.0),
-                )),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
                 events: vec![
-                    egui::Event::PointerMoved(egui::pos2(600.0, 450.0)),
+                    egui::Event::PointerMoved(egui::pos2(300.0, 225.0)),
                     egui::Event::MouseWheel {
                         unit: egui::MouseWheelUnit::Point,
                         delta: egui::vec2(0.0, dy),
@@ -495,27 +507,37 @@ mod bench {
                 ..Default::default()
             };
             let out = ctx.run_ui(input, |ui| {
-                let scroll = egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        column(ui, |ui| {
-                            layout.prepare("bench", true, ui.available_width());
-                            items_ui(
-                                ui,
-                                &visible,
-                                hidden,
-                                &mut layout,
-                                virtualize,
-                                false,
-                                &mut cache,
-                                &mut images,
-                                None,
-                                "bench",
-                            );
+                let cell = egui::vec2(screen.x / cols as f32, screen.y / rows as f32);
+                for (n, (layout, cache)) in layouts.iter_mut().zip(caches.iter_mut()).enumerate() {
+                    let origin = egui::pos2((n % cols) as f32 * cell.x, (n / cols) as f32 * cell.y);
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(egui::Rect::from_min_size(origin, cell))
+                            .id_salt(("bench", n)),
+                    );
+                    let scroll = egui::ScrollArea::vertical()
+                        .id_salt(("rolagem", n))
+                        .auto_shrink([false, false])
+                        .stick_to_bottom(true)
+                        .show(&mut child, |ui| {
+                            column(ui, |ui| {
+                                layout.prepare("bench", true, ui.available_width());
+                                items_ui(
+                                    ui,
+                                    &visible,
+                                    hidden,
+                                    layout,
+                                    virtualize,
+                                    false,
+                                    cache,
+                                    &mut images,
+                                    None,
+                                    "bench",
+                                );
+                            });
                         });
-                    });
-                altura = scroll.content_size.y;
+                    altura = scroll.content_size.y;
+                }
             });
             std::hint::black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
         };
@@ -530,7 +552,7 @@ mod bench {
         let per = start.elapsed() / n;
         drop(frame);
         println!(
-            "{}: {} itens ({} mostrados), altura {altura:.0}, {per:?} por quadro",
+            "{}: {panes} área(s), {} itens ({} mostrados), altura {altura:.0}, {per:?} por quadro",
             path.display(),
             items.len(),
             items.len() - hidden

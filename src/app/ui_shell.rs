@@ -344,6 +344,7 @@ impl PrumoApp {
                 self.side_pane = None;
             }
         }
+        self.pane_shortcuts(ctx);
         if ctrl_n && let Some(cwd) = self.new_chat_cwd() {
             self.actions
                 .push(Action::NewChat(self.config.last_provider, cwd));

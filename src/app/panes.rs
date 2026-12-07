@@ -15,11 +15,13 @@ use crate::ui::transcript::TranscriptLayout;
 use super::PrumoApp;
 
 /// Quantos painéis cabem ao mesmo tempo.
-pub const MAX_PANES: usize = 2;
+pub const MAX_PANES: usize = 4;
 /// Espaço entre dois painéis, onde fica a alça do divisor.
 pub const DIVIDER: f32 = 8.0;
 /// Largura mínima de um painel (a janela estreita encolhe os dois por igual abaixo disso).
 pub const MIN_PANE_WIDTH: f32 = 320.0;
+/// Altura mínima de um painel (cabe a faixa, um pedaço da transcrição e o compositor).
+pub const MIN_PANE_HEIGHT: f32 = 240.0;
 
 /// Conversa mostrada num painel: provider e id.
 pub type Conversation = (Provider, String);
@@ -41,31 +43,145 @@ pub enum DropZone {
     Center,
     /// Divide e abre a conversa à direita do painel.
     Right,
+    /// Divide e abre a conversa acima do painel.
+    Top,
+    /// Divide e abre a conversa abaixo do painel.
+    Bottom,
 }
 
-/// Zona sob o ponteiro: terços esquerdo e direito dividem; o meio substitui. Sem espaço para
-/// dividir (máximo de painéis), o painel inteiro substitui.
-pub fn drop_zone(rect: egui::Rect, pos: egui::Pos2, can_split: bool) -> DropZone {
-    if !can_split {
-        return DropZone::Center;
+impl DropZone {
+    /// Direção da divisão que esta zona cria (`None` no centro, que só substitui).
+    pub fn dir(self) -> Option<Dir> {
+        match self {
+            DropZone::Left | DropZone::Right => Some(Dir::Row),
+            DropZone::Top | DropZone::Bottom => Some(Dir::Column),
+            DropZone::Center => None,
+        }
     }
-    let t = (pos.x - rect.left()) / rect.width().max(1.0);
-    if t < 0.3 {
+
+    /// A conversa nova fica antes (à esquerda ou em cima) da que já estava?
+    pub fn new_first(self) -> bool {
+        matches!(self, DropZone::Left | DropZone::Top)
+    }
+}
+
+/// Como uma divisão dispõe os dois lados.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Dir {
+    /// Lado a lado (o divisor é uma linha vertical).
+    #[default]
+    Row,
+    /// Um sobre o outro (o divisor é uma linha horizontal).
+    Column,
+}
+
+impl Dir {
+    fn extent(self, rect: egui::Rect) -> f32 {
+        match self {
+            Dir::Row => rect.width(),
+            Dir::Column => rect.height(),
+        }
+    }
+
+    /// Tamanho mínimo de um painel nesta direção.
+    fn min_pane(self) -> f32 {
+        match self {
+            Dir::Row => MIN_PANE_WIDTH,
+            Dir::Column => MIN_PANE_HEIGHT,
+        }
+    }
+
+    /// O retângulo comporta dois painéis nesta direção sem espremê-los?
+    pub fn fits(self, rect: egui::Rect) -> bool {
+        self.extent(rect) >= 2.0 * self.min_pane() + DIVIDER
+    }
+}
+
+/// Lado para onde o foco se move com `Ctrl+Alt+setas`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// Painel vizinho de `from` no lado `side`: o mais próximo que está inteiro desse lado e
+/// compartilha parte da borda (em empate, o mais alinhado).
+pub fn neighbor(rects: &[(usize, egui::Rect)], from: usize, side: Side) -> Option<usize> {
+    let cur = rects.iter().find(|(i, _)| *i == from)?.1;
+    rects
+        .iter()
+        .filter(|(i, _)| *i != from)
+        .filter_map(|&(i, r)| {
+            let (gap, overlap, offset) = match side {
+                Side::Right => (
+                    r.left() - cur.right(),
+                    r.top() < cur.bottom() && r.bottom() > cur.top(),
+                    (r.center().y - cur.center().y).abs(),
+                ),
+                Side::Left => (
+                    cur.left() - r.right(),
+                    r.top() < cur.bottom() && r.bottom() > cur.top(),
+                    (r.center().y - cur.center().y).abs(),
+                ),
+                Side::Down => (
+                    r.top() - cur.bottom(),
+                    r.left() < cur.right() && r.right() > cur.left(),
+                    (r.center().x - cur.center().x).abs(),
+                ),
+                Side::Up => (
+                    cur.top() - r.bottom(),
+                    r.left() < cur.right() && r.right() > cur.left(),
+                    (r.center().x - cur.center().x).abs(),
+                ),
+            };
+            (overlap && gap >= -1.0).then_some((i, gap, offset))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)))
+        .map(|(i, _, _)| i)
+}
+
+/// Zona sob o ponteiro: terços das bordas dividem; o meio substitui. Os lados têm preferência
+/// nos cantos. Sem espaço para dividir (máximo de painéis, ou o painel é pequeno demais para
+/// dois), a zona vira o centro e o painel inteiro substitui.
+pub fn drop_zone(rect: egui::Rect, pos: egui::Pos2, can_split: bool) -> DropZone {
+    let tx = (pos.x - rect.left()) / rect.width().max(1.0);
+    let ty = (pos.y - rect.top()) / rect.height().max(1.0);
+    let zone = if tx < 0.3 {
         DropZone::Left
-    } else if t > 0.7 {
+    } else if tx > 0.7 {
         DropZone::Right
+    } else if ty < 0.3 {
+        DropZone::Top
+    } else if ty > 0.7 {
+        DropZone::Bottom
     } else {
         DropZone::Center
+    };
+    match zone.dir() {
+        Some(dir) if can_split && dir.fits(rect) => zone,
+        _ => DropZone::Center,
     }
+}
+
+/// Dá para dividir este painel em alguma direção?
+pub fn can_split_rect(rect: egui::Rect, can_split: bool) -> bool {
+    can_split && (Dir::Row.fits(rect) || Dir::Column.fits(rect))
 }
 
 /// Área que a conversa vai ocupar se soltar nesta zona (para o realce durante o arrasto).
 pub fn zone_rect(rect: egui::Rect, zone: DropZone) -> egui::Rect {
-    let half = rect.width() / 2.0;
+    let half_w = rect.width() / 2.0;
+    let half_h = rect.height() / 2.0;
     match zone {
-        DropZone::Left => egui::Rect::from_min_size(rect.min, egui::vec2(half, rect.height())),
+        DropZone::Left => egui::Rect::from_min_size(rect.min, egui::vec2(half_w, rect.height())),
         DropZone::Right => {
-            egui::Rect::from_min_max(egui::pos2(rect.left() + half, rect.top()), rect.max)
+            egui::Rect::from_min_max(egui::pos2(rect.left() + half_w, rect.top()), rect.max)
+        }
+        DropZone::Top => egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), half_h)),
+        DropZone::Bottom => {
+            egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + half_h), rect.max)
         }
         DropZone::Center => rect,
     }
@@ -100,37 +216,58 @@ pub struct Pane {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Layout {
     Leaf(usize),
-    /// Dois lados, um ao lado do outro. `ratio` é a fatia do lado esquerdo.
+    /// Dois lados. `ratio` é a fatia do primeiro (esquerdo ou de cima).
     Split {
+        #[serde(default)]
+        dir: Dir,
         ratio: f32,
         a: Box<Layout>,
         b: Box<Layout>,
     },
 }
 
-/// Áreas de uma divisão: o lado esquerdo, a alça do divisor e o lado direito.
+/// Áreas de uma divisão: o primeiro lado, a alça do divisor e o segundo lado.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SplitRects {
     pub a: egui::Rect,
     pub handle: egui::Rect,
     pub b: egui::Rect,
-    /// Fatia do lado esquerdo depois de respeitar a largura mínima.
+    /// Fatia do primeiro lado depois de respeitar os mínimos.
     pub ratio: f32,
 }
 
-/// Divide `rect` em dois lados com a alça no meio. Cada lado fica com ao menos `min` de largura;
-/// se não couber, os dois dividem o espaço por igual.
-pub fn split_rects(rect: egui::Rect, ratio: f32, min: f32) -> SplitRects {
-    let total = (rect.width() - DIVIDER).max(0.0);
-    let min = min.min(total / 2.0);
-    let a_width = (total * ratio).clamp(min, total - min);
-    let a = egui::Rect::from_min_size(rect.min, egui::vec2(a_width, rect.height()));
-    let handle = egui::Rect::from_min_size(
-        egui::pos2(a.right(), rect.top()),
-        egui::vec2(DIVIDER, rect.height()),
-    );
-    let b = egui::Rect::from_min_max(egui::pos2(handle.right(), rect.top()), rect.max);
-    let ratio = if total > 0.0 { a_width / total } else { 0.5 };
+/// Divide `rect` em dois lados com a alça no meio. Cada lado fica com ao menos `min_a` e `min_b`
+/// de tamanho; se não couber, os dois encolhem na mesma proporção.
+pub fn split_rects(rect: egui::Rect, dir: Dir, ratio: f32, min_a: f32, min_b: f32) -> SplitRects {
+    let total = (dir.extent(rect) - DIVIDER).max(0.0);
+    let (min_a, min_b) = if min_a + min_b > total && min_a + min_b > 0.0 {
+        let k = total / (min_a + min_b);
+        (min_a * k, min_b * k)
+    } else {
+        (min_a, min_b)
+    };
+    let first = (total * ratio).clamp(min_a, (total - min_b).max(min_a));
+    let (a, handle, b) = match dir {
+        Dir::Row => {
+            let a = egui::Rect::from_min_size(rect.min, egui::vec2(first, rect.height()));
+            let handle = egui::Rect::from_min_size(
+                egui::pos2(a.right(), rect.top()),
+                egui::vec2(DIVIDER, rect.height()),
+            );
+            let b = egui::Rect::from_min_max(egui::pos2(handle.right(), rect.top()), rect.max);
+            (a, handle, b)
+        }
+        Dir::Column => {
+            let a = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), first));
+            let handle = egui::Rect::from_min_size(
+                egui::pos2(rect.left(), a.bottom()),
+                egui::vec2(rect.width(), DIVIDER),
+            );
+            let b = egui::Rect::from_min_max(egui::pos2(rect.left(), handle.bottom()), rect.max);
+            (a, handle, b)
+        }
+    };
+    let ratio = if total > 0.0 { first / total } else { 0.5 };
     SplitRects {
         a,
         handle,
@@ -140,13 +277,15 @@ pub fn split_rects(rect: egui::Rect, ratio: f32, min: f32) -> SplitRects {
 }
 
 impl Layout {
-    /// Troca a folha `target` por uma divisão com ela e `new`; `new_first` põe `new` à esquerda.
-    fn split_leaf(&mut self, target: usize, new: usize, new_first: bool) -> bool {
+    /// Troca a folha `target` por uma divisão com ela e `new`; `new_first` põe `new` antes
+    /// (à esquerda ou em cima).
+    fn split_leaf(&mut self, target: usize, new: usize, dir: Dir, new_first: bool) -> bool {
         match self {
             Layout::Leaf(i) if *i == target => {
                 let (old, new) = (Layout::Leaf(target), Layout::Leaf(new));
                 let (a, b) = if new_first { (new, old) } else { (old, new) };
                 *self = Layout::Split {
+                    dir,
                     ratio: 0.5,
                     a: Box::new(a),
                     b: Box::new(b),
@@ -155,7 +294,8 @@ impl Layout {
             }
             Layout::Leaf(_) => false,
             Layout::Split { a, b, .. } => {
-                a.split_leaf(target, new, new_first) || b.split_leaf(target, new, new_first)
+                a.split_leaf(target, new, dir, new_first)
+                    || b.split_leaf(target, new, dir, new_first)
             }
         }
     }
@@ -165,8 +305,9 @@ impl Layout {
     fn remove(self, idx: usize) -> Option<Layout> {
         match self {
             Layout::Leaf(i) => (i != idx).then_some(Layout::Leaf(i)),
-            Layout::Split { ratio, a, b } => match (a.remove(idx), b.remove(idx)) {
+            Layout::Split { dir, ratio, a, b } => match (a.remove(idx), b.remove(idx)) {
                 (Some(a), Some(b)) => Some(Layout::Split {
+                    dir,
                     ratio,
                     a: Box::new(a),
                     b: Box::new(b),
@@ -191,24 +332,37 @@ impl Layout {
         }
     }
 
-    /// Calcula a área de cada painel dentro de `rect`. `divider` recebe o id e a alça de cada
-    /// divisor e devolve quanto o usuário o arrastou em pixels (a UI faz a interação; os testes
-    /// passam um valor fixo).
+    /// Tamanho mínimo que esta árvore pede na direção `dir`.
+    fn min_extent(&self, dir: Dir) -> f32 {
+        match self {
+            Layout::Leaf(_) => dir.min_pane(),
+            Layout::Split { dir: d, a, b, .. } if *d == dir => {
+                a.min_extent(dir) + DIVIDER + b.min_extent(dir)
+            }
+            Layout::Split { a, b, .. } => a.min_extent(dir).max(b.min_extent(dir)),
+        }
+    }
+
+    /// Calcula a área de cada painel dentro de `rect`. `divider` recebe o id, a alça e a direção
+    /// de cada divisor e devolve quanto o usuário o arrastou em pixels ao longo dela (a UI faz a
+    /// interação; os testes passam um valor fixo).
     fn arrange(
         &mut self,
         rect: egui::Rect,
         id: egui::Id,
-        divider: &mut dyn FnMut(egui::Id, egui::Rect) -> f32,
+        divider: &mut dyn FnMut(egui::Id, egui::Rect, Dir) -> f32,
         out: &mut Vec<(usize, egui::Rect)>,
     ) {
         match self {
             Layout::Leaf(i) => out.push((*i, rect)),
-            Layout::Split { ratio, a, b } => {
-                let total = (rect.width() - DIVIDER).max(1.0);
-                let first = split_rects(rect, *ratio, MIN_PANE_WIDTH);
-                let delta = divider(id, first.handle);
+            Layout::Split { dir, ratio, a, b } => {
+                let dir = *dir;
+                let total = (dir.extent(rect) - DIVIDER).max(1.0);
+                let (min_a, min_b) = (a.min_extent(dir), b.min_extent(dir));
+                let first = split_rects(rect, dir, *ratio, min_a, min_b);
+                let delta = divider(id, first.handle, dir);
                 *ratio = first.ratio + delta / total;
-                let rects = split_rects(rect, *ratio, MIN_PANE_WIDTH);
+                let rects = split_rects(rect, dir, *ratio, min_a, min_b);
                 *ratio = rects.ratio;
                 a.arrange(rects.a, id.with(0), divider, out);
                 b.arrange(rects.b, id.with(1), divider, out);
@@ -225,6 +379,9 @@ pub struct Workspace {
     /// Foco de verdade enquanto os painéis são desenhados (durante o desenho de um painel,
     /// `focused` aponta para ele). `None` fora do desenho.
     drawing_focus: Option<usize>,
+    /// Área de cada painel no último quadro desenhado (decide se cabe dividir mais um e para
+    /// onde vai o foco com `Ctrl+Alt+setas`). Vazio antes do primeiro quadro.
+    rects: Vec<(usize, egui::Rect)>,
 }
 
 impl Default for Workspace {
@@ -234,6 +391,7 @@ impl Default for Workspace {
             layout: Layout::Leaf(0),
             focused: 0,
             drawing_focus: None,
+            rects: Vec::new(),
         }
     }
 }
@@ -338,6 +496,29 @@ impl Workspace {
         self.panes.len() < MAX_PANES
     }
 
+    /// Guarda a área de cada painel no quadro que acabou de ser desenhado.
+    pub fn set_rects(&mut self, rects: &[(usize, egui::Rect)]) {
+        self.rects = rects.to_vec();
+    }
+
+    /// Leva o foco ao painel vizinho no lado `side`. Devolve o painel que ficou em foco, se mudou.
+    pub fn focus_toward(&mut self, side: Side) -> Option<usize> {
+        let next = neighbor(&self.rects, self.focused, side)?;
+        self.focused = next;
+        Some(next)
+    }
+
+    /// Dá para dividir o painel `idx` na direção `dir`? Há espaço para mais um painel e o
+    /// painel comporta dois. Antes do primeiro quadro não se sabe o tamanho: vale que sim.
+    pub fn can_split_at(&self, idx: usize, dir: Dir) -> bool {
+        self.can_split()
+            && self
+                .rects
+                .iter()
+                .find(|(i, _)| *i == idx)
+                .is_none_or(|(_, r)| dir.fits(*r))
+    }
+
     /// Mostra a conversa no painel `target`, conforme a zona onde foi solta, e dá o foco a ela.
     /// Se já estiver aberta em algum painel, só leva o foco até ele (nunca duplica a sessão).
     /// Sem espaço para dividir, a conversa substitui a do painel. Devolve o painel que a mostra.
@@ -347,13 +528,15 @@ impl Workspace {
             return idx;
         }
         let target = target.min(self.panes.len() - 1);
-        if zone != DropZone::Center && self.can_split() {
+        if let Some(dir) = zone.dir()
+            && self.can_split_at(target, dir)
+        {
             let new = self.panes.len();
             self.panes.push(Pane {
                 conversation: Some(conversation),
                 ..Pane::default()
             });
-            self.layout.split_leaf(target, new, zone == DropZone::Left);
+            self.layout.split_leaf(target, new, dir, zone.new_first());
             self.focused = new;
             return new;
         }
@@ -367,10 +550,10 @@ impl Workspace {
     /// Painel que ocupa o lugar de uma conversa nova "ao lado": um painel vazio à direita do que
     /// está em foco ou, no máximo de painéis, o que não está em foco, esvaziado.
     pub fn open_empty_beside(&mut self) -> usize {
-        if self.can_split() {
+        if let Some(dir) = self.free_direction() {
             let new = self.panes.len();
             self.panes.push(Pane::default());
-            self.layout.split_leaf(self.focused, new, false);
+            self.layout.split_leaf(self.focused, new, dir, false);
             self.focused = new;
             return new;
         }
@@ -385,11 +568,22 @@ impl Workspace {
     /// Mostra a conversa ao lado da que está em foco e dá o foco a ela. Se já estiver aberta,
     /// só leva o foco até ela. Com o máximo de painéis, ocupa o painel que não está em foco.
     pub fn open_beside(&mut self, conversation: Conversation) -> usize {
-        if self.can_split() {
-            return self.place(conversation, self.focused, DropZone::Right);
+        match self.free_direction() {
+            Some(Dir::Row) => self.place(conversation, self.focused, DropZone::Right),
+            Some(Dir::Column) => self.place(conversation, self.focused, DropZone::Bottom),
+            None => {
+                let target = self.other_pane();
+                self.place(conversation, target, DropZone::Center)
+            }
         }
-        let target = self.other_pane();
-        self.place(conversation, target, DropZone::Center)
+    }
+
+    /// Direção em que o painel em foco ainda pode ser dividido (lado a lado primeiro, depois um
+    /// sobre o outro); `None` no máximo de painéis ou se a janela não comporta mais um.
+    fn free_direction(&self) -> Option<Dir> {
+        [Dir::Row, Dir::Column]
+            .into_iter()
+            .find(|&d| self.can_split_at(self.focused, d))
     }
 
     /// Um painel que não é o em foco (o próprio, se houver só um).
@@ -409,6 +603,7 @@ impl Workspace {
         layout.shift_after(idx);
         self.layout = layout;
         self.panes.remove(idx);
+        self.rects.clear();
         self.focused = if self.focused > idx {
             self.focused - 1
         } else {
@@ -422,7 +617,7 @@ impl Workspace {
         &mut self,
         rect: egui::Rect,
         id: egui::Id,
-        divider: &mut dyn FnMut(egui::Id, egui::Rect) -> f32,
+        divider: &mut dyn FnMut(egui::Id, egui::Rect, Dir) -> f32,
     ) -> Vec<(usize, egui::Rect)> {
         let mut out = Vec::with_capacity(self.panes.len());
         self.layout.arrange(rect, id, divider, &mut out);

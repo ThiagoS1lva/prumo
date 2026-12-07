@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Provider;
 
-use super::{Conversation, Layout, Pane, Workspace};
+use super::{Conversation, Layout, MAX_PANES, Pane, Workspace};
 
 /// Uma conversa aberta num painel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,7 +42,7 @@ impl Layout {
 
     /// Proporção que não é número (config editada à mão) volta ao meio.
     fn sanitize(&mut self) {
-        if let Layout::Split { ratio, a, b } = self {
+        if let Layout::Split { ratio, a, b, .. } = self {
             if !ratio.is_finite() {
                 *ratio = 0.5;
             }
@@ -90,7 +90,7 @@ impl Workspace {
     /// com um painel só.
     pub fn from_saved(saved: &SavedPanes, exists: impl Fn(&Conversation) -> bool) -> Option<Self> {
         let n = saved.panes.len();
-        if n < 2 {
+        if !(2..=MAX_PANES).contains(&n) {
             return None;
         }
         let mut layout = saved.layout.clone()?;
@@ -113,6 +113,7 @@ impl Workspace {
             layout,
             focused: saved.focus.min(n - 1),
             drawing_focus: None,
+            rects: Vec::new(),
         };
         for idx in (0..n).rev() {
             let alive = ws.panes[idx].conversation.as_ref().is_some_and(&exists);

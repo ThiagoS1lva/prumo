@@ -3,6 +3,8 @@
 mod actions;
 mod chats;
 #[cfg(test)]
+mod pane_grid_tests;
+#[cfg(test)]
 mod pane_isolation_tests;
 mod pane_sync;
 #[cfg(test)]

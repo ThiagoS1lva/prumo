@@ -8,7 +8,7 @@ fn area() -> egui::Rect {
     egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(1000.0, 600.0))
 }
 
-fn sem_arrasto(_: egui::Id, _: egui::Rect) -> f32 {
+fn sem_arrasto(_: egui::Id, _: egui::Rect, _: Dir) -> f32 {
     0.0
 }
 
@@ -72,15 +72,13 @@ fn conversa_ja_aberta_so_recebe_o_foco() {
 
 #[test]
 fn no_maximo_de_paineis_ocupa_o_que_nao_esta_em_foco() {
-    let mut ws = Workspace::default();
-    ws.set_selected_for_test(conv("a"));
-    ws.open_beside(conv("b"));
+    let mut ws = cheio();
     ws.set_focus(0);
-    let idx = ws.open_beside(conv("c"));
+    let idx = ws.open_beside(conv("novo"));
     assert_eq!(idx, 1);
     assert_eq!(ws.pane_count(), MAX_PANES);
     assert_eq!(ws.panes()[0].conversation, Some(conv("a")));
-    assert_eq!(ws.panes()[1].conversation, Some(conv("c")));
+    assert_eq!(ws.panes()[1].conversation, Some(conv("novo")));
     assert_eq!(ws.focused_index(), 1);
 }
 
@@ -121,21 +119,21 @@ fn arrastar_o_divisor_muda_a_proporcao_e_respeita_o_minimo() {
     ws.set_selected_for_test(conv("a"));
     ws.open_beside(conv("b"));
     let id = egui::Id::unique("t");
-    let r = ws.arrange(area(), id, &mut |_, _| 100.0);
+    let r = ws.arrange(area(), id, &mut |_, _, _| 100.0);
     let esquerda = r[0].1.width();
     assert!((esquerda - (496.0 + 100.0)).abs() < 0.01, "{esquerda}");
     // Um arrasto enorme para a direita para no mínimo do painel da direita.
-    let r = ws.arrange(area(), id, &mut |_, _| 100_000.0);
+    let r = ws.arrange(area(), id, &mut |_, _, _| 100_000.0);
     assert!((r[1].1.width() - MIN_PANE_WIDTH).abs() < 0.01);
     // E para a esquerda, no mínimo do painel da esquerda.
-    let r = ws.arrange(area(), id, &mut |_, _| -100_000.0);
+    let r = ws.arrange(area(), id, &mut |_, _, _| -100_000.0);
     assert!((r[0].1.width() - MIN_PANE_WIDTH).abs() < 0.01);
 }
 
 #[test]
 fn janela_estreita_divide_o_espaco_por_igual() {
     let estreita = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 300.0));
-    let s = split_rects(estreita, 0.9, MIN_PANE_WIDTH);
+    let s = split_rects(estreita, Dir::Row, 0.9, MIN_PANE_WIDTH, MIN_PANE_WIDTH);
     assert!((s.a.width() - s.b.width()).abs() < 0.01);
     assert!((s.a.width() + DIVIDER + s.b.width() - 500.0).abs() < 0.01);
 }
@@ -156,6 +154,17 @@ impl Workspace {
     fn set_selected_for_test(&mut self, c: Conversation) {
         self.focused_mut().conversation = Some(c);
     }
+}
+
+/// Quatro painéis em grade 2x2, em duas colunas empilhadas: `a`/`c` à esquerda, `b`/`d` à direita.
+fn cheio() -> Workspace {
+    let mut ws = Workspace::default();
+    ws.set_selected_for_test(conv("a"));
+    ws.place(conv("b"), 0, DropZone::Right);
+    ws.place(conv("c"), 0, DropZone::Bottom);
+    ws.place(conv("d"), 1, DropZone::Bottom);
+    assert_eq!(ws.pane_count(), MAX_PANES);
+    ws
 }
 
 fn retangulo() -> egui::Rect {
@@ -218,12 +227,10 @@ fn soltar_no_meio_ou_sem_espaco_substitui_a_conversa_do_painel() {
     assert_eq!(ws.focused().conversation, Some(conv("b")));
 
     // No máximo de painéis, soltar nas bordas também substitui o painel alvo.
-    ws.place(conv("c"), 0, DropZone::Right);
-    assert_eq!(ws.pane_count(), 2);
-    ws.place(conv("d"), 0, DropZone::Left);
+    let mut ws = cheio();
+    ws.place(conv("novo"), 0, DropZone::Left);
     assert_eq!(ws.pane_count(), MAX_PANES);
-    assert_eq!(ws.panes()[0].conversation, Some(conv("d")));
-    assert_eq!(ws.panes()[1].conversation, Some(conv("c")));
+    assert_eq!(ws.panes()[0].conversation, Some(conv("novo")));
     assert_eq!(ws.focused_index(), 0);
 }
 
@@ -247,10 +254,12 @@ fn conversa_nova_ao_lado_abre_painel_vazio_e_no_maximo_esvazia_o_outro() {
     assert!(ws.focused().conversation.is_none());
     assert_eq!(ws.panes()[0].conversation, Some(conv("a")));
 
+    let mut ws = cheio();
     ws.set_focus(0);
     let outro = ws.open_empty_beside();
     assert_eq!(outro, 1);
-    assert_eq!(ws.pane_count(), 2);
+    assert_eq!(ws.pane_count(), MAX_PANES);
+    assert!(ws.panes()[1].conversation.is_none());
     assert_eq!(ws.panes()[0].conversation, Some(conv("a")));
 }
 
@@ -269,7 +278,7 @@ fn saved_de(ws: &Workspace) -> SavedPanes {
 fn salvar_e_restaurar_devolve_os_mesmos_paineis_foco_e_proporcao() {
     let mut ws = dois_paineis();
     // Arrasta o divisor para guardar uma proporção diferente de 0,5.
-    ws.arrange(area(), egui::Id::unique("t"), &mut |_, _| 100.0);
+    ws.arrange(area(), egui::Id::unique("t"), &mut |_, _, _| 100.0);
     ws.set_focus(0);
     let saved = saved_de(&ws);
     assert_eq!(saved.panes.len(), 2);
@@ -322,6 +331,7 @@ fn layout_inconsistente_abre_com_um_painel_so() {
         "folhas a menos"
     );
     saved.layout = Some(Layout::Split {
+        dir: Dir::Row,
         ratio: 0.5,
         a: Box::new(Layout::Leaf(0)),
         b: Box::new(Layout::Leaf(5)),
@@ -342,6 +352,7 @@ fn proporcao_invalida_do_config_volta_ao_meio_e_foco_fora_do_intervalo_e_ajustad
     let mut saved = saved_de(&dois_paineis());
     saved.focus = 99;
     saved.layout = Some(Layout::Split {
+        dir: Dir::Row,
         ratio: f32::NAN,
         a: Box::new(Layout::Leaf(0)),
         b: Box::new(Layout::Leaf(1)),
@@ -359,9 +370,11 @@ fn foco_salvo_acompanha_o_indice_depois_de_tirar_painel_vazio() {
     let saved = SavedPanes {
         focus: 2,
         layout: Some(Layout::Split {
+            dir: Dir::Row,
             ratio: 0.4,
             a: Box::new(Layout::Leaf(0)),
             b: Box::new(Layout::Split {
+                dir: Dir::Row,
                 ratio: 0.5,
                 a: Box::new(Layout::Leaf(1)),
                 b: Box::new(Layout::Leaf(2)),
@@ -378,4 +391,229 @@ fn foco_salvo_acompanha_o_indice_depois_de_tirar_painel_vazio() {
     assert_eq!(ws.pane_count(), 2);
     assert_eq!(ws.focused().conversation, Some(conv("c")));
     assert_eq!(saved_de(&ws).panes.len(), 2);
+}
+
+fn soma_das_areas(rects: &[(usize, egui::Rect)]) -> f32 {
+    rects.iter().map(|(_, r)| r.width() * r.height()).sum()
+}
+
+fn sem_sobreposicao(rects: &[(usize, egui::Rect)]) -> bool {
+    rects.iter().enumerate().all(|(i, (_, a))| {
+        rects
+            .iter()
+            .skip(i + 1)
+            .all(|(_, b)| a.intersect(*b).width() <= 0.01 || a.intersect(*b).height() <= 0.01)
+    })
+}
+
+#[test]
+fn soltar_embaixo_ou_em_cima_empilha_os_paineis() {
+    let mut ws = Workspace::default();
+    ws.set_selected_for_test(conv("a"));
+    ws.place(conv("b"), 0, DropZone::Bottom);
+    ws.place(conv("c"), 0, DropZone::Top);
+    let rects = ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    let dono = |i: usize| rects.iter().find(|(p, _)| *p == i).unwrap().1;
+    assert!(dono(2).bottom() <= dono(0).top(), "c fica acima de a");
+    assert!(dono(0).bottom() <= dono(1).top(), "b fica abaixo de a");
+    assert!((dono(0).width() - area().width()).abs() < 0.01);
+}
+
+#[test]
+fn grade_de_quatro_paineis_cobre_a_janela_sem_sobrepor() {
+    let mut ws = cheio();
+    let rects = ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    assert_eq!(rects.len(), 4);
+    assert!(sem_sobreposicao(&rects));
+    for (_, r) in &rects {
+        assert!(r.width() >= MIN_PANE_WIDTH - 0.01, "{r:?}");
+        assert!(r.height() >= MIN_PANE_HEIGHT - 0.01, "{r:?}");
+        assert!(area().contains_rect(*r));
+    }
+    assert!(soma_das_areas(&rects) < area().width() * area().height());
+}
+
+#[test]
+fn tres_paineis_dividem_a_janela_minima() {
+    // Janela mínima do app: 3 painéis lado a lado não cabem, mas a divisão recusa em vez de espremer.
+    let mut ws = Workspace::default();
+    ws.set_selected_for_test(conv("a"));
+    let estreita = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 500.0));
+    ws.place(conv("b"), 0, DropZone::Right);
+    let rects = ws.arrange(estreita, egui::Id::unique("t"), &mut sem_arrasto);
+    ws.set_rects(&rects);
+    // Cada painel tem 346 de largura: não dá para dividir de novo na horizontal.
+    assert!(!ws.can_split_at(0, Dir::Row));
+    // Na vertical cabem dois de 240 (2 * 240 + 8 = 488 <= 500).
+    assert!(ws.can_split_at(0, Dir::Column));
+    assert_eq!(ws.open_beside(conv("c")), 2);
+    assert_eq!(ws.pane_count(), 3);
+    let rects = ws.arrange(estreita, egui::Id::unique("t"), &mut sem_arrasto);
+    assert!(sem_sobreposicao(&rects));
+    assert!(
+        rects
+            .iter()
+            .all(|(_, r)| r.width() >= MIN_PANE_WIDTH - 0.01)
+    );
+}
+
+#[test]
+fn painel_pequeno_demais_recusa_dividir_e_a_zona_vira_substituir() {
+    let pequeno = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 300.0));
+    assert_eq!(
+        drop_zone(pequeno, egui::pos2(10.0, 150.0), true),
+        DropZone::Center
+    );
+    assert_eq!(
+        drop_zone(pequeno, egui::pos2(250.0, 10.0), true),
+        DropZone::Center
+    );
+    assert!(!can_split_rect(pequeno, true));
+    let largo = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 300.0));
+    assert_eq!(
+        drop_zone(largo, egui::pos2(10.0, 150.0), true),
+        DropZone::Left
+    );
+    // Em cima só vale se a altura comporta dois painéis.
+    assert_eq!(
+        drop_zone(largo, egui::pos2(450.0, 10.0), true),
+        DropZone::Center
+    );
+    let alto = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 700.0));
+    assert_eq!(
+        drop_zone(alto, egui::pos2(250.0, 10.0), true),
+        DropZone::Top
+    );
+    assert_eq!(
+        drop_zone(alto, egui::pos2(250.0, 690.0), true),
+        DropZone::Bottom
+    );
+}
+
+#[test]
+fn fechar_no_meio_da_arvore_recolhe_o_pai_e_o_irmao_ocupa_o_espaco() {
+    let mut ws = cheio();
+    // Colunas `a/c` e `b/d`. Fechar `b` recolhe a coluna da direita: `d` ocupa ela inteira.
+    assert!(ws.close(1));
+    assert_eq!(ws.pane_count(), 3);
+    let rects = ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    assert!(sem_sobreposicao(&rects));
+    let conversas: Vec<_> = ws
+        .panes()
+        .iter()
+        .map(|p| p.conversation.clone().unwrap().1)
+        .collect();
+    assert_eq!(conversas, ["a", "c", "d"]);
+    let dono = |i: usize| rects.iter().find(|(p, _)| *p == i).unwrap().1;
+    assert!(
+        (dono(2).height() - area().height()).abs() < 0.01,
+        "d ocupa a coluna inteira"
+    );
+    assert!(dono(0).bottom() <= dono(1).top(), "a e c seguem empilhados");
+    assert!(ws.close(0));
+    assert!(ws.close(0));
+    assert_eq!(ws.pane_count(), 1);
+}
+
+#[test]
+fn arrastar_divisor_vertical_muda_a_altura_e_respeita_o_minimo() {
+    let mut ws = Workspace::default();
+    ws.set_selected_for_test(conv("a"));
+    ws.place(conv("b"), 0, DropZone::Bottom);
+    let id = egui::Id::unique("t");
+    let r = ws.arrange(area(), id, &mut |_, _, d| {
+        assert_eq!(d, Dir::Column);
+        50.0
+    });
+    assert!(
+        (r[0].1.height() - (296.0 + 50.0)).abs() < 0.01,
+        "{:?}",
+        r[0].1
+    );
+    let r = ws.arrange(area(), id, &mut |_, _, _| 100_000.0);
+    assert!((r[1].1.height() - MIN_PANE_HEIGHT).abs() < 0.01);
+    let r = ws.arrange(area(), id, &mut |_, _, _| -100_000.0);
+    assert!((r[0].1.height() - MIN_PANE_HEIGHT).abs() < 0.01);
+}
+
+#[test]
+fn divisor_respeita_o_minimo_dos_paineis_aninhados() {
+    // a | (b / c): arrastar o divisor externo para a direita não pode espremer b e c.
+    let mut ws = Workspace::default();
+    ws.set_selected_for_test(conv("a"));
+    ws.place(conv("b"), 0, DropZone::Right);
+    ws.place(conv("c"), 1, DropZone::Bottom);
+    let id = egui::Id::unique("t");
+    let r = ws.arrange(area(), id, &mut |_, _, d| {
+        if d == Dir::Row { 100_000.0 } else { 0.0 }
+    });
+    for (_, rect) in &r {
+        assert!(rect.width() >= MIN_PANE_WIDTH - 0.01, "{rect:?}");
+    }
+}
+
+#[test]
+fn foco_anda_para_o_vizinho_do_lado_pedido() {
+    let mut ws = cheio();
+    let rects = ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    ws.set_rects(&rects);
+    // Grade 2x2: a(0) b(1) em cima; c(2) d(3) embaixo (duas colunas empilhadas).
+    ws.set_focus(0);
+    assert_eq!(ws.focus_toward(Side::Right), Some(1));
+    assert_eq!(ws.focus_toward(Side::Down), Some(3));
+    assert_eq!(ws.focus_toward(Side::Left), Some(2));
+    assert_eq!(ws.focus_toward(Side::Up), Some(0));
+    // Na borda não há vizinho e o foco fica.
+    assert_eq!(ws.focus_toward(Side::Up), None);
+    assert_eq!(ws.focus_toward(Side::Left), None);
+    assert_eq!(ws.focused_index(), 0);
+}
+
+#[test]
+fn vizinho_prefere_o_mais_alinhado() {
+    // a ocupa a esquerda inteira; b e c se empilham à direita.
+    let a = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 100.0));
+    let b = egui::Rect::from_min_max(egui::pos2(108.0, 0.0), egui::pos2(300.0, 90.0));
+    let c = egui::Rect::from_min_max(egui::pos2(108.0, 98.0), egui::pos2(300.0, 200.0));
+    let rects = [(0, a), (1, b), (2, c)];
+    assert_eq!(neighbor(&rects, 0, Side::Right), Some(1));
+    assert_eq!(neighbor(&rects, 2, Side::Left), Some(0));
+    assert_eq!(neighbor(&rects, 2, Side::Up), Some(1));
+    assert_eq!(neighbor(&rects, 1, Side::Down), Some(2));
+    assert_eq!(neighbor(&rects, 0, Side::Left), None);
+    assert_eq!(neighbor(&rects, 9, Side::Left), None);
+}
+
+#[test]
+fn layout_salvo_antes_da_etapa_6_continua_valendo_como_lado_a_lado() {
+    let toml = "focus = 0\n[layout.Split]\nratio = 0.4\n[layout.Split.a]\nLeaf = 0\n[layout.Split.b]\nLeaf = 1\n";
+    let saved: SavedPanes = toml::from_str(toml).unwrap();
+    match saved.layout {
+        Some(Layout::Split { dir, .. }) => assert_eq!(dir, Dir::Row),
+        outro => panic!("{outro:?}"),
+    }
+}
+
+#[test]
+fn grade_salva_e_restaurada_mantem_a_direcao_dos_divisores() {
+    let ws = cheio();
+    let saved = ws.to_saved();
+    let texto = toml::to_string(&saved).unwrap();
+    let volta: SavedPanes = toml::from_str(&texto).unwrap();
+    assert_eq!(volta, saved);
+    let mut refeito = Workspace::from_saved(&volta, |_| true).unwrap();
+    let mut original = cheio();
+    let a = original.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    let b = refeito.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    assert_eq!(a, b);
+}
+
+#[test]
+fn mais_de_quatro_paineis_salvos_abrem_com_um_so() {
+    let mut saved = cheio().to_saved();
+    saved.panes.push(SavedPane {
+        provider: Provider::Claude,
+        id: "e".into(),
+    });
+    assert!(Workspace::from_saved(&saved, |_| true).is_none());
 }

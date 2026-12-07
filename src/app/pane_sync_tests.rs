@@ -2,7 +2,7 @@
 
 use eframe::egui;
 
-use super::panes::{DropZone, Layout, SavedPane, SavedPanes};
+use super::panes::{Dir, DropZone, Layout, SavedPane, SavedPanes};
 use super::{Action, Config, PrumoApp, Workers};
 use crate::model::{Provider, Thread};
 
@@ -23,6 +23,7 @@ fn salvos() -> SavedPanes {
     SavedPanes {
         focus: 1,
         layout: Some(Layout::Split {
+            dir: Dir::Row,
             ratio: 0.4,
             a: Box::new(Layout::Leaf(0)),
             b: Box::new(Layout::Leaf(1)),

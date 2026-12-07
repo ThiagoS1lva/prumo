@@ -164,8 +164,8 @@ fn o_divisor_nao_deixa_a_area_encolher_abaixo_do_minimo_por_painel() {
 
 /// O limite de painéis é a constante do modelo; o teste fixa o número esperado nesta etapa.
 #[test]
-fn limite_de_paineis_desta_etapa_e_dois() {
-    assert_eq!(MAX_PANES, 2);
+fn limite_de_paineis_desta_etapa_e_quatro() {
+    assert_eq!(MAX_PANES, 4);
 }
 
 #[test]
@@ -301,6 +301,11 @@ fn acao_de_soltar_aplica_no_painel_e_nao_duplica() {
     let ctx = egui::Context::default();
     let (mut app, a, b) = app_com_dois_paineis(&ctx);
     // No máximo de painéis, soltar sobre o painel 0 substitui a conversa dele.
+    for id in ["c", "d"] {
+        app.workspace
+            .place((Provider::Codex, id.into()), 0, DropZone::Bottom);
+    }
+    assert_eq!(app.workspace.pane_count(), MAX_PANES);
     app.actions.push(Action::PlaceInPane(
         Provider::Antigravity,
         "x".into(),
@@ -308,7 +313,7 @@ fn acao_de_soltar_aplica_no_painel_e_nao_duplica() {
         DropZone::Left,
     ));
     app.apply_actions(&ctx);
-    assert_eq!(app.workspace.pane_count(), 2);
+    assert_eq!(app.workspace.pane_count(), MAX_PANES);
     assert_eq!(
         app.workspace.panes()[0].conversation,
         Some((Provider::Antigravity, "x".into()))
@@ -318,7 +323,7 @@ fn acao_de_soltar_aplica_no_painel_e_nao_duplica() {
         .push(Action::PlaceInPane(Provider::Codex, b, 0, DropZone::Center));
     app.apply_actions(&ctx);
     assert_eq!(app.workspace.focused_index(), 1);
-    assert_eq!(app.workspace.pane_count(), 2);
+    assert_eq!(app.workspace.pane_count(), MAX_PANES);
     let _ = a;
 }
 

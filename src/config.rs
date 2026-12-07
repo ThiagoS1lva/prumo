@@ -427,7 +427,7 @@ mod tests {
 #[cfg(test)]
 mod paineis_tests {
     use super::*;
-    use crate::app::panes::{Layout, SavedPanes};
+    use crate::app::panes::{Dir, Layout, SavedPanes};
 
     fn com_dois_paineis() -> Config {
         let mut config = Config::default();
@@ -441,6 +441,7 @@ mod paineis_tests {
         config.panes = SavedPanes {
             focus: 1,
             layout: Some(Layout::Split {
+                dir: Dir::Row,
                 ratio: 0.25,
                 a: Box::new(Layout::Leaf(0)),
                 b: Box::new(Layout::Leaf(1)),

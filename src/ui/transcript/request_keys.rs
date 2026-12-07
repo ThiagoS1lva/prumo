@@ -20,6 +20,13 @@ pub(crate) fn remember_composer(ctx: &egui::Context, chat_id: &str, edit_id: egu
     ctx.data_mut(|d| d.insert_temp(composer_key(chat_id), edit_id));
 }
 
+/// Pede o foco do teclado para o campo do compositor da conversa (se ele já foi desenhado).
+pub(crate) fn focus_composer(ctx: &egui::Context, chat_id: &str) {
+    if let Some(id) = ctx.data(|d| d.get_temp::<egui::Id>(composer_key(chat_id))) {
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
+}
+
 /// Aplica os atalhos ao pedido mais antigo da conversa. Devolve a resposta a enviar, se houver.
 pub(crate) fn request_shortcuts(ctx: &egui::Context, chat: &mut ChatSession) -> Option<Answer> {
     let Some(RequestKind::Questions(questions)) = chat.approvals.first_mut().map(|a| &mut a.kind)
