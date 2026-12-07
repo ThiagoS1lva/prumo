@@ -537,6 +537,48 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
 .proj-note b{color:var(--text);font-weight:600}
 .uso-foot{font-size:11.5px;color:var(--text-3);display:flex;gap:8px;align-items:center}
 .hide{display:none!important}
+/* ---------- painéis com abas (v0.17, proposta) ---------- */
+.panes{flex:1;display:flex;gap:8px;min-height:0;padding:0;background:var(--bg-base);position:relative}
+.panes .pn{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg-panel);border:1px solid var(--border-strong);border-radius:var(--r-lg);overflow:hidden;position:relative}
+.panes .pn.focus{border:1.5px solid #F59E0B}
+.pn-bar{height:32px;display:flex;align-items:flex-end;gap:2px;padding:0 6px 0 4px;border-bottom:1px solid var(--border);background:var(--bg-base);flex:none;cursor:grab}
+.pn-bar .grip{align-self:center;width:14px;height:14px;margin:0 2px 0 4px;color:var(--text-3);display:grid;grid-template-columns:repeat(2,3px);gap:2px;place-content:center;flex:none}
+.pn-bar .grip i{width:3px;height:3px;border-radius:50%;background:currentColor}
+.pn-tabs{display:flex;gap:2px;min-width:0;flex:1;align-items:flex-end;overflow:hidden}
+.pn-tab{position:relative;flex:0 1 auto;min-width:96px;display:flex;align-items:center;gap:7px;height:27px;max-width:190px;padding:0 8px 0 10px;border-radius:7px 7px 0 0;color:var(--text-2);font-size:12.5px;border:1px solid transparent;border-bottom:0;cursor:pointer}
+.pn-tab:hover{background:var(--bg-hover);color:var(--text)}
+.pn-tab.on{background:var(--bg-panel);color:var(--text);border-color:var(--border);margin-bottom:-1px;height:28px}
+.pn-tab.on::before{content:"";position:absolute;left:8px;right:8px;top:0;height:2px;border-radius:0 0 2px 2px;background:var(--c)}
+.pn-tab .pv{width:12px;height:12px;border-radius:50%;background:var(--c);flex:none;opacity:.9}
+.pn-tab .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.pn-tab .ts{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:14px;height:14px}
+.pn-tab .ts.warn{background:var(--amber);color:#1a1200;border-radius:7px;font-size:10px;font-weight:700;padding:0 4px}
+.pn-tab .ts.okk{color:var(--green);font-size:12px}
+.pn-tab .tx{flex:none;width:16px;height:16px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-3);opacity:0}
+.pn-tab:hover .tx,.pn-tab.on .tx{opacity:1}
+.pn-tab .tx:hover{background:var(--bg-active);color:var(--text)}
+.pn-add{align-self:center;width:22px;height:22px;border-radius:6px;color:var(--text-2);display:inline-flex;align-items:center;justify-content:center;flex:none}
+.pn-add:hover{background:var(--bg-hover);color:var(--text)}
+.pn-end{display:flex;align-items:center;gap:6px;align-self:center;flex:none;padding-left:4px}
+.pn-end .warn-folder{color:var(--amber);font-size:11.5px}
+.pn-body{flex:1;min-height:0;display:flex;flex-direction:column}
+.pn-view{flex:1;min-height:0;display:none;flex-direction:column}
+.pn-view.on{display:flex}
+.pn-view .msgs{flex:1;overflow:auto;padding:16px 18px;display:flex;flex-direction:column;gap:12px}
+.pn-view .u{align-self:flex-end;max-width:80%;background:var(--bg-surface);border:1px solid var(--border);border-radius:10px;padding:8px 11px;color:var(--text)}
+.pn-view .a{max-width:92%;color:var(--text-2);line-height:1.5}
+.pn-view .comp{margin:0 14px 14px;border:1px solid var(--border-strong);border-radius:10px;background:var(--bg-surface);padding:10px 12px;color:var(--text-3)}
+.pn-confirm{position:absolute;z-index:6;top:38px;left:50%;transform:translateX(-50%);width:300px;background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:10px;padding:12px;box-shadow:0 12px 32px rgba(0,0,0,.5);display:none}
+.pn-confirm.show{display:block}
+.pn-confirm p{margin:0 0 10px;color:var(--text-2);line-height:1.45}
+.pn-confirm .row{display:flex;gap:8px;justify-content:flex-end}
+.pn-confirm .btn{padding:5px 11px;border-radius:7px;border:1px solid var(--border-strong);background:var(--bg-panel)}
+.pn-confirm .btn.danger{background:var(--red);border-color:var(--red);color:#1a0705}
+.drop-demo{position:absolute;inset:32px 0 0 0;z-index:5;display:none;pointer-events:none}
+.drop-demo.show{display:block}
+.drop-demo .zone{position:absolute;inset:6px;border-radius:8px;border:1.5px solid #F59E0B;background:rgba(245,158,11,.16);display:flex;align-items:center;justify-content:center;font-size:15px;color:var(--text)}
+.drop-demo .chip{position:absolute;right:26%;bottom:22%;background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:6px;padding:4px 8px;font-size:13px}
+.drop-demo .tabghost{position:absolute;left:440px;top:-30px;display:flex;height:27px;align-items:center;padding:0 10px;border:1.5px dashed #F59E0B;border-radius:7px 7px 0 0;color:#F59E0B;font-size:12px}
 </style>
 </head>
 <body>
@@ -547,6 +589,8 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
     <button data-screen="empty">Nova conversa</button>
     <button data-screen="settings">Configurações</button>
     <button data-screen="tokens">Tokens</button>
+    <button data-screen="panes">Painéis com abas</button>
+    <button id="demoDrop">Soltar no centro</button>
     <button id="demoUso">Uso de tokens</button>
   </div>
   <div class="grp"><b>Painel</b>
@@ -871,6 +915,45 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
 
 
     <!-- ====== TOKENS ====== -->
+    <!-- painéis com abas (proposta da v0.17) -->
+    <section class="card main hide" id="scr-panes" style="padding:8px;background:var(--bg-outside)">
+      <div class="panes">
+        <div class="pn focus" id="pn-a">
+          <div class="pn-bar" title="Arraste a faixa para mover o painel">
+            <span class="grip"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+            <div class="pn-tabs">
+              <div class="pn-tab on" data-tab="t1" style="--c:#CF6B47"><span class="pv"></span><span class="tt">Paleta nova e configurações</span><span class="ts"><span class="dot pulse"></span></span><span class="tx" data-x="t1" data-running="1" title="Fechar aba">&times;</span></div>
+              <div class="pn-tab" data-tab="t2" style="--c:#9B87F5"><span class="pv"></span><span class="tt">Revisar migração do banco</span><span class="ts warn" title="Aguardando você">1</span><span class="tx" data-x="t2" title="Fechar aba">&times;</span></div>
+              <div class="pn-tab" data-tab="t3" style="--c:#3F88FC"><span class="pv"></span><span class="tt">Testes do parser</span><span class="ts okk" title="Concluído">&#10003;</span><span class="tx" data-x="t3" title="Fechar aba">&times;</span></div>
+              <button class="pn-add" title="Nova conversa nesta aba">+</button>
+            </div>
+            <div class="pn-end"><span class="dot amber" title="Mesma pasta do outro painel: os dois agentes podem editar os mesmos arquivos"></span><button class="pn-add" title="Fechar painel">&times;</button></div>
+          </div>
+          <div class="pn-confirm" id="pn-confirm">
+            <p><b>Esta conversa está rodando.</b><br>Fechar a aba não encerra o agente: ele continua em segundo plano e a conversa fica na barra lateral.</p>
+            <div class="row"><button class="btn" id="pn-cancel">Cancelar</button><button class="btn danger" id="pn-ok">Fechar aba</button></div>
+          </div>
+          <div class="pn-body">
+            <div class="pn-view on" data-view="t1"><div class="msgs"><div class="u">Troque as superfícies por cinzas neutros.</div><div class="a">Troquei as superfícies e deixei o terracota só para foco e seleção. Rodando os testes agora…</div></div><div class="comp">Peça algo ao Claude…</div></div>
+            <div class="pn-view" data-view="t2"><div class="msgs"><div class="u">A migração mexe na tabela de usuários?</div><div class="a">Mexe. Preciso rodar um comando no banco: <b>Permitir?</b> (o cartão de aprovação aparece aqui, na aba, e o ponto âmbar avisa mesmo com outra aba aberta).</div></div><div class="comp">Peça algo ao Codex…</div></div>
+            <div class="pn-view" data-view="t3"><div class="msgs"><div class="u">Rode os testes do parser.</div><div class="a">47 testes passaram. Nenhuma falha.</div></div><div class="comp">Peça algo ao Antigravity…</div></div>
+          </div>
+          <div class="drop-demo" id="drop-demo"><span class="tabghost">+ nova aba</span><div class="zone">Abrir em nova aba</div><span class="chip">Conversa arrastada</span></div>
+        </div>
+        <div class="pn" id="pn-b">
+          <div class="pn-bar">
+            <span class="grip"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+            <div class="pn-tabs">
+              <div class="pn-tab on" style="--c:#CF6B47"><span class="pv"></span><span class="tt">Ajustar atalhos de foco</span><span class="ts okk">&#10003;</span><span class="tx">&times;</span></div>
+              <button class="pn-add" title="Nova conversa nesta aba">+</button>
+            </div>
+            <div class="pn-end"><button class="pn-add" title="Fechar painel">&times;</button></div>
+          </div>
+          <div class="pn-body"><div class="pn-view on"><div class="msgs"><div class="u">Ctrl+Alt+setas deve mover o foco.</div><div class="a">Pronto: o foco vai para o painel vizinho e para o compositor dele.</div></div><div class="comp">Peça algo ao Claude…</div></div></div>
+        </div>
+      </div>
+    </section>
+
     <section class="card main hide" id="scr-tokens">
       <div class="tok scroll" style="flex:1">
         <h2>Superfícies</h2>
@@ -1225,7 +1308,7 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const st={screen:'chat',panel:'md',set:'geral'};
 function render(){
-  ['chat','empty','tokens'].forEach(s=>$('#scr-'+s).classList.toggle('hide',st.screen!==s));
+  ['chat','empty','tokens','panes'].forEach(s=>$('#scr-'+s).classList.toggle('hide',st.screen!==s));
   $('#scrim-settings').classList.toggle('show',!!st.settings);
   const showTools=st.screen==='chat'||st.screen==='empty';
   $('#side').classList.toggle('hide',!showTools);
@@ -1252,6 +1335,25 @@ $$('[data-side-tab]').forEach(b=>b.onclick=()=>{
   render();
 });
 $$('[data-panel-link]').forEach(b=>b.onclick=()=>{st.panel=b.dataset.panelLink;if(st.screen!=='chat'&&st.screen!=='empty')st.screen='chat';render()});
+
+function selectTab(id){
+  $$('#pn-a .pn-tab').forEach(t=>t.classList.toggle('on',t.dataset.tab===id));
+  $$('#pn-a .pn-view').forEach(v=>v.classList.toggle('on',v.dataset.view===id));
+}
+let closing=null;
+$$('#pn-a .pn-tab').forEach(t=>t.onclick=e=>{if(e.target.closest('.tx'))return;selectTab(t.dataset.tab);$('#pn-confirm').classList.remove('show')});
+function closeTab(id){
+  const t=$('#pn-a .pn-tab[data-tab="'+id+'"]'),v=$('#pn-a .pn-view[data-view="'+id+'"]');
+  const wasOn=t.classList.contains('on');t.remove();v.remove();
+  if(wasOn){const n=$('#pn-a .pn-tab');if(n)selectTab(n.dataset.tab)}
+}
+$$('#pn-a .tx').forEach(x=>x.onclick=e=>{
+  e.stopPropagation();
+  if(x.dataset.running){closing=x.dataset.x;$('#pn-confirm').classList.add('show')}else closeTab(x.dataset.x);
+});
+$('#pn-cancel').onclick=()=>$('#pn-confirm').classList.remove('show');
+$('#pn-ok').onclick=()=>{if(closing)closeTab(closing);closing=null;$('#pn-confirm').classList.remove('show')};
+$('#demoDrop').onclick=()=>{st.screen='panes';st.settings=false;render();$('#drop-demo').classList.toggle('show')};
 $$('[data-set]').forEach(b=>b.onclick=()=>{st.set=b.dataset.set;render()});
 $$('[data-goto-settings]').forEach(b=>b.onclick=()=>{st.settings=true;st.set=b.dataset.gotoSettings;render()});
 $$('.rail .r').forEach(r=>r.onclick=()=>{
