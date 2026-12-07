@@ -146,7 +146,10 @@ impl PrumoApp {
                     if let Ok(usage) = &result {
                         // O rastreador observa sempre (para não acumular avisos velhos), mas só
                         // notifica com a opção ligada.
-                        for alert in self.alerts.observe(provider, usage, at) {
+                        for alert in
+                            self.alerts
+                                .observe_for(self.config.language, provider, usage, at)
+                        {
                             if self.config.notifications {
                                 crate::alerts::show(&self.toast_app_id, alert);
                             }
@@ -189,7 +192,10 @@ impl PrumoApp {
                 Update::Github { path, result, at } => {
                     if let Ok(snap) = &result {
                         let name = projects::project_name(&path);
-                        for alert in self.github_alerts.observe(&path, &name, snap) {
+                        for alert in
+                            self.github_alerts
+                                .observe_for(self.config.language, &path, &name, snap)
+                        {
                             if self.config.notifications {
                                 crate::alerts::show(&self.toast_app_id, alert);
                             }
@@ -481,7 +487,10 @@ impl PrumoApp {
         let now = Utc::now();
         state.at = Some(now);
         let usage = usage.clone();
-        for alert in self.alerts.observe(Provider::Claude, &usage, now) {
+        for alert in self
+            .alerts
+            .observe_for(self.config.language, Provider::Claude, &usage, now)
+        {
             if self.config.notifications {
                 crate::alerts::show(&self.toast_app_id, alert);
             }
@@ -493,7 +502,10 @@ impl PrumoApp {
         let state = self.usage.entry(provider).or_default();
         state.result = Some(Ok(usage.clone()));
         state.at = Some(now);
-        for alert in self.alerts.observe(provider, &usage, now) {
+        for alert in self
+            .alerts
+            .observe_for(self.config.language, provider, &usage, now)
+        {
             if self.config.notifications {
                 crate::alerts::show(&self.toast_app_id, alert);
             }
@@ -540,7 +552,7 @@ impl PrumoApp {
         cwd: Option<&std::path::Path>,
     ) -> Vec<SlashCommand> {
         if provider == Provider::Codex {
-            let mut commands = commands::local_commands(provider, None);
+            let mut commands = commands::local_commands_for(self.config.language, provider, None);
             if let Some(cwd) = cwd {
                 self.request_codex_skills(cwd, false);
                 if let Some(CodexSkillCatalog::Ready(skills)) = self.codex_skills.get(cwd) {
@@ -570,7 +582,7 @@ impl PrumoApp {
         }
         self.local_command_cache
             .entry((provider, cwd_key))
-            .or_insert_with(|| commands::local_commands(provider, cwd))
+            .or_insert_with(|| commands::local_commands_for(self.config.language, provider, cwd))
             .clone()
     }
 }

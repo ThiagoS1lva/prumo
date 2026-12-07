@@ -133,6 +133,7 @@ fn run(
 }
 
 /// Fecha o app, aplica a atualização baixada e reabre.
+#[allow(dead_code)]
 pub fn apply_and_restart(package: &VelopackAsset) -> Result<(), String> {
     apply_and_restart_for(Language::PtBr, package)
 }

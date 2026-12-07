@@ -53,6 +53,7 @@ impl SlashCommand {
     }
 }
 
+#[allow(dead_code)]
 pub const CODEX_BUILTINS: [(&str, &str, Option<&str>); 5] = [
     ("skills", "Listar as skills deste projeto", None),
     ("model", "Escolher o modelo e o esforço da conversa", None),
@@ -353,6 +354,7 @@ fn agy_builtins(lang: Language) -> [(&'static str, &'static str); 11] {
 }
 
 /// Lê comandos e skills localmente (somente leitura) para resposta instantânea no compositor.
+#[allow(dead_code)]
 pub fn local_commands(provider: Provider, cwd: Option<&Path>) -> Vec<SlashCommand> {
     local_commands_for(Language::PtBr, provider, cwd)
 }

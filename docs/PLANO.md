@@ -12,7 +12,7 @@
 | Instalação | Instalador `.exe` com auto-update (Velopack), publicado nas GitHub Releases. |
 | Repositório | Público, `ThiagoS1lva/prumo`. |
 | UI | GUI nativa com `eframe`/`egui`. Só tema escuro. Janela sem moldura nativa com barra de título customizada (sem bandeja) que lembra tamanho e posição. |
-| Idioma | Strings da UI em PT-BR direto no código, sem sistema de i18n. Identificadores em inglês; comentários e commits em português. |
+| Idioma | Strings da UI em PT-BR e EN via `src/i18n/` (`Config::language`, selecionável em Configurações → Geral). Identificadores em inglês; comentários e commits em português. |
 | Providers | Só Claude e Antigravity. |
 | Relação com o t7code | Só referência. Nada é compartilhado (banco, formato, código). |
 | Configuração | Por máquina, em `%APPDATA%\prumo\config.toml`, sem sincronização. |

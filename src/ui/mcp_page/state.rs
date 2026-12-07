@@ -705,7 +705,6 @@ impl SaveJob {
 #[cfg(test)]
 mod tests {
     use super::{McpTaskResult, McpUiState, TestState, can_test, test_key};
-    use crate::i18n::{Language, mcp as i18n};
     use crate::model::Provider;
     use crate::sources::mcp::{McpScope, McpServer, McpStatus, McpTransport};
     use crate::sources::mcp_probe::ProbeResult;

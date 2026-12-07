@@ -57,6 +57,7 @@ pub fn short_local_for(lang: Language, at: DateTime<Utc>) -> String {
 }
 
 /// Data e hora local completas: "04/12/2026 14:00" (PT-BR) ou "12/04/2026 14:00" (EN).
+#[allow(dead_code)]
 pub fn full_local(at: DateTime<Utc>) -> String {
     full_local_for(Language::PtBr, at)
 }

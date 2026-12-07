@@ -169,7 +169,12 @@ impl eframe::App for PrumoApp {
                                         && !self.confirm_close
                                         && self.confirm_delete.is_none()
                                         && !self.allow_close;
-                                    self.terminal_panel.show(ui, project, interactive);
+                                    self.terminal_panel.show_for(
+                                        ui,
+                                        project,
+                                        interactive,
+                                        self.config.language,
+                                    );
                                 }
                             }
                         });
@@ -185,7 +190,8 @@ impl eframe::App for PrumoApp {
             self.usage_modal(ui.ctx());
         }
         if !self.confirm_close && self.confirm_delete.is_none() {
-            self.terminal_panel.stop_dialog(&ctx);
+            self.terminal_panel
+                .stop_dialog_for(&ctx, self.config.language);
         }
         if self.confirm_close {
             self.close_dialog(&ctx);

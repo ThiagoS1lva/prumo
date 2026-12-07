@@ -43,6 +43,7 @@ pub const MODES: [(&str, &str); 4] = [
     ("bypassPermissions", "Acesso total"),
 ];
 
+#[allow(dead_code)]
 pub fn mode_label(mode: &str) -> &str {
     MODES
         .iter()

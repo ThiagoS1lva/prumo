@@ -561,11 +561,6 @@ fn item_ui(
     op
 }
 
-/// Desenha o cartão e devolve o que o usuário pediu.
-pub fn card(ui: &mut egui::Ui, sync: &mut SyncUi, busy: bool) -> Option<SyncOp> {
-    card_for(ui, sync, busy, Language::PtBr)
-}
-
 /// Desenha o cartão no idioma pedido e devolve o que o usuário pediu.
 pub fn card_for(
     ui: &mut egui::Ui,

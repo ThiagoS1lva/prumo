@@ -197,6 +197,7 @@ impl WorkflowRun {
         }
     }
 
+    #[allow(dead_code)]
     pub fn status_label(&self) -> &'static str {
         self.status_label_for(Language::PtBr)
     }
