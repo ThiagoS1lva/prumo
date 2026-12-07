@@ -75,7 +75,9 @@ impl PrumoApp {
 
     /// Página "Servidores MCP" do modal de configurações.
     pub(crate) fn mcp_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let lang = self.config.language;
         let cwd = self.active_mcp_cwd();
+        self.mcp.language = lang;
         self.mcp.codex_binary = self.config.codex_binary.clone();
         self.mcp.ensure_loaded(self.selected_cwd(), ctx);
         if self.mcp.sync.stale && self.mcp.busy.is_none() {
@@ -86,8 +88,11 @@ impl PrumoApp {
         ui.horizontal(|ui| {
             crate::ui::settings::page_title(
                 ui,
-                "Servidores MCP",
-                "Os servidores do Claude, do Antigravity e do Codex, com o projeto da conversa aberta.",
+                lang.t("Servidores MCP", "MCP Servers"),
+                lang.t(
+                    "Os servidores do Claude, do Antigravity e do Codex, com o projeto da conversa aberta.",
+                    "Servers from Claude, Antigravity, and Codex, including the active conversation's project.",
+                ),
             );
             if self.mcp.loading || busy {
                 ui.add(egui::Spinner::new().size(13.0));

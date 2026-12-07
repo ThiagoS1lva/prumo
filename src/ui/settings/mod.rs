@@ -1,6 +1,7 @@
 //! Modal de configurações: navegação à esquerda e uma página por assunto (docs/DESIGN.md,
 //! seção 6.6). Tamanho fixo, proporcional à janela; cada mudança é salva na hora.
 
+mod about_page;
 mod pages;
 
 use eframe::egui::{
@@ -9,6 +10,7 @@ use eframe::egui::{
 };
 
 use crate::app::{Action, PrumoApp};
+use crate::i18n::{self, Language};
 use crate::model::Provider;
 use crate::ui::style;
 use crate::ui::widgets::{self, SolarIcon};
@@ -46,17 +48,17 @@ impl SettingsPage {
         }
     }
 
-    fn label(self) -> &'static str {
+    fn label(self, lang: Language) -> &'static str {
         match self {
-            SettingsPage::Geral => "Geral",
-            SettingsPage::Avisos => "Avisos",
-            SettingsPage::Cotas => "Cotas",
+            SettingsPage::Geral => lang.t("Geral", "General"),
+            SettingsPage::Avisos => lang.t("Avisos", "Notifications"),
+            SettingsPage::Cotas => lang.t("Cotas", "Quotas"),
             SettingsPage::Claude => "Claude",
             SettingsPage::Antigravity => "Antigravity",
             SettingsPage::Codex => "Codex",
-            SettingsPage::Mcp => "Servidores MCP",
+            SettingsPage::Mcp => lang.t("Servidores MCP", "MCP Servers"),
             SettingsPage::Github => "GitHub",
-            SettingsPage::Sobre => "Sobre o Prumo",
+            SettingsPage::Sobre => lang.t("Sobre o Prumo", "About Prumo"),
         }
     }
 
@@ -75,9 +77,10 @@ impl SettingsPage {
     }
 }
 
-/// Grupos da navegação, na ordem do DESIGN.md.
-const NAV: [(&str, &[SettingsPage]); 4] = [
+/// Grupos da navegação, na ordem do DESIGN.md: `(título pt, título en, páginas)`.
+const NAV: [(&str, &str, &[SettingsPage]); 4] = [
     (
+        "App",
         "App",
         &[
             SettingsPage::Geral,
@@ -87,6 +90,7 @@ const NAV: [(&str, &[SettingsPage]); 4] = [
     ),
     (
         "Agentes",
+        "Agents",
         &[
             SettingsPage::Claude,
             SettingsPage::Antigravity,
@@ -94,8 +98,8 @@ const NAV: [(&str, &[SettingsPage]); 4] = [
             SettingsPage::Mcp,
         ],
     ),
-    ("Integrações", &[SettingsPage::Github]),
-    ("Outros", &[SettingsPage::Sobre]),
+    ("Integrações", "Integrations", &[SettingsPage::Github]),
+    ("Outros", "Other", &[SettingsPage::Sobre]),
 ];
 
 /// Tamanho do modal: `min(980, largura − 48)` × `min(680, altura − 48)`. Não depende da página.
@@ -247,12 +251,15 @@ impl PrumoApp {
                     self.settings_nav(ui);
                 });
 
+                let lang = self.config.language;
                 let close_rect = Rect::from_min_size(
                     pos2(content.right() - 40.0, content.top() + 12.0),
                     Vec2::splat(28.0),
                 );
                 ui.scope_builder(UiBuilder::new().max_rect(close_rect), |ui| {
-                    if style::icon_button(ui, SolarIcon::Close, "Fechar (Esc)").clicked() {
+                    if style::icon_button(ui, SolarIcon::Close, i18n::settings::close_esc(lang))
+                        .clicked()
+                    {
                         close = true;
                     }
                 });
@@ -279,9 +286,10 @@ impl PrumoApp {
     }
 
     fn settings_nav(&mut self, ui: &mut Ui) {
+        let lang = self.config.language;
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Configurações")
+                RichText::new(i18n::settings::title(lang))
                     .font(FontId::new(14.0, style::bold_family()))
                     .color(style::TEXT_PRIMARY),
             );
@@ -291,17 +299,17 @@ impl PrumoApp {
         });
         ui.add_space(10.0);
         let mcp_total = self.mcp.servers.len();
-        for (title, pages) in NAV {
+        for (title_pt, title_en, pages) in NAV {
             ui.add_space(8.0);
             ui.label(
-                RichText::new(title)
+                RichText::new(lang.t(title_pt, title_en))
                     .font(FontId::new(11.5, style::bold_family()))
                     .color(style::TEXT_MUTED),
             );
             ui.add_space(2.0);
             for &page in pages {
                 let count = (page == SettingsPage::Mcp && mcp_total > 0).then_some(mcp_total);
-                if nav_item(ui, page, self.settings_page == page, count).clicked() {
+                if nav_item(ui, lang, page, self.settings_page == page, count).clicked() {
                     self.settings_page = page;
                 }
             }
@@ -326,7 +334,13 @@ impl PrumoApp {
 }
 
 /// Item da navegação: ícone, nome e contador opcional; ativo em `BG_SURFACE`.
-fn nav_item(ui: &mut Ui, page: SettingsPage, active: bool, count: Option<usize>) -> egui::Response {
+fn nav_item(
+    ui: &mut Ui,
+    lang: Language,
+    page: SettingsPage,
+    active: bool,
+    count: Option<usize>,
+) -> egui::Response {
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
@@ -353,7 +367,7 @@ fn nav_item(ui: &mut Ui, page: SettingsPage, active: bool, count: Option<usize>)
         ui.painter().text(
             pos2(rect.left() + 32.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
-            page.label(),
+            page.label(lang),
             FontId::proportional(13.0),
             color,
         );
@@ -373,37 +387,55 @@ fn nav_item(ui: &mut Ui, page: SettingsPage, active: bool, count: Option<usize>)
 impl PrumoApp {
     /// Confirmação ao fechar com conversas rodando ou terminais abertos.
     pub(crate) fn close_dialog(&mut self, ctx: &egui::Context) {
+        let lang = self.config.language;
         let running = self.running_chats();
         let terminals = self.terminal_panel.open_count();
         let dialog = egui::Modal::new(egui::Id::unique("fechar")).show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.heading("Fechar o Prumo?");
+            ui.heading(lang.t("Fechar o Prumo?", "Close Prumo?"));
             ui.add_space(8.0);
             match running {
                 0 => {}
                 1 => {
-                    ui.label("1 conversa em andamento será interrompida.");
+                    ui.label(lang.t(
+                        "1 conversa em andamento será interrompida.",
+                        "1 active conversation will be interrupted.",
+                    ));
                 }
                 n => {
-                    ui.label(format!("{n} conversas em andamento serão interrompidas."));
+                    ui.label(match lang {
+                        Language::PtBr => {
+                            format!("{n} conversas em andamento serão interrompidas.")
+                        }
+                        Language::En => format!("{n} active conversations will be interrupted."),
+                    });
                 }
             }
             match terminals {
                 0 => {}
                 1 => {
-                    ui.label("1 terminal aberto será encerrado.");
+                    ui.label(lang.t(
+                        "1 terminal aberto será encerrado.",
+                        "1 open terminal will be closed.",
+                    ));
                 }
                 n => {
-                    ui.label(format!("{n} terminais abertos serão encerrados."));
+                    ui.label(match lang {
+                        Language::PtBr => format!("{n} terminais abertos serão encerrados."),
+                        Language::En => format!("{n} open terminals will be closed."),
+                    });
                 }
             }
             ui.add_space(12.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if style::danger_button(ui, "Fechar").clicked() {
+                if style::danger_button(ui, i18n::common::close(lang)).clicked() {
                     self.actions.push(Action::ConfirmClose);
                 }
-                if style::ghost_button(ui, RichText::new("Cancelar").color(style::TEXT_SECONDARY))
-                    .clicked()
+                if style::ghost_button(
+                    ui,
+                    RichText::new(i18n::common::cancel(lang)).color(style::TEXT_SECONDARY),
+                )
+                .clicked()
                 {
                     self.actions.push(Action::CancelClose);
                 }
@@ -420,27 +452,38 @@ impl PrumoApp {
         if count == 0 {
             return;
         }
+        let lang = self.config.language;
         let resp = egui::Modal::new(egui::Id::unique("excluir_conversas")).show(ctx, |ui| {
             ui.set_width(360.0);
             let title = if count == 1 {
-                "Excluir 1 conversa?".to_string()
+                lang.t("Excluir 1 conversa?", "Delete 1 conversation?")
+                    .to_string()
             } else {
-                format!("Excluir {count} conversas?")
+                match lang {
+                    Language::PtBr => format!("Excluir {count} conversas?"),
+                    Language::En => format!("Delete {count} conversations?"),
+                }
             };
             ui.heading(title);
             ui.add_space(8.0);
             ui.label(
-                RichText::new(
+                RichText::new(lang.t(
                     "Elas serão removidas da lista do Prumo. Os arquivos originais do Claude/Antigravity não são alterados.",
-                )
+                    "They will be removed from Prumo's list. Original Claude/Antigravity files are not modified.",
+                ))
                 .color(style::TEXT_SECONDARY),
             );
             ui.add_space(14.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if style::danger_button(ui, "Excluir").clicked() {
+                if style::danger_button(ui, i18n::common::delete(lang)).clicked() {
                     self.actions.push(Action::ConfirmDeleteThreads);
                 }
-                if style::ghost_button(ui, RichText::new("Cancelar").color(style::TEXT_SECONDARY)).clicked() {
+                if style::ghost_button(
+                    ui,
+                    RichText::new(i18n::common::cancel(lang)).color(style::TEXT_SECONDARY),
+                )
+                .clicked()
+                {
                     self.actions.push(Action::CancelDeleteThreads);
                 }
             });
@@ -487,7 +530,7 @@ mod tests {
         ];
         for page in all {
             assert_eq!(
-                NAV.iter().filter(|(_, ps)| ps.contains(&page)).count(),
+                NAV.iter().filter(|(_, _, ps)| ps.contains(&page)).count(),
                 1,
                 "{page:?}"
             );

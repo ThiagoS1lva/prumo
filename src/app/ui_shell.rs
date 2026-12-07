@@ -54,10 +54,11 @@ impl eframe::App for PrumoApp {
         self.poll_gh_bridge(&ctx);
         self.poll_file_index(&ctx);
         self.mcp.poll(&ctx);
-        if self.account.poll(&ctx) {
+        let lang = self.config.language;
+        if self.account.poll(&ctx, lang) {
             self.workers.refresh_usage();
         }
-        if self.codex_account.poll(&ctx) {
+        if self.codex_account.poll(&ctx, lang) {
             self.codex_skills.clear();
             self.workers.refresh_usage();
         }
@@ -216,7 +217,7 @@ impl eframe::App for PrumoApp {
                 });
         });
 
-        self.images.viewer_ui(&ctx);
+        self.images.viewer_ui(&ctx, self.config.language);
         self.intercept_markdown_links(&ctx);
         self.check_quote_selection(&ctx);
         self.quote_menu(&ctx);

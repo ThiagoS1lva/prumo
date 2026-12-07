@@ -23,3 +23,53 @@ pub const fn copy(lang: Language) -> &'static str {
 pub const fn refresh(lang: Language) -> &'static str {
     lang.t("Atualizar", "Refresh")
 }
+
+pub const fn delete(lang: Language) -> &'static str {
+    lang.t("Excluir", "Delete")
+}
+
+pub const fn dismiss(lang: Language) -> &'static str {
+    lang.t("Dispensar", "Dismiss")
+}
+
+pub const fn default_label(lang: Language) -> &'static str {
+    lang.t("Padrão", "Default")
+}
+
+pub const fn claude_default_model(lang: Language) -> &'static str {
+    lang.t("Padrão do Claude Code", "Claude Code default")
+}
+
+pub const fn agy_default_model(lang: Language) -> &'static str {
+    lang.t("Padrão do Antigravity", "Antigravity default")
+}
+
+pub const fn codex_default_model(lang: Language) -> &'static str {
+    lang.t("Padrão do Codex", "Codex default")
+}
+
+pub fn permission_mode_label<'a>(lang: Language, mode: &'a str) -> &'a str {
+    match mode {
+        "default" => lang.t("Supervisionado", "Supervised"),
+        "acceptEdits" => lang.t("Aceitar edições", "Accept edits"),
+        "plan" => lang.t("Plano", "Plan"),
+        "bypassPermissions" => lang.t("Acesso total", "Full access"),
+        other => other,
+    }
+}
+
+pub const fn new_conversation(lang: Language) -> &'static str {
+    lang.t("Nova conversa", "New conversation")
+}
+
+pub const fn effort(lang: Language) -> &'static str {
+    lang.t("Esforço", "Effort")
+}
+
+pub const fn model(lang: Language) -> &'static str {
+    lang.t("Modelo", "Model")
+}
+
+pub const fn permissions(lang: Language) -> &'static str {
+    lang.t("Permissões", "Permissions")
+}

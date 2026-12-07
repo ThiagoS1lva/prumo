@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 
 use super::fmt;
+use crate::i18n::Language;
 use crate::ui::style;
 use crate::usage_stats::{Bucket, Granularity};
 
@@ -34,10 +35,16 @@ pub fn nice_axis(max: f64) -> (f64, f64) {
     (step * DIVISIONS as f64, step)
 }
 
+#[cfg(test)]
 fn x_label(start: NaiveDateTime, granularity: Granularity) -> String {
+    x_label_for(Language::PtBr, start, granularity)
+}
+
+fn x_label_for(lang: Language, start: NaiveDateTime, granularity: Granularity) -> String {
+    let date_fmt = lang.t("%d/%m", "%m/%d");
     match granularity {
-        Granularity::Day => start.format("%d/%m").to_string(),
-        Granularity::Hour if start.hour() == 0 => start.format("%d/%m").to_string(),
+        Granularity::Day => start.format(date_fmt).to_string(),
+        Granularity::Hour if start.hour() == 0 => start.format(date_fmt).to_string(),
         Granularity::Hour => format!("{:02}h", start.hour()),
     }
 }
@@ -56,12 +63,12 @@ fn label_step(count: usize, granularity: Granularity) -> usize {
     }
 }
 
-fn tooltip_title(start: NaiveDateTime, granularity: Granularity) -> String {
+fn tooltip_title(start: NaiveDateTime, granularity: Granularity, lang: Language) -> String {
     use chrono::Datelike;
     let day = format!(
         "{} {}",
-        fmt::weekday_short(start.weekday()),
-        start.format("%d/%m")
+        fmt::weekday_short_for(lang, start.weekday()),
+        start.format(lang.t("%d/%m", "%m/%d"))
     );
     match granularity {
         Granularity::Day => day,
@@ -75,13 +82,17 @@ fn drawn_total(b: &Bucket, hide_cache_read: bool) -> u64 {
     t.total() - if hide_cache_read { t.cache_read } else { 0 }
 }
 
-fn segments(b: &Bucket, accent: Color32) -> [(&'static str, Color32, u64); 4] {
+fn segments(b: &Bucket, accent: Color32, lang: Language) -> [(&'static str, Color32, u64); 4] {
     let t = b.sum.tokens;
     [
-        ("Cache lido", CACHE_READ, t.cache_read),
-        ("Cache escrito", CACHE_WRITE, t.cache_write),
-        ("Entrada", INPUT, t.input),
-        ("Saída", accent, t.output),
+        (lang.t("Cache lido", "Cache read"), CACHE_READ, t.cache_read),
+        (
+            lang.t("Cache escrito", "Cache write"),
+            CACHE_WRITE,
+            t.cache_write,
+        ),
+        (lang.t("Entrada", "Input"), INPUT, t.input),
+        (lang.t("Saída", "Output"), accent, t.output),
     ]
 }
 
@@ -93,6 +104,7 @@ pub fn stacked_bars(
     accent: Color32,
     hide_cache_read: bool,
     height: f32,
+    lang: Language,
 ) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     if !ui.is_rect_visible(rect) || buckets.is_empty() {
@@ -122,7 +134,7 @@ pub fn stacked_bars(
         let label = if i == 0 {
             "0".to_string()
         } else {
-            fmt::tokens((step * i as f64) as u64)
+            fmt::tokens_for(lang, (step * i as f64) as u64)
         };
         painter.text(
             pos2(plot.left() - 8.0, y),
@@ -154,7 +166,7 @@ pub fn stacked_bars(
             );
         }
         let dim = hovered.is_some_and(|h| h != i);
-        let parts = segments(bucket, accent);
+        let parts = segments(bucket, accent, lang);
         let top_part = parts.iter().rposition(|(_, _, v)| *v > 0);
         let top_part = top_part.filter(|i| !(hide_cache_read && *i == 0));
         let mut y = plot.bottom();
@@ -192,14 +204,14 @@ pub fn stacked_bars(
         painter.text(
             pos2(plot.left() + slot * (i as f32 + 0.5), plot.bottom() + 6.0),
             Align2::CENTER_TOP,
-            x_label(bucket.start, granularity),
+            x_label_for(lang, bucket.start, granularity),
             mono.clone(),
             style::TEXT_MUTED,
         );
     }
 
     if let (Some(i), Some(pointer)) = (hovered, resp.hover_pos()) {
-        tooltip(ui, resp.id, pointer, &buckets[i], granularity, accent);
+        tooltip(ui, resp.id, pointer, &buckets[i], granularity, accent, lang);
     }
 }
 
@@ -210,6 +222,7 @@ fn tooltip(
     bucket: &Bucket,
     granularity: Granularity,
     accent: Color32,
+    lang: Language,
 ) {
     const WIDTH: f32 = 200.0;
     let screen = ui.ctx().content_rect();
@@ -229,17 +242,18 @@ fn tooltip(
                     ui.set_width(WIDTH - 22.0);
                     ui.label(
                         egui::RichText::new(format!(
-                            "{} · {} respostas",
-                            tooltip_title(bucket.start, granularity),
-                            fmt::thousands(bucket.sum.responses as u64)
+                            "{} · {} {}",
+                            tooltip_title(bucket.start, granularity, lang),
+                            fmt::thousands_for(lang, bucket.sum.responses as u64),
+                            lang.t("respostas", "responses"),
                         ))
                         .font(FontId::new(12.0, style::bold_family()))
                         .color(style::TEXT_PRIMARY),
                     );
                     ui.add_space(4.0);
-                    let parts = segments(bucket, accent);
+                    let parts = segments(bucket, accent, lang);
                     for (name, color, value) in parts.iter().rev() {
-                        tooltip_row(ui, Some(*color), name, &fmt::tokens(*value));
+                        tooltip_row(ui, Some(*color), name, &fmt::tokens_for(lang, *value));
                     }
                     ui.add_space(3.0);
                     let line = ui.available_rect_before_wrap();
@@ -249,12 +263,17 @@ fn tooltip(
                         Stroke::new(1.0, style::BORDER),
                     );
                     ui.add_space(5.0);
-                    tooltip_row(ui, None, "Total", &fmt::tokens(bucket.sum.tokens.total()));
+                    tooltip_row(
+                        ui,
+                        None,
+                        "Total",
+                        &fmt::tokens_for(lang, bucket.sum.tokens.total()),
+                    );
                     if bucket.sum.usd > 0.0 {
                         tooltip_row(
                             ui,
                             None,
-                            "Equivalente em API",
+                            lang.t("Equivalente em API", "API equivalent"),
                             &crate::ui::widgets::usd(bucket.sum.usd),
                         );
                     }

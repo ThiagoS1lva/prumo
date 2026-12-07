@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use eframe::egui::{self, Color32};
 
+use crate::i18n::Language;
 use crate::sources::SourceError;
 use crate::sources::git::{
     ChangeKind, ChangedFile, DiffLineKind, DiffSource, FileDiff, GitChanges,
@@ -293,18 +294,26 @@ pub(super) fn quote_text(path: &str, diff: &FileDiff, start: usize, end: usize) 
 
 /// Pedido de commit para o agente, com a lista dos arquivos.
 pub fn commit_request(files: &[ChangedFile]) -> String {
-    let mut text = String::from(
+    commit_request_for(Language::PtBr, files)
+}
+
+/// Pedido de commit para o agente no idioma escolhido, com a lista dos arquivos.
+pub fn commit_request_for(lang: Language, files: &[ChangedFile]) -> String {
+    let mut text = String::from(lang.t(
         "Faça o commit das alterações abaixo, separando em commits coerentes, com mensagens no \
          padrão do repositório. Rode antes a validação que o projeto pede.\n",
-    );
+        "Commit the changes below, splitting into coherent commits with messages following the \
+         repository's conventions. Run the project's required checks first.\n",
+    ));
     for f in files.iter().take(MAX_FILES_IN_REQUEST) {
         text.push_str(&format!("\n- {} {}", f.kind.letter(), f.path));
     }
     if files.len() > MAX_FILES_IN_REQUEST {
-        text.push_str(&format!(
-            "\n- … e mais {} arquivos",
-            files.len() - MAX_FILES_IN_REQUEST
-        ));
+        let extra = files.len() - MAX_FILES_IN_REQUEST;
+        text.push_str(&match lang {
+            Language::PtBr => format!("\n- … e mais {extra} arquivos"),
+            Language::En => format!("\n- … and {extra} more files"),
+        });
     }
     text
 }

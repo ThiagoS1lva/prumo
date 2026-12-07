@@ -8,6 +8,7 @@ use std::sync::Arc;
 use eframe::egui;
 use egui_commonmark::CommonMarkCache;
 
+use crate::i18n::Language;
 use crate::sources::claude_transcript::Item;
 use crate::ui::images::ImageCache;
 use crate::ui::md_viewer;
@@ -192,6 +193,7 @@ pub(super) fn items_ui(
     images: &mut ImageCache,
     cwd: Option<&Path>,
     id: &str,
+    lang: Language,
 ) {
     let width = layout.frozen_width.unwrap_or_else(|| ui.available_width());
     // Escopo próprio: pular ou desenhar itens não muda os ids automáticos do que vem depois.
@@ -228,7 +230,16 @@ pub(super) fn items_ui(
                 ui.new_child(egui::UiBuilder::new().scope_id(item_id).max_rect(max_rect));
             match &segment {
                 Segment::Single(i) => {
-                    item_ui(&mut child, visible[*i], cache, images, layout, cwd, id);
+                    item_ui(
+                        &mut child,
+                        visible[*i],
+                        cache,
+                        images,
+                        layout,
+                        cwd,
+                        id,
+                        lang,
+                    );
                 }
                 Segment::Actions(range) => actions_ui(
                     &mut child,
@@ -240,6 +251,7 @@ pub(super) fn items_ui(
                     layout,
                     cwd,
                     id,
+                    lang,
                 ),
             }
             let mut used = child.min_rect();
@@ -372,6 +384,7 @@ mod tests {
                         &mut images,
                         None,
                         "t",
+                        Language::PtBr,
                     );
                     h = ui.cursor().top() - top;
                 });
@@ -436,6 +449,7 @@ mod tests {
                                 &mut images,
                                 None,
                                 "t",
+                                Language::PtBr,
                             );
                         });
                     });
@@ -557,6 +571,7 @@ mod bench {
                                     &mut images,
                                     None,
                                     "bench",
+                                    Language::PtBr,
                                 );
                             });
                         });

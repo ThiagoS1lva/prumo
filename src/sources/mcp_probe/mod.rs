@@ -14,6 +14,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::mcp::{self, McpServer, McpTransport};
+use crate::i18n::Language;
 
 use diagnose::{diagnose, is_npm, prepare, reach, registry_host};
 pub use http::probe_http;
@@ -200,31 +201,80 @@ pub(super) fn shown_output(output: &[String], secrets: &[String]) -> Vec<String>
 
 /// A falha em uma frase.
 pub fn describe(failure: &Failure) -> String {
+    describe_for(failure, Language::PtBr)
+}
+
+/// A falha em uma frase, no idioma pedido.
+pub fn describe_for(failure: &Failure, lang: Language) -> String {
     match &failure.hint {
         Some(Hint::Ipv6Broken(host)) => {
-            return format!(
-                "O IPv6 desta máquina não alcança {host}, só o IPv4. O Node pode ficar esperando \
-                 por ele."
-            );
+            return match lang {
+                Language::PtBr => format!(
+                    "O IPv6 desta máquina não alcança {host}, só o IPv4. O Node pode ficar esperando \
+                     por ele."
+                ),
+                Language::En => format!(
+                    "IPv6 on this machine cannot reach {host}, only IPv4. Node may stall waiting \
+                     for it."
+                ),
+            };
         }
         Some(Hint::NpmUnreachable(host)) => {
-            return format!("O npm não alcançou {host}. Confira a rede ou o proxy.");
+            return match lang {
+                Language::PtBr => format!("O npm não alcançou {host}. Confira a rede ou o proxy."),
+                Language::En => format!("npm could not reach {host}. Check your network or proxy."),
+            };
         }
         None => {}
     }
     match &failure.reason {
-        Reason::NotFound(command) => format!("`{command}` não foi encontrado no PATH."),
-        Reason::Spawn(message) => format!("Não foi possível iniciar: {message}"),
-        Reason::Exited(Some(code)) => format!("Encerrou antes de responder (código {code})."),
-        Reason::Exited(None) => "Encerrou antes de responder.".into(),
-        Reason::Timeout(t) => format!("Não respondeu em {} s.", t.as_secs()),
-        Reason::Refused(message) => format!("Recusou a conexão: {message}"),
-        Reason::InvalidUrl => "A URL não é um endereço http ou https válido.".into(),
+        Reason::NotFound(command) => match lang {
+            Language::PtBr => format!("`{command}` não foi encontrado no PATH."),
+            Language::En => format!("`{command}` was not found in PATH."),
+        },
+        Reason::Spawn(message) => match lang {
+            Language::PtBr => format!("Não foi possível iniciar: {message}"),
+            Language::En => format!("Could not start: {message}"),
+        },
+        Reason::Exited(Some(code)) => match lang {
+            Language::PtBr => format!("Encerrou antes de responder (código {code})."),
+            Language::En => format!("Exited before responding (code {code})."),
+        },
+        Reason::Exited(None) => lang
+            .t("Encerrou antes de responder.", "Exited before responding.")
+            .into(),
+        Reason::Timeout(t) => match lang {
+            Language::PtBr => format!("Não respondeu em {} s.", t.as_secs()),
+            Language::En => format!("Did not respond within {}s.", t.as_secs()),
+        },
+        Reason::Refused(message) => match lang {
+            Language::PtBr => format!("Recusou a conexão: {message}"),
+            Language::En => format!("Connection refused: {message}"),
+        },
+        Reason::InvalidUrl => lang
+            .t(
+                "A URL não é um endereço http ou https válido.",
+                "The URL is not a valid http or https address.",
+            )
+            .into(),
         Reason::Unreachable(why) => why.clone(),
-        Reason::Redirect(status) => {
-            format!("Redireciona para outro endereço (HTTP {status}). Atualize a URL.")
-        }
-        Reason::Http(status) => format!("O servidor respondeu com erro (HTTP {status})."),
-        Reason::NotMcp => "Respondeu, mas não como um servidor MCP.".into(),
+        Reason::Redirect(status) => match lang {
+            Language::PtBr => {
+                format!("Redireciona para outro endereço (HTTP {status}). Atualize a URL.")
+            }
+            Language::En => {
+                format!("Redirects to another address (HTTP {status}). Update the URL.")
+            }
+        },
+        Reason::Http(status) => match lang {
+            Language::PtBr => format!("O servidor respondeu com erro (HTTP {status})."),
+            Language::En => format!("Server responded with an error (HTTP {status})."),
+        },
+        Reason::NotMcp => lang
+            .t(
+                "Respondeu, mas não como um servidor MCP.",
+                "Responded, but not as an MCP server.",
+            )
+            .into(),
     }
 }

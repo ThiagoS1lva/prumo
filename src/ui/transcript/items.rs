@@ -5,6 +5,7 @@ use std::path::Path;
 use eframe::egui::{self, Color32, RichText};
 use egui_commonmark::CommonMarkCache;
 
+use crate::i18n::{Language, chat as chat_i18n};
 use crate::sources::claude_transcript::{DiffKind, DiffLine, Item, Tool};
 use crate::ui::images::{self, ImageCache};
 use crate::ui::{style, widgets};
@@ -15,14 +16,34 @@ use super::layout::TranscriptLayout;
 const MAX_DIFF_LINES: usize = 400;
 
 /// "3 comandos, 1 edição, raciocínio": o que um grupo de ações fez, por tipo.
-pub(super) fn actions_summary(items: &[&Item]) -> String {
+pub(super) fn actions_summary(items: &[&Item], lang: Language) -> String {
     use widgets::ToolIcon;
     let kinds = [
-        (ToolIcon::Run, "comando", "comandos"),
-        (ToolIcon::Read, "leitura", "leituras"),
-        (ToolIcon::Search, "busca", "buscas"),
-        (ToolIcon::Write, "edição", "edições"),
-        (ToolIcon::Other, "outra ação", "outras ações"),
+        (
+            ToolIcon::Run,
+            lang.t("comando", "command"),
+            lang.t("comandos", "commands"),
+        ),
+        (
+            ToolIcon::Read,
+            lang.t("leitura", "read"),
+            lang.t("leituras", "reads"),
+        ),
+        (
+            ToolIcon::Search,
+            lang.t("busca", "search"),
+            lang.t("buscas", "searches"),
+        ),
+        (
+            ToolIcon::Write,
+            lang.t("edição", "edit"),
+            lang.t("edições", "edits"),
+        ),
+        (
+            ToolIcon::Other,
+            lang.t("outra ação", "other action"),
+            lang.t("outras ações", "other actions"),
+        ),
     ];
     let mut counts = [0usize; 5];
     let mut thinking = false;
@@ -46,9 +67,9 @@ pub(super) fn actions_summary(items: &[&Item]) -> String {
         .collect();
     if thinking {
         parts.push(if parts.is_empty() {
-            "Raciocínio".into()
+            lang.t("Raciocínio", "Reasoning").into()
         } else {
-            "raciocínio".into()
+            lang.t("raciocínio", "reasoning").into()
         });
     }
     parts.join(", ")
@@ -78,6 +99,7 @@ pub(super) fn actions_ui(
     layout: &mut TranscriptLayout,
     cwd: Option<&Path>,
     id: &str,
+    lang: Language,
 ) {
     let items = &visible[range.clone()];
     let tools = || {
@@ -113,15 +135,14 @@ pub(super) fn actions_ui(
             egui::Align::Center,
         );
     };
-    append(RichText::new(actions_summary(items)).color(style::TEXT_SECONDARY));
+    append(RichText::new(actions_summary(items, lang)).color(style::TEXT_SECONDARY));
     if failed > 0 {
-        let word = if failed == 1 { "falhou" } else { "falharam" };
-        append(RichText::new(format!(" · {failed} {word}")).color(style::RED));
+        append(RichText::new(chat_i18n::failed_count(lang, failed)).color(style::RED));
     }
     if live {
         let current = match last {
             Some(Item::Tool(t)) => truncate_line(&t.summary.replace('`', ""), 80),
-            _ => "Raciocinando…".into(),
+            _ => lang.t("Raciocinando…", "Reasoning…").into(),
         };
         append(RichText::new(format!(" · {current}")).color(style::TEXT_MUTED));
     }
@@ -135,7 +156,7 @@ pub(super) fn actions_ui(
                 for (i, item) in range.clone().zip(items) {
                     // Id fixo por item, como na lista de fora: mantém aberto/fechado e seleção.
                     ui.push_id(("item", i), |ui| {
-                        item_ui(ui, item, cache, images, layout, cwd, id);
+                        item_ui(ui, item, cache, images, layout, cwd, id, lang);
                     });
                 }
             })
@@ -145,6 +166,7 @@ pub(super) fn actions_ui(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn item_ui(
     ui: &mut egui::Ui,
     item: &Item,
@@ -153,6 +175,7 @@ pub(super) fn item_ui(
     layout: &mut TranscriptLayout,
     cwd: Option<&Path>,
     id: &str,
+    lang: Language,
 ) {
     match item {
         Item::User { text, images } => {
@@ -178,7 +201,7 @@ pub(super) fn item_ui(
                     ui.set_width(ui.available_width());
                     // Imagens antes do texto, na ordem em que foram enviadas.
                     if !images.is_empty() {
-                        images::bubble_images(ui, images, image_cache);
+                        images::bubble_images(ui, images, image_cache, lang);
                         if !text.is_empty() {
                             ui.add_space(6.0);
                         }
@@ -200,14 +223,17 @@ pub(super) fn item_ui(
             ui.horizontal(|ui| {
                 let (icon_slot, _) =
                     ui.allocate_exact_size(egui::Vec2::splat(14.0), egui::Sense::hover());
-                let header =
-                    egui::CollapsingHeader::new(RichText::new("Raciocínio").weak().italics())
-                        .id_salt("raciocinio")
-                        .show(ui, |ui| {
-                            ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
-                        })
-                        .header_response
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let header = egui::CollapsingHeader::new(
+                    RichText::new(lang.t("Raciocínio", "Reasoning"))
+                        .weak()
+                        .italics(),
+                )
+                .id_salt("raciocinio")
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
+                })
+                .header_response
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
                 paint_icon_at_header(
                     ui,
                     icon_slot,
@@ -217,7 +243,7 @@ pub(super) fn item_ui(
                 );
             });
         }
-        Item::Tool(tool) => tool_ui(ui, tool),
+        Item::Tool(tool) => tool_ui(ui, tool, lang),
         Item::Notice { text, detail } => {
             let label = RichText::new(text).weak().small().italics();
             match detail {
@@ -267,7 +293,7 @@ pub(super) fn summary_job(ui: &egui::Ui, summary: &str, color: Color32) -> egui:
     job
 }
 
-fn tool_ui(ui: &mut egui::Ui, tool: &Tool) {
+fn tool_ui(ui: &mut egui::Ui, tool: &Tool, lang: Language) {
     let failed = tool.result.as_ref().is_some_and(|r| r.is_error);
     let ok = tool.result.as_ref().is_some_and(|r| !r.is_error);
     let color = if failed {
@@ -295,14 +321,21 @@ fn tool_ui(ui: &mut egui::Ui, tool: &Tool) {
             .inner_margin(egui::Margin::symmetric(8, 3))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                tool_row(ui, tool, title, failed, ok);
+                tool_row(ui, tool, title, failed, ok, lang);
             });
     } else {
-        tool_row(ui, tool, title, failed, ok);
+        tool_row(ui, tool, title, failed, ok, lang);
     }
 }
 
-fn tool_row(ui: &mut egui::Ui, tool: &Tool, title: egui::text::LayoutJob, failed: bool, ok: bool) {
+fn tool_row(
+    ui: &mut egui::Ui,
+    tool: &Tool,
+    title: egui::text::LayoutJob,
+    failed: bool,
+    ok: bool,
+    lang: Language,
+) {
     let right = ui.max_rect().right();
     ui.horizontal(|ui| {
         let icon_color = if failed {
@@ -318,7 +351,7 @@ fn tool_row(ui: &mut egui::Ui, tool: &Tool, title: egui::text::LayoutJob, failed
             .id_salt("ferramenta")
             .show(ui, |ui| {
                 match &tool.diff {
-                    Some(diff) => diff_ui(ui, diff),
+                    Some(diff) => diff_ui(ui, diff, lang),
                     None if !tool.input.trim().is_empty() => code_block(ui, "entrada", &tool.input),
                     None => {}
                 }
@@ -332,7 +365,11 @@ fn tool_row(ui: &mut egui::Ui, tool: &Tool, title: egui::text::LayoutJob, failed
                         code_block(ui, "resultado", &result.text);
                     }
                     None => {
-                        ui.label(RichText::new("Sem resultado.").weak().small());
+                        ui.label(
+                            RichText::new(lang.t("Sem resultado.", "No result."))
+                                .weak()
+                                .small(),
+                        );
                     }
                     _ => {}
                 }
@@ -346,7 +383,7 @@ fn tool_row(ui: &mut egui::Ui, tool: &Tool, title: egui::text::LayoutJob, failed
             ui.painter().text(
                 egui::pos2(right, header.rect.center().y),
                 egui::Align2::RIGHT_CENTER,
-                format_duration(d),
+                chat_i18n::format_duration(lang, d),
                 egui::FontId::proportional(11.5),
                 style::TEXT_MUTED,
             );
@@ -366,23 +403,6 @@ fn paint_icon_at_header(
         egui::Vec2::splat(14.0),
     );
     widgets::paint_tool_icon_in(ui, kind, rect, color);
-}
-
-/// "< 0,1 s", "0,4 s", "12 s", "3 min", "1 h 5 min".
-fn format_duration(d: std::time::Duration) -> String {
-    let secs = d.as_secs_f32();
-    if secs < 0.1 {
-        "< 0,1 s".into()
-    } else if secs < 10.0 {
-        format!("{secs:.1} s").replace('.', ",")
-    } else if secs < 60.0 {
-        format!("{} s", secs.round() as u32)
-    } else if secs < 3600.0 {
-        format!("{} min", (secs / 60.0).round() as u32)
-    } else {
-        let mins = (secs / 60.0).round() as u32;
-        format!("{} h {} min", mins / 60, mins % 60)
-    }
 }
 
 /// Texto monoespaçado num quadro com rolagem própria.
@@ -406,7 +426,7 @@ pub(super) fn code_block(ui: &mut egui::Ui, id: &str, text: &str) {
         });
 }
 
-pub(super) fn diff_ui(ui: &mut egui::Ui, diff: &[DiffLine]) {
+pub(super) fn diff_ui(ui: &mut egui::Ui, diff: &[DiffLine], lang: Language) {
     egui::Frame::new()
         .fill(ui.visuals().extreme_bg_color)
         .corner_radius(4)
@@ -457,9 +477,9 @@ pub(super) fn diff_ui(ui: &mut egui::Ui, diff: &[DiffLine]) {
                     }
                     if diff.len() > MAX_DIFF_LINES {
                         ui.label(
-                            RichText::new(format!(
-                                "  … mais {} linhas",
-                                diff.len() - MAX_DIFF_LINES
+                            RichText::new(chat_i18n::more_diff_lines(
+                                lang,
+                                diff.len() - MAX_DIFF_LINES,
                             ))
                             .weak()
                             .small(),
@@ -506,22 +526,37 @@ mod tests {
         ];
         let visible: Vec<&Item> = items.iter().collect();
         assert_eq!(
-            actions_summary(&visible),
+            actions_summary(&visible, Language::PtBr),
             "2 comandos, 1 leitura, 1 edição, raciocínio"
         );
         let only_thinking = [thinking(), thinking()];
         let visible: Vec<&Item> = only_thinking.iter().collect();
-        assert_eq!(actions_summary(&visible), "Raciocínio");
+        assert_eq!(actions_summary(&visible, Language::PtBr), "Raciocínio");
     }
 
     #[test]
     fn formata_duracao() {
         use std::time::Duration;
-        assert_eq!(format_duration(Duration::from_millis(20)), "< 0,1 s");
-        assert_eq!(format_duration(Duration::from_millis(400)), "0,4 s");
-        assert_eq!(format_duration(Duration::from_millis(12_200)), "12 s");
-        assert_eq!(format_duration(Duration::from_secs(185)), "3 min");
-        assert_eq!(format_duration(Duration::from_secs(3900)), "1 h 5 min");
+        assert_eq!(
+            chat_i18n::format_duration(Language::PtBr, Duration::from_millis(20)),
+            "< 0,1 s"
+        );
+        assert_eq!(
+            chat_i18n::format_duration(Language::PtBr, Duration::from_millis(400)),
+            "0,4 s"
+        );
+        assert_eq!(
+            chat_i18n::format_duration(Language::PtBr, Duration::from_millis(12_200)),
+            "12 s"
+        );
+        assert_eq!(
+            chat_i18n::format_duration(Language::PtBr, Duration::from_secs(185)),
+            "3 min"
+        );
+        assert_eq!(
+            chat_i18n::format_duration(Language::PtBr, Duration::from_secs(3900)),
+            "1 h 5 min"
+        );
     }
 
     #[test]
@@ -562,7 +597,16 @@ mod tests {
             };
             let mut out = ctx.run_ui(input, |ui| {
                 let top = ui.cursor().top();
-                item_ui(ui, &item, &mut cache, images, &mut layout, None, "t");
+                item_ui(
+                    ui,
+                    &item,
+                    &mut cache,
+                    images,
+                    &mut layout,
+                    None,
+                    "t",
+                    Language::PtBr,
+                );
                 h = ui.cursor().top() - top;
             });
             out.textures_delta.clear();

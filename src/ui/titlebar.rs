@@ -38,7 +38,9 @@ impl PrumoApp {
             let title = thread
                 .map(|t| t.title.clone())
                 .or_else(|| chat.and_then(|c| c.title.clone()))
-                .unwrap_or_else(|| "Nova conversa".into());
+                .unwrap_or_else(|| {
+                    crate::i18n::common::new_conversation(self.config.language).into()
+                });
             Some((project, title))
         });
 

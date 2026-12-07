@@ -8,6 +8,7 @@ use eframe::egui::{
 
 use crate::app::{Action, PrumoApp};
 use crate::chat::session::Quote;
+use crate::i18n::{Language, git_github as i18n};
 use crate::projects::project_name;
 use crate::sources::github::{
     CiState, GithubError, GithubIssue, GithubSnapshot, ReviewDecision, WorkflowRun,
@@ -21,6 +22,7 @@ const MAX_ISSUE_BODY_CHARS: usize = 3_000;
 
 impl PrumoApp {
     pub(crate) fn github_panel(&mut self, ui: &mut egui::Ui) {
+        let lang = self.config.language;
         let now = Utc::now();
         let project = self.current_project();
 
@@ -34,8 +36,12 @@ impl PrumoApp {
 
             // Cabeçalho: "GitHub" + "há X" + Atualizar + Fechar.
             style::side_header(ui, |ui| {
-                if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar GitHub")
-                    .clicked()
+                if style::icon_button_small(
+                    ui,
+                    widgets::SolarIcon::Close,
+                    lang.t("Fechar GitHub", "Close GitHub"),
+                )
+                .clicked()
                 {
                     self.side_pane = None;
                 }
@@ -44,19 +50,15 @@ impl PrumoApp {
                     && style::icon_button_small(
                         ui,
                         widgets::SolarIcon::Refresh,
-                        "Consultar PR e CI agora",
+                        lang.t("Consultar PR e CI agora", "Check PR and CI now"),
                     )
                     .clicked()
                 {
                     self.actions.push(Action::RefreshGithub(proj.clone()));
                 }
                 if let Some(at) = updated_at {
-                    let ago = time_fmt::compact_since(at, now);
-                    let text = if ago == "agora" {
-                        "agora".to_string()
-                    } else {
-                        format!("há {ago}")
-                    };
+                    let ago = time_fmt::compact_since_for(lang, at, now);
+                    let text = i18n::updated_ago(lang, &ago);
                     ui.label(RichText::new(text).size(11.0).color(style::TEXT_MUTED));
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -70,9 +72,12 @@ impl PrumoApp {
             let Some(project) = project else {
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new("Selecione uma conversa ou adicione um projeto.")
-                        .size(12.0)
-                        .color(style::TEXT_MUTED),
+                    RichText::new(lang.t(
+                        "Selecione uma conversa ou adicione um projeto.",
+                        "Select a conversation or add a project.",
+                    ))
+                    .size(12.0)
+                    .color(style::TEXT_MUTED),
                 );
                 return;
             };
@@ -106,14 +111,17 @@ impl PrumoApp {
             if !self.config.github_enabled {
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new("Integração com o GitHub está desligada nas configurações.")
-                        .size(12.0)
-                        .color(style::TEXT_MUTED),
+                    RichText::new(lang.t(
+                        "Integração com o GitHub está desligada nas configurações.",
+                        "GitHub integration is turned off in settings.",
+                    ))
+                    .size(12.0)
+                    .color(style::TEXT_MUTED),
                 );
                 ui.add_space(6.0);
                 if style::ghost_button(
                     ui,
-                    RichText::new("Ligar nas configurações")
+                    RichText::new(lang.t("Ligar nas configurações", "Enable in settings"))
                         .size(11.5)
                         .color(style::TEXT_SECONDARY),
                 )
@@ -129,14 +137,17 @@ impl PrumoApp {
             if !self.config.is_github_enabled_for(&project) {
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new("GitHub desligado para este projeto.")
-                        .size(12.0)
-                        .color(style::TEXT_MUTED),
+                    RichText::new(lang.t(
+                        "GitHub desligado para este projeto.",
+                        "GitHub is disabled for this project.",
+                    ))
+                    .size(12.0)
+                    .color(style::TEXT_MUTED),
                 );
                 ui.add_space(6.0);
                 if style::ghost_button(
                     ui,
-                    RichText::new("Ligar neste projeto")
+                    RichText::new(lang.t("Ligar neste projeto", "Enable for this project"))
                         .size(11.5)
                         .color(style::TEXT_SECONDARY),
                 )
@@ -152,9 +163,9 @@ impl PrumoApp {
                 ui.add_space(10.0);
                 ui.label(
                     RichText::new(if loading {
-                        "Consultando GitHub…"
+                        lang.t("Consultando GitHub…", "Querying GitHub…")
                     } else {
-                        "Aguardando primeira leitura…"
+                        lang.t("Aguardando primeira leitura…", "Waiting for first check…")
                     })
                     .size(12.0)
                     .color(style::TEXT_MUTED),
@@ -167,27 +178,35 @@ impl PrumoApp {
                 .auto_shrink([false, true])
                 .show(ui, |ui| match result {
                     Ok(snap) => {
-                        show_snapshot(ui, &project, snap, log_loading, now, &mut self.actions);
+                        show_snapshot(
+                            ui,
+                            lang,
+                            &project,
+                            snap,
+                            log_loading,
+                            now,
+                            &mut self.actions,
+                        );
                         ui.add_space(10.0);
-                        project_footer(ui, &project, &mut self.actions);
+                        project_footer(ui, lang, &project, &mut self.actions);
                     }
                     Err(err) => {
-                        show_error(ui, err);
+                        show_error(ui, lang, err);
                         ui.add_space(8.0);
-                        project_footer(ui, &project, &mut self.actions);
+                        project_footer(ui, lang, &project, &mut self.actions);
                     }
                 });
         });
     }
 }
 
-fn show_error(ui: &mut egui::Ui, err: &GithubError) {
+fn show_error(ui: &mut egui::Ui, lang: Language, err: &GithubError) {
     ui.add_space(8.0);
     let color = match err {
         GithubError::NotGithub(_) | GithubError::NoRemote => style::TEXT_SECONDARY,
         _ => style::AMBER,
     };
-    let resp = ui.label(RichText::new(err.message()).size(12.0).color(color));
+    let resp = ui.label(RichText::new(err.message_for(lang)).size(12.0).color(color));
     if let Some(detail) = err.detail() {
         resp.on_hover_text(detail);
     }
@@ -195,6 +214,7 @@ fn show_error(ui: &mut egui::Ui, err: &GithubError) {
 
 fn show_snapshot(
     ui: &mut egui::Ui,
+    lang: Language,
     project: &std::path::Path,
     snap: &GithubSnapshot,
     log_loading: Option<u64>,
@@ -213,7 +233,7 @@ fn show_snapshot(
             .sense(Sense::click()),
         )
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Abrir repositório no GitHub");
+        .on_hover_text(lang.t("Abrir repositório no GitHub", "Open repository on GitHub"));
     if repo_link.clicked() {
         ui.ctx().open_url(egui::OpenUrl::new_tab(snap.repo.url()));
     }
@@ -223,31 +243,32 @@ fn show_snapshot(
     section_label(ui, "Pull request");
     ui.add_space(4.0);
     if let Some(pr) = &snap.pr {
-        pr_card(ui, pr);
+        pr_card(ui, lang, pr);
     } else {
         let msg = match &snap.branch {
-            Some(b) => format!("Sem PR para `{b}`"),
-            None => "Sem PR para o HEAD atual".into(),
+            Some(b) => i18n::no_pr_for_branch(lang, b),
+            None => lang
+                .t("Sem PR para o HEAD atual", "No PR for current HEAD")
+                .into(),
         };
         ui.label(RichText::new(msg).size(12.0).color(style::TEXT_MUTED));
         if let Some(branch) = &snap.branch {
             ui.add_space(4.0);
             if style::ghost_button(
                 ui,
-                RichText::new("Pedir ao agente para abrir o PR")
+                RichText::new(lang.t("Pedir ao agente para abrir o PR", "Ask agent to open PR"))
                     .size(11.5)
                     .color(style::TEXT_SECONDARY),
             )
-            .on_hover_text(
+            .on_hover_text(lang.t(
                 "Preenche o compositor com o pedido de abertura de PR (não envia sozinho)",
-            )
+                "Fills the composer with a request to open a PR (does not send automatically)",
+            ))
             .clicked()
             {
                 actions.push(Action::PrefillChat(
                     project.to_path_buf(),
-                    format!(
-                        "Abra um Pull Request para a branch `{branch}` no GitHub. Revise os commits da branch e escreva um título e descrição claros."
-                    ),
+                    i18n::prefill_open_pr(lang, branch),
                     None,
                 ));
             }
@@ -265,7 +286,7 @@ fn show_snapshot(
     section_label(
         ui,
         if showing_all {
-            "CI · Recentes no repositório"
+            lang.t("CI · Recentes no repositório", "CI · Recent in repository")
         } else {
             "CI · Actions"
         },
@@ -274,51 +295,63 @@ fn show_snapshot(
 
     if runs.is_empty() {
         ui.label(
-            RichText::new("Nenhuma execução recente.")
+            RichText::new(lang.t("Nenhuma execução recente.", "No recent runs."))
                 .size(12.0)
                 .color(style::TEXT_MUTED),
         );
     } else {
         for run in runs.into_iter().take(MAX_RUNS_SHOWN) {
-            run_row(ui, project, run, showing_all, log_loading, now, actions);
+            run_row(
+                ui,
+                lang,
+                project,
+                run,
+                showing_all,
+                log_loading,
+                now,
+                actions,
+            );
         }
     }
 
     // Seção Issues atribuídas ao usuário.
     ui.add_space(10.0);
-    section_label(ui, "Issues atribuídas");
+    section_label(ui, lang.t("Issues atribuídas", "Assigned issues"));
     ui.add_space(4.0);
     if snap.issues.is_empty() {
         ui.label(
-            RichText::new("Nenhuma issue aberta atribuída a você.")
-                .size(12.0)
-                .color(style::TEXT_MUTED),
+            RichText::new(lang.t(
+                "Nenhuma issue aberta atribuída a você.",
+                "No open issues assigned to you.",
+            ))
+            .size(12.0)
+            .color(style::TEXT_MUTED),
         );
     } else {
         for issue in snap.issues.iter().take(MAX_ISSUES_SHOWN) {
-            issue_card(ui, project, issue, now, actions);
+            issue_card(ui, lang, project, issue, now, actions);
             ui.add_space(4.0);
         }
     }
 }
 
-/// Estado do PR em PT-BR e a cor da pílula (o `gh` manda `OPEN`, `MERGED`, `CLOSED`).
-fn pr_state(state: &str, draft: bool) -> (&'static str, Color32) {
+/// Estado do PR e a cor da pílula (o `gh` manda `OPEN`, `MERGED`, `CLOSED`).
+fn pr_state(lang: Language, state: &str, draft: bool) -> (&'static str, Color32) {
     match state.to_ascii_uppercase().as_str() {
-        "MERGED" => ("Mesclado", style::TEXT_SECONDARY),
-        "CLOSED" => ("Fechado", style::RED),
-        _ if draft => ("Rascunho", style::TEXT_MUTED),
-        _ => ("Aberto", style::GREEN),
+        "MERGED" => (lang.t("Mesclado", "Merged"), style::TEXT_SECONDARY),
+        "CLOSED" => (lang.t("Fechado", "Closed"), style::RED),
+        _ if draft => (lang.t("Rascunho", "Draft"), style::TEXT_MUTED),
+        _ => (lang.t("Aberto", "Open"), style::GREEN),
     }
 }
 
 /// Cartão do PR da branch: estado, número, revisão, título, branch, checks e Abrir no GitHub.
-fn pr_card(ui: &mut egui::Ui, pr: &crate::sources::github::PullRequest) {
+fn pr_card(ui: &mut egui::Ui, lang: Language, pr: &crate::sources::github::PullRequest) {
     style::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let (label, color) = pr_state(&pr.state, pr.is_draft);
+            let (label, color) = pr_state(lang, &pr.state, pr.is_draft);
             style::pill(ui, label, color);
             ui.label(
                 RichText::new(format!("#{}", pr.number))
@@ -332,7 +365,7 @@ fn pr_card(ui: &mut egui::Ui, pr: &crate::sources::github::PullRequest) {
                     ReviewDecision::ChangesRequested => style::RED,
                     ReviewDecision::ReviewRequired => style::AMBER,
                 };
-                style::pill(ui, dec.label(), color);
+                style::pill(ui, dec.label_for(lang), color);
             }
         });
         ui.add_space(6.0);
@@ -353,14 +386,17 @@ fn pr_card(ui: &mut egui::Ui, pr: &crate::sources::github::PullRequest) {
         );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if let Some(summary) = pr.checks.summary() {
+            if let Some(summary) = pr.checks.summary_for(lang) {
                 let color = pr.checks.state().map_or(style::TEXT_MUTED, ci_color);
                 status_dot(ui, color);
                 ui.label(RichText::new(summary).size(11.5).color(color));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if style::secondary_button(ui, RichText::new("Abrir no GitHub").size(12.0))
-                    .clicked()
+                if style::secondary_button(
+                    ui,
+                    RichText::new(lang.t("Abrir no GitHub", "Open on GitHub")).size(12.0),
+                )
+                .clicked()
                 {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(pr.url.clone()));
                 }
@@ -371,6 +407,7 @@ fn pr_card(ui: &mut egui::Ui, pr: &crate::sources::github::PullRequest) {
 
 pub(crate) fn issue_card(
     ui: &mut egui::Ui,
+    lang: Language,
     project: &std::path::Path,
     issue: &GithubIssue,
     now: chrono::DateTime<Utc>,
@@ -395,7 +432,7 @@ pub(crate) fn issue_card(
                         .sense(Sense::click()),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text("Abrir issue no GitHub");
+                    .on_hover_text(lang.t("Abrir issue no GitHub", "Open issue on GitHub"));
                 if num.clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(issue.url.clone()));
                 }
@@ -405,7 +442,7 @@ pub(crate) fn issue_card(
                 if let Some(at) = issue.updated_at {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            RichText::new(time_fmt::compact_since(at, now))
+                            RichText::new(time_fmt::compact_since_for(lang, at, now))
                                 .size(10.5)
                                 .color(style::TEXT_MUTED),
                         );
@@ -429,14 +466,17 @@ pub(crate) fn issue_card(
             ui.add_space(4.0);
             if style::ghost_button(
                 ui,
-                RichText::new("Começar conversa")
+                RichText::new(lang.t("Começar conversa", "Start conversation"))
                     .size(11.0)
                     .color(style::TEXT_SECONDARY),
             )
-            .on_hover_text("Abre uma conversa nova preenchida com o contexto desta issue")
+            .on_hover_text(lang.t(
+                "Abre uma conversa nova preenchida com o contexto desta issue",
+                "Opens a new conversation prefilled with this issue's context",
+            ))
             .clicked()
             {
-                let (prompt, quote) = build_issue_chat(issue);
+                let (prompt, quote) = build_issue_chat(lang, issue);
                 actions.push(Action::StartIssueChat {
                     project: project.to_path_buf(),
                     prompt,
@@ -446,18 +486,15 @@ pub(crate) fn issue_card(
         });
 }
 
-fn build_issue_chat(issue: &GithubIssue) -> (String, Option<Quote>) {
-    let prompt = format!(
-        "Vamos trabalhar na issue #{}: \"{}\". Analise o problema e proponha um plano antes de editar.",
-        issue.number, issue.title
-    );
+fn build_issue_chat(lang: Language, issue: &GithubIssue) -> (String, Option<Quote>) {
+    let prompt = i18n::issue_chat_prompt(lang, issue.number, &issue.title);
     let body = issue.body.trim();
     if body.is_empty() {
         return (format!("{prompt}\n{}", issue.url), None);
     }
     let truncated = if body.chars().count() > MAX_ISSUE_BODY_CHARS {
         let mut s: String = body.chars().take(MAX_ISSUE_BODY_CHARS).collect();
-        s.push_str("\n… (descrição truncada)");
+        s.push_str(lang.t("\n… (descrição truncada)", "\n… (description truncated)"));
         s
     } else {
         body.to_string()
@@ -469,8 +506,10 @@ fn build_issue_chat(issue: &GithubIssue) -> (String, Option<Quote>) {
     (prompt, Some(quote))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_row(
     ui: &mut egui::Ui,
+    lang: Language,
     project: &std::path::Path,
     run: &WorkflowRun,
     show_branch: bool,
@@ -491,22 +530,18 @@ fn run_row(
     let row_h = if subtitle.is_empty() { 24.0 } else { 38.0 };
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), Sense::click());
+    let status_label = run.status_label_for(lang);
     let tip = if subtitle.is_empty() {
-        format!(
-            "{} ({}) · {} — abrir no GitHub",
-            run.workflow_name,
-            run.head_branch,
-            run.status_label()
-        )
+        i18n::run_tip_short(lang, &run.workflow_name, &run.head_branch, status_label)
     } else {
-        format!(
-            "{} ({}) · {}\n{} · {} ({})\nAbrir no GitHub",
-            run.workflow_name,
-            run.head_branch,
-            run.status_label(),
-            subtitle,
-            short_sha,
-            run.event,
+        i18n::run_tip_full(
+            lang,
+            &run.workflow_name,
+            &run.head_branch,
+            status_label,
+            &subtitle,
+            &short_sha,
+            &run.event,
         )
     };
     let resp = resp
@@ -533,10 +568,10 @@ fn run_row(
             ui.add_space(2.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(at) = run.created_at {
-                    let ago = time_fmt::compact_since(at, now);
+                    let ago = time_fmt::compact_since_for(lang, at, now);
                     ui.label(RichText::new(ago).size(10.5).color(style::TEXT_MUTED));
                 }
-                ui.label(RichText::new(run.status_label()).size(11.0).color(color));
+                ui.label(RichText::new(status_label).size(11.0).color(color));
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.add(
                         egui::Label::new(
@@ -565,7 +600,7 @@ fn run_row(
             ui.add_space(16.0);
             if style::ghost_button(
                 ui,
-                RichText::new("Ver no GitHub")
+                RichText::new(lang.t("Ver no GitHub", "View on GitHub"))
                     .size(11.0)
                     .color(style::TEXT_SECONDARY),
             )
@@ -576,17 +611,20 @@ fn run_row(
             if log_loading == Some(run.id) {
                 ui.add(egui::Spinner::new().size(10.0));
                 ui.label(
-                    RichText::new("Baixando log…")
+                    RichText::new(lang.t("Baixando log…", "Downloading log…"))
                         .size(11.0)
                         .color(style::TEXT_MUTED),
                 );
             } else if style::ghost_button(
                 ui,
-                RichText::new("Corrigir no chat")
+                RichText::new(lang.t("Corrigir no chat", "Fix in chat"))
                     .size(11.0)
                     .color(style::TEXT_SECONDARY),
             )
-            .on_hover_text("Baixa o log de falha e insere no compositor para você revisar e enviar")
+            .on_hover_text(lang.t(
+                "Baixa o log de falha e insere no compositor para você revisar e enviar",
+                "Downloads the failure log and inserts it into the composer for you to review and send",
+            ))
             .clicked()
             {
                 actions.push(Action::FixCiInChat {
@@ -602,16 +640,27 @@ fn run_row(
     }
 }
 
-fn project_footer(ui: &mut egui::Ui, project: &std::path::Path, actions: &mut Vec<Action>) {
+fn project_footer(
+    ui: &mut egui::Ui,
+    lang: Language,
+    project: &std::path::Path,
+    actions: &mut Vec<Action>,
+) {
     ui.separator();
     ui.add_space(4.0);
     if style::ghost_button(
         ui,
-        RichText::new("Desligar GitHub neste projeto")
-            .size(11.0)
-            .color(style::TEXT_MUTED),
+        RichText::new(lang.t(
+            "Desligar GitHub neste projeto",
+            "Disable GitHub for this project",
+        ))
+        .size(11.0)
+        .color(style::TEXT_MUTED),
     )
-    .on_hover_text("Desativa consultas do `gh` só nesta pasta (útil para repositórios com SSO).")
+    .on_hover_text(lang.t(
+        "Desativa consultas do `gh` só nesta pasta (útil para repositórios com SSO).",
+        "Disables `gh` queries for this folder only (useful for SSO repositories).",
+    ))
     .clicked()
     {
         actions.push(Action::ToggleProjectGithub(project.to_path_buf()));
@@ -644,11 +693,23 @@ pub(crate) fn ci_color(state: CiState) -> Color32 {
 
 #[cfg(test)]
 mod tests {
+    use crate::i18n::Language;
+
     #[test]
     fn estado_do_pr_em_portugues() {
-        assert_eq!(super::pr_state("OPEN", false).0, "Aberto");
-        assert_eq!(super::pr_state("OPEN", true).0, "Rascunho");
-        assert_eq!(super::pr_state("MERGED", false).0, "Mesclado");
-        assert_eq!(super::pr_state("closed", false).0, "Fechado");
+        assert_eq!(super::pr_state(Language::PtBr, "OPEN", false).0, "Aberto");
+        assert_eq!(super::pr_state(Language::PtBr, "OPEN", true).0, "Rascunho");
+        assert_eq!(
+            super::pr_state(Language::PtBr, "MERGED", false).0,
+            "Mesclado"
+        );
+        assert_eq!(
+            super::pr_state(Language::PtBr, "closed", false).0,
+            "Fechado"
+        );
+        assert_eq!(super::pr_state(Language::En, "OPEN", false).0, "Open");
+        assert_eq!(super::pr_state(Language::En, "OPEN", true).0, "Draft");
+        assert_eq!(super::pr_state(Language::En, "MERGED", false).0, "Merged");
+        assert_eq!(super::pr_state(Language::En, "closed", false).0, "Closed");
     }
 }

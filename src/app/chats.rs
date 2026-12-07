@@ -8,6 +8,7 @@ use eframe::egui;
 
 use crate::chat::attachment::{self, PendingAttachment, Prepared};
 use crate::chat::session::{ChatSession, Outgoing, Quote};
+use crate::i18n::sources as i18n;
 use crate::model::Provider;
 use crate::projects;
 
@@ -45,7 +46,7 @@ impl PrumoApp {
             {
                 self.md_viewer.open_file(path);
             } else {
-                self.status = Some("Esta conversa ainda não tem artefatos .md.".into());
+                self.status = Some(i18n::no_artifacts_yet(self.config.language).into());
                 return;
             }
             self.bring_markdown_to_front();
@@ -60,7 +61,7 @@ impl PrumoApp {
                 if matches!(command, "/skills" | "/model" | "/compact" | "/review")
                     && !arguments.trim().is_empty()
                 {
-                    chat.error = Some(format!("Use {command} sem argumentos."));
+                    chat.error = Some(i18n::command_without_args(self.config.language, command));
                     return;
                 }
                 let consumed = match command {
@@ -241,18 +242,16 @@ impl PrumoApp {
                     ctx.request_repaint();
                 });
         }
+        let lang = self.config.language;
         if over {
-            self.notice(format!(
-                "Até {} anexos por mensagem",
-                attachment::MAX_PER_MESSAGE
+            self.notice(i18n::max_attachments_notice(
+                lang,
+                attachment::MAX_PER_MESSAGE,
             ));
         } else if no_images {
-            self.notice("Este modelo não aceita imagens");
+            self.notice(i18n::model_no_images_notice(lang));
         } else if !refused.is_empty() {
-            self.notice(format!(
-                "{}: só arquivos podem ser anexados (pastas não)",
-                refused.join(", ")
-            ));
+            self.notice(i18n::files_only_notice(lang, &refused.join(", ")));
         }
     }
 

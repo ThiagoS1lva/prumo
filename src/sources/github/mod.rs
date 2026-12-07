@@ -13,6 +13,7 @@ use chrono::{DateTime, Utc};
 
 use super::SourceError;
 use super::probe::{self, ProbeOutput, SpawnError};
+use crate::i18n::Language;
 
 use parse::{parse_issues, parse_pr, parse_runs};
 
@@ -56,10 +57,14 @@ pub enum ReviewDecision {
 
 impl ReviewDecision {
     pub fn label(self) -> &'static str {
+        self.label_for(Language::PtBr)
+    }
+
+    pub fn label_for(self, lang: Language) -> &'static str {
         match self {
-            Self::Approved => "Aprovado",
-            Self::ChangesRequested => "Mudanças pedidas",
-            Self::ReviewRequired => "Aguardando review",
+            Self::Approved => lang.t("Aprovado", "Approved"),
+            Self::ChangesRequested => lang.t("Mudanças pedidas", "Changes requested"),
+            Self::ReviewRequired => lang.t("Aguardando review", "Review required"),
         }
     }
 }
@@ -91,23 +96,32 @@ impl CheckSummary {
 
     /// Resumo compacto em PT-BR, ex.: "8/9 ok · 1 falhou".
     pub fn summary(&self) -> Option<String> {
+        self.summary_for(Language::PtBr)
+    }
+
+    /// Resumo compacto no idioma escolhido.
+    pub fn summary_for(&self, lang: Language) -> Option<String> {
         let total = self.active_total();
         if total == 0 {
             return None;
         }
         let mut parts = vec![format!("{}/{total} ok", self.passed)];
         if self.failed > 0 {
-            parts.push(if self.failed == 1 {
-                "1 falhou".into()
-            } else {
-                format!("{} falharam", self.failed)
+            parts.push(match lang {
+                Language::PtBr => {
+                    if self.failed == 1 {
+                        "1 falhou".into()
+                    } else {
+                        format!("{} falharam", self.failed)
+                    }
+                }
+                Language::En => format!("{} failed", self.failed),
             });
         }
         if self.pending > 0 {
-            parts.push(if self.pending == 1 {
-                "1 rodando".into()
-            } else {
-                format!("{} rodando", self.pending)
+            parts.push(match lang {
+                Language::PtBr => format!("{} rodando", self.pending),
+                Language::En => format!("{} running", self.pending),
             });
         }
         Some(parts.join(" · "))
@@ -184,19 +198,23 @@ impl WorkflowRun {
     }
 
     pub fn status_label(&self) -> &'static str {
+        self.status_label_for(Language::PtBr)
+    }
+
+    pub fn status_label_for(&self, lang: Language) -> &'static str {
         match self.status {
-            RunStatus::Queued => "Na fila",
-            RunStatus::InProgress => "Rodando",
+            RunStatus::Queued => lang.t("Na fila", "Queued"),
+            RunStatus::InProgress => lang.t("Rodando", "Running"),
             RunStatus::Completed => match self.conclusion {
                 Some(RunConclusion::Success) => "Ok",
-                Some(RunConclusion::Failure) => "Falhou",
-                Some(RunConclusion::Cancelled) => "Cancelado",
-                Some(RunConclusion::TimedOut) => "Expirou",
-                Some(RunConclusion::Skipped) => "Ignorado",
-                Some(RunConclusion::Neutral) => "Neutro",
-                _ => "Concluído",
+                Some(RunConclusion::Failure) => lang.t("Falhou", "Failed"),
+                Some(RunConclusion::Cancelled) => lang.t("Cancelado", "Cancelled"),
+                Some(RunConclusion::TimedOut) => lang.t("Expirou", "Timed out"),
+                Some(RunConclusion::Skipped) => lang.t("Ignorado", "Skipped"),
+                Some(RunConclusion::Neutral) => lang.t("Neutro", "Neutral"),
+                _ => lang.t("Concluído", "Completed"),
             },
-            RunStatus::Other => "Em andamento",
+            RunStatus::Other => lang.t("Em andamento", "In progress"),
         }
     }
 }
@@ -294,12 +312,28 @@ pub enum GithubError {
 
 impl GithubError {
     pub fn message(&self) -> &str {
+        self.message_for(Language::PtBr)
+    }
+
+    pub fn message_for(&self, lang: Language) -> &str {
         match self {
-            Self::NotInstalled => "Instale o GitHub CLI (`gh`) para ver PRs e CI.",
-            Self::NotLoggedIn => "Faça login no GitHub CLI (`gh auth login`).",
-            Self::NoRemote => "Repositório sem remote `origin` configurado.",
-            Self::NotGithub(_) => "Remote `origin` não aponta para o GitHub.",
-            Self::Network(_) => "Sem conexão com o GitHub.",
+            Self::NotInstalled => lang.t(
+                "Instale o GitHub CLI (`gh`) para ver PRs e CI.",
+                "Install the GitHub CLI (`gh`) to view PRs and CI.",
+            ),
+            Self::NotLoggedIn => lang.t(
+                "Faça login no GitHub CLI (`gh auth login`).",
+                "Sign in to the GitHub CLI (`gh auth login`).",
+            ),
+            Self::NoRemote => lang.t(
+                "Repositório sem remote `origin` configurado.",
+                "Repository has no `origin` remote configured.",
+            ),
+            Self::NotGithub(_) => lang.t(
+                "Remote `origin` não aponta para o GitHub.",
+                "Remote `origin` does not point to GitHub.",
+            ),
+            Self::Network(_) => lang.t("Sem conexão com o GitHub.", "No connection to GitHub."),
             Self::Other(e) => &e.message,
         }
     }

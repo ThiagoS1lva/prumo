@@ -3,6 +3,8 @@
 //! Os adaptadores convertem o pedido do provider num `RequestKind`. O cartão guarda as escolhas
 //! nele, e na resposta o adaptador recebe o pedido inteiro de volta para montar o formato dele.
 
+use crate::i18n::Language;
+
 /// O que o agente pede.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RequestKind {
@@ -46,11 +48,16 @@ impl RequestKind {
 
     /// O que o agente espera, para o aviso do Windows ("Claude tem uma pergunta").
     pub fn waiting_text(&self) -> &'static str {
+        self.waiting_text_for(Language::PtBr)
+    }
+
+    /// O que o agente espera, traduzido para o idioma da interface.
+    pub fn waiting_text_for(&self, lang: Language) -> &'static str {
         match self {
-            Self::Permission | Self::Choice { .. } => "pede aprovação",
-            Self::Questions(_) => "tem uma pergunta",
-            Self::Plan(_) => "propõe um plano",
-            Self::Form(_) | Self::Link(_) => "pede informações",
+            Self::Permission | Self::Choice { .. } => lang.t("pede aprovação", "requests approval"),
+            Self::Questions(_) => lang.t("tem uma pergunta", "has a question"),
+            Self::Plan(_) => lang.t("propõe um plano", "proposes a plan"),
+            Self::Form(_) | Self::Link(_) => lang.t("pede informações", "requests information"),
         }
     }
 }

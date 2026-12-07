@@ -8,6 +8,7 @@ use egui_commonmark::CommonMarkCache;
 use crate::app::Action;
 use crate::chat::request::{self, ChoiceOption, Question, RequestKind};
 use crate::chat::session::{Answer, Approval};
+use crate::i18n::Language;
 use crate::model::Provider;
 use crate::sources::claude_transcript::DiffLine;
 use crate::ui::{style, widgets};
@@ -15,6 +16,7 @@ use crate::ui::{style, widgets};
 use super::items::{code_block, diff_ui, summary_job};
 use super::request_form;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn request_card(
     ui: &mut egui::Ui,
     id: &str,
@@ -23,6 +25,7 @@ pub(super) fn request_card(
     approval: &mut Approval,
     cache: &mut CommonMarkCache,
     actions: &mut Vec<Action>,
+    lang: Language,
 ) {
     let answer = |a: Answer| Action::AnswerApproval(id.into(), index, a);
     egui::Frame::new()
@@ -37,7 +40,7 @@ pub(super) fn request_card(
                     ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
                 widgets::paint_logo(ui, provider, rect);
                 ui.label(
-                    RichText::new(title(provider, approval))
+                    RichText::new(title(provider, approval, lang))
                         .color(style::accent(ui))
                         .strong(),
                 );
@@ -45,11 +48,23 @@ pub(super) fn request_card(
             ui.add_space(4.0);
             match &mut approval.kind {
                 RequestKind::Permission => {
-                    tool_body(ui, &approval.summary, &approval.detail, &approval.diff);
-                    permission_actions(ui, approval, &answer, actions);
+                    tool_body(
+                        ui,
+                        &approval.summary,
+                        &approval.detail,
+                        &approval.diff,
+                        lang,
+                    );
+                    permission_actions(ui, approval, &answer, actions, lang);
                 }
                 RequestKind::Choice { options, chosen } => {
-                    tool_body(ui, &approval.summary, &approval.detail, &approval.diff);
+                    tool_body(
+                        ui,
+                        &approval.summary,
+                        &approval.detail,
+                        &approval.diff,
+                        lang,
+                    );
                     if let Some(i) = choice_actions(ui, options) {
                         *chosen = Some(i);
                         actions.push(answer(Answer::Submit));
@@ -59,16 +74,24 @@ pub(super) fn request_card(
                     let active = (index == 0).then(|| request::active_question(questions));
                     for (qi, question) in questions.iter_mut().enumerate() {
                         let shortcuts = active == Some(qi);
-                        ui.push_id(("pergunta", qi), |ui| question_ui(ui, question, shortcuts));
+                        ui.push_id(("pergunta", qi), |ui| {
+                            question_ui(ui, question, shortcuts, lang);
+                        });
                         ui.add_space(8.0);
                     }
                     let ready = request::all_answered(questions);
                     ui.add_space(2.0);
                     reply_actions(
                         ui,
-                        Some((&mut approval.reason, "Motivo (opcional, ao não responder)")),
-                        ("Responder", ready),
-                        "Não responder",
+                        Some((
+                            &mut approval.reason,
+                            lang.t(
+                                "Motivo (opcional, ao não responder)",
+                                "Reason (optional, when skipping)",
+                            ),
+                        )),
+                        (lang.t("Responder", "Submit"), ready),
+                        lang.t("Não responder", "Skip"),
                         &answer,
                         actions,
                     );
@@ -76,17 +99,31 @@ pub(super) fn request_card(
                 RequestKind::Plan(plan) => {
                     plan_body(ui, plan, cache);
                     ui.add_space(10.0);
-                    plan_actions(ui, &mut approval.reason, &answer, actions);
+                    plan_actions(ui, &mut approval.reason, &answer, actions, lang);
                 }
                 RequestKind::Form(form) => {
-                    let ready = request_form::form_body(ui, &approval.summary, form);
+                    let ready = request_form::form_body(ui, &approval.summary, form, lang);
                     ui.add_space(8.0);
-                    reply_actions(ui, None, ("Enviar", ready), "Recusar", &answer, actions);
+                    reply_actions(
+                        ui,
+                        None,
+                        (lang.t("Enviar", "Submit"), ready),
+                        lang.t("Recusar", "Decline"),
+                        &answer,
+                        actions,
+                    );
                 }
                 RequestKind::Link(url) => {
-                    request_form::link_body(ui, &approval.summary, url);
+                    request_form::link_body(ui, &approval.summary, url, lang);
                     ui.add_space(8.0);
-                    reply_actions(ui, None, ("Concluí", true), "Recusar", &answer, actions);
+                    reply_actions(
+                        ui,
+                        None,
+                        (lang.t("Concluí", "Done"), true),
+                        lang.t("Recusar", "Decline"),
+                        &answer,
+                        actions,
+                    );
                 }
             }
         });
@@ -116,55 +153,99 @@ fn plan_actions(
     reason: &mut String,
     answer: &dyn Fn(Answer) -> Action,
     actions: &mut Vec<Action>,
+    lang: Language,
 ) {
     ui.horizontal(|ui| {
         ui.add(
             egui::TextEdit::singleline(reason)
-                .hint_text("O que mudar (ao continuar planejando)")
+                .hint_text(lang.t(
+                    "O que mudar (ao continuar planejando)",
+                    "What to change (when continuing to plan)",
+                ))
                 .desired_width((ui.available_width() - 420.0).max(120.0)),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if style::primary_button(ui, "Aprovar e aceitar edições", true)
-                .on_hover_text("Sai do modo plano e passa para Aceitar edições")
-                .clicked()
+            if style::primary_button(
+                ui,
+                lang.t("Aprovar e aceitar edições", "Approve and accept edits"),
+                true,
+            )
+            .on_hover_text(lang.t(
+                "Sai do modo plano e passa para Aceitar edições",
+                "Exits plan mode and switches to Accept edits",
+            ))
+            .clicked()
             {
                 actions.push(answer(Answer::AllowAlways));
             }
-            if style::secondary_button(ui, "Aprovar")
-                .on_hover_text("Sai do modo plano e continua pedindo permissão para editar")
+            if style::secondary_button(ui, lang.t("Aprovar", "Approve"))
+                .on_hover_text(lang.t(
+                    "Sai do modo plano e continua pedindo permissão para editar",
+                    "Exits plan mode and keeps asking permission to edit",
+                ))
                 .clicked()
             {
                 actions.push(answer(Answer::Allow));
             }
-            if style::ghost_button(ui, "Continuar planejando").clicked() {
+            if style::ghost_button(ui, lang.t("Continuar planejando", "Keep planning")).clicked() {
                 actions.push(answer(Answer::Deny));
             }
         });
     });
 }
 
-fn title(provider: Provider, approval: &Approval) -> String {
+fn title(provider: Provider, approval: &Approval, lang: Language) -> String {
     let name = provider.label();
-    match &approval.kind {
-        RequestKind::Permission | RequestKind::Choice { .. } => {
+    match (lang, &approval.kind) {
+        (Language::PtBr, RequestKind::Permission | RequestKind::Choice { .. }) => {
             format!("O {name} pede permissão")
         }
-        RequestKind::Questions(qs) if qs.len() == 1 => format!("O {name} tem uma pergunta"),
-        RequestKind::Questions(qs) => format!("O {name} tem {} perguntas", qs.len()),
-        RequestKind::Plan(_) => format!("O {name} propõe um plano"),
-        RequestKind::Form(_) | RequestKind::Link(_) if !approval.detail.is_empty() => {
+        (Language::En, RequestKind::Permission | RequestKind::Choice { .. }) => {
+            format!("{name} requests permission")
+        }
+        (Language::PtBr, RequestKind::Questions(qs)) if qs.len() == 1 => {
+            format!("O {name} tem uma pergunta")
+        }
+        (Language::En, RequestKind::Questions(qs)) if qs.len() == 1 => {
+            format!("{name} has a question")
+        }
+        (Language::PtBr, RequestKind::Questions(qs)) => {
+            format!("O {name} tem {} perguntas", qs.len())
+        }
+        (Language::En, RequestKind::Questions(qs)) => format!("{name} has {} questions", qs.len()),
+        (Language::PtBr, RequestKind::Plan(_)) => format!("O {name} propõe um plano"),
+        (Language::En, RequestKind::Plan(_)) => format!("{name} proposes a plan"),
+        (Language::PtBr, RequestKind::Form(_) | RequestKind::Link(_))
+            if !approval.detail.is_empty() =>
+        {
             format!("O MCP {} pede informações", approval.detail)
         }
-        RequestKind::Form(_) | RequestKind::Link(_) => "Um MCP pede informações".into(),
+        (Language::En, RequestKind::Form(_) | RequestKind::Link(_))
+            if !approval.detail.is_empty() =>
+        {
+            format!("MCP {} requests information", approval.detail)
+        }
+        (Language::PtBr, RequestKind::Form(_) | RequestKind::Link(_)) => {
+            "Um MCP pede informações".into()
+        }
+        (Language::En, RequestKind::Form(_) | RequestKind::Link(_)) => {
+            "An MCP requests information".into()
+        }
     }
 }
 
 /// Resumo e o comando (ou o diff) do pedido de ferramenta.
-fn tool_body(ui: &mut egui::Ui, summary: &str, detail: &str, diff: &Option<Vec<DiffLine>>) {
+fn tool_body(
+    ui: &mut egui::Ui,
+    summary: &str,
+    detail: &str,
+    diff: &Option<Vec<DiffLine>>,
+    lang: Language,
+) {
     ui.label(summary_job(ui, summary, style::TEXT_PRIMARY));
     ui.add_space(8.0);
     match diff {
-        Some(diff) => diff_ui(ui, diff),
+        Some(diff) => diff_ui(ui, diff, lang),
         None => code_block(ui, "pedido", detail),
     }
     ui.add_space(10.0);
@@ -194,27 +275,34 @@ fn permission_actions(
     approval: &mut Approval,
     answer: &dyn Fn(Answer) -> Action,
     actions: &mut Vec<Action>,
+    lang: Language,
 ) {
     ui.horizontal(|ui| {
         if approval.supports_reason {
             ui.add(
                 egui::TextEdit::singleline(&mut approval.reason)
-                    .hint_text("Motivo (opcional, ao negar)")
+                    .hint_text(lang.t(
+                        "Motivo (opcional, ao negar)",
+                        "Reason (optional, when denying)",
+                    ))
                     .desired_width((ui.available_width() - 330.0).max(120.0)),
             );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if style::primary_button(ui, "Permitir", true).clicked() {
+            if style::primary_button(ui, lang.t("Permitir", "Allow"), true).clicked() {
                 actions.push(answer(Answer::Allow));
             }
             if approval.can_allow_always
-                && style::secondary_button(ui, "Permitir sempre")
-                    .on_hover_text("Aplica a regra sugerida pelo agente só nesta conversa")
+                && style::secondary_button(ui, lang.t("Permitir sempre", "Always allow"))
+                    .on_hover_text(lang.t(
+                        "Aplica a regra sugerida pelo agente só nesta conversa",
+                        "Applies the agent's suggested rule to this conversation only",
+                    ))
                     .clicked()
             {
                 actions.push(answer(Answer::AllowAlways));
             }
-            if style::danger_ghost_button(ui, "Negar").clicked() {
+            if style::danger_ghost_button(ui, lang.t("Negar", "Deny")).clicked() {
                 actions.push(answer(Answer::Deny));
             }
         });
@@ -250,7 +338,7 @@ pub(super) fn reply_actions(
 }
 
 /// Pergunta com as opções; `shortcuts` mostra os números (só na pergunta ativa do 1º cartão).
-fn question_ui(ui: &mut egui::Ui, q: &mut Question, shortcuts: bool) {
+fn question_ui(ui: &mut egui::Ui, q: &mut Question, shortcuts: bool, lang: Language) {
     ui.horizontal_wrapped(|ui| {
         if !q.header.is_empty() {
             tag(ui, &q.header);
@@ -280,9 +368,9 @@ fn question_ui(ui: &mut egui::Ui, q: &mut Question, shortcuts: bool) {
     if q.allow_other {
         ui.add_space(2.0);
         let hint = if q.options.is_empty() {
-            "Sua resposta…"
+            lang.t("Sua resposta…", "Your answer…")
         } else {
-            "Outra resposta…"
+            lang.t("Outra resposta…", "Other answer…")
         };
         let edit = egui::TextEdit::singleline(&mut q.other)
             .hint_text(hint)

@@ -7,6 +7,7 @@ use egui_commonmark::CommonMarkCache;
 
 use crate::app::Action;
 use crate::chat::session::ChatSession;
+use crate::i18n::{Language, chat as chat_i18n};
 use crate::model::Provider;
 use crate::ui::{md_viewer, style};
 
@@ -14,6 +15,7 @@ use super::ASSISTANT_FG;
 use super::markdown::preserve_chat_line_breaks;
 use super::request_card;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn live_ui(
     ui: &mut egui::Ui,
     id: &str,
@@ -21,6 +23,7 @@ pub(super) fn live_ui(
     cache: &mut CommonMarkCache,
     actions: &mut Vec<Action>,
     cwd: Option<&Path>,
+    lang: Language,
 ) {
     if let Some(text) = &chat.streaming
         && !text.is_empty()
@@ -38,13 +41,13 @@ pub(super) fn live_ui(
     for (index, approval) in chat.approvals.iter_mut().enumerate() {
         ui.add_space(10.0);
         ui.push_id(("aprovacao", index), |ui| {
-            request_card::request_card(ui, id, provider, index, approval, cache, actions);
+            request_card::request_card(ui, id, provider, index, approval, cache, actions, lang);
         });
     }
 
     if chat.running && chat.pending_send.is_none() && chat.approvals.is_empty() {
         ui.add_space(10.0);
-        working_indicator(ui);
+        working_indicator(ui, lang);
     }
 
     let pending = chat.pending_send.iter().map(|msg| (None, msg));
@@ -55,9 +58,9 @@ pub(super) fn live_ui(
         .map(|(index, msg)| (Some(index), msg));
     for (index, msg) in pending.chain(queued) {
         let (status, color) = match index {
-            Some(_) => ("Na fila", style::TEXT_SECONDARY),
-            None if chat.running => ("Enviando…", style::TEXT_SECONDARY),
-            None => ("Falha no envio", style::RED),
+            Some(_) => (lang.t("Na fila", "Queued"), style::TEXT_SECONDARY),
+            None if chat.running => (lang.t("Enviando…", "Sending…"), style::TEXT_SECONDARY),
+            None => (lang.t("Falha no envio", "Send failed"), style::RED),
         };
         ui.add_space(8.0);
         let resp = egui::Frame::new()
@@ -67,29 +70,28 @@ pub(super) fn live_ui(
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     style::pill(ui, status, color);
-                    match msg.images.len() {
-                        0 => {}
-                        1 => {
-                            ui.label(RichText::new("+1 imagem").color(style::TEXT_MUTED).small());
-                        }
-                        n => {
-                            ui.label(
-                                RichText::new(format!("+{n} imagens"))
-                                    .color(style::TEXT_MUTED)
-                                    .small(),
-                            );
-                        }
+                    if !msg.images.is_empty() {
+                        ui.label(
+                            RichText::new(chat_i18n::plus_images(lang, msg.images.len()))
+                                .color(style::TEXT_MUTED)
+                                .small(),
+                        );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(index) = index {
-                            if style::ghost_button_small(ui, "Cancelar").clicked() {
+                            if style::ghost_button_small(ui, lang.t("Cancelar", "Cancel")).clicked()
+                            {
                                 actions.push(Action::CancelQueued(id.into(), index));
                             }
                         } else if !chat.running {
-                            if style::ghost_button_small(ui, "Tentar novamente").clicked() {
+                            if style::ghost_button_small(ui, lang.t("Tentar novamente", "Retry"))
+                                .clicked()
+                            {
                                 actions.push(Action::RetrySend(id.into()));
                             }
-                            if style::ghost_button_small(ui, "Descartar").clicked() {
+                            if style::ghost_button_small(ui, lang.t("Descartar", "Discard"))
+                                .clicked()
+                            {
                                 actions.push(Action::DiscardSend(id.into()));
                             }
                         }
@@ -111,13 +113,17 @@ pub(super) fn live_ui(
         ui.colored_label(style::RED, error);
         if chat.provider == Provider::Codex
             && error.contains("sandbox do Windows")
-            && style::secondary_button(ui, "Configurar sandbox do Windows").clicked()
+            && style::secondary_button(
+                ui,
+                lang.t("Configurar sandbox do Windows", "Set up Windows sandbox"),
+            )
+            .clicked()
         {
             actions.push(Action::SetupCodexSandbox(id.into()));
         }
         if crate::sources::account::looks_like_auth_error(error) {
             ui.add_space(4.0);
-            let label = format!("Entrar no {}", chat.provider.label());
+            let label = chat_i18n::sign_in_to(lang, chat.provider.label());
             if style::secondary_button(ui, label.as_str()).clicked() {
                 actions.push(Action::OpenSettings(Some(
                     crate::ui::settings::SettingsPage::for_provider(chat.provider),
@@ -129,7 +135,7 @@ pub(super) fn live_ui(
 
 /// "Trabalhando…" com um ponto pulsante na cor de assinatura e um brilho que corre pelo texto.
 /// Só é desenhado com o turno rodando, então o repaint contínuo para junto.
-fn working_indicator(ui: &mut egui::Ui) {
+fn working_indicator(ui: &mut egui::Ui, lang: Language) {
     let t = ui.input(|i| i.time) as f32;
     let accent = style::accent(ui);
     ui.horizontal(|ui| {
@@ -141,7 +147,7 @@ fn working_indicator(ui: &mut egui::Ui) {
             style::with_alpha(accent, 0.55 + 0.45 * pulse),
         );
         let font = egui::TextStyle::Body.resolve(ui.style());
-        let text = "Trabalhando…";
+        let text = lang.t("Trabalhando…", "Working…");
         let n = text.chars().count() as f32;
         // O brilho atravessa o texto a cada 1,6 s, com uma folga antes de recomeçar.
         let head = (t / 1.6).fract() * (n + 6.0) - 3.0;

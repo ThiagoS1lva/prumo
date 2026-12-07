@@ -265,6 +265,7 @@ impl PrumoApp {
         let was_open = self.slash_menu.take_popup_rect(id).is_some();
 
         if show_popup && let Some(trig) = post_trigger {
+            let lang = self.config.language;
             let matches = matches_for(all_commands, &trig, provider);
             let mut catalog_status = None;
             if provider == Provider::Codex
@@ -274,13 +275,18 @@ impl PrumoApp {
                     self.request_codex_skills(dir, true);
                 }
                 catalog_status = match self.codex_skills.get(dir) {
-                    Some(CodexSkillCatalog::Loading(_)) => Some(("Carregando skills…", None)),
+                    Some(CodexSkillCatalog::Loading(_)) => {
+                        Some((lang.t("Carregando skills…", "Loading skills…"), None))
+                    }
                     Some(CodexSkillCatalog::Failed(error)) => Some((
-                        "Falha ao carregar skills. Reabra o menu para tentar novamente.",
+                        crate::i18n::chat::codex_skills_failed(lang),
                         Some(error.as_str()),
                     )),
                     Some(CodexSkillCatalog::Ready(_)) if skills_only && matches.is_empty() => {
-                        Some(("Nenhuma skill encontrada.", None))
+                        Some((
+                            lang.t("Nenhuma skill encontrada.", "No skills found."),
+                            None,
+                        ))
                     }
                     _ => None,
                 };
@@ -329,14 +335,15 @@ impl PrumoApp {
                                         egui::Image::new(widgets::logo(provider))
                                             .fit_to_exact_size(egui::Vec2::splat(13.0)),
                                     );
+                                    let heading = crate::i18n::chat::slash_menu_heading(
+                                        lang,
+                                        skills_only,
+                                        provider.label(),
+                                    );
                                     ui.label(
-                                        RichText::new(if skills_only {
-                                            "Skills do Codex".to_owned()
-                                        } else {
-                                            format!("Comandos e skills do {}", provider.label())
-                                        })
-                                        .size(11.5)
-                                        .color(style::TEXT_SECONDARY),
+                                        RichText::new(heading)
+                                            .size(11.5)
+                                            .color(style::TEXT_SECONDARY),
                                     );
                                     ui.with_layout(
                                         egui::Layout::right_to_left(Align::Center),

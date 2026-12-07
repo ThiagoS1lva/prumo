@@ -19,6 +19,7 @@ use eframe::egui::{
 
 use crate::app::{Action, PrumoApp};
 use crate::chat::{EFFORTS, MODELS, session::SelectOption};
+use crate::i18n::{Language, chat as chat_i18n};
 use crate::model::Provider;
 use crate::ui::{style, widgets};
 
@@ -108,13 +109,14 @@ impl PrumoApp {
                 )
             }
         };
+        let lang = self.config.language;
         let queues_messages = running
             || self
                 .chats
                 .get(id)
                 .is_some_and(|chat| chat.pending_send.is_some());
         if outside {
-            outside_change_banner(ui, id, &mut self.actions);
+            outside_change_banner(ui, id, &mut self.actions, lang);
         }
 
         let edit_id = ui.make_persistent_id(("compositor", id));
@@ -254,7 +256,7 @@ impl PrumoApp {
                 ui.set_width(ui.available_width());
 
                 if !quotes_snapshot.is_empty() {
-                    quote_cards_ui(ui, id, &quotes_snapshot, &mut self.actions);
+                    quote_cards_ui(ui, id, &quotes_snapshot, &mut self.actions, lang);
                 }
 
                 if !attachments.is_empty() {
@@ -274,9 +276,13 @@ impl PrumoApp {
                     None => &mut self.workspace.idle_mut(id).draft,
                 };
                 let hint = if queues_messages {
-                    "Escreva a próxima mensagem (vai para a fila)".to_string()
+                    lang.t(
+                        "Escreva a próxima mensagem (vai para a fila)",
+                        "Type the next message (will be queued)",
+                    )
+                    .to_string()
                 } else {
-                    format!("Escreva para o {}…", provider.label())
+                    chat_i18n::write_to_provider(lang, provider.label())
                 };
                 let slash_links = slash_links::SlashLinks {
                     commands: &all_commands,
@@ -366,24 +372,33 @@ impl PrumoApp {
 
                 ui.horizontal(|ui| {
                     let hint = if supports_images {
-                        "Anexar imagens e arquivos (ou cole com Ctrl+V, ou arraste para a conversa)"
+                        lang.t(
+                            "Anexar imagens e arquivos (ou cole com Ctrl+V, ou arraste para a conversa)",
+                            "Attach images and files (or paste with Ctrl+V, or drag into the conversation)",
+                        )
                     } else {
-                        "Anexar arquivos (este modelo não aceita imagens)"
+                        lang.t(
+                            "Anexar arquivos (este modelo não aceita imagens)",
+                            "Attach files (this model does not support images)",
+                        )
                     };
                     if style::icon_button(ui, widgets::SolarIcon::Paperclip, hint).clicked() {
                         self.actions.push(Action::PickImages(id.into()));
                     }
-                    mode_picker(ui, id, &mode, &mut self.actions);
+                    mode_picker(ui, id, &mode, &mut self.actions, lang);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = if queues_messages {
-                            "Pôr na fila"
+                            lang.t("Pôr na fila", "Queue")
                         } else {
-                            "Enviar"
+                            lang.t("Enviar", "Send")
                         };
                         let send = style::primary_button(ui, label, has_text);
                         let send = if preparing {
-                            send.on_disabled_hover_text("Aguardando as imagens ficarem prontas")
+                            send.on_disabled_hover_text(lang.t(
+                                "Aguardando as imagens ficarem prontas",
+                                "Waiting for images to finish preparing",
+                            ))
                         } else {
                             send
                         };
@@ -391,8 +406,11 @@ impl PrumoApp {
                             self.actions.push(Action::SendChat(id.into()));
                         }
                         if running
-                            && style::secondary_button(ui, "Parar")
-                                .on_hover_text("Interromper o turno (Esc)")
+                            && style::secondary_button(ui, lang.t("Parar", "Stop"))
+                                .on_hover_text(lang.t(
+                                    "Interromper o turno (Esc)",
+                                    "Interrupt turn (Esc)",
+                                ))
                                 .clicked()
                         {
                             self.actions.push(Action::Interrupt(id.into()));
@@ -447,7 +465,7 @@ impl PrumoApp {
     }
 }
 
-fn outside_change_banner(ui: &mut egui::Ui, id: &str, actions: &mut Vec<Action>) {
+fn outside_change_banner(ui: &mut egui::Ui, id: &str, actions: &mut Vec<Action>, lang: Language) {
     egui::Frame::new()
         .fill(style::status_bg(style::AMBER))
         .stroke(Stroke::new(1.0, style::status_line(style::AMBER)))
@@ -456,19 +474,31 @@ fn outside_change_banner(ui: &mut egui::Ui, id: &str, actions: &mut Vec<Action>)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Conversa alterada fora do Prumo.").color(style::AMBER));
+                ui.label(
+                    RichText::new(lang.t(
+                        "Conversa alterada fora do Prumo.",
+                        "Conversation modified outside Prumo.",
+                    ))
+                    .color(style::AMBER),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if style::ghost_button(
                         ui,
-                        RichText::new("Ignorar").color(style::TEXT_SECONDARY),
+                        RichText::new(lang.t("Ignorar", "Ignore")).color(style::TEXT_SECONDARY),
                     )
-                    .on_hover_text("Continuar daqui sem as mensagens de fora")
+                    .on_hover_text(lang.t(
+                        "Continuar daqui sem as mensagens de fora",
+                        "Continue from here without external messages",
+                    ))
                     .clicked()
                     {
                         actions.push(Action::IgnoreOutsideChange(id.into()));
                     }
-                    if style::secondary_button(ui, "Recarregar")
-                        .on_hover_text("Reler a conversa e reabrir o chat")
+                    if style::secondary_button(ui, lang.t("Recarregar", "Reload"))
+                        .on_hover_text(lang.t(
+                            "Reler a conversa e reabrir o chat",
+                            "Reload the conversation and reopen chat",
+                        ))
                         .clicked()
                     {
                         actions.push(Action::ReloadChat(id.into()));
@@ -484,6 +514,7 @@ fn quote_cards_ui(
     id: &str,
     quotes: &[crate::chat::session::Quote],
     actions: &mut Vec<Action>,
+    lang: Language,
 ) {
     for (idx, q) in quotes.iter().enumerate() {
         egui::Frame::new()
@@ -504,7 +535,7 @@ fn quote_cards_ui(
                             ui,
                             RichText::new("x").size(11.5).color(style::TEXT_MUTED),
                         )
-                        .on_hover_text("Remover citação")
+                        .on_hover_text(lang.t("Remover citação", "Remove quote"))
                         .clicked()
                         {
                             actions.push(Action::RemoveQuote(id.into(), idx));

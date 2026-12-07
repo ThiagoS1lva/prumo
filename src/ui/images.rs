@@ -11,6 +11,7 @@ use eframe::egui::{
 };
 
 use crate::chat::attachment::{Attachment, THUMB_SIDE, VIEW_SIDE};
+use crate::i18n::{self, Language};
 use crate::ui::style;
 
 /// Altura das miniaturas nas mensagens.
@@ -130,7 +131,7 @@ impl ImageCache {
     }
 
     /// Visualizador em tela cheia da imagem clicada. Esc ou clique fora fecha.
-    pub fn viewer_ui(&mut self, ctx: &egui::Context) {
+    pub fn viewer_ui(&mut self, ctx: &egui::Context, lang: Language) {
         let Some((att, slot)) = &self.viewer else {
             return;
         };
@@ -166,7 +167,7 @@ impl ImageCache {
                         ui.painter().text(
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
-                            "Não foi possível abrir a imagem",
+                            lang.t("Não foi possível abrir a imagem", "Could not open image"),
                             egui::FontId::proportional(13.0),
                             style::TEXT_SECONDARY,
                         );
@@ -178,11 +179,12 @@ impl ImageCache {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new(format!(
-                        "{} × {} · {} · {}   (Esc fecha)",
+                        "{} × {} · {} · {}   {}",
                         att.width,
                         att.height,
                         att.mime.trim_start_matches("image/").to_uppercase(),
-                        human_size(att.data.len()),
+                        i18n::chat::human_size(lang, att.data.len()),
+                        lang.t("(Esc fecha)", "(Esc to close)"),
                     ))
                     .size(11.5)
                     .color(style::TEXT_SECONDARY),
@@ -191,14 +193,6 @@ impl ImageCache {
         if close || modal.should_close() {
             self.viewer = None;
         }
-    }
-}
-
-fn human_size(bytes: usize) -> String {
-    if bytes >= 1_000_000 {
-        format!("{:.1} MB", bytes as f32 / 1_000_000.0).replace('.', ",")
-    } else {
-        format!("{} KB", bytes.div_ceil(1000))
     }
 }
 
@@ -242,7 +236,12 @@ pub fn paint_cover(ui: &egui::Ui, rect: Rect, tex: Option<&TextureHandle>, radiu
 }
 
 /// Faixa de miniaturas de uma mensagem. Clique abre o visualizador.
-pub fn bubble_images(ui: &mut egui::Ui, images: &[Attachment], cache: &mut ImageCache) {
+pub fn bubble_images(
+    ui: &mut egui::Ui,
+    images: &[Attachment],
+    cache: &mut ImageCache,
+    lang: Language,
+) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(6.0);
         for att in images {
@@ -257,7 +256,7 @@ pub fn bubble_images(ui: &mut egui::Ui, images: &[Attachment], cache: &mut Image
             }
             if resp
                 .on_hover_cursor(egui::CursorIcon::ZoomIn)
-                .on_hover_text("Ver imagem")
+                .on_hover_text(lang.t("Ver imagem", "View image"))
                 .clicked()
             {
                 cache.open_viewer(ui.ctx(), att);

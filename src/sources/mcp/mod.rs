@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::i18n::Language;
 use crate::model::Provider;
 
 pub use cli::{
@@ -159,9 +160,13 @@ pub enum McpScope {
 
 impl McpScope {
     pub fn label(self) -> &'static str {
+        self.label_for(Language::PtBr)
+    }
+
+    pub fn label_for(self, lang: Language) -> &'static str {
         match self {
-            Self::User => "Global",
-            Self::Local => "Local",
+            Self::User => lang.t("Global", "Global"),
+            Self::Local => lang.t("Local", "Local"),
             Self::Project => ".mcp.json",
         }
     }
@@ -189,15 +194,19 @@ pub enum McpStatus {
 
 impl McpStatus {
     pub fn label(&self) -> &str {
+        self.label_for(Language::PtBr)
+    }
+
+    pub fn label_for(&self, lang: Language) -> &'static str {
         match self {
-            Self::Unknown => "Desconhecido",
-            Self::Enabled => "Ativo",
-            Self::Disabled => "Desativado",
-            Self::Connected => "Conectado",
-            Self::Pending => "Conectando",
-            Self::PendingApproval => "Aguardando aprovação",
-            Self::NeedsAuth => "Precisa autenticar",
-            Self::Error(_) => "Erro",
+            Self::Unknown => lang.t("Desconhecido", "Unknown"),
+            Self::Enabled => lang.t("Ativo", "Enabled"),
+            Self::Disabled => lang.t("Desativado", "Disabled"),
+            Self::Connected => lang.t("Conectado", "Connected"),
+            Self::Pending => lang.t("Conectando", "Connecting"),
+            Self::PendingApproval => lang.t("Aguardando aprovação", "Pending approval"),
+            Self::NeedsAuth => lang.t("Precisa autenticar", "Needs authentication"),
+            Self::Error(_) => lang.t("Erro", "Error"),
         }
     }
 }
@@ -351,15 +360,29 @@ pub fn format_mcp_tool_name(name: &str, args: Option<&Value>) -> Option<(String,
 
 /// Por que este transporte não pode ser cadastrado no provider.
 pub fn unsupported_reason(transport: &McpTransport, target: Provider) -> Option<&'static str> {
+    unsupported_reason_for(transport, target, Language::PtBr)
+}
+
+/// Por que este transporte não pode ser cadastrado no provider, no idioma pedido.
+pub fn unsupported_reason_for(
+    transport: &McpTransport,
+    target: Provider,
+    lang: Language,
+) -> Option<&'static str> {
     match (transport, target) {
-        (McpTransport::Sse { .. }, Provider::Antigravity) => {
-            Some("O Antigravity não aceita o transporte `sse`")
-        }
-        (McpTransport::Sse { .. }, Provider::Codex) => {
-            Some("O Codex não aceita o transporte `sse`")
-        }
+        (McpTransport::Sse { .. }, Provider::Antigravity) => Some(lang.t(
+            "O Antigravity não aceita o transporte `sse`",
+            "Antigravity does not support the `sse` transport",
+        )),
+        (McpTransport::Sse { .. }, Provider::Codex) => Some(lang.t(
+            "O Codex não aceita o transporte `sse`",
+            "Codex does not support the `sse` transport",
+        )),
         (McpTransport::Http { headers, .. }, Provider::Codex) if !headers.is_empty() => {
-            Some("O `codex mcp add` não aceita headers HTTP")
+            Some(lang.t(
+                "O `codex mcp add` não aceita headers HTTP",
+                "`codex mcp add` does not support HTTP headers",
+            ))
         }
         _ => None,
     }
@@ -367,25 +390,46 @@ pub fn unsupported_reason(transport: &McpTransport, target: Provider) -> Option<
 
 /// Por que o servidor não pode ser copiado para o provider.
 pub fn copy_block_reason(server: &McpServer, target: Provider) -> Option<String> {
+    copy_block_reason_for(server, target, Language::PtBr)
+}
+
+/// Por que o servidor não pode ser copiado para o provider, no idioma pedido.
+pub fn copy_block_reason_for(
+    server: &McpServer,
+    target: Provider,
+    lang: Language,
+) -> Option<String> {
     if !server.non_portable.is_empty() {
-        return Some(format!(
-            "Usa campos que só o Codex entende: {}",
-            server.non_portable.join(", ")
-        ));
+        let fields = server.non_portable.join(", ");
+        return Some(match lang {
+            Language::PtBr => format!("Usa campos que só o Codex entende: {fields}"),
+            Language::En => format!("Uses fields only Codex understands: {fields}"),
+        });
     }
-    unsupported_reason(&server.transport, target).map(str::to_string)
+    unsupported_reason_for(&server.transport, target, lang).map(str::to_string)
 }
 
 /// Por que o Prumo não edita este servidor: regravar pelo CLI perderia parte dele.
 pub fn edit_block_reason(server: &McpServer) -> Option<&'static str> {
+    edit_block_reason_for(server, Language::PtBr)
+}
+
+/// Por que o Prumo não edita este servidor, no idioma pedido.
+pub fn edit_block_reason_for(server: &McpServer, lang: Language) -> Option<&'static str> {
     if server.provider != Provider::Codex {
         None
     } else if !server.enabled {
-        Some("Desativado no Codex: regravar o reativaria. Edite o config.toml")
+        Some(lang.t(
+            "Desativado no Codex: regravar o reativaria. Edite o config.toml",
+            "Disabled in Codex: saving would re-enable it. Edit config.toml",
+        ))
     } else if !server.non_portable.is_empty()
         || unsupported_reason(&server.transport, Provider::Codex).is_some()
     {
-        Some("Tem campos que o `codex mcp add` não grava. Edite o config.toml")
+        Some(lang.t(
+            "Tem campos que o `codex mcp add` não grava. Edite o config.toml",
+            "Contains fields that `codex mcp add` does not write. Edit config.toml",
+        ))
     } else {
         None
     }

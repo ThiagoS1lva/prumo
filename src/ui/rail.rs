@@ -28,6 +28,7 @@ enum Badge {
 
 impl PrumoApp {
     pub(crate) fn rail(&mut self, ui: &mut Ui, projects_fit: bool) {
+        let lang = self.config.language;
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.add_space(2.0);
 
@@ -35,7 +36,7 @@ impl PrumoApp {
             ui,
             SolarIcon::Chat,
             self.show_sidebar && projects_fit,
-            "Conversas (Ctrl+B)",
+            lang.t("Conversas (Ctrl+B)", "Conversations (Ctrl+B)"),
             Badge::None,
         )
         .clicked()
@@ -49,9 +50,12 @@ impl PrumoApp {
             SolarIcon::Add,
             false,
             if new_cwd.is_some() {
-                "Nova conversa (Ctrl+N)"
+                lang.t("Nova conversa (Ctrl+N)", "New conversation (Ctrl+N)")
             } else {
-                "Nova conversa (adicione um projeto antes)"
+                lang.t(
+                    "Nova conversa (adicione um projeto antes)",
+                    "New conversation (add a project first)",
+                )
             },
             Badge::None,
         );
@@ -73,9 +77,12 @@ impl PrumoApp {
                 SolarIcon::Settings,
                 self.settings_open,
                 if has_update {
-                    "Atualização disponível · Sobre o Prumo"
+                    lang.t(
+                        "Atualização disponível · Sobre o Prumo",
+                        "Update available · About Prumo",
+                    )
                 } else {
-                    "Configurações (Ctrl+,)"
+                    lang.t("Configurações (Ctrl+,)", "Settings (Ctrl+,)")
                 },
                 if has_update {
                     Badge::Dot(style::AMBER)
@@ -105,6 +112,7 @@ impl PrumoApp {
     /// Botões do painel lateral. `compact` encolhe a barra quando ela divide a coluna com as
     /// conversas (sem painel lateral aberto).
     pub(crate) fn side_pane_toolbar(&mut self, ui: &mut Ui, inset: f32, compact: bool) {
+        let lang = self.config.language;
         let before = self.side_pane;
         // Mesmo tamanho aberto ou fechado: os botões não saem do lugar ao alternar o painel.
         let size = TOOLBAR_BUTTON;
@@ -125,7 +133,7 @@ impl PrumoApp {
                 size,
                 SolarIcon::Changes,
                 files_shown,
-                "Alterações (Ctrl+Shift+G)",
+                lang.t("Alterações (Ctrl+Shift+G)", "Changes (Ctrl+Shift+G)"),
                 if changed > 0 {
                     Badge::Count(changed)
                 } else {
@@ -143,10 +151,16 @@ impl PrumoApp {
 
             let ci = self.active_ci_state();
             let gh_hover = match ci {
-                Some(crate::sources::github::CiState::Success) => "GitHub · CI passou",
-                Some(crate::sources::github::CiState::Pending) => "GitHub · CI em andamento",
-                Some(crate::sources::github::CiState::Failure) => "GitHub · CI falhou",
-                None => "GitHub (PR e CI)",
+                Some(crate::sources::github::CiState::Success) => {
+                    lang.t("GitHub · CI passou", "GitHub · CI passed")
+                }
+                Some(crate::sources::github::CiState::Pending) => {
+                    lang.t("GitHub · CI em andamento", "GitHub · CI running")
+                }
+                Some(crate::sources::github::CiState::Failure) => {
+                    lang.t("GitHub · CI falhou", "GitHub · CI failed")
+                }
+                None => lang.t("GitHub (PR e CI)", "GitHub (PR & CI)"),
             };
             if pane_button(
                 ui,
@@ -168,7 +182,7 @@ impl PrumoApp {
                 size,
                 SolarIcon::Gauge,
                 self.side_pane == Some(SidePane::Usage),
-                "Cotas e contexto",
+                lang.t("Cotas e contexto", "Quotas & context"),
                 Badge::None,
             )
             .clicked()

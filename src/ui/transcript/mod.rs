@@ -18,6 +18,7 @@ use eframe::egui::{self, Color32, RichText};
 
 use crate::app::panes::Pane;
 use crate::app::{Action, PrumoApp};
+use crate::i18n::{Language, chat as chat_i18n};
 use crate::model::{Provider, Thread};
 use crate::projects::project_name;
 use crate::sources::claude_transcript::Item;
@@ -92,10 +93,14 @@ impl PrumoApp {
             egui::Stroke::new(1.5, style::accent_in(ctx)),
             egui::StrokeKind::Inside,
         );
+        let lang = self.config.language;
         let text = if self.chats.get(id).is_none_or(|c| c.supports_images()) {
-            "Solte os arquivos para anexar"
+            lang.t("Solte os arquivos para anexar", "Drop files to attach")
         } else {
-            "Solte os arquivos para anexar (imagens não são aceitas por este modelo)"
+            lang.t(
+                "Solte os arquivos para anexar (imagens não são aceitas por este modelo)",
+                "Drop files to attach (images are not supported by this model)",
+            )
         };
         painter.text(
             rect.center(),
@@ -108,6 +113,7 @@ impl PrumoApp {
 
     fn conversation_body(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
         self.workspace.focused_mut().transcript_rect = Some(ui.max_rect());
+        let lang = self.config.language;
         let show_thinking = self.config.show_thinking;
         let start = self.new_chat_start(id);
         let Self {
@@ -134,7 +140,7 @@ impl PrumoApp {
         let loaded: Option<Arc<Vec<Item>>> = match (&chat, thread) {
             (Some(chat), _) => {
                 if chat.loading && chat.items().is_empty() {
-                    centered_loading(ui);
+                    centered_loading(ui, lang);
                     return;
                 }
                 None
@@ -146,7 +152,7 @@ impl PrumoApp {
                 t.refresh(thread, ui.ctx());
                 match &t.items {
                     None => {
-                        centered_loading(ui);
+                        centered_loading(ui, lang);
                         return;
                     }
                     Some(Err(e)) => {
@@ -209,19 +215,22 @@ impl PrumoApp {
                         if let Some(chat) = chat.as_deref()
                             && chat.is_new
                         {
-                            empty_new_chat(ui, id, chat, start.as_ref(), actions);
+                            empty_new_chat(ui, id, chat, start.as_ref(), actions, lang);
                         } else {
                             ui.add_space(32.0);
                             ui.vertical_centered(|ui| {
                                 ui.label(
-                                    RichText::new("Escreva abaixo para começar a conversa.")
-                                        .color(style::TEXT_MUTED),
+                                    RichText::new(lang.t(
+                                        "Escreva abaixo para começar a conversa.",
+                                        "Type below to start the conversation.",
+                                    ))
+                                    .color(style::TEXT_MUTED),
                                 );
                             });
                         }
                     }
                     if hidden > 0
-                        && style::ghost_button_small(ui, &format!("Mostrar {hidden} anteriores"))
+                        && style::ghost_button_small(ui, &chat_i18n::show_earlier(lang, hidden))
                             .clicked()
                     {
                         want_all = true;
@@ -246,9 +255,10 @@ impl PrumoApp {
                         images,
                         cwd.as_deref(),
                         id,
+                        lang,
                     );
                     if let Some(chat) = chat {
-                        live_ui(ui, id, chat, markdown, actions, cwd.as_deref());
+                        live_ui(ui, id, chat, markdown, actions, cwd.as_deref(), lang);
                     }
                     ui.add_space(16.0);
                     let (_, bottom_rect) = ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
@@ -261,7 +271,8 @@ impl PrumoApp {
         let distance_from_bottom = (max_scroll_y - scroll_out.state.clamped_offset().y).max(0.0);
         let jump_state = update_jump_state(ui.ctx(), jump_id, distance_from_bottom, content_marker);
         if distance_from_bottom > JUMP_BOTTOM_THRESHOLD
-            && jump_to_bottom_button(ui, id, scroll_out.inner_rect, jump_state.has_new).clicked()
+            && jump_to_bottom_button(ui, id, scroll_out.inner_rect, jump_state.has_new, lang)
+                .clicked()
         {
             ui.ctx().data_mut(|d| {
                 let state = d.get_temp_mut_or_default::<ScrollJumpState>(jump_id);
@@ -276,6 +287,7 @@ impl PrumoApp {
     }
 
     fn conversation_header(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
+        let lang = self.config.language;
         let provider = thread
             .map(|t| t.provider)
             .or_else(|| self.chats.get(id).map(|c| c.provider))
@@ -287,7 +299,7 @@ impl PrumoApp {
         let title = thread
             .map(|t| t.title.clone())
             .or_else(|| self.chats.get(id).and_then(|c| c.title.clone()))
-            .unwrap_or_else(|| "Nova conversa".to_string());
+            .unwrap_or_else(|| lang.t("Nova conversa", "New conversation").to_string());
         let key = format!("{}:{id}", provider.slug());
         let pinned = self.config.pinned.contains(&key);
         let archived = self.config.archived.contains(&key);
@@ -333,7 +345,7 @@ impl PrumoApp {
             parts.push(widgets::usd(cost));
         }
         if let Some(thread) = thread {
-            parts.push(time_fmt::full_local(thread.last_activity));
+            parts.push(time_fmt::full_local_for(lang, thread.last_activity));
         }
         let loading = chat.is_none()
             && self
@@ -348,9 +360,13 @@ impl PrumoApp {
                 if thread.is_some() {
                     if style::ghost_button(
                         ui,
-                        RichText::new(if archived { "Desarquivar" } else { "Arquivar" })
-                            .size(12.5)
-                            .color(style::TEXT_SECONDARY),
+                        RichText::new(if archived {
+                            lang.t("Desarquivar", "Unarchive")
+                        } else {
+                            lang.t("Arquivar", "Archive")
+                        })
+                        .size(12.5)
+                        .color(style::TEXT_SECONDARY),
                     )
                     .clicked()
                     {
@@ -358,9 +374,13 @@ impl PrumoApp {
                     }
                     if style::ghost_button(
                         ui,
-                        RichText::new(if pinned { "Desafixar" } else { "Fixar" })
-                            .size(12.5)
-                            .color(style::TEXT_SECONDARY),
+                        RichText::new(if pinned {
+                            lang.t("Desafixar", "Unpin")
+                        } else {
+                            lang.t("Fixar", "Pin")
+                        })
+                        .size(12.5)
+                        .color(style::TEXT_SECONDARY),
                     )
                     .clicked()
                     {
@@ -373,11 +393,16 @@ impl PrumoApp {
                             .truncate(),
                     )
                     .on_hover_text(format!(
-                        "Pasta: {}\nID: {id}{}",
+                        "{}: {}\nID: {id}{}",
+                        lang.t("Pasta", "Folder"),
                         cwd.display(),
                         thread
                             .and_then(|t| t.created_at)
-                            .map(|c| format!("\nCriada em {}", time_fmt::full_local(c)))
+                            .map(|c| format!(
+                                "\n{} {}",
+                                lang.t("Criada em", "Created on"),
+                                time_fmt::full_local_for(lang, c)
+                            ))
                             .unwrap_or_default()
                     ));
                     if loading {
@@ -389,12 +414,15 @@ impl PrumoApp {
     }
 }
 
-fn centered_loading(ui: &mut egui::Ui) {
+fn centered_loading(ui: &mut egui::Ui, lang: Language) {
     ui.centered_and_justified(|ui| {
         ui.vertical_centered(|ui| {
             ui.add(egui::Spinner::new().size(20.0));
             ui.add_space(6.0);
-            ui.label(RichText::new("Lendo a conversa…").color(style::TEXT_SECONDARY));
+            ui.label(
+                RichText::new(lang.t("Lendo a conversa…", "Loading conversation…"))
+                    .color(style::TEXT_SECONDARY),
+            );
         });
     });
 }

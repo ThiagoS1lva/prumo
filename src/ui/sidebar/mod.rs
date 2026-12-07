@@ -6,6 +6,7 @@ use chrono::Utc;
 use eframe::egui::{self, RichText, Sense};
 
 use crate::app::{Action, PrumoApp};
+use crate::i18n::{self, Language};
 use crate::model::Thread;
 use crate::projects::{self, project_name};
 use crate::ui::style;
@@ -18,27 +19,35 @@ const MAX_SUGGESTIONS: usize = 6;
 
 impl PrumoApp {
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui) {
+        let lang = self.config.language;
         self.sidebar_footer(ui);
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Projetos")
+                RichText::new(lang.t("Projetos", "Projects"))
                     .font(egui::FontId::new(11.5, style::bold_family()))
                     .color(style::TEXT_MUTED),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if style::icon_button_small(ui, widgets::SolarIcon::Add, "Adicionar projeto")
-                    .clicked()
+                if style::icon_button_small(
+                    ui,
+                    widgets::SolarIcon::Add,
+                    lang.t("Adicionar projeto", "Add project"),
+                )
+                .clicked()
                 {
                     self.actions.push(Action::PickProjectFolder);
                 }
             });
         });
         if let crate::updater::State::Ready(package) = &self.app_update {
-            let text = format!(
-                "Versão v{} pronta · Reiniciar para atualizar",
-                package.Version
-            );
+            let text = match lang {
+                Language::PtBr => format!(
+                    "Versão v{} pronta · Reiniciar para atualizar",
+                    package.Version
+                ),
+                Language::En => format!("Version v{} ready · Restart to update", package.Version),
+            };
             if style::secondary_button(ui, text).clicked() {
                 self.actions.push(Action::ApplyUpdate);
             }
@@ -78,11 +87,7 @@ impl PrumoApp {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
-                                let label = if count == 1 {
-                                    "1 selecionada".to_string()
-                                } else {
-                                    format!("{count} selecionadas")
-                                };
+                                let label = i18n::sidebar::selected_count(lang, count);
                                 ui.label(
                                     RichText::new(label)
                                         .size(12.0)
@@ -92,14 +97,16 @@ impl PrumoApp {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if style::danger_button(ui, "Excluir").clicked() {
+                                        if style::danger_button(ui, lang.t("Excluir", "Delete"))
+                                            .clicked()
+                                        {
                                             let keys: Vec<String> =
                                                 self.multi_selected.iter().cloned().collect();
                                             self.actions.push(Action::RequestDeleteThreads(keys));
                                         }
                                         if style::ghost_button(
                                             ui,
-                                            RichText::new("Limpar")
+                                            RichText::new(lang.t("Limpar", "Clear"))
                                                 .size(12.0)
                                                 .color(style::TEXT_SECONDARY),
                                         )
@@ -144,8 +151,15 @@ impl PrumoApp {
             _ => None,
         }
         .or_else(|| self.config.agy_model.clone());
-        let rows =
-            sidebar_quota::sidebar_quota_rows(active, agy_model.as_deref(), claude, agy, codex);
+        let lang = self.config.language;
+        let rows = sidebar_quota::sidebar_quota_rows(
+            active,
+            agy_model.as_deref(),
+            claude,
+            agy,
+            codex,
+            lang,
+        );
         let other_views = [
             (Provider::Claude, claude),
             (Provider::Antigravity, agy),
@@ -164,9 +178,9 @@ impl PrumoApp {
                 bottom: 0,
             }))
             .show(ui, |ui| {
-                click = sidebar_quota::quota_block(ui, &rows, &other_views, updated, now);
+                click = sidebar_quota::quota_block(ui, &rows, &other_views, updated, now, lang);
                 ui.add_space(6.0);
-                sidebar_quota::status_line(ui, claude, agy, codex);
+                sidebar_quota::status_line(ui, claude, agy, codex, lang);
             });
         if click == sidebar_quota::QuotaClick::Usage {
             self.actions.push(crate::app::Action::OpenUsage);
@@ -178,9 +192,10 @@ impl PrumoApp {
 
     /// Campo de busca: Ctrl+F foca, Esc limpa.
     fn search_box(&mut self, ui: &mut egui::Ui) {
+        let lang = self.config.language;
         let resp = ui.add(
             egui::TextEdit::singleline(&mut self.search)
-                .hint_text("Buscar conversas (Ctrl+F)")
+                .hint_text(lang.t("Buscar conversas (Ctrl+F)", "Search conversations (Ctrl+F)"))
                 .desired_width(f32::INFINITY),
         );
         let (ctrl_f, esc) = ui.input(|i| {
@@ -199,19 +214,25 @@ impl PrumoApp {
     }
 
     fn project_list(&mut self, ui: &mut egui::Ui) {
+        let lang = self.config.language;
         let now = Utc::now();
         if self.config.projects.is_empty() {
             ui.add_space(8.0);
             ui.label(
-                RichText::new("Adicione uma pasta de projeto (+) ou escolha uma das sugestões.")
-                    .weak(),
+                RichText::new(lang.t(
+                    "Adicione uma pasta de projeto (+) ou escolha uma das sugestões.",
+                    "Add a project folder (+) or choose one of the suggestions.",
+                ))
+                .weak(),
             );
             return;
         }
         if !self.threads_loaded {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Lendo conversas…").weak());
+                ui.label(
+                    RichText::new(lang.t("Lendo conversas…", "Loading conversations…")).weak(),
+                );
             });
         }
         if let Some(err) = &self.antigravity_error {
@@ -263,7 +284,7 @@ impl PrumoApp {
         pinned_threads.sort_by_key(|(t, _)| std::cmp::Reverse(t.last_activity));
         if !pinned_threads.is_empty() {
             any_match = true;
-            ui.label(RichText::new("Fixadas").weak().small());
+            ui.label(RichText::new(lang.t("Fixadas", "Pinned")).weak().small());
             let empty_order: Vec<String> = Vec::new();
             for (thread, project) in &pinned_threads {
                 thread_entry(
@@ -276,6 +297,7 @@ impl PrumoApp {
                     &empty_order,
                     &status,
                     now,
+                    lang,
                     &mut self.actions,
                 );
             }
@@ -297,12 +319,9 @@ impl PrumoApp {
             if let (Some(entry), Some(status)) = (git_entry, git) {
                 hover.push_str("\n\n");
                 hover.push_str(&status.describe());
-                let since = crate::time_fmt::compact_since(entry.at, now);
-                if since == "agora" {
-                    hover.push_str("\natualizado agora");
-                } else {
-                    hover.push_str(&format!("\natualizado há {since}"));
-                }
+                let since = crate::time_fmt::compact_since_for(lang, entry.at, now);
+                hover.push('\n');
+                hover.push_str(&i18n::sidebar::updated_ago(lang, &since));
             }
 
             // Cabeçalho do projeto: monograma, nome e estado do Git. Clique recolhe (no crachá do
@@ -356,14 +375,17 @@ impl PrumoApp {
                         let menu_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
                         if row_hovered || menu_open {
                             more_button =
-                                Some((project_more_button(ui, more_id, menu_open), popup_id));
+                                Some((project_more_button(ui, more_id, menu_open, lang), popup_id));
                         }
                         if row_hovered
                             && view.path.is_dir()
                             && style::icon_button_small(
                                 ui,
                                 widgets::SolarIcon::Add,
-                                "Nova conversa neste projeto (Ctrl+N)",
+                                lang.t(
+                                    "Nova conversa neste projeto (Ctrl+N)",
+                                    "New conversation in this project (Ctrl+N)",
+                                ),
                             )
                             .clicked()
                         {
@@ -414,6 +436,7 @@ impl PrumoApp {
                     has_git,
                     pr,
                     manual_order,
+                    lang,
                 );
             });
             if let Some((more, popup_id)) = more_button {
@@ -426,6 +449,7 @@ impl PrumoApp {
                         has_git,
                         pr,
                         manual_order,
+                        lang,
                     );
                 });
             }
@@ -436,9 +460,12 @@ impl PrumoApp {
 
             if !has_rows {
                 let text = if listing.pinned.is_empty() {
-                    "    Nenhuma conversa ainda"
+                    lang.t("    Nenhuma conversa ainda", "    No conversations yet")
                 } else {
-                    "    Só conversas fixadas (no topo)"
+                    lang.t(
+                        "    Só conversas fixadas (no topo)",
+                        "    Only pinned conversations (at the top)",
+                    )
                 };
                 ui.label(RichText::new(text).weak().small());
             }
@@ -466,15 +493,17 @@ impl PrumoApp {
                     &project_order,
                     &status,
                     now,
+                    lang,
                     &mut self.actions,
                 );
             }
             if !searching && listing.normal.len() > THREADS_PER_PROJECT {
                 let text = if expanded {
-                    "Mostrar menos".to_string()
+                    lang.t("Mostrar menos", "Show less").to_string()
                 } else {
                     format!(
-                        "Mostrar mais ({})",
+                        "{} ({})",
+                        lang.t("Mostrar mais", "Show more"),
                         listing.normal.len() - THREADS_PER_PROJECT
                     )
                 };
@@ -487,9 +516,13 @@ impl PrumoApp {
             if !listing.archived.is_empty() {
                 if !searching {
                     let text = if archived_open {
-                        "Esconder arquivadas".to_string()
+                        lang.t("Esconder arquivadas", "Hide archived").to_string()
                     } else {
-                        format!("Arquivadas ({})", listing.archived.len())
+                        format!(
+                            "{} ({})",
+                            lang.t("Arquivadas", "Archived"),
+                            listing.archived.len()
+                        )
                     };
                     list_action(ui, text, || {
                         self.actions
@@ -508,6 +541,7 @@ impl PrumoApp {
                             &project_order,
                             &status,
                             now,
+                            lang,
                             &mut self.actions,
                         );
                     }
@@ -518,18 +552,22 @@ impl PrumoApp {
 
         if searching && !any_match {
             ui.add_space(8.0);
-            ui.label(RichText::new("Nenhuma conversa encontrada.").weak());
+            ui.label(
+                RichText::new(lang.t("Nenhuma conversa encontrada.", "No conversations found."))
+                    .weak(),
+            );
         }
     }
 
     #[allow(dead_code)]
     fn suggestion_list(&mut self, ui: &mut egui::Ui) {
+        let lang = self.config.language;
         let ignored = self.config.ignored_suggestions.len();
         if self.suggestions.is_empty() && ignored == 0 {
             return;
         }
         ui.add_space(4.0);
-        egui::CollapsingHeader::new(RichText::new("Sugestões").weak())
+        egui::CollapsingHeader::new(RichText::new(lang.t("Sugestões", "Suggestions")).weak())
             .id_salt("sugestoes")
             .default_open(self.config.projects.is_empty())
             .show(ui, |ui| {
@@ -538,21 +576,17 @@ impl PrumoApp {
                         if style::icon_button_small(
                             ui,
                             widgets::SolarIcon::Add,
-                            "Adicionar como projeto",
+                            lang.t("Adicionar como projeto", "Add as project"),
                         )
                         .clicked()
                         {
                             self.actions.push(Action::AddProject(s.path.clone()));
                         }
-                        let conversas = if s.thread_count == 1 {
-                            "1 conversa".to_string()
-                        } else {
-                            format!("{} conversas", s.thread_count)
-                        };
+                        let conversas = i18n::sidebar::conversation_count(lang, s.thread_count);
                         if style::icon_button_small(
                             ui,
                             widgets::SolarIcon::Close,
-                            "Ignorar esta pasta",
+                            lang.t("Ignorar esta pasta", "Ignore this folder"),
                         )
                         .clicked()
                         {
@@ -566,9 +600,14 @@ impl PrumoApp {
                     });
                 }
                 if ignored > 0 {
-                    list_action(ui, format!("Mostrar ignoradas ({ignored})"), || {
-                        self.actions.push(Action::RestoreSuggestions)
-                    });
+                    list_action(
+                        ui,
+                        format!(
+                            "{} ({ignored})",
+                            lang.t("Mostrar ignoradas", "Show ignored")
+                        ),
+                        || self.actions.push(Action::RestoreSuggestions),
+                    );
                 }
             });
     }
@@ -585,6 +624,7 @@ fn list_action(ui: &mut egui::Ui, text: String, on_click: impl FnOnce()) {
 }
 
 /// Menu do projeto: o mesmo no botão direito do cabeçalho e no botão ⋯.
+#[allow(clippy::too_many_arguments)]
 fn project_menu(
     ui: &mut egui::Ui,
     actions: &mut Vec<Action>,
@@ -593,66 +633,91 @@ fn project_menu(
     has_git: bool,
     pr: Option<&crate::sources::github::PullRequest>,
     manual_order: bool,
+    lang: Language,
 ) {
-    if ui.button("Abrir pasta").clicked() {
+    if ui.button(lang.t("Abrir pasta", "Open folder")).clicked() {
         actions.push(Action::OpenFolder(path.to_path_buf()));
         ui.close();
     }
     if path.is_dir() {
-        ui.menu_button("Nova conversa ao lado", |ui| {
-            for provider in crate::model::Provider::ALL {
-                if ui.button(provider.label()).clicked() {
-                    actions.push(Action::NewChatBeside(provider, path.to_path_buf()));
-                    ui.close();
+        ui.menu_button(
+            lang.t("Nova conversa ao lado", "New conversation beside"),
+            |ui| {
+                for provider in crate::model::Provider::ALL {
+                    if ui.button(provider.label()).clicked() {
+                        actions.push(Action::NewChatBeside(provider, path.to_path_buf()));
+                        ui.close();
+                    }
                 }
-            }
-        });
+            },
+        );
     }
-    if has_git && ui.button("Ver alterações").clicked() {
+    if has_git
+        && ui
+            .button(lang.t("Ver alterações", "View changes"))
+            .clicked()
+    {
         actions.push(Action::OpenChanges(path.to_path_buf()));
         ui.close();
     }
     if has_git {
-        if ui.button("Abrir no GitHub").clicked() {
+        if ui
+            .button(lang.t("Abrir no GitHub", "Open on GitHub"))
+            .clicked()
+        {
             actions.push(Action::OpenGithubRepo(path.to_path_buf()));
             ui.close();
         }
-        if let Some(pr) = pr
-            && ui
-                .button(format!("Abrir PR #{} no GitHub", pr.number))
-                .clicked()
-        {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(pr.url.clone()));
-            ui.close();
+        if let Some(pr) = pr {
+            let pr_label = match lang {
+                Language::PtBr => format!("Abrir PR #{} no GitHub", pr.number),
+                Language::En => format!("Open PR #{} on GitHub", pr.number),
+            };
+            if ui.button(pr_label).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(pr.url.clone()));
+                ui.close();
+            }
         }
     }
     ui.separator();
-    if ui.button("Mover para cima").clicked() {
+    if ui.button(lang.t("Mover para cima", "Move up")).clicked() {
         actions.push(Action::MoveProject(config_index, -1));
         ui.close();
     }
-    if ui.button("Mover para baixo").clicked() {
+    if ui.button(lang.t("Mover para baixo", "Move down")).clicked() {
         actions.push(Action::MoveProject(config_index, 1));
         ui.close();
     }
-    if manual_order && ui.button("Voltar a ordenar por atividade").clicked() {
+    if manual_order
+        && ui
+            .button(lang.t("Voltar a ordenar por atividade", "Sort by activity again"))
+            .clicked()
+    {
         actions.push(Action::ResetProjectOrder);
         ui.close();
     }
     ui.separator();
-    if ui.button("Remover projeto").clicked() {
+    if ui
+        .button(lang.t("Remover projeto", "Remove project"))
+        .clicked()
+    {
         actions.push(Action::RemoveProject(config_index));
         ui.close();
     }
 }
 
 /// Botão ⋯ do cabeçalho do projeto (24 px), com id fixo para o menu.
-fn project_more_button(ui: &mut egui::Ui, id: egui::Id, open: bool) -> egui::Response {
+fn project_more_button(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    open: bool,
+    lang: Language,
+) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::hover());
     let resp = ui
         .interact(rect, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Mais ações do projeto");
+        .on_hover_text(lang.t("Mais ações do projeto", "More project actions"));
     if resp.hovered() || open {
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::same(6), style::BG_HOVER);

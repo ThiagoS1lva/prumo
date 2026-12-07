@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 
+use crate::i18n::Language;
 use crate::model::{Provider, UsageEvent, UsageWindow};
 use crate::pace::{self, Projection};
 use crate::usage_stats::{
@@ -98,11 +99,14 @@ impl Default for Query {
 }
 
 impl Query {
-    /// Períodos oferecidos para a granularidade, com o rótulo do botão.
-    pub fn periods(granularity: Granularity) -> &'static [(u32, &'static str)] {
-        match granularity {
-            Granularity::Hour => &[(24, "24 h"), (48, "48 h"), (72, "72 h")],
-            Granularity::Day => &[(7, "7 dias"), (30, "30 dias"), (90, "90 dias")],
+    /// Períodos oferecidos para a granularidade, com o rótulo do botão no idioma escolhido.
+    pub fn periods_for(granularity: Granularity, lang: Language) -> &'static [(u32, &'static str)] {
+        match (granularity, lang) {
+            (Granularity::Hour, _) => &[(24, "24 h"), (48, "48 h"), (72, "72 h")],
+            (Granularity::Day, Language::PtBr) => {
+                &[(7, "7 dias"), (30, "30 dias"), (90, "90 dias")]
+            }
+            (Granularity::Day, Language::En) => &[(7, "7 days"), (30, "30 days"), (90, "90 days")],
         }
     }
 

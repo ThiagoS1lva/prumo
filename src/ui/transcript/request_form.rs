@@ -4,16 +4,17 @@
 use eframe::egui::{self, RichText};
 
 use crate::chat::form::{FieldKind, Form, FormField};
+use crate::i18n::Language;
 use crate::ui::style;
 
 use super::request_card::option_row;
 
 /// Mensagem do servidor e os campos. Devolve se o formulário pode ser enviado.
-pub(super) fn form_body(ui: &mut egui::Ui, message: &str, form: &mut Form) -> bool {
+pub(super) fn form_body(ui: &mut egui::Ui, message: &str, form: &mut Form, lang: Language) -> bool {
     message_label(ui, message);
     for (i, field) in form.fields.iter_mut().enumerate() {
         ui.add_space(8.0);
-        ui.push_id(("campo", i), |ui| field_ui(ui, field));
+        ui.push_id(("campo", i), |ui| field_ui(ui, field, lang));
     }
     match form.content() {
         Ok(_) => true,
@@ -26,11 +27,11 @@ pub(super) fn form_body(ui: &mut egui::Ui, message: &str, form: &mut Form) -> bo
 }
 
 /// Mensagem do servidor e o link, com o botão para abrir no navegador.
-pub(super) fn link_body(ui: &mut egui::Ui, message: &str, url: &str) {
+pub(super) fn link_body(ui: &mut egui::Ui, message: &str, url: &str, lang: Language) {
     message_label(ui, message);
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        if style::secondary_button(ui, "Abrir link").clicked() {
+        if style::secondary_button(ui, lang.t("Abrir link", "Open link")).clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
         ui.add(
@@ -46,9 +47,12 @@ pub(super) fn link_body(ui: &mut egui::Ui, message: &str, url: &str) {
     });
     ui.add_space(2.0);
     ui.label(
-        RichText::new("Depois de terminar no navegador, clique em Concluí.")
-            .size(12.0)
-            .color(style::TEXT_MUTED),
+        RichText::new(lang.t(
+            "Depois de terminar no navegador, clique em Concluí.",
+            "After finishing in the browser, click Done.",
+        ))
+        .size(12.0)
+        .color(style::TEXT_MUTED),
     );
 }
 
@@ -58,7 +62,7 @@ fn message_label(ui: &mut egui::Ui, message: &str) {
     }
 }
 
-fn field_ui(ui: &mut egui::Ui, field: &mut FormField) {
+fn field_ui(ui: &mut egui::Ui, field: &mut FormField, lang: Language) {
     if field.kind == FieldKind::Bool {
         let label = field.label().to_string();
         if option_row(
@@ -84,7 +88,7 @@ fn field_ui(ui: &mut egui::Ui, field: &mut FormField) {
         );
         if field.required {
             ui.label(
-                RichText::new("obrigatório")
+                RichText::new(lang.t("obrigatório", "required"))
                     .size(11.0)
                     .color(style::TEXT_MUTED),
             );
@@ -104,10 +108,10 @@ fn field_ui(ui: &mut egui::Ui, field: &mut FormField) {
     match &field.kind {
         FieldKind::Text { format, .. } => {
             let hint = match format.as_deref() {
-                Some("email") => "nome@exemplo.com",
+                Some("email") => lang.t("nome@exemplo.com", "name@example.com"),
                 Some("uri") => "https://…",
-                Some("date") => "AAAA-MM-DD",
-                Some("date-time") => "AAAA-MM-DDThh:mm:ssZ",
+                Some("date") => lang.t("AAAA-MM-DD", "YYYY-MM-DD"),
+                Some("date-time") => lang.t("AAAA-MM-DDThh:mm:ssZ", "YYYY-MM-DDThh:mm:ssZ"),
                 _ => "",
             };
             ui.add(
@@ -117,7 +121,7 @@ fn field_ui(ui: &mut egui::Ui, field: &mut FormField) {
             );
         }
         FieldKind::Number { integer, .. } => {
-            let hint = if *integer { "0" } else { "0,0" };
+            let hint = if *integer { "0" } else { lang.t("0,0", "0.0") };
             ui.add(
                 egui::TextEdit::singleline(&mut field.text)
                     .hint_text(hint)

@@ -4,6 +4,7 @@ use eframe::egui::{self, Color32, RichText};
 
 use crate::app::{Action, PrumoApp};
 use crate::chat::session::ChatSession;
+use crate::i18n::{Language, chat as chat_i18n};
 use crate::model::Provider;
 use crate::projects::project_name;
 use crate::ui::{style, widgets};
@@ -35,7 +36,7 @@ impl PrumoApp {
                 if files > 0 {
                     line.push_str(&format!(
                         " · {}",
-                        crate::ui::changes_panel::files_label(files)
+                        chat_i18n::files_label(self.config.language, files)
                     ));
                 }
                 if st.lines_added > 0 {
@@ -70,6 +71,7 @@ pub(super) fn empty_new_chat(
     chat: &ChatSession,
     start: Option<&NewChatStart>,
     actions: &mut Vec<Action>,
+    lang: Language,
 ) {
     let project = project_name(&chat.cwd);
     ui.add_space(48.0);
@@ -79,14 +81,22 @@ pub(super) fn empty_new_chat(
         let font = egui::FontId::new(20.0, style::bold_family());
         let mut title = egui::text::LayoutJob::default();
         let plain = |c| egui::TextFormat::simple(font.clone(), c);
-        title.append("O que vamos fazer em ", 0.0, plain(style::TEXT_PRIMARY));
+        title.append(
+            lang.t("O que vamos fazer em ", "What are we building in "),
+            0.0,
+            plain(style::TEXT_PRIMARY),
+        );
         title.append(&project, 0.0, plain(style::accent(ui)));
         title.append("?", 0.0, plain(style::TEXT_PRIMARY));
         ui.label(title);
         ui.add_space(4.0);
-        let sub = start
-            .and_then(|s| s.git.clone())
-            .unwrap_or_else(|| "Escolha o agente e escreva abaixo para começar.".into());
+        let sub = start.and_then(|s| s.git.clone()).unwrap_or_else(|| {
+            lang.t(
+                "Escolha o agente e escreva abaixo para começar.",
+                "Choose an agent and type below to get started.",
+            )
+            .into()
+        });
         ui.label(RichText::new(sub).size(12.5).color(style::TEXT_SECONDARY));
         ui.add_space(16.0);
 
@@ -199,14 +209,14 @@ pub(super) fn empty_new_chat(
     {
         ui.add_space(28.0);
         ui.label(
-            RichText::new("Issues abertas")
+            RichText::new(lang.t("Issues abertas", "Open issues"))
                 .size(11.5)
                 .color(style::TEXT_MUTED),
         );
         ui.add_space(6.0);
         let now = chrono::Utc::now();
         for issue in &start.issues {
-            crate::ui::github_panel::issue_card(ui, &start.project, issue, now, actions);
+            crate::ui::github_panel::issue_card(ui, lang, &start.project, issue, now, actions);
             ui.add_space(4.0);
         }
     }
