@@ -252,10 +252,11 @@ Modal com o mesmo tamanho e moldura das configurações (6.6), aberto pelo botã
 
 ### 6.9 Faixa de subagentes e tarefas em background
 
-Cartão compacto (`BG_PANEL`, borda `BORDER`, raio 8 px) logo acima do compositor, exibido só quando a conversa tem tarefas em background (`src/ui/transcript/tasks_strip.rs`). Referência: `#tasksStrip` em `docs/design/maquete.html`.
+Cartão compacto (`BG_PANEL`, borda `BORDER`, raio 10 px) logo acima do compositor, exibido só quando a conversa tem subagentes ou tarefas em background (`src/ui/transcript/tasks_strip.rs`). Referência: `#tasksStrip` em `docs/design/maquete.html`.
 
-- **Recolhida (padrão):** seta desenhada (`widgets::collapse_arrow`), spinner discreto quando há tarefa ativa e resumo (`"2 tarefas em andamento (3 no total)"` / `"1 tarefa em background concluída"`).
-- **Expandida:** árvore indentada por `parent_id` (14 px por nível, até 4 níveis): ponto de status (`PRUMO` rodando, `AMBER` aguardando cota, `GREEN` concluída, `RED` erro, `TEXT_MUTED` parada), descrição, ferramenta atual (`· Read`), duração e botão fantasma **Parar** à direita quando o provider suporta parada individual.
+- **Cabeçalho:** `"Subagentes · N rodando"` (ou `"Tarefas em background · N rodando"` quando há comandos/hooks), clicável para recolher/expandir.
+- **Linhas ativas (em árvore indentada por `parent_id`):** ícone distinto por tipo (quadro de subagente com ponto de status no canto inferior direito para `Subagent`; `>_` para `Shell`; ponto simples para `Hook`), título em destaque, tempo decorrido compacto à direita (`53s`, `1m`, `2m`) e botão fantasma **Parar** quando o provider suporta parada individual.
+- **Concluídos recolhidos no pé:** linha `"Subagentes anteriores  N >"` (clicável para expandir o histórico já finalizado sem poluir os ativos).
 
 ## 7. Interação
 

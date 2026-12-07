@@ -269,16 +269,21 @@ svg{display:block;flex:none}
 .jump-bottom .ico{width:13px;height:13px;color:var(--text-2)}
 
 /* ---------- faixa de subagentes e tarefas em background ---------- */
-.tasks-strip{background:var(--bg-panel);border:1px solid var(--border);border-radius:8px;padding:6px 10px;margin-bottom:6px;font-size:12px}
-.tasks-strip-head{display:flex;align-items:center;gap:6px;color:var(--text-secondary);cursor:pointer;user-select:none}
-.tasks-strip-head .chev{width:12px;height:12px;transition:transform .12s;color:var(--text-muted)}
-.tasks-strip.open .tasks-strip-head .chev{transform:rotate(90deg)}
-.tasks-strip-body{display:none;flex-direction:column;gap:4px;margin-top:6px;padding-top:6px;border-top:1px solid var(--border)}
-.tasks-strip.open .tasks-strip-body{display:flex}
-.task-row{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-primary)}
-.task-row.d1{padding-left:14px}
-.task-row .t-tool,.task-row .t-dur{color:var(--text-muted);font-size:11.5px}
-.task-row .t-retry{color:var(--amber);font-size:11px}
+.tasks-strip{background:var(--bg-panel);border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin-bottom:8px;font-size:12px}
+.tasks-strip-head{display:flex;align-items:center;gap:6px;color:var(--text-muted);font-size:11.5px;cursor:pointer;user-select:none}
+.tasks-strip-body{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.tasks-strip:not(.open) .tasks-strip-body{display:none}
+.task-row{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-primary);font-weight:500}
+.task-row.d1{padding-left:16px}
+.task-ico{position:relative;width:15px;height:15px;flex:none;display:inline-flex;align-items:center;justify-content:center;border:1.5px solid var(--text-primary);border-radius:3px;background:var(--bg-surface)}
+.task-ico::before{content:"";width:7px;height:5px;border-radius:1px;background:var(--text-muted)}
+.task-ico .sdot{position:absolute;right:-3px;bottom:-3px;width:6px;height:6px;border-radius:50%;border:1.5px solid var(--bg-panel);background:var(--prumo)}
+.task-ico .sdot.amber{background:var(--amber)}
+.task-ico .sdot.green{background:var(--green)}
+.task-row .t-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.task-row .t-dur{color:var(--text-muted);font-size:11.5px;font-weight:400;font-variant-numeric:tabular-nums}
+.tasks-prev{display:flex;align-items:center;gap:8px;margin-top:2px;padding-top:6px;border-top:1px solid var(--border);color:var(--text-secondary);font-size:12px;cursor:pointer}
+.tasks-prev .cnt{color:var(--text-muted);font-variant-numeric:tabular-nums}
 
 /* ---------- composer ---------- */
 .composer-wrap{padding:6px 0 14px;flex:none;position:relative}
@@ -858,13 +863,12 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
           <div class="banner"><span class="dot amber"></span>Conversa alterada fora do Prumo.<span class="sp"></span><button class="btn ghost sm">Ignorar</button><button class="btn secondary sm">Recarregar</button></div>
           <div class="tasks-strip open" id="tasksStrip">
             <div class="tasks-strip-head" onclick="this.parentElement.classList.toggle('open')">
-              <svg class="chev" viewBox="0 0 12 12"><path d="M4.5 3l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>2 tarefas em andamento (3 no total)</span>
+              <span>Subagentes · 2 rodando</span><span class="sp"></span><span>···</span>
             </div>
             <div class="tasks-strip-body">
-              <div class="task-row"><span class="dot" style="background:var(--prumo)"></span><span>Pesquisar arquitetura do módulo</span><span class="t-tool">· Read</span><span class="t-dur">18s</span><span class="sp"></span><button class="btn ghost sm">Parar</button></div>
-              <div class="task-row d1"><span class="dot amber"></span><span>Executar suíte de integração</span><span class="t-retry">(aguardando cota)</span><span class="t-dur">42s</span><span class="sp"></span><button class="btn ghost sm">Parar</button></div>
-              <div class="task-row"><span class="dot green"></span><span>Verificar formatação</span><span class="t-tool">· cargo fmt</span><span class="t-dur">3s</span></div>
+              <div class="task-row"><span class="task-ico"><span class="sdot"></span></span><span class="t-title">Pesquisar arquitetura do módulo</span><span class="sp"></span><span class="t-dur">53s</span><button class="btn ghost sm">Parar</button></div>
+              <div class="task-row d1"><span class="task-ico"><span class="sdot amber"></span></span><span class="t-title">Executar suíte de integração</span><span class="sp"></span><span class="t-dur">1m</span><button class="btn ghost sm">Parar</button></div>
+              <div class="tasks-prev"><span>Subagentes anteriores</span><span class="sp"></span><span class="cnt">1</span><span>›</span></div>
             </div>
           </div>
           <div class="composer" id="mainComposer">
