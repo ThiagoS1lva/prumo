@@ -193,3 +193,132 @@ fn janela_apertada_recusa_dividir_de_novo_em_vez_de_espremer() {
     assert!(desenhados.len() >= 2);
     assert!(desenhados.iter().all(|r| r.width() >= MIN_PANE_WIDTH - 0.5));
 }
+
+fn pointer(pos: egui::Pos2, pressed: Option<bool>) -> Vec<egui::Event> {
+    let mut events = vec![egui::Event::PointerMoved(pos)];
+    if let Some(pressed) = pressed {
+        events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    events
+}
+
+/// Arrasta o cabeçalho do painel `de` até `ate` (passo a passo, como o mouse) e solta.
+fn arrasta_cabecalho(
+    ctx: &egui::Context,
+    app: &mut PrumoApp,
+    de: usize,
+    ate: egui::Pos2,
+    soltar: bool,
+) {
+    let t = app.workspace.pane_rect(de).expect("painel sem área");
+    let alca = egui::pos2(t.center().x, t.top() + 12.0);
+    frame(ctx, app, pointer(alca, None));
+    frame(ctx, app, pointer(alca, Some(true)));
+    for passo in 1..=10 {
+        let p = alca + (ate - alca) * (passo as f32 / 10.0);
+        frame(ctx, app, pointer(p, None));
+    }
+    if soltar {
+        frame(ctx, app, pointer(ate, Some(false)));
+    }
+}
+
+#[test]
+fn arrastar_o_cabecalho_ate_a_borda_de_outro_painel_pede_para_mover() {
+    let ctx = egui::Context::default();
+    let mut app = app_com_quatro(&ctx);
+    // Fica `a` em cima de `c`, ocupando a largura toda: cabe dividir lado a lado.
+    app.workspace.close(3);
+    app.workspace.close(1);
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    let alvo = area(&app, 1);
+    let ate = egui::pos2(alvo.left() + 20.0, alvo.center().y);
+    app.actions.clear();
+    arrasta_cabecalho(&ctx, &mut app, 0, ate, true);
+    let pedido = app.actions.iter().find_map(|a| match a {
+        Action::MovePane(de, para, zona) => Some((*de, *para, *zona)),
+        _ => None,
+    });
+    assert_eq!(pedido, Some((0, 1, DropZone::Left)));
+    app.apply_actions(&ctx);
+    assert_eq!(app.workspace.pane_count(), 2);
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    assert!(area(&app, 0).right() <= area(&app, 1).left());
+}
+
+#[test]
+fn na_grade_cheia_o_cabecalho_so_troca_de_lugar() {
+    let ctx = egui::Context::default();
+    let mut app = app_com_quatro(&ctx);
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    let alvo = area(&app, 3);
+    // A borda esquerda do painel 3 não comporta dois painéis: a zona vira a de trocar.
+    let ate = egui::pos2(alvo.left() + 20.0, alvo.center().y);
+    app.actions.clear();
+    arrasta_cabecalho(&ctx, &mut app, 0, ate, true);
+    assert!(
+        app.actions
+            .iter()
+            .any(|a| matches!(a, Action::MovePane(0, 3, DropZone::Center)))
+    );
+}
+
+#[test]
+fn esc_cancela_o_arrasto_do_painel_e_soltar_sobre_si_nao_move() {
+    let ctx = egui::Context::default();
+    let mut app = app_com_quatro(&ctx);
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    let alvo = area(&app, 3);
+    app.actions.clear();
+    arrasta_cabecalho(&ctx, &mut app, 0, alvo.center(), false);
+    frame(
+        &ctx,
+        &mut app,
+        vec![tecla(egui::Key::Escape, egui::Modifiers::NONE)],
+    );
+    frame(&ctx, &mut app, pointer(alvo.center(), Some(false)));
+    assert!(
+        app.actions
+            .iter()
+            .all(|a| !matches!(a, Action::MovePane(..)))
+    );
+
+    // Soltar sobre o próprio painel também não pede nada.
+    let propria = area(&app, 0);
+    arrasta_cabecalho(&ctx, &mut app, 0, propria.center(), true);
+    assert!(
+        app.actions
+            .iter()
+            .all(|a| !matches!(a, Action::MovePane(..)))
+    );
+}
+
+#[test]
+fn clicar_em_fechar_no_cabecalho_nao_inicia_arrasto() {
+    let ctx = egui::Context::default();
+    let mut app = app_com_quatro(&ctx);
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    let t = app.workspace.pane_rect(0).expect("painel sem área");
+    // O botão de fechar fica no canto direito da faixa.
+    let botao = egui::pos2(t.right() - 16.0, t.top() + 12.0);
+    app.actions.clear();
+    frame(&ctx, &mut app, pointer(botao, None));
+    frame(&ctx, &mut app, pointer(botao, Some(true)));
+    frame(&ctx, &mut app, pointer(botao, Some(false)));
+    assert!(
+        app.actions
+            .iter()
+            .any(|a| matches!(a, Action::ClosePane(0))),
+        "o clique no X precisa fechar o painel"
+    );
+}

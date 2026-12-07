@@ -84,6 +84,9 @@ impl PrumoApp {
                     self.save_config();
                 }
                 Action::ClosePane(idx) => self.close_pane(idx),
+                Action::MovePane(from, target, zone) => {
+                    self.workspace.move_pane(from, target, zone);
+                }
                 Action::OpenInPane(provider, id) => self.open_in_pane(provider, id),
                 Action::PlaceInPane(provider, id, target, zone) => {
                     self.place_in_pane(provider, id, target, zone)

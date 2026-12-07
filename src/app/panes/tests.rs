@@ -617,3 +617,77 @@ fn mais_de_quatro_paineis_salvos_abrem_com_um_so() {
     });
     assert!(Workspace::from_saved(&saved, |_| true).is_none());
 }
+
+#[test]
+fn mover_para_a_borda_de_outro_painel_so_reordena_a_arvore() {
+    let mut ws = cheio();
+    ws.idle_mut("a").draft = "rascunho de a".into();
+    ws.idle_mut("d").draft = "rascunho de d".into();
+    // `a` (cima à esquerda) vai para a esquerda de `d` (baixo à direita).
+    assert!(ws.move_pane(0, 3, DropZone::Left));
+    assert_eq!(ws.pane_count(), MAX_PANES);
+    assert_eq!(ws.focused_index(), 0, "o painel movido fica em foco");
+    let rects = ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    assert!(sem_sobreposicao(&rects));
+    let dono = |i: usize| rects.iter().find(|(p, _)| *p == i).unwrap().1;
+    assert!(dono(0).right() <= dono(3).left(), "a ficou à esquerda de d");
+    assert!((dono(0).center().y - dono(3).center().y).abs() < 0.01);
+    // O estado fica no `Pane`, não na posição.
+    assert_eq!(ws.panes()[0].conversation, Some(conv("a")));
+    assert_eq!(ws.panes()[3].conversation, Some(conv("d")));
+    assert_eq!(ws.idle("a").draft, "rascunho de a");
+    assert_eq!(ws.idle("d").draft, "rascunho de d");
+}
+
+#[test]
+fn soltar_no_centro_troca_os_dois_de_lugar_sem_trocar_os_rascunhos() {
+    let mut ws = dois_paineis();
+    ws.idle_mut("a").draft = "rascunho de a".into();
+    ws.idle_mut("b").draft = "rascunho de b".into();
+    let antes = ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    assert!(ws.move_pane(0, 1, DropZone::Center));
+    let depois = ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    let dono = |r: &[(usize, egui::Rect)], i: usize| r.iter().find(|(p, _)| *p == i).unwrap().1;
+    assert_eq!(dono(&antes, 0), dono(&depois, 1));
+    assert_eq!(dono(&antes, 1), dono(&depois, 0));
+    assert_eq!(ws.panes()[0].conversation, Some(conv("a")));
+    assert_eq!(ws.idle("a").draft, "rascunho de a");
+    assert_eq!(ws.idle("b").draft, "rascunho de b");
+    assert_eq!(ws.focused_index(), 0);
+}
+
+#[test]
+fn soltar_sobre_si_mesmo_ou_fora_do_alcance_nao_faz_nada() {
+    let mut ws = dois_paineis();
+    let antes = ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    assert!(!ws.move_pane(0, 0, DropZone::Left));
+    assert!(!ws.move_pane(0, 0, DropZone::Center));
+    assert!(!ws.move_pane(0, 7, DropZone::Left));
+    assert!(!ws.move_pane(7, 0, DropZone::Left));
+    assert_eq!(
+        ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto),
+        antes
+    );
+}
+
+#[test]
+fn mover_para_borda_sem_espaco_e_recusado() {
+    let mut ws = dois_paineis();
+    let estreita = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 500.0));
+    let rects = ws.arrange(estreita, egui::Id::unique("t"), &mut sem_arrasto);
+    ws.set_rects(&rects);
+    // Metade da janela estreita não comporta dois painéis lado a lado.
+    assert!(!ws.move_pane(0, 1, DropZone::Right));
+    // Mas empilhar cabe, e trocar sempre cabe.
+    assert!(ws.move_pane(0, 1, DropZone::Bottom));
+}
+
+#[test]
+fn mover_o_painel_para_o_lado_do_irmao_vira_o_mesmo_par_na_outra_ordem() {
+    let mut ws = dois_paineis();
+    assert!(ws.move_pane(0, 1, DropZone::Right));
+    let rects = ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    let dono = |i: usize| rects.iter().find(|(p, _)| *p == i).unwrap().1;
+    assert!(dono(1).right() <= dono(0).left());
+    assert_eq!(ws.pane_count(), 2);
+}

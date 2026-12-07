@@ -85,6 +85,8 @@ pub enum Action {
     OpenInPane(Provider, String),
     /// Conversa arrastada da sidebar e solta no painel `target`, na zona indicada.
     PlaceInPane(Provider, String, usize, panes::DropZone),
+    /// Painel arrastado pelo cabeçalho e solto sobre o painel `target`, na zona indicada.
+    MovePane(usize, usize, panes::DropZone),
     /// Chat novo no projeto, num painel ao lado do que está em foco.
     NewChatBeside(Provider, PathBuf),
     IgnoreSuggestion(PathBuf),

@@ -34,6 +34,14 @@ pub struct ThreadDrag {
     pub title: String,
 }
 
+/// O que o cabeçalho de um painel leva ao ser arrastado (o payload de arrastar e soltar do egui).
+#[derive(Debug, Clone)]
+pub struct PaneDrag {
+    /// Índice do painel arrastado em `Workspace::panes`.
+    pub from: usize,
+    pub title: String,
+}
+
 /// Onde, dentro de um painel, a conversa arrastada foi solta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DropZone {
@@ -317,6 +325,19 @@ impl Layout {
         }
     }
 
+    /// Troca de lugar as folhas `a` e `b`.
+    fn swap_leaves(&mut self, a: usize, b: usize) {
+        match self {
+            Layout::Leaf(i) if *i == a => *i = b,
+            Layout::Leaf(i) if *i == b => *i = a,
+            Layout::Leaf(_) => {}
+            Layout::Split { a: x, b: y, .. } => {
+                x.swap_leaves(a, b);
+                y.swap_leaves(a, b);
+            }
+        }
+    }
+
     /// Depois de apagar o painel `removed` do vetor, os índices maiores descem uma casa.
     fn shift_after(&mut self, removed: usize) {
         match self {
@@ -501,6 +522,12 @@ impl Workspace {
         self.rects = rects.to_vec();
     }
 
+    /// Área inteira do painel `idx` no último quadro (com a faixa do cabeçalho).
+    #[cfg(test)]
+    pub fn pane_rect(&self, idx: usize) -> Option<egui::Rect> {
+        self.rects.iter().find(|(i, _)| *i == idx).map(|(_, r)| *r)
+    }
+
     /// Leva o foco ao painel vizinho no lado `side`. Devolve o painel que ficou em foco, se mudou.
     pub fn focus_toward(&mut self, side: Side) -> Option<usize> {
         let next = neighbor(&self.rects, self.focused, side)?;
@@ -591,6 +618,41 @@ impl Workspace {
         (0..self.panes.len())
             .find(|&i| i != self.focused)
             .unwrap_or(self.focused)
+    }
+
+    /// Move o painel `from` para a zona `zone` do painel `target`: nas bordas ele sai de onde
+    /// estava e se divide com o alvo; no centro os dois trocam de lugar. Só a árvore muda: cada
+    /// `Pane` (conversa, rascunho, anexos, rolagem) continua o mesmo, então um turno em andamento
+    /// segue. Devolve se algo mudou (soltar sobre si mesmo, ou numa borda sem espaço para
+    /// dividir, não faz nada). O painel movido fica em foco.
+    pub fn move_pane(&mut self, from: usize, target: usize, zone: DropZone) -> bool {
+        let n = self.panes.len();
+        if from == target || from >= n || target >= n {
+            return false;
+        }
+        match zone.dir() {
+            None => self.layout.swap_leaves(from, target),
+            Some(dir) => {
+                let fits = self
+                    .rects
+                    .iter()
+                    .find(|(i, _)| *i == target)
+                    .is_none_or(|(_, r)| dir.fits(*r));
+                if !fits {
+                    return false;
+                }
+                let layout = std::mem::replace(&mut self.layout, Layout::Leaf(0));
+                let Some(mut rest) = layout.clone().remove(from) else {
+                    self.layout = layout;
+                    return false;
+                };
+                rest.split_leaf(target, from, dir, zone.new_first());
+                self.layout = rest;
+            }
+        }
+        self.focused = from;
+        self.rects.clear();
+        true
     }
 
     /// Fecha o painel `idx` (o último que sobra não fecha). Devolve se fechou.
