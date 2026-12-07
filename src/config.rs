@@ -79,6 +79,10 @@ pub struct Config {
     pub github_refresh_minutes: u64,
     #[serde(default, rename = "projeto")]
     pub projects: Vec<ProjectConfig>,
+    /// Painéis de conversa abertos (só com dois ou mais). Fica por último: o TOML pede os
+    /// valores simples antes das tabelas.
+    #[serde(default, rename = "paineis")]
+    pub panes: crate::app::panes::SavedPanes,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -148,6 +152,7 @@ impl Default for Config {
             github_enabled: true,
             github_refresh_minutes: default_github_refresh_minutes(),
             projects: Vec::new(),
+            panes: Default::default(),
         }
     }
 }
@@ -416,5 +421,67 @@ mod tests {
         assert!(!cfg.is_claude_mcp_disabled(proj, "supabase"));
         assert!(!cfg.toggle_project_agy_mcp(proj, "supabase-atleto"));
         assert!(!cfg.is_agy_mcp_enabled_for_project(proj, "supabase-atleto"));
+    }
+}
+
+#[cfg(test)]
+mod paineis_tests {
+    use super::*;
+    use crate::app::panes::{Layout, SavedPanes};
+
+    fn com_dois_paineis() -> Config {
+        let mut config = Config::default();
+        config.projects.push(ProjectConfig {
+            path: "C:/projeto-exemplo".into(),
+            collapsed: false,
+            mcp_disabled: Vec::new(),
+            mcp_enabled: Vec::new(),
+            github: None,
+        });
+        config.panes = SavedPanes {
+            focus: 1,
+            layout: Some(Layout::Split {
+                ratio: 0.25,
+                a: Box::new(Layout::Leaf(0)),
+                b: Box::new(Layout::Leaf(1)),
+            }),
+            panes: vec![
+                crate::app::panes::SavedPane {
+                    provider: Provider::Claude,
+                    id: "conversa-a".into(),
+                },
+                crate::app::panes::SavedPane {
+                    provider: Provider::Codex,
+                    id: "conversa-b".into(),
+                },
+            ],
+        };
+        config
+    }
+
+    #[test]
+    fn layout_dos_paineis_faz_ida_e_volta_no_toml() {
+        let config = com_dois_paineis();
+        let toml = toml::to_string_pretty(&config).expect("grava");
+        assert!(toml.contains("[paineis]"), "{toml}");
+        let volta: Config = toml::from_str(&toml).expect("lê");
+        assert_eq!(volta.panes, config.panes);
+        assert_eq!(volta.projects, config.projects);
+    }
+
+    #[test]
+    fn config_antiga_sem_paineis_continua_lendo() {
+        let antigo = "refresh_minutes = 7\n\n[[projeto]]\npath = \"C:/projeto-exemplo\"\n";
+        let config: Config = toml::from_str(antigo).expect("lê");
+        assert_eq!(config.refresh_minutes, 7);
+        assert_eq!(config.panes, SavedPanes::default());
+    }
+
+    #[test]
+    fn config_padrao_nao_escreve_paineis_vazios_demais() {
+        let toml = toml::to_string_pretty(&Config::default()).expect("grava");
+        assert!(!toml.contains("painel"), "{toml}");
+        let volta: Config = toml::from_str(&toml).expect("lê");
+        assert_eq!(volta.panes, SavedPanes::default());
     }
 }

@@ -193,6 +193,7 @@ impl eframe::App for PrumoApp {
             self.delete_dialog(&ctx);
         }
 
+        self.sync_panes_config(&ctx);
         self.workspace.clear_rects();
         let central = egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
             left: if show_projects { 0 } else { 2 },
@@ -226,6 +227,7 @@ impl eframe::App for PrumoApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.flush_panes_config();
         self.terminal_panel.shutdown();
     }
 }

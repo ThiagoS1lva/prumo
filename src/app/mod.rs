@@ -4,6 +4,9 @@ mod actions;
 mod chats;
 #[cfg(test)]
 mod pane_isolation_tests;
+mod pane_sync;
+#[cfg(test)]
+mod pane_sync_tests;
 mod pane_view;
 #[cfg(test)]
 mod pane_view_tests;
@@ -245,6 +248,10 @@ pub struct PrumoApp {
     pub github: HashMap<PathBuf, GithubState>,
     /// Painéis de conversa; a conversa selecionada é a do painel em foco (`selected()`).
     pub workspace: panes::Workspace,
+    /// Os painéis salvos já foram reabertos (só depois disso o layout é gravado de volta).
+    panes_restored: bool,
+    /// O layout mudou e ainda não foi gravado.
+    panes_dirty: bool,
     /// Chaves (`Thread::key`) selecionadas em massa dentro de um projeto (Shift+Click / Ctrl+Click).
     pub multi_selected: HashSet<String>,
     /// Última conversa clicada no projeto, usada como âncora do Shift+Click.
@@ -387,6 +394,8 @@ impl PrumoApp {
             git: HashMap::new(),
             github: HashMap::new(),
             workspace: Default::default(),
+            panes_restored: false,
+            panes_dirty: false,
             multi_selected: HashSet::new(),
             multi_anchor: None,
             confirm_delete: None,

@@ -253,3 +253,129 @@ fn conversa_nova_ao_lado_abre_painel_vazio_e_no_maximo_esvazia_o_outro() {
     assert_eq!(ws.pane_count(), 2);
     assert_eq!(ws.panes()[0].conversation, Some(conv("a")));
 }
+
+fn dois_paineis() -> Workspace {
+    let mut ws = Workspace::default();
+    ws.set_selected_for_test(conv("a"));
+    ws.place(conv("b"), 0, DropZone::Right);
+    ws
+}
+
+fn saved_de(ws: &Workspace) -> SavedPanes {
+    ws.to_saved()
+}
+
+#[test]
+fn salvar_e_restaurar_devolve_os_mesmos_paineis_foco_e_proporcao() {
+    let mut ws = dois_paineis();
+    // Arrasta o divisor para guardar uma proporção diferente de 0,5.
+    ws.arrange(area(), egui::Id::unique("t"), &mut |_, _| 100.0);
+    ws.set_focus(0);
+    let saved = saved_de(&ws);
+    assert_eq!(saved.panes.len(), 2);
+    assert_eq!(saved.focus, 0);
+
+    let mut volta = Workspace::from_saved(&saved, |_| true).expect("restaura");
+    assert_eq!(volta.pane_count(), 2);
+    assert_eq!(volta.focused_index(), 0);
+    assert_eq!(volta.panes()[0].conversation, Some(conv("a")));
+    assert_eq!(volta.panes()[1].conversation, Some(conv("b")));
+    let antes = ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    let depois = volta.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    assert_eq!(antes, depois, "a proporção do divisor se perdeu");
+}
+
+#[test]
+fn com_menos_de_dois_paineis_nada_e_salvo_nem_restaurado() {
+    let mut ws = Workspace::default();
+    ws.set_selected_for_test(conv("a"));
+    assert_eq!(saved_de(&ws), SavedPanes::default());
+    assert!(Workspace::from_saved(&SavedPanes::default(), |_| true).is_none());
+
+    // Um painel vazio ao lado de um cheio também conta como um só.
+    let mut ws = Workspace::default();
+    ws.set_selected_for_test(conv("a"));
+    ws.open_empty_beside();
+    assert_eq!(ws.pane_count(), 2);
+    assert_eq!(saved_de(&ws), SavedPanes::default());
+}
+
+#[test]
+fn conversa_que_sumiu_some_do_painel_e_a_divisao_se_recolhe() {
+    let ws = dois_paineis();
+    let saved = saved_de(&ws);
+    let volta = Workspace::from_saved(&saved, |(_, id)| id != "a").expect("restaura");
+    assert_eq!(volta.pane_count(), 1);
+    assert_eq!(volta.focused().conversation, Some(conv("b")));
+    // Se nenhuma existe mais, sobra um painel vazio.
+    let vazio = Workspace::from_saved(&saved, |_| false).expect("restaura");
+    assert_eq!(vazio.pane_count(), 1);
+    assert!(vazio.focused().conversation.is_none());
+}
+
+#[test]
+fn layout_inconsistente_abre_com_um_painel_so() {
+    let mut saved = saved_de(&dois_paineis());
+    saved.layout = Some(Layout::Leaf(0));
+    assert!(
+        Workspace::from_saved(&saved, |_| true).is_none(),
+        "folhas a menos"
+    );
+    saved.layout = Some(Layout::Split {
+        ratio: 0.5,
+        a: Box::new(Layout::Leaf(0)),
+        b: Box::new(Layout::Leaf(5)),
+    });
+    assert!(
+        Workspace::from_saved(&saved, |_| true).is_none(),
+        "índice fora"
+    );
+    saved.layout = None;
+    assert!(
+        Workspace::from_saved(&saved, |_| true).is_none(),
+        "sem layout"
+    );
+}
+
+#[test]
+fn proporcao_invalida_do_config_volta_ao_meio_e_foco_fora_do_intervalo_e_ajustado() {
+    let mut saved = saved_de(&dois_paineis());
+    saved.focus = 99;
+    saved.layout = Some(Layout::Split {
+        ratio: f32::NAN,
+        a: Box::new(Layout::Leaf(0)),
+        b: Box::new(Layout::Leaf(1)),
+    });
+    let mut ws = Workspace::from_saved(&saved, |_| true).expect("restaura");
+    assert_eq!(ws.focused_index(), 1);
+    let r = ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    assert!(r[0].1.width().is_finite());
+    assert!((r[0].1.width() - r[1].1.width()).abs() < 0.01);
+}
+
+#[test]
+fn foco_salvo_acompanha_o_indice_depois_de_tirar_painel_vazio() {
+    // Três painéis salvos à mão (o limite de hoje é 2, mas o formato já aceita mais).
+    let saved = SavedPanes {
+        focus: 2,
+        layout: Some(Layout::Split {
+            ratio: 0.4,
+            a: Box::new(Layout::Leaf(0)),
+            b: Box::new(Layout::Split {
+                ratio: 0.5,
+                a: Box::new(Layout::Leaf(1)),
+                b: Box::new(Layout::Leaf(2)),
+            }),
+        }),
+        panes: ["a", "b", "c"]
+            .map(|id| saved::SavedPane {
+                provider: Provider::Claude,
+                id: id.into(),
+            })
+            .to_vec(),
+    };
+    let ws = Workspace::from_saved(&saved, |(_, id)| id != "b").expect("restaura");
+    assert_eq!(ws.pane_count(), 2);
+    assert_eq!(ws.focused().conversation, Some(conv("c")));
+    assert_eq!(saved_de(&ws).panes.len(), 2);
+}

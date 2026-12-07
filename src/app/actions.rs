@@ -76,6 +76,11 @@ impl PrumoApp {
                 }
                 Action::ToggleArchive(key) => {
                     Config::toggle(&mut self.config.archived, &key);
+                    if self.config.archived.contains(&key) {
+                        // Arquivada some da tela, também do painel onde estava aberta.
+                        self.workspace
+                            .drop_conversations(|(p, id)| format!("{}:{id}", p.slug()) == key);
+                    }
                     self.save_config();
                 }
                 Action::ClosePane(idx) => self.close_pane(idx),

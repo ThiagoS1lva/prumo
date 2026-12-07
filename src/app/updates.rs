@@ -72,6 +72,7 @@ impl PrumoApp {
                         }
                     }
                     self.threads_loaded = true;
+                    self.restore_panes();
                     regroup = true;
                 }
                 Update::CodexModels { binary, models } => {

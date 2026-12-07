@@ -3,6 +3,7 @@
 //! Veja `docs/v0.17.md`.
 
 use eframe::egui;
+use serde::{Deserialize, Serialize};
 
 use crate::chat::attachment::PendingAttachment;
 use crate::chat::codex_protocol::SkillInvocation;
@@ -96,7 +97,7 @@ pub struct Pane {
 }
 
 /// Como os painéis se dividem na tela: uma folha é um painel (índice em `Workspace::panes`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Layout {
     Leaf(usize),
     /// Dois lados, um ao lado do outro. `ratio` é a fatia do lado esquerdo.
@@ -471,6 +472,11 @@ impl PrumoApp {
         self.workspace.focused_mut().conversation = conversation;
     }
 }
+
+mod saved;
+#[cfg(test)]
+pub use saved::SavedPane;
+pub use saved::SavedPanes;
 
 #[cfg(test)]
 mod tests;
