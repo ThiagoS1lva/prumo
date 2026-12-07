@@ -78,6 +78,8 @@ impl PrumoApp {
                     Config::toggle(&mut self.config.archived, &key);
                     self.save_config();
                 }
+                Action::ClosePane(idx) => self.close_pane(idx),
+                Action::OpenInPane(provider, id) => self.open_in_pane(provider, id),
                 Action::Select(provider, id) => {
                     let key = format!("{}:{id}", provider.slug());
                     if let Some(view) = self.views.iter().find(|v| {
@@ -143,13 +145,12 @@ impl PrumoApp {
                         self.config
                             .archived
                             .retain(|k| !key_set.contains(k.as_str()));
-                        if let Some((p, id)) = self.selected() {
-                            let sel_key = format!("{}:{id}", p.slug());
-                            if key_set.contains(sel_key.as_str()) {
-                                self.set_selected(None);
-                                self.workspace.focused_mut().transcript = None;
-                                self.md_viewer.close();
-                            }
+                        let open_before = self.workspace.open_conversations();
+                        self.workspace.drop_conversations(|(p, id)| {
+                            key_set.contains(format!("{}:{id}", p.slug()).as_str())
+                        });
+                        if self.workspace.open_conversations() != open_before {
+                            self.md_viewer.close();
                         }
                         self.multi_selected.clear();
                         self.save_config();

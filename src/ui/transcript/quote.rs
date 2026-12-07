@@ -20,16 +20,16 @@ impl PrumoApp {
         let Some(settled) = captured else {
             return;
         };
-        let Some(transcript_rect) = self.workspace.focused().transcript_rect else {
-            return;
-        };
-        let Some((_, chat_id)) = self.selected().cloned() else {
-            return;
-        };
         let trimmed = settled.text.trim();
-        let inside = transcript_rect.contains(settled.pos)
-            || settled.origin.is_some_and(|o| transcript_rect.contains(o));
-        if trimmed.is_empty() || !inside {
+        let pane = self.workspace.pane_containing(settled.pos).or_else(|| {
+            settled
+                .origin
+                .and_then(|o| self.workspace.pane_containing(o))
+        });
+        let Some((_, chat_id)) = pane.and_then(|p| p.conversation.clone()) else {
+            return;
+        };
+        if trimmed.is_empty() {
             return;
         }
         self.quote_selection = Some((chat_id, trimmed.to_string()));
@@ -45,18 +45,16 @@ impl PrumoApp {
                 .flatten()
         });
         if let Some(pos) = open_at {
-            let inside = self
+            let current = self
                 .workspace
-                .focused()
-                .transcript_rect
-                .is_some_and(|r| r.contains(pos));
-            let current = self.selected().map(|(_, id)| id);
-            self.quote_menu = (inside
-                && self
-                    .quote_selection
-                    .as_ref()
-                    .is_some_and(|(id, _)| Some(id) == current))
-            .then_some(pos);
+                .pane_containing(pos)
+                .and_then(|p| p.conversation.as_ref())
+                .map(|(_, id)| id);
+            self.quote_menu = self
+                .quote_selection
+                .as_ref()
+                .is_some_and(|(id, _)| Some(id) == current)
+                .then_some(pos);
         }
         let Some(pos) = self.quote_menu else {
             return;

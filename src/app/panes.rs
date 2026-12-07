@@ -1,6 +1,6 @@
 //! Painéis de conversa: o estado de tela de cada conversa aberta (qual é, a transcrição lida do
-//! disco, a área onde o "Citar" vale e as alturas medidas). Por enquanto há um painel só; a
-//! divisão da tela em vários painéis entra nas próximas etapas (`docs/v0.17.md`).
+//! disco, a área onde o "Citar" vale e as alturas medidas) e a árvore que os dispõe na tela.
+//! Veja `docs/v0.17.md`.
 
 use eframe::egui;
 
@@ -10,11 +10,21 @@ use crate::ui::transcript::TranscriptLayout;
 
 use super::PrumoApp;
 
+/// Quantos painéis cabem ao mesmo tempo.
+pub const MAX_PANES: usize = 2;
+/// Espaço entre dois painéis, onde fica a alça do divisor.
+pub const DIVIDER: f32 = 8.0;
+/// Largura mínima de um painel (a janela estreita encolhe os dois por igual abaixo disso).
+pub const MIN_PANE_WIDTH: f32 = 320.0;
+
+/// Conversa mostrada num painel: provider e id.
+pub type Conversation = (Provider, String);
+
 /// Uma área de conversa: tudo o que a tela guarda por conversa aberta.
 #[derive(Default)]
 pub struct Pane {
     /// Conversa mostrada neste painel.
-    pub conversation: Option<(Provider, String)>,
+    pub conversation: Option<Conversation>,
     /// Transcrição lida do arquivo (conversas sem `ChatSession`).
     pub transcript: Option<Transcript>,
     /// Área da transcrição no quadro atual (filtra seleções fora da conversa).
@@ -23,9 +33,127 @@ pub struct Pane {
     pub layout: TranscriptLayout,
 }
 
-/// Os painéis abertos e qual está em foco. Sempre tem ao menos um painel.
+/// Como os painéis se dividem na tela: uma folha é um painel (índice em `Workspace::panes`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Layout {
+    Leaf(usize),
+    /// Dois lados, um ao lado do outro. `ratio` é a fatia do lado esquerdo.
+    Split {
+        ratio: f32,
+        a: Box<Layout>,
+        b: Box<Layout>,
+    },
+}
+
+/// Áreas de uma divisão: o lado esquerdo, a alça do divisor e o lado direito.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SplitRects {
+    pub a: egui::Rect,
+    pub handle: egui::Rect,
+    pub b: egui::Rect,
+    /// Fatia do lado esquerdo depois de respeitar a largura mínima.
+    pub ratio: f32,
+}
+
+/// Divide `rect` em dois lados com a alça no meio. Cada lado fica com ao menos `min` de largura;
+/// se não couber, os dois dividem o espaço por igual.
+pub fn split_rects(rect: egui::Rect, ratio: f32, min: f32) -> SplitRects {
+    let total = (rect.width() - DIVIDER).max(0.0);
+    let min = min.min(total / 2.0);
+    let a_width = (total * ratio).clamp(min, total - min);
+    let a = egui::Rect::from_min_size(rect.min, egui::vec2(a_width, rect.height()));
+    let handle = egui::Rect::from_min_size(
+        egui::pos2(a.right(), rect.top()),
+        egui::vec2(DIVIDER, rect.height()),
+    );
+    let b = egui::Rect::from_min_max(egui::pos2(handle.right(), rect.top()), rect.max);
+    let ratio = if total > 0.0 { a_width / total } else { 0.5 };
+    SplitRects {
+        a,
+        handle,
+        b,
+        ratio,
+    }
+}
+
+impl Layout {
+    /// Troca a folha `target` por uma divisão com ela à esquerda e `new` à direita.
+    fn split_leaf(&mut self, target: usize, new: usize) -> bool {
+        match self {
+            Layout::Leaf(i) if *i == target => {
+                *self = Layout::Split {
+                    ratio: 0.5,
+                    a: Box::new(Layout::Leaf(target)),
+                    b: Box::new(Layout::Leaf(new)),
+                };
+                true
+            }
+            Layout::Leaf(_) => false,
+            Layout::Split { a, b, .. } => a.split_leaf(target, new) || b.split_leaf(target, new),
+        }
+    }
+
+    /// Tira a folha `idx`; a divisão que a continha some e o irmão ocupa o espaço. `None` se a
+    /// árvore inteira era essa folha.
+    fn remove(self, idx: usize) -> Option<Layout> {
+        match self {
+            Layout::Leaf(i) => (i != idx).then_some(Layout::Leaf(i)),
+            Layout::Split { ratio, a, b } => match (a.remove(idx), b.remove(idx)) {
+                (Some(a), Some(b)) => Some(Layout::Split {
+                    ratio,
+                    a: Box::new(a),
+                    b: Box::new(b),
+                }),
+                (a, b) => a.or(b),
+            },
+        }
+    }
+
+    /// Depois de apagar o painel `removed` do vetor, os índices maiores descem uma casa.
+    fn shift_after(&mut self, removed: usize) {
+        match self {
+            Layout::Leaf(i) => {
+                if *i > removed {
+                    *i -= 1;
+                }
+            }
+            Layout::Split { a, b, .. } => {
+                a.shift_after(removed);
+                b.shift_after(removed);
+            }
+        }
+    }
+
+    /// Calcula a área de cada painel dentro de `rect`. `divider` recebe o id e a alça de cada
+    /// divisor e devolve quanto o usuário o arrastou em pixels (a UI faz a interação; os testes
+    /// passam um valor fixo).
+    fn arrange(
+        &mut self,
+        rect: egui::Rect,
+        id: egui::Id,
+        divider: &mut dyn FnMut(egui::Id, egui::Rect) -> f32,
+        out: &mut Vec<(usize, egui::Rect)>,
+    ) {
+        match self {
+            Layout::Leaf(i) => out.push((*i, rect)),
+            Layout::Split { ratio, a, b } => {
+                let total = (rect.width() - DIVIDER).max(1.0);
+                let first = split_rects(rect, *ratio, MIN_PANE_WIDTH);
+                let delta = divider(id, first.handle);
+                *ratio = first.ratio + delta / total;
+                let rects = split_rects(rect, *ratio, MIN_PANE_WIDTH);
+                *ratio = rects.ratio;
+                a.arrange(rects.a, id.with(0), divider, out);
+                b.arrange(rects.b, id.with(1), divider, out);
+            }
+        }
+    }
+}
+
+/// Os painéis abertos, como se dispõem e qual está em foco. Sempre tem ao menos um painel.
 pub struct Workspace {
     panes: Vec<Pane>,
+    layout: Layout,
     focused: usize,
 }
 
@@ -33,6 +161,7 @@ impl Default for Workspace {
     fn default() -> Self {
         Self {
             panes: vec![Pane::default()],
+            layout: Layout::Leaf(0),
             focused: 0,
         }
     }
@@ -47,10 +176,129 @@ impl Workspace {
         &mut self.panes[self.focused]
     }
 
+    pub fn focused_index(&self) -> usize {
+        self.focused
+    }
+
+    pub fn pane_count(&self) -> usize {
+        self.panes.len()
+    }
+
+    pub fn set_focus(&mut self, idx: usize) {
+        if idx < self.panes.len() {
+            self.focused = idx;
+        }
+    }
+
+    #[cfg(test)]
+    pub fn panes(&self) -> &[Pane] {
+        &self.panes
+    }
+
+    #[cfg(test)]
+    pub fn panes_mut(&mut self) -> &mut [Pane] {
+        &mut self.panes
+    }
+
+    /// Painel cuja transcrição contém o ponto (no quadro atual).
+    pub fn pane_containing(&self, pos: egui::Pos2) -> Option<&Pane> {
+        self.panes
+            .iter()
+            .find(|p| p.transcript_rect.is_some_and(|r| r.contains(pos)))
+    }
+
+    /// Painel que já mostra a conversa: uma conversa só pode estar em um lugar.
+    pub fn pane_with(&self, conversation: &Conversation) -> Option<usize> {
+        self.panes
+            .iter()
+            .position(|p| p.conversation.as_ref() == Some(conversation))
+    }
+
     /// Esquece a área de todas as transcrições; cada painel a preenche de novo ao desenhar.
     pub fn clear_rects(&mut self) {
         for pane in &mut self.panes {
             pane.transcript_rect = None;
+        }
+    }
+
+    /// Mostra a conversa ao lado da que está em foco e dá o foco a ela. Se já estiver aberta,
+    /// só leva o foco até ela. Com o máximo de painéis, ocupa o painel que não está em foco.
+    pub fn open_beside(&mut self, conversation: Conversation) -> usize {
+        if let Some(idx) = self.pane_with(&conversation) {
+            self.focused = idx;
+            return idx;
+        }
+        if self.panes.len() < MAX_PANES {
+            let new = self.panes.len();
+            self.panes.push(Pane {
+                conversation: Some(conversation),
+                ..Pane::default()
+            });
+            self.layout.split_leaf(self.focused, new);
+            self.focused = new;
+            return new;
+        }
+        let target = (0..self.panes.len())
+            .find(|&i| i != self.focused)
+            .unwrap_or(self.focused);
+        let pane = &mut self.panes[target];
+        pane.conversation = Some(conversation);
+        pane.transcript = None;
+        self.focused = target;
+        target
+    }
+
+    /// Fecha o painel `idx` (o último que sobra não fecha). Devolve se fechou.
+    pub fn close(&mut self, idx: usize) -> bool {
+        if self.panes.len() <= 1 || idx >= self.panes.len() {
+            return false;
+        }
+        let layout = std::mem::replace(&mut self.layout, Layout::Leaf(0));
+        let mut layout = layout.remove(idx).unwrap_or(Layout::Leaf(0));
+        layout.shift_after(idx);
+        self.layout = layout;
+        self.panes.remove(idx);
+        self.focused = if self.focused > idx {
+            self.focused - 1
+        } else {
+            self.focused.min(self.panes.len() - 1)
+        };
+        true
+    }
+
+    /// Calcula a área de cada painel (índice, retângulo) dentro de `rect`.
+    pub fn arrange(
+        &mut self,
+        rect: egui::Rect,
+        id: egui::Id,
+        divider: &mut dyn FnMut(egui::Id, egui::Rect) -> f32,
+    ) -> Vec<(usize, egui::Rect)> {
+        let mut out = Vec::with_capacity(self.panes.len());
+        self.layout.arrange(rect, id, divider, &mut out);
+        out
+    }
+
+    /// A conversa `old` passou a se chamar `new` (a sessão ganhou o id definitivo).
+    pub fn rename_conversation(&mut self, old: &Conversation, new: Conversation) {
+        for pane in &mut self.panes {
+            if pane.conversation.as_ref() == Some(old) {
+                pane.conversation = Some(new.clone());
+            }
+        }
+    }
+
+    /// Conversas abertas, na ordem dos painéis.
+    pub fn open_conversations(&self) -> Vec<Option<Conversation>> {
+        self.panes.iter().map(|p| p.conversation.clone()).collect()
+    }
+
+    /// Esvazia os painéis cuja conversa foi apagada.
+    pub fn drop_conversations(&mut self, gone: impl Fn(&Conversation) -> bool) {
+        for pane in &mut self.panes {
+            if pane.conversation.as_ref().is_some_and(&gone) {
+                pane.conversation = None;
+                pane.transcript = None;
+            }
         }
     }
 }
@@ -58,36 +306,21 @@ impl Workspace {
 impl PrumoApp {
     /// Conversa do painel em foco: a que a sidebar marca e a que os atalhos e painéis laterais
     /// seguem.
-    pub fn selected(&self) -> Option<&(Provider, String)> {
+    pub fn selected(&self) -> Option<&Conversation> {
         self.workspace.focused().conversation.as_ref()
     }
 
-    pub fn set_selected(&mut self, conversation: Option<(Provider, String)>) {
+    /// Mostra a conversa no painel em foco, ou leva o foco ao painel que já a mostra.
+    pub fn set_selected(&mut self, conversation: Option<Conversation>) {
+        if let Some(conv) = &conversation
+            && let Some(idx) = self.workspace.pane_with(conv)
+        {
+            self.workspace.set_focus(idx);
+            return;
+        }
         self.workspace.focused_mut().conversation = conversation;
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn workspace_comeca_com_um_painel_em_foco_sem_conversa() {
-        let ws = Workspace::default();
-        assert_eq!(ws.panes.len(), 1);
-        assert!(ws.focused().conversation.is_none());
-        assert!(ws.focused().transcript.is_none());
-        assert!(ws.focused().transcript_rect.is_none());
-    }
-
-    #[test]
-    fn clear_rects_zera_a_area_de_todos_os_paineis() {
-        let mut ws = Workspace::default();
-        ws.focused_mut().transcript_rect = Some(egui::Rect::from_min_size(
-            egui::pos2(1.0, 2.0),
-            egui::vec2(3.0, 4.0),
-        ));
-        ws.clear_rects();
-        assert!(ws.focused().transcript_rect.is_none());
-    }
-}
+mod tests;

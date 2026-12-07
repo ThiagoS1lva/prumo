@@ -2,6 +2,9 @@
 
 mod actions;
 mod chats;
+mod pane_view;
+#[cfg(test)]
+mod pane_view_tests;
 pub mod panes;
 #[cfg(test)]
 mod quote_menu_tests;
@@ -67,6 +70,10 @@ pub enum Action {
     RemoveProject(usize),
     MoveProject(usize, isize),
     ResetProjectOrder,
+    /// Fecha o painel de conversa de índice `idx`.
+    ClosePane(usize),
+    /// Abre a conversa ao lado da que está em foco.
+    OpenInPane(Provider, String),
     IgnoreSuggestion(PathBuf),
     RestoreSuggestions,
     AddProject(PathBuf),

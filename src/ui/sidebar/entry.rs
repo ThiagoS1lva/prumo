@@ -84,6 +84,11 @@ pub(super) fn thread_entry(
             }
             ui.separator();
         }
+        if ui.button("Abrir ao lado").clicked() {
+            actions.push(Action::OpenInPane(thread.provider, thread.id.clone()));
+            ui.close();
+        }
+        ui.separator();
         if ui
             .button(if pinned { "Desafixar" } else { "Fixar no topo" })
             .clicked()

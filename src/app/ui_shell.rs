@@ -250,8 +250,8 @@ impl PrumoApp {
         }
     }
 
-    /// Conteúdo do cartão central: a conversa selecionada ou a tela inicial.
-    fn central(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    /// Desenha a conversa do painel em foco (ou a tela inicial, sem conversa).
+    pub(super) fn draw_pane(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let thread = self.selected_thread().cloned();
         match self.selected().cloned() {
             Some((Provider::Claude, id)) if thread.is_some() || self.chats.contains_key(&id) => {

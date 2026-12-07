@@ -1,0 +1,114 @@
+//! Desenho dos painéis de conversa: a área central dividida, o divisor arrastável, o foco por
+//! clique e o botão de fechar. Com um painel só, desenha exatamente como antes.
+
+use eframe::egui;
+
+use crate::ui::{style, widgets};
+
+use super::{Action, PrumoApp};
+
+/// Altura da faixa com o botão de fechar no alto de cada painel.
+const PANE_BAR_HEIGHT: f32 = 24.0;
+
+impl PrumoApp {
+    pub(super) fn central(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if self.workspace.pane_count() == 1 {
+            self.draw_pane(ui, ctx);
+            return;
+        }
+        let area = ui.available_rect_before_wrap();
+        let base = ui.scope_id().with("paineis");
+        let rects = self
+            .workspace
+            .arrange(area, base, &mut |id, handle| divider(ui, id, handle));
+        let pressed = ctx.input(|i| {
+            i.pointer
+                .primary_pressed()
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        });
+        let mut focus = self.workspace.focused_index();
+        for (idx, rect) in rects {
+            if pressed.is_some_and(|p| rect.contains(p)) {
+                focus = idx;
+            }
+            // Os painéis e o que mora neles leem "a conversa em foco": durante o desenho de um
+            // painel, o foco é ele; o foco de verdade volta no fim.
+            self.workspace.set_focus(idx);
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min))
+                    .scope_id(base.with(("painel", idx))),
+            );
+            child.set_clip_rect(rect.intersect(ui.clip_rect()));
+            if pane_bar(&mut child) {
+                self.actions.push(Action::ClosePane(idx));
+            }
+            self.draw_pane(&mut child, ctx);
+            let focused = idx == focus;
+            ui.painter().rect_stroke(
+                rect,
+                egui::CornerRadius::same(8),
+                egui::Stroke::new(
+                    if focused { 1.5 } else { 1.0 },
+                    if focused {
+                        style::PRUMO
+                    } else {
+                        style::BORDER_STRONG
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+        }
+        self.workspace.set_focus(focus);
+        ui.advance_cursor_after_rect(area);
+    }
+
+    pub(super) fn close_pane(&mut self, idx: usize) {
+        if self.workspace.close(idx) {
+            self.md_viewer.close();
+        }
+    }
+
+    /// Abre a conversa ao lado da que está em foco (ou leva o foco até ela, se já estiver aberta).
+    pub(super) fn open_in_pane(&mut self, provider: crate::model::Provider, id: String) {
+        self.multi_selected.clear();
+        self.workspace.open_beside((provider, id));
+        self.md_viewer.close();
+    }
+}
+
+/// Faixa fina no alto de cada painel (só com mais de um): botão de fechar. Devolve se clicou.
+fn pane_bar(ui: &mut egui::Ui) -> bool {
+    let mut close = false;
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), PANE_BAR_HEIGHT),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            ui.add_space(4.0);
+            close =
+                style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar painel").clicked();
+        },
+    );
+    close
+}
+
+/// Alça entre dois painéis: devolve quanto o usuário a arrastou na horizontal neste quadro.
+fn divider(ui: &egui::Ui, id: egui::Id, handle: egui::Rect) -> f32 {
+    let resp = ui
+        .interact(handle, id, egui::Sense::drag())
+        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    if resp.hovered() || resp.dragged() {
+        ui.painter().rect_filled(
+            egui::Rect::from_center_size(handle.center(), egui::vec2(2.0, handle.height())),
+            1,
+            style::BORDER_STRONG,
+        );
+    }
+    if resp.dragged() {
+        resp.drag_delta().x
+    } else {
+        0.0
+    }
+}

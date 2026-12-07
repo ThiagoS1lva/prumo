@@ -422,9 +422,8 @@ impl PrumoApp {
             if let Some(chat) = self.chats.remove(&old_id) {
                 self.chats.insert(new_id.clone(), chat);
             }
-            if self.selected() == Some(&(provider, old_id)) {
-                self.set_selected(Some((provider, new_id)));
-            }
+            self.workspace
+                .rename_conversation(&(provider, old_id), (provider, new_id));
         }
         if agy_turn_done {
             self.workers.notify_agy_turn_done();

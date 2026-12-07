@@ -57,14 +57,21 @@ impl PrumoApp {
 
     /// Arquivos arrastados sobre a janela: realce da conversa e, ao soltar, anexa ao compositor.
     fn drop_target(&mut self, ctx: &egui::Context, id: &str, area: egui::Rect) {
+        // Com vários painéis, os arquivos vão só para o painel sob o ponteiro.
+        let over_here = self.workspace.pane_count() == 1
+            || ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| area.contains(p)));
         let (hovering, dropped) = ctx.input(|i| {
             (
-                !i.raw.hovered_files.is_empty(),
-                i.raw
-                    .dropped_files
-                    .iter()
-                    .map(|f| f.path().to_path_buf())
-                    .collect::<Vec<_>>(),
+                over_here && !i.raw.hovered_files.is_empty(),
+                if over_here {
+                    i.raw
+                        .dropped_files
+                        .iter()
+                        .map(|f| f.path().to_path_buf())
+                        .collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                },
             )
         });
         if !dropped.is_empty() {
