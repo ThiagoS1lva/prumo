@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::attachment::Attachment;
 use super::backend::{Answer, BackendEvent, ChatBackend, CodexAction, SelectOption, SessionConfig};
 use super::codex_protocol::ModelInfo;
+use super::tasks::{BackgroundTask, TaskKind, TaskStatus};
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
 
@@ -484,6 +485,9 @@ impl ChatBackend for CodexBackend {
                     }
                 }
                 "item/started" => {
+                    if let Some(task) = codex_subagent_task(&params["item"], false) {
+                        out.push(BackendEvent::TaskUpsert(Box::new(task)));
+                    }
                     if let Some(item) =
                         crate::sources::codex_transcript::parse_item(&params["item"])
                         && let Item::Tool(tool) = &item
@@ -496,6 +500,9 @@ impl ChatBackend for CodexBackend {
                     }
                 }
                 "item/completed" => {
+                    if let Some(task) = codex_subagent_task(&params["item"], true) {
+                        out.push(BackendEvent::TaskUpsert(Box::new(task)));
+                    }
                     if let Some(item) =
                         crate::sources::codex_transcript::parse_item(&params["item"])
                         && !matches!(item, Item::User { .. })
@@ -662,4 +669,72 @@ pub fn effort_options(models: &[ModelInfo], selected_model: Option<&str>) -> Vec
             label: effort.reasoning_effort.clone(),
         })
         .collect()
+}
+
+fn codex_subagent_task(item: &Value, completed: bool) -> Option<BackgroundTask> {
+    let kind_str = item.get("type")?.as_str()?;
+    if !matches!(kind_str, "subAgentActivity" | "collabAgentToolCall") {
+        return None;
+    }
+    let id = item
+        .get("id")
+        .or_else(|| item.get("callId"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let agent_type = item
+        .get("agentType")
+        .or_else(|| item.get("role"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let description = item
+        .get("title")
+        .or_else(|| item.get("description"))
+        .or_else(|| item.get("toolName"))
+        .and_then(Value::as_str)
+        .unwrap_or("Subagente Codex")
+        .to_string();
+    let mut task = BackgroundTask::new(id, TaskKind::Subagent { agent_type }, description);
+    task.parent_id = item
+        .get("parentId")
+        .or_else(|| item.get("parentThreadId"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    task.last_tool = item
+        .get("toolName")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    task.status = match item.get("status").and_then(Value::as_str) {
+        Some("completed" | "done" | "success") => TaskStatus::Done,
+        Some("failed" | "error") => TaskStatus::Failed,
+        Some("cancelled" | "stopped") => TaskStatus::Stopped,
+        _ if completed => TaskStatus::Done,
+        _ => TaskStatus::Running,
+    };
+    Some(task)
+}
+
+#[cfg(test)]
+mod subagent_tests {
+    use super::*;
+
+    #[test]
+    fn codex_subagent_item_vira_background_task() {
+        let item = json!({
+            "type": "subAgentActivity",
+            "id": "sa-1",
+            "parentId": "p-1",
+            "role": "research",
+            "title": "Analisar código",
+            "status": "running"
+        });
+        let t = codex_subagent_task(&item, false).unwrap();
+        assert_eq!(t.id, "sa-1");
+        assert_eq!(t.parent_id.as_deref(), Some("p-1"));
+        assert_eq!(t.status, TaskStatus::Running);
+        let done = codex_subagent_task(&item, true).unwrap();
+        assert_eq!(done.status, TaskStatus::Done);
+    }
 }

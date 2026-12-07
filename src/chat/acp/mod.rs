@@ -21,6 +21,7 @@ use super::acp_protocol::{
 use super::attachment::Attachment;
 use super::backend::{Approval, BackendEvent, ChatBackend, SlashCommand};
 use super::request::{ChoiceOption, RequestKind};
+use super::tasks::{BackgroundTask, TaskKind, TaskStatus};
 use crate::sources::agy_sessions;
 use crate::sources::claude_transcript::{Item, Tool};
 use process::AcpProcess;
@@ -473,10 +474,16 @@ impl AcpBackend {
             Update::AgentChunk(t) => self.push_chunk(ChunkKind::Agent, &t, out),
             Update::ToolCall(tc) => {
                 self.flush_chunk(out);
+                if let Some(task) = acp_subagent_task(&tc) {
+                    out.push(BackendEvent::TaskUpsert(Box::new(task)));
+                }
                 self.upsert_tool(tc, false);
             }
             Update::ToolUpdated(tc) => {
                 self.flush_chunk(out);
+                if let Some(task) = acp_subagent_task(&tc) {
+                    out.push(BackendEvent::TaskUpsert(Box::new(task)));
+                }
                 self.upsert_tool(tc, true);
             }
             Update::Usage { used, size } => out.push(BackendEvent::Context(used, size)),
@@ -667,4 +674,40 @@ pub(super) fn apply_history_images(items: &mut [Item], steps: Vec<Vec<Attachment
         }
     }
     true
+}
+
+fn acp_subagent_task(tc: &ToolCall) -> Option<BackgroundTask> {
+    let is_subagent = matches!(
+        tc.name.as_str(),
+        "invoke_subagent" | "start_subagent" | "swarm"
+    ) || tc.title.starts_with("Subagent");
+    if !is_subagent || tc.id.is_empty() {
+        return None;
+    }
+    let agent_type = tc
+        .args
+        .get("TypeName")
+        .or_else(|| tc.args.get("type"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let description = tc
+        .args
+        .get("Role")
+        .or_else(|| tc.args.get("title"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&tc.title)
+        .to_string();
+    let mut task = BackgroundTask::new(
+        tc.id.clone(),
+        TaskKind::Subagent { agent_type },
+        description,
+    );
+    task.status = match tc.status.as_str() {
+        "completed" | "done" | "success" => TaskStatus::Done,
+        "failed" | "error" => TaskStatus::Failed,
+        "cancelled" | "stopped" => TaskStatus::Stopped,
+        _ => TaskStatus::Running,
+    };
+    Some(task)
 }
