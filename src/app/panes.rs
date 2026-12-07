@@ -4,6 +4,9 @@
 
 use eframe::egui;
 
+use crate::chat::attachment::PendingAttachment;
+use crate::chat::codex_protocol::SkillInvocation;
+use crate::chat::session::Quote;
 use crate::model::Provider;
 use crate::transcript::Transcript;
 use crate::ui::transcript::TranscriptLayout;
@@ -67,9 +70,21 @@ pub fn zone_rect(rect: egui::Rect, zone: DropZone) -> egui::Rect {
     }
 }
 
+/// Compositor de uma conversa que ainda não tem `ChatSession` (só o histórico foi aberto):
+/// rascunho, citações e anexos ficam no painel, para cada painel ter o seu.
+#[derive(Default)]
+pub struct IdleComposer {
+    pub draft: String,
+    pub draft_skill: Option<(String, SkillInvocation)>,
+    pub quotes: Vec<Quote>,
+    pub attachments: Vec<PendingAttachment>,
+}
+
 /// Uma área de conversa: tudo o que a tela guarda por conversa aberta.
 #[derive(Default)]
 pub struct Pane {
+    /// Compositor usado enquanto a conversa não tem `ChatSession`.
+    pub idle: IdleComposer,
     /// Conversa mostrada neste painel.
     pub conversation: Option<Conversation>,
     /// Transcrição lida do arquivo (conversas sem `ChatSession`).
@@ -206,6 +221,9 @@ pub struct Workspace {
     panes: Vec<Pane>,
     layout: Layout,
     focused: usize,
+    /// Foco de verdade enquanto os painéis são desenhados (durante o desenho de um painel,
+    /// `focused` aponta para ele). `None` fora do desenho.
+    drawing_focus: Option<usize>,
 }
 
 impl Default for Workspace {
@@ -214,6 +232,7 @@ impl Default for Workspace {
             panes: vec![Pane::default()],
             layout: Layout::Leaf(0),
             focused: 0,
+            drawing_focus: None,
         }
     }
 }
@@ -233,6 +252,24 @@ impl Workspace {
 
     pub fn pane_count(&self) -> usize {
         self.panes.len()
+    }
+
+    /// Guarda qual painel tem o foco de verdade durante o desenho (ou `None` ao terminar).
+    pub fn set_drawing_focus(&mut self, real: Option<usize>) {
+        self.drawing_focus = real;
+    }
+
+    /// O painel que está sendo desenhado é o que o usuário focou? Atalhos sem alvo (Esc para
+    /// interromper, Ctrl+V sem campo em foco) só valem para ele, senão agiriam em todos os painéis.
+    pub fn drawn_pane_is_focused(&self) -> bool {
+        self.drawing_focus.is_none_or(|real| real == self.focused)
+    }
+
+    /// Algum painel mostra a conversa `id`?
+    pub fn shows(&self, id: &str) -> bool {
+        self.panes
+            .iter()
+            .any(|p| p.conversation.as_ref().is_some_and(|(_, c)| c == id))
     }
 
     pub fn set_focus(&mut self, idx: usize) {
@@ -255,6 +292,31 @@ impl Workspace {
         self.panes
             .iter()
             .find(|p| p.transcript_rect.is_some_and(|r| r.contains(pos)))
+    }
+
+    /// Índice do painel que mostra a conversa `id`, ou o em foco se nenhum a mostra.
+    fn pane_index_for(&self, id: &str) -> usize {
+        self.panes
+            .iter()
+            .position(|p| p.conversation.as_ref().is_some_and(|(_, c)| c == id))
+            .unwrap_or(self.focused)
+    }
+
+    /// Compositor ocioso da conversa `id` (o do painel que a mostra).
+    pub fn idle(&self, id: &str) -> &IdleComposer {
+        &self.panes[self.pane_index_for(id)].idle
+    }
+
+    pub fn idle_mut(&mut self, id: &str) -> &mut IdleComposer {
+        let idx = self.pane_index_for(id);
+        &mut self.panes[idx].idle
+    }
+
+    /// Listas de anexos de todos os painéis (o preparo de uma imagem termina em qualquer uma).
+    pub fn idle_attachment_lists_mut(
+        &mut self,
+    ) -> impl Iterator<Item = &mut Vec<PendingAttachment>> {
+        self.panes.iter_mut().map(|p| &mut p.idle.attachments)
     }
 
     /// Painel que já mostra a conversa: uma conversa só pode estar em um lugar.

@@ -9,14 +9,15 @@ use eframe::egui;
 use crate::chat::request::{self, RequestKind};
 use crate::chat::session::{Answer, ChatSession};
 
-/// Chave na memória temporária do egui com o `Id` do campo do compositor visível.
-fn composer_key() -> egui::Id {
-    egui::Id::unique("compositor_visivel")
+/// Chave na memória temporária do egui com o `Id` do campo do compositor da conversa (cada
+/// painel tem o seu).
+fn composer_key(chat_id: &str) -> egui::Id {
+    egui::Id::unique(("compositor_visivel", chat_id))
 }
 
 /// Registra o campo do compositor (chamado por ele a cada quadro).
-pub(crate) fn remember_composer(ctx: &egui::Context, edit_id: egui::Id) {
-    ctx.data_mut(|d| d.insert_temp(composer_key(), edit_id));
+pub(crate) fn remember_composer(ctx: &egui::Context, chat_id: &str, edit_id: egui::Id) {
+    ctx.data_mut(|d| d.insert_temp(composer_key(chat_id), edit_id));
 }
 
 /// Aplica os atalhos ao pedido mais antigo da conversa. Devolve a resposta a enviar, se houver.
@@ -28,7 +29,7 @@ pub(crate) fn request_shortcuts(ctx: &egui::Context, chat: &mut ChatSession) -> 
     if !chat.draft.trim().is_empty() {
         return None;
     }
-    let composer = ctx.data(|d| d.get_temp::<egui::Id>(composer_key()));
+    let composer = ctx.data(|d| d.get_temp::<egui::Id>(composer_key(&chat.id)));
     let focus = ctx.memory(|m| m.focused());
     if focus.is_some() && focus != composer {
         return None;
@@ -155,7 +156,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut chat = chat();
         let composer = egui::Id::unique("teste_compositor");
-        remember_composer(&ctx, composer);
+        remember_composer(&ctx, &chat.id, composer);
 
         let (answer, left) = frame(&ctx, &mut chat, key(egui::Key::Enter), Some(composer));
         assert!(answer.is_none(), "sem respostas, Enter não envia");
@@ -179,7 +180,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut chat = chat();
         let composer = egui::Id::unique("teste_compositor");
-        remember_composer(&ctx, composer);
+        remember_composer(&ctx, &chat.id, composer);
 
         let other = egui::Id::unique("outra_resposta");
         let (_, left) = frame(&ctx, &mut chat, digit('1'), Some(other));

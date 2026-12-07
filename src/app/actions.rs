@@ -420,7 +420,7 @@ impl PrumoApp {
                     if let Some(c) = self.chats.get_mut(&id) {
                         c.quotes.push(quote);
                     } else {
-                        self.quotes.push(quote);
+                        self.workspace.idle_mut(&id).quotes.push(quote);
                     }
                 }
                 Action::AttachFiles(id, files) => self.attach(&id, files, Vec::new(), ctx),
@@ -449,7 +449,7 @@ impl PrumoApp {
                 Action::RemoveQuote(id, index) => {
                     let list = match self.chats.get_mut(&id) {
                         Some(c) => &mut c.quotes,
-                        None => &mut self.quotes,
+                        None => &mut self.workspace.idle_mut(&id).quotes,
                     };
                     if index < list.len() {
                         list.remove(index);

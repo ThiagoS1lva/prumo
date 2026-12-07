@@ -451,7 +451,7 @@ fn menu_codex_recarrega_apos_falha_e_completa_skill_antes_do_primeiro_turno() {
     };
 
     open_skills(&mut app);
-    assert!(app.slash_menu.last_popup_rect.is_some());
+    assert!(app.slash_menu.popup_rect(&id).is_some());
     let Some(CodexSkillCatalog::Loading(first)) = app.codex_skills.get(&cwd) else {
         panic!("o menu não solicitou skills");
     };
@@ -469,7 +469,7 @@ fn menu_codex_recarrega_apos_falha_e_completa_skill_antes_do_primeiro_turno() {
         app.codex_skills.get(&cwd),
         Some(CodexSkillCatalog::Failed(_))
     ));
-    assert!(app.slash_menu.last_popup_rect.is_some());
+    assert!(app.slash_menu.popup_rect(&id).is_some());
 
     open_skills(&mut app);
     let Some(CodexSkillCatalog::Loading(retry)) = app.codex_skills.get(&cwd) else {

@@ -42,10 +42,14 @@ impl PrumoApp {
                 .flatten()
         });
         let mut focus = self.workspace.focused_index();
+        if let Some(p) = pressed
+            && let Some(&(idx, _)) = rects.iter().find(|(_, r)| r.contains(p))
+        {
+            focus = idx;
+        }
+        self.workspace.set_drawing_focus(Some(focus));
+        let shared_folder = self.panes_share_folder();
         for &(idx, rect) in &rects {
-            if pressed.is_some_and(|p| rect.contains(p)) {
-                focus = idx;
-            }
             // Os painéis e o que mora neles leem "a conversa em foco": durante o desenho de um
             // painel, o foco é ele; o foco de verdade volta no fim.
             self.workspace.set_focus(idx);
@@ -56,7 +60,7 @@ impl PrumoApp {
                     .scope_id(base.with(("painel", idx))),
             );
             child.set_clip_rect(rect.intersect(ui.clip_rect()));
-            if pane_bar(&mut child) {
+            if pane_bar(&mut child, shared_folder) {
                 self.actions.push(Action::ClosePane(idx));
             }
             self.draw_pane(&mut child, ctx);
@@ -76,8 +80,24 @@ impl PrumoApp {
             );
         }
         self.workspace.set_focus(focus);
+        self.workspace.set_drawing_focus(None);
         ui.advance_cursor_after_rect(area);
         rects
+    }
+
+    /// Todos os painéis têm conversa e trabalham na mesma pasta (o risco é dois agentes editarem
+    /// os mesmos arquivos).
+    pub(super) fn panes_share_folder(&self) -> bool {
+        let folders: Vec<Option<String>> = self
+            .workspace
+            .panes()
+            .iter()
+            .map(|p| {
+                let (_, id) = p.conversation.as_ref()?;
+                self.active_cwd(id).map(|cwd| crate::projects::norm(&cwd))
+            })
+            .collect();
+        folders.len() > 1 && folders[0].is_some() && folders.iter().all(|f| *f == folders[0])
     }
 
     /// Conversa arrastada da sidebar sobre o chat: realça a zona de soltura sob o ponteiro e, ao
@@ -184,8 +204,9 @@ impl PrumoApp {
     }
 }
 
-/// Faixa fina no alto de cada painel (só com mais de um): botão de fechar. Devolve se clicou.
-fn pane_bar(ui: &mut egui::Ui) -> bool {
+/// Faixa fina no alto de cada painel (só com mais de um): botão de fechar e, se os painéis
+/// trabalham na mesma pasta, um aviso discreto. Devolve se clicou em fechar.
+fn pane_bar(ui: &mut egui::Ui, shared_folder: bool) -> bool {
     let mut close = false;
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), PANE_BAR_HEIGHT),
@@ -194,6 +215,16 @@ fn pane_bar(ui: &mut egui::Ui) -> bool {
             ui.add_space(4.0);
             close =
                 style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar painel").clicked();
+            if shared_folder {
+                ui.label(
+                    egui::RichText::new("Mesma pasta do outro painel")
+                        .size(11.5)
+                        .color(style::AMBER),
+                )
+                .on_hover_text(
+                    "Os dois agentes trabalham na mesma pasta e podem editar os mesmos arquivos.",
+                );
+            }
         },
     );
     close

@@ -118,13 +118,10 @@ impl PrumoApp {
         }
 
         let edit_id = ui.make_persistent_id(("compositor", id));
-        crate::ui::transcript::request_keys::remember_composer(ui.ctx(), edit_id);
+        crate::ui::transcript::request_keys::remember_composer(ui.ctx(), id, edit_id);
         if self.open_codex_skills.as_deref() == Some(id) {
             self.open_codex_skills = None;
-            self.slash_menu = SlashMenuState {
-                skills_only: Some(id.into()),
-                ..Default::default()
-            };
+            self.slash_menu.open_skills_only(id);
             if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), edit_id) {
                 state
                     .cursor
@@ -143,7 +140,8 @@ impl PrumoApp {
 
         // Ctrl+V com imagem na área de transferência (print, Ferramenta de Captura): o
         // `egui-winit` manda `PasteImage` quando não há texto junto.
-        if focused || ui.memory(|m| m.focused().is_none()) {
+        let pane_focused = self.workspace.drawn_pane_is_focused();
+        if focused || (pane_focused && ui.memory(|m| m.focused().is_none())) {
             let pasted: Vec<_> = ui.input(|i| {
                 i.events
                     .iter()
@@ -178,7 +176,7 @@ impl PrumoApp {
 
         let quotes_snapshot: Vec<crate::chat::session::Quote> = match self.chats.get(id) {
             Some(c) => c.quotes.clone(),
-            None => self.quotes.clone(),
+            None => self.workspace.idle(id).quotes.clone(),
         };
         let has_quotes = !quotes_snapshot.is_empty();
         let mut has_text = false;
@@ -190,7 +188,7 @@ impl PrumoApp {
         if skills_only {
             all_commands.retain(|command| command.codex_skill().is_some());
         }
-        let pointer_in_popup = self.slash_menu.last_popup_rect.is_some_and(|r| {
+        let pointer_in_popup = self.slash_menu.popup_rect(id).is_some_and(|r| {
             ui.input(|i| {
                 i.pointer
                     .hover_pos()
@@ -198,7 +196,7 @@ impl PrumoApp {
                     .is_some_and(|p| r.contains(p))
             })
         });
-        let pointer_in_mention_popup = self.mention_menu.last_popup_rect.is_some_and(|r| {
+        let pointer_in_mention_popup = self.mention_menu.popup_rect(id).is_some_and(|r| {
             ui.input(|i| {
                 i.pointer
                     .hover_pos()
@@ -212,7 +210,7 @@ impl PrumoApp {
             .map(|r| r.primary.index.into())
             .unwrap_or_else(|| match self.chats.get(id) {
                 Some(c) => c.draft.chars().count(),
-                None => self.draft.chars().count(),
+                None => self.workspace.idle(id).draft.chars().count(),
             });
 
         let slash_keys = self.handle_slash_keys(
@@ -273,7 +271,7 @@ impl PrumoApp {
                 });
                 let draft = match self.chats.get_mut(id) {
                     Some(c) => &mut c.draft,
-                    None => &mut self.draft,
+                    None => &mut self.workspace.idle_mut(id).draft,
                 };
                 let hint = if queues_messages {
                     "Escreva a próxima mensagem (vai para a fila)".to_string()
@@ -353,6 +351,7 @@ impl PrumoApp {
                     && !mention_keys.handled_esc
                     && running
                     && !focus_elsewhere
+                    && pane_focused
                 {
                     self.actions.push(Action::Interrupt(id.into()));
                 }
@@ -443,7 +442,7 @@ impl PrumoApp {
                 post_cursor,
             );
         } else {
-            self.mention_menu.last_popup_rect = None;
+            self.mention_menu.clear_popup_rect(id);
         }
     }
 }

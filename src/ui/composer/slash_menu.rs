@@ -23,8 +23,31 @@ pub struct SlashMenuState {
     pub selected: usize,
     /// Token dispensado pelo usuário com `Esc` `(start_byte, query)`.
     pub dismissed: Option<(usize, String)>,
-    /// Retângulo do popup no quadro anterior (mantém o menu aberto durante o clique).
-    pub last_popup_rect: Option<Rect>,
+    /// Retângulo do popup no quadro anterior, por conversa (mantém o menu aberto durante o
+    /// clique). Por conversa porque com vários painéis cada compositor tem o seu.
+    popup_rects: std::collections::HashMap<String, Rect>,
+}
+
+impl SlashMenuState {
+    pub fn popup_rect(&self, id: &str) -> Option<Rect> {
+        self.popup_rects.get(id).copied()
+    }
+
+    pub fn set_popup_rect(&mut self, id: &str, rect: Rect) {
+        self.popup_rects.insert(id.into(), rect);
+    }
+
+    /// Abre o menu só com as skills do Codex para a conversa `id`, do zero.
+    pub fn open_skills_only(&mut self, id: &str) {
+        self.skills_only = Some(id.into());
+        self.selected = 0;
+        self.dismissed = None;
+        self.popup_rects.remove(id);
+    }
+
+    pub(super) fn take_popup_rect(&mut self, id: &str) -> Option<Rect> {
+        self.popup_rects.remove(id)
+    }
 }
 
 /// Gatilho ativo de um comando `/` no início do rascunho.
@@ -60,8 +83,9 @@ impl PrumoApp {
             chat.draft_skill = skill;
             &mut chat.draft
         } else {
-            self.draft_skill = skill.map(|skill| (id.into(), skill));
-            &mut self.draft
+            let idle = self.workspace.idle_mut(id);
+            idle.draft_skill = skill.map(|skill| (id.into(), skill));
+            &mut idle.draft
         };
         let token = format!("{sigil}{}", command.name);
         let cursor = apply_slash_completion(draft, trigger.start_byte, trigger.end_byte, &token);
@@ -94,7 +118,7 @@ impl PrumoApp {
         let pre_trigger = {
             let draft_ref = match self.chats.get(id) {
                 Some(c) => c.draft.as_str(),
-                None => self.draft.as_str(),
+                None => self.workspace.idle(id).draft.as_str(),
             };
             detect_slash_trigger(draft_ref, prev_cursor)
         };
@@ -123,7 +147,7 @@ impl PrumoApp {
             && let Some(trig) = &pre_trigger
         {
             let matches = matches_for(all_commands, trig, provider);
-            let dismiss_esc = (!matches.is_empty() || self.slash_menu.last_popup_rect.is_some())
+            let dismiss_esc = (!matches.is_empty() || self.slash_menu.popup_rect(id).is_some())
                 && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
             if dismiss_esc {
                 self.slash_menu.dismissed = Some((trig.start_byte, trig.query.clone()));
@@ -168,7 +192,9 @@ impl PrumoApp {
                         && self
                             .chats
                             .get(id)
-                            .map_or(self.draft.as_str(), |chat| chat.draft.as_str())
+                            .map_or(self.workspace.idle(id).draft.as_str(), |chat| {
+                                chat.draft.as_str()
+                            })
                             .trim()
                             == format!("/{}", chosen.name)
                     {
@@ -201,7 +227,7 @@ impl PrumoApp {
         let post_trigger = {
             let draft_ref = match self.chats.get(id) {
                 Some(c) => c.draft.as_str(),
-                None => self.draft.as_str(),
+                None => self.workspace.idle(id).draft.as_str(),
             };
             detect_slash_trigger(draft_ref, post_cursor)
         };
@@ -216,12 +242,15 @@ impl PrumoApp {
             {
                 chat.draft_skill = None;
             }
-        } else if self
-            .draft_skill
-            .as_ref()
-            .is_some_and(|(key, skill)| key != id || !skill.matches_draft(&self.draft))
-        {
-            self.draft_skill = None;
+        } else {
+            let idle = self.workspace.idle_mut(id);
+            if idle
+                .draft_skill
+                .as_ref()
+                .is_some_and(|(key, skill)| key != id || !skill.matches_draft(&idle.draft))
+            {
+                idle.draft_skill = None;
+            }
         }
 
         let is_dismissed = post_trigger.as_ref().is_some_and(|t| {
@@ -233,7 +262,7 @@ impl PrumoApp {
         let show_popup = (focused || pointer_in_popup) && !is_dismissed;
         let mut clicked_command = None;
         let mut slash_popup_shown = false;
-        let was_open = self.slash_menu.last_popup_rect.take().is_some();
+        let was_open = self.slash_menu.take_popup_rect(id).is_some();
 
         if show_popup && let Some(trig) = post_trigger {
             let matches = matches_for(all_commands, &trig, provider);
@@ -368,7 +397,7 @@ impl PrumoApp {
                                     });
                             });
                     });
-                self.slash_menu.last_popup_rect = Some(area_resp.response.rect);
+                self.slash_menu.set_popup_rect(id, area_resp.response.rect);
             }
         }
 

@@ -2,6 +2,8 @@
 
 mod actions;
 mod chats;
+#[cfg(test)]
+mod pane_isolation_tests;
 mod pane_view;
 #[cfg(test)]
 mod pane_view_tests;
@@ -21,7 +23,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 use eframe::egui;
 
-use crate::chat::attachment::{PendingAttachment, Prepared};
+use crate::chat::attachment::Prepared;
 use crate::chat::session::{ChatSession, Quote, SlashCommand};
 use crate::config::Config;
 use crate::model::{Provider, ProviderUsage, Thread, UsageEvent};
@@ -262,13 +264,6 @@ pub struct PrumoApp {
     pub side_pane: Option<crate::ui::side_pane::SidePane>,
     /// `(changes.open, md_viewer.open)` no quadro anterior, para o painel seguir os dois.
     files_open_before: (bool, bool),
-    /// Rascunho do compositor de uma conversa sem chat aberto.
-    pub draft: String,
-    pub(crate) draft_skill: Option<(String, crate::chat::codex_protocol::SkillInvocation)>,
-    /// Citações anexadas quando a conversa ainda não tem `ChatSession`.
-    pub quotes: Vec<Quote>,
-    /// Imagens anexadas quando a conversa ainda não tem `ChatSession`.
-    pub attachments: Vec<PendingAttachment>,
     /// Texturas das imagens do chat (miniaturas e visualizador).
     pub images: crate::ui::images::ImageCache,
     /// Aviso do compositor sobre anexos (formato recusado, limite), some sozinho.
@@ -405,10 +400,6 @@ impl PrumoApp {
             show_sidebar: true,
             side_pane: None,
             files_open_before: (false, false),
-            draft: String::new(),
-            draft_skill: None,
-            quotes: Vec::new(),
-            attachments: Vec::new(),
             images: Default::default(),
             attach_notice: None,
             attach_seq: 0,

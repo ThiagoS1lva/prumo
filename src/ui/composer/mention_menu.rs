@@ -20,8 +20,22 @@ pub struct MentionMenuState {
     pub selected: usize,
     /// Token dispensado pelo usuário com `Esc` `(start_byte, query)`.
     pub dismissed: Option<(usize, String)>,
-    /// Retângulo do popup no quadro anterior (mantém o menu aberto durante o clique).
-    pub last_popup_rect: Option<Rect>,
+    /// Retângulo do popup no quadro anterior, por conversa (cada compositor tem o seu).
+    popup_rects: std::collections::HashMap<String, Rect>,
+}
+
+impl MentionMenuState {
+    pub fn popup_rect(&self, id: &str) -> Option<Rect> {
+        self.popup_rects.get(id).copied()
+    }
+
+    pub(super) fn set_popup_rect(&mut self, id: &str, rect: Rect) {
+        self.popup_rects.insert(id.into(), rect);
+    }
+
+    pub(super) fn clear_popup_rect(&mut self, id: &str) {
+        self.popup_rects.remove(id);
+    }
 }
 
 /// Gatilho ativo de uma menção `@caminho` no rascunho.
@@ -51,7 +65,7 @@ impl PrumoApp {
     ) {
         let draft = match self.chats.get_mut(id) {
             Some(c) => &mut c.draft,
-            None => &mut self.draft,
+            None => &mut self.workspace.idle_mut(id).draft,
         };
         let new_cursor =
             apply_mention_completion(draft, trigger.start_byte, trigger.end_byte, chosen_path);
@@ -84,7 +98,7 @@ impl PrumoApp {
         } else {
             let draft_ref = match self.chats.get(id) {
                 Some(c) => c.draft.as_str(),
-                None => self.draft.as_str(),
+                None => self.workspace.idle(id).draft.as_str(),
             };
             detect_mention_trigger(draft_ref, prev_cursor)
         };
@@ -170,13 +184,13 @@ impl PrumoApp {
         keyboard_nav: bool,
         post_cursor: usize,
     ) {
-        self.mention_menu.last_popup_rect = None;
+        self.mention_menu.clear_popup_rect(id);
         let mut clicked_mention: Option<(MentionTrigger, String)> = None;
         if let Some(dir) = cwd {
             let post_mention_trigger = {
                 let draft_ref = match self.chats.get(id) {
                     Some(c) => c.draft.as_str(),
-                    None => self.draft.as_str(),
+                    None => self.workspace.idle(id).draft.as_str(),
                 };
                 detect_mention_trigger(draft_ref, post_cursor)
             };
@@ -302,7 +316,8 @@ impl PrumoApp {
                                     }
                                 });
                         });
-                    self.mention_menu.last_popup_rect = Some(area_resp.response.rect);
+                    self.mention_menu
+                        .set_popup_rect(id, area_resp.response.rect);
                 }
             }
         }

@@ -17,7 +17,7 @@ impl PrumoApp {
     pub(super) fn send_chat(&mut self, id: &str, ctx: &egui::Context) {
         let draft_raw = match self.chats.get(id) {
             Some(c) => c.draft.clone(),
-            None => self.draft.clone(),
+            None => self.workspace.idle(id).draft.clone(),
         };
         let trimmed = draft_raw.trim();
         let (command, arguments) = trimmed
@@ -29,8 +29,9 @@ impl PrumoApp {
                 c.draft.clear();
                 c.draft_skill = None;
             } else {
-                self.draft.clear();
-                self.draft_skill = None;
+                let idle = self.workspace.idle_mut(id);
+                idle.draft.clear();
+                idle.draft_skill = None;
             }
             let artifacts = crate::ui::md_viewer::conversation_artifacts(id);
             if !artifacts.is_empty() {
@@ -149,14 +150,14 @@ impl PrumoApp {
     pub(crate) fn attachments_of(&self, id: &str) -> &[PendingAttachment] {
         match self.chats.get(id) {
             Some(c) => &c.attachments,
-            None => &self.attachments,
+            None => &self.workspace.idle(id).attachments,
         }
     }
 
     pub(super) fn attachments_mut(&mut self, id: &str) -> &mut Vec<PendingAttachment> {
         match self.chats.get_mut(id) {
             Some(c) => &mut c.attachments,
-            None => &mut self.attachments,
+            None => &mut self.workspace.idle_mut(id).attachments,
         }
     }
 
@@ -313,15 +314,16 @@ impl PrumoApp {
             {
                 session.approvals.push(card);
             }
-            session.draft = std::mem::take(&mut self.draft);
-            if let Some((key, skill)) = self.draft_skill.take()
+            let idle = self.workspace.idle_mut(id);
+            session.draft = std::mem::take(&mut idle.draft);
+            if let Some((key, skill)) = idle.draft_skill.take()
                 && key == id
                 && session.provider == Provider::Codex
             {
                 session.draft_skill = Some(skill);
             }
-            session.quotes = std::mem::take(&mut self.quotes);
-            session.attachments = std::mem::take(&mut self.attachments);
+            session.quotes = std::mem::take(&mut idle.quotes);
+            session.attachments = std::mem::take(&mut idle.attachments);
             self.chats.insert(id.to_string(), session);
         }
     }
@@ -381,7 +383,10 @@ impl PrumoApp {
         };
         let (draft, quotes) = match self.chats.get_mut(&id) {
             Some(c) => (&mut c.draft, &mut c.quotes),
-            None => (&mut self.draft, &mut self.quotes),
+            None => {
+                let idle = self.workspace.idle_mut(&id);
+                (&mut idle.draft, &mut idle.quotes)
+            }
         };
         let text = text.trim();
         if !text.is_empty() {

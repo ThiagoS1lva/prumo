@@ -221,7 +221,9 @@ impl PrumoApp {
         let done: Vec<_> = self.attach_rx.try_iter().collect();
         let mut errors = Vec::new();
         for (seq, result) in done {
-            let list = std::iter::once(&mut self.attachments)
+            let list = self
+                .workspace
+                .idle_attachment_lists_mut()
                 .chain(self.chats.values_mut().map(|c| &mut c.attachments))
                 .find(|l| l.iter().any(|a| a.id == seq));
             // Removido pelo usuário antes de ficar pronto.
@@ -371,7 +373,6 @@ impl PrumoApp {
     pub(super) fn poll_chats(&mut self, ctx: &egui::Context) {
         let focused = ctx.input(|i| i.focused);
         let idle = Duration::from_secs(self.config.idle_minutes.max(1) * 60);
-        let selected = self.selected().map(|(_, id)| id.clone());
         let mut toasts: Vec<(String, String)> = Vec::new();
         let mut rate_limits = Vec::new();
         let mut live_usage = Vec::new();
@@ -382,7 +383,8 @@ impl PrumoApp {
         let mut git_turns: Vec<PathBuf> = Vec::new();
         let mut rekey: Vec<(String, String, Provider)> = Vec::new();
         for (id, chat) in &mut self.chats {
-            let visible = focused && selected.as_deref() == Some(id.as_str());
+            // Visível: algum painel a mostra e a janela tem o foco.
+            let visible = focused && self.workspace.shows(id);
             let provider = chat.provider.label();
             for notice in chat.poll(ctx) {
                 if let Some(title) =
