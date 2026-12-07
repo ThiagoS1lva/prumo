@@ -2,14 +2,16 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use eframe::egui::{self, RichText, Sense};
 
 use crate::app::{Action, PrumoApp};
 use crate::model::Thread;
 use crate::projects::{self, project_name};
 use crate::ui::style;
-use crate::ui::widgets::{self, RowStatus, RowStyle};
+use crate::ui::widgets::{self, RowStatus};
+mod entry;
+use entry::{Entry, thread_entry};
 
 const THREADS_PER_PROJECT: usize = 10;
 const MAX_SUGGESTIONS: usize = 6;
@@ -570,109 +572,6 @@ impl PrumoApp {
                 }
             });
     }
-}
-
-/// Onde a conversa aparece na sidebar.
-#[derive(Clone, Copy)]
-enum Entry<'a> {
-    Normal,
-    /// Na seção "Fixadas", com o nome do projeto (mostrado no tooltip).
-    Pinned {
-        project: &'a str,
-    },
-    /// Arquivada: título esmaecido.
-    Archived,
-}
-
-/// Uma conversa na lista, com o menu de contexto (fixar, arquivar, terminal, pasta).
-#[allow(clippy::too_many_arguments)]
-fn thread_entry(
-    ui: &mut egui::Ui,
-    thread: &Thread,
-    entry: Entry<'_>,
-    selected: &Option<(crate::model::Provider, String)>,
-    multi_selected: &HashSet<String>,
-    project_path: Option<&std::path::Path>,
-    project_order: &[String],
-    status: &std::collections::HashMap<String, RowStatus>,
-    now: DateTime<Utc>,
-    actions: &mut Vec<Action>,
-) {
-    let pinned = matches!(entry, Entry::Pinned { .. });
-    let archived = matches!(entry, Entry::Archived);
-    let key = thread.key();
-    let is_multi = multi_selected.contains(&key);
-    let style = RowStyle {
-        selected: selected
-            .as_ref()
-            .is_some_and(|(p, id)| *p == thread.provider && *id == thread.id),
-        multi_selected: is_multi,
-        dimmed: archived,
-        status: status.get(&thread.id).copied().unwrap_or_default(),
-    };
-    let mut resp = widgets::thread_row(ui, thread, style, now);
-    if let Entry::Pinned { project } = entry {
-        resp = resp.on_hover_text(format!("Projeto: {project}"));
-    }
-    if resp.clicked() {
-        let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
-        if shift && let Some(proj) = project_path {
-            actions.push(Action::RangeSelect(
-                proj.to_path_buf(),
-                project_order.to_vec(),
-                key.clone(),
-            ));
-        } else if ctrl && let Some(proj) = project_path {
-            actions.push(Action::ToggleMultiSelect(proj.to_path_buf(), key.clone()));
-        } else {
-            actions.push(Action::Select(thread.provider, thread.id.clone()));
-        }
-    }
-    resp.context_menu(|ui| {
-        if is_multi && multi_selected.len() > 1 {
-            let n = multi_selected.len();
-            if ui
-                .button(RichText::new(format!("Excluir {n} conversas")).color(style::RED))
-                .clicked()
-            {
-                actions.push(Action::RequestDeleteThreads(
-                    multi_selected.iter().cloned().collect(),
-                ));
-                ui.close();
-            }
-            if ui.button("Limpar seleção").clicked() {
-                actions.push(Action::ClearMultiSelect);
-                ui.close();
-            }
-            ui.separator();
-        }
-        if ui
-            .button(if pinned { "Desafixar" } else { "Fixar no topo" })
-            .clicked()
-        {
-            actions.push(Action::TogglePin(key.clone()));
-            ui.close();
-        }
-        if ui
-            .button(if archived { "Desarquivar" } else { "Arquivar" })
-            .clicked()
-        {
-            actions.push(Action::ToggleArchive(key.clone()));
-            ui.close();
-        }
-        if ui
-            .button(RichText::new("Excluir").color(style::RED))
-            .clicked()
-        {
-            actions.push(Action::RequestDeleteThreads(vec![key.clone()]));
-            ui.close();
-        }
-        ui.separator();
-        if ui.button("Abrir pasta").clicked() {
-            actions.push(Action::OpenFolder(thread.cwd.clone()));
-            ui.close();
-        }
-    });
 }
 
 /// Ação leve de lista ("Mostrar mais", "Mostrar ignoradas"): botão fantasma pequeno.
