@@ -53,7 +53,7 @@ impl PrumoApp {
                 }
                 Action::PickProjectFolder => {
                     if let Some(path) = rfd::FileDialog::new()
-                        .set_title("Adicionar projeto")
+                        .set_title(self.config.language.t("Adicionar projeto", "Add project"))
                         .pick_folder()
                         && self.config.add_project(&path)
                     {
@@ -541,6 +541,14 @@ impl PrumoApp {
                     }
                     self.save_config();
                 }
+                Action::SetLanguage(lang) => {
+                    if self.config.language != lang {
+                        self.config.language = lang;
+                        self.local_command_cache.clear();
+                        self.workspace.clear_layouts();
+                        self.save_config();
+                    }
+                }
                 Action::SetIdleMinutes(m) => {
                     self.config.idle_minutes = m;
                     self.save_config();
@@ -723,7 +731,9 @@ impl PrumoApp {
                 Action::ApplyUpdate => {
                     if let crate::updater::State::Ready(package) = &self.app_update {
                         // Em caso de sucesso o processo termina aqui e o Velopack reabre o app.
-                        self.status = crate::updater::apply_and_restart(package).err();
+                        self.status =
+                            crate::updater::apply_and_restart_for(self.config.language, package)
+                                .err();
                     }
                 }
             }

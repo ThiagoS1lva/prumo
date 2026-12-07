@@ -1,42 +1,78 @@
-//! Formatação dos números do visualizador de uso, em PT-BR.
+//! Formatação dos números do visualizador de uso (PT-BR e EN).
 
 use chrono::Weekday;
 
-/// Tokens compactos: "950", "1,5 mil", "12 mil", "227,7 M", "1,2 bi".
+use crate::i18n::Language;
+
+/// Tokens compactos em PT-BR: "950", "1,5 mil", "12 mil", "227,7 M", "1,2 bi".
+#[allow(dead_code)]
 pub fn tokens(n: u64) -> String {
+    tokens_for(Language::PtBr, n)
+}
+
+/// Tokens compactos no idioma escolhido.
+pub fn tokens_for(lang: Language, n: u64) -> String {
     let (value, unit) = match n {
         0..=999 => return n.to_string(),
-        1_000..=9_999 => (n as f64 / 1e3, " mil"),
-        10_000..=999_999 => return format!("{} mil", (n as f64 / 1e3).round() as u64),
-        1_000_000..=999_999_999 => (n as f64 / 1e6, " M"),
-        _ => (n as f64 / 1e9, " bi"),
+        1_000..=9_999 => (n as f64 / 1e3, lang.t(" mil", "K")),
+        10_000..=999_999 => {
+            return format!("{}{}", (n as f64 / 1e3).round() as u64, lang.t(" mil", "K"));
+        }
+        1_000_000..=999_999_999 => (n as f64 / 1e6, lang.t(" M", "M")),
+        _ => (n as f64 / 1e9, lang.t(" bi", "B")),
     };
-    let text = format!("{value:.1}").replace('.', ",");
-    format!("{}{unit}", text.strip_suffix(",0").unwrap_or(&text))
+    let text = match lang {
+        Language::PtBr => format!("{value:.1}").replace('.', ","),
+        Language::En => format!("{value:.1}"),
+    };
+    let zero_suffix = lang.t(",0", ".0");
+    format!("{}{unit}", text.strip_suffix(zero_suffix).unwrap_or(&text))
 }
 
 /// Número inteiro com ponto de milhar: 2530 vira "2.530".
+#[allow(dead_code)]
 pub fn thousands(n: u64) -> String {
+    thousands_for(Language::PtBr, n)
+}
+
+/// Número inteiro com separador de milhar no idioma escolhido.
+pub fn thousands_for(lang: Language, n: u64) -> String {
+    let sep = match lang {
+        Language::PtBr => '.',
+        Language::En => ',',
+    };
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push('.');
+            out.push(sep);
         }
         out.push(c);
     }
     out
 }
 
+#[allow(dead_code)]
 pub fn weekday_short(w: Weekday) -> &'static str {
-    match w {
-        Weekday::Mon => "Seg",
-        Weekday::Tue => "Ter",
-        Weekday::Wed => "Qua",
-        Weekday::Thu => "Qui",
-        Weekday::Fri => "Sex",
-        Weekday::Sat => "Sáb",
-        Weekday::Sun => "Dom",
+    weekday_short_for(Language::PtBr, w)
+}
+
+pub fn weekday_short_for(lang: Language, w: Weekday) -> &'static str {
+    match (lang, w) {
+        (Language::PtBr, Weekday::Mon) => "Seg",
+        (Language::PtBr, Weekday::Tue) => "Ter",
+        (Language::PtBr, Weekday::Wed) => "Qua",
+        (Language::PtBr, Weekday::Thu) => "Qui",
+        (Language::PtBr, Weekday::Fri) => "Sex",
+        (Language::PtBr, Weekday::Sat) => "Sáb",
+        (Language::PtBr, Weekday::Sun) => "Dom",
+        (Language::En, Weekday::Mon) => "Mon",
+        (Language::En, Weekday::Tue) => "Tue",
+        (Language::En, Weekday::Wed) => "Wed",
+        (Language::En, Weekday::Thu) => "Thu",
+        (Language::En, Weekday::Fri) => "Fri",
+        (Language::En, Weekday::Sat) => "Sat",
+        (Language::En, Weekday::Sun) => "Sun",
     }
 }
 

@@ -9,10 +9,17 @@ use crate::ui::{style, widgets};
 
 impl PrumoApp {
     pub(crate) fn detail(&mut self, ui: &mut egui::Ui) {
+        let lang = self.config.language;
         if let Some(status) = self.status.clone() {
             ui.horizontal(|ui| {
                 ui.colored_label(style::RED, status);
-                if style::icon_button_small(ui, widgets::SolarIcon::Close, "Dispensar").clicked() {
+                if style::icon_button_small(
+                    ui,
+                    widgets::SolarIcon::Close,
+                    crate::i18n::common::dismiss(lang),
+                )
+                .clicked()
+                {
                     self.status = None;
                 }
             });
@@ -21,7 +28,13 @@ impl PrumoApp {
 
         let Some(thread) = self.selected_thread().cloned() else {
             ui.centered_and_justified(|ui| {
-                ui.label(RichText::new("Selecione uma conversa na barra lateral.").weak());
+                ui.label(
+                    RichText::new(lang.t(
+                        "Selecione uma conversa na barra lateral.",
+                        "Select a conversation from the sidebar.",
+                    ))
+                    .weak(),
+                );
             });
             return;
         };
@@ -52,22 +65,34 @@ impl PrumoApp {
                     ui.label(value);
                     ui.end_row();
                 };
-                row(ui, "Projeto", project);
+                row(ui, lang.t("Projeto", "Project"), project);
                 row(ui, "Provider", thread.provider.label().to_string());
                 if let Some(model) = &thread.model {
-                    row(ui, "Modelo", model.clone());
-                }
-                row(ui, "Pasta", thread.cwd.display().to_string());
-                if let Some(created) = thread.created_at {
-                    row(ui, "Criada em", time_fmt::full_local(created));
+                    row(ui, crate::i18n::common::model(lang), model.clone());
                 }
                 row(
                     ui,
-                    "Última atividade",
-                    time_fmt::full_local(thread.last_activity),
+                    lang.t("Pasta", "Folder"),
+                    thread.cwd.display().to_string(),
+                );
+                if let Some(created) = thread.created_at {
+                    row(
+                        ui,
+                        lang.t("Criada em", "Created"),
+                        time_fmt::full_local_for(lang, created),
+                    );
+                }
+                row(
+                    ui,
+                    lang.t("Última atividade", "Last activity"),
+                    time_fmt::full_local_for(lang, thread.last_activity),
                 );
                 if let Some(cost) = thread.cost_usd {
-                    row(ui, "Gasto estimado", widgets::usd(cost));
+                    row(
+                        ui,
+                        lang.t("Gasto estimado", "Estimated cost"),
+                        widgets::usd(cost),
+                    );
                 }
                 row(ui, "ID", thread.id.clone());
             });
@@ -79,8 +104,12 @@ impl PrumoApp {
         ui.horizontal(|ui| {
             if style::ghost_button(
                 ui,
-                RichText::new(if pinned { "Desafixar" } else { "Fixar no topo" })
-                    .color(style::TEXT_SECONDARY),
+                RichText::new(if pinned {
+                    lang.t("Desafixar", "Unpin")
+                } else {
+                    lang.t("Fixar no topo", "Pin to top")
+                })
+                .color(style::TEXT_SECONDARY),
             )
             .clicked()
             {
@@ -88,8 +117,12 @@ impl PrumoApp {
             }
             if style::ghost_button(
                 ui,
-                RichText::new(if archived { "Desarquivar" } else { "Arquivar" })
-                    .color(style::TEXT_SECONDARY),
+                RichText::new(if archived {
+                    lang.t("Desarquivar", "Unarchive")
+                } else {
+                    lang.t("Arquivar", "Archive")
+                })
+                .color(style::TEXT_SECONDARY),
             )
             .clicked()
             {

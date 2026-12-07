@@ -6,7 +6,7 @@ ADE minimalista em Rust (eframe/egui) para Windows: sidebar por projeto, chat in
 
 - **Nunca ler, copiar ou usar tokens OAuth** (`~/.claude/.credentials.json`, Credential Manager, `acp_token.json`, etc.). Dados de cota vêm só dos binários oficiais: `claude -p /usage` e `agy -p /usage --output-format json`. Usar o token da assinatura fora do app oficial viola os termos da Anthropic e do Google e pode suspender a conta.
 - Abra os dados locais dos providers **só para leitura** (`conversation_summaries.db` com `?mode=ro`; JSONL do Claude apenas lidos).
-- Strings da UI em **PT-BR direto no código**, sem sistema de i18n. Identificadores em inglês; comentários, docs e mensagens de commit em português.
+- Strings da UI em **PT-BR e EN via `src/i18n/`** (`Language::{PtBr, En}` em `Config::language`). Identificadores em inglês; comentários, docs e mensagens de commit em português.
 - O que for adiado vai para a seção "Depois" de `docs/PLANO.md`, nunca fica só na conversa.
 - Validação antes de commitar: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
 - **Limite de 800 linhas por arquivo `.rs` em `src/`:** nenhum arquivo Rust em `src/` pode ultrapassar 800 linhas (verificado por `tests::arquivos_em_src_respeitam_limite_de_linhas` em `src/main.rs`). Quando um módulo crescer, divida-o em submódulos coesos.

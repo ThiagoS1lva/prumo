@@ -6,6 +6,7 @@ use std::path::Path;
 use eframe::egui::{self, RichText};
 
 use crate::app::PrumoApp;
+use crate::i18n::Language;
 use crate::model::Provider;
 use crate::sources::mcp::{self, McpScope, McpServer, McpTransport};
 use crate::ui::style;
@@ -33,10 +34,10 @@ type EditorSubmit = (
 );
 
 impl EditorTarget {
-    fn label(self) -> &'static str {
+    fn label(self, lang: Language) -> &'static str {
         match self {
             Self::One(provider) => provider.label(),
-            Self::All => "Todos",
+            Self::All => lang.t("Todos", "All"),
         }
     }
 
@@ -60,11 +61,11 @@ pub enum TransportKind {
 }
 
 impl TransportKind {
-    fn label(self) -> &'static str {
+    fn label(self, lang: Language) -> &'static str {
         match self {
-            Self::Stdio => "stdio (comando local)",
-            Self::Http => "http (remoto)",
-            Self::Sse => "sse (remoto, só Claude)",
+            Self::Stdio => lang.t("stdio (comando local)", "stdio (local command)"),
+            Self::Http => lang.t("http (remoto)", "http (remote)"),
+            Self::Sse => lang.t("sse (remoto, só Claude)", "sse (remote, Claude only)"),
         }
     }
 }
@@ -151,7 +152,7 @@ impl McpEditorState {
         }
     }
 
-    fn build_transport(&self) -> Result<McpTransport, String> {
+    fn build_transport(&self, lang: Language) -> Result<McpTransport, String> {
         let map: BTreeMap<String, String> = self
             .pairs
             .iter()
@@ -168,7 +169,12 @@ impl McpEditorState {
             TransportKind::Stdio => {
                 let cmd = self.command.trim();
                 if cmd.is_empty() {
-                    return Err("Informe o comando do servidor (ex.: npx.cmd).".into());
+                    return Err(lang
+                        .t(
+                            "Informe o comando do servidor (ex.: npx.cmd).",
+                            "Enter the server command (e.g., npx.cmd).",
+                        )
+                        .into());
                 }
                 let args = split_args(&self.args_text);
                 Ok(McpTransport::Stdio {
@@ -180,7 +186,12 @@ impl McpEditorState {
             TransportKind::Http => {
                 let url = self.url.trim();
                 if url.is_empty() {
-                    return Err("Informe a URL do servidor HTTP.".into());
+                    return Err(lang
+                        .t(
+                            "Informe a URL do servidor HTTP.",
+                            "Enter the HTTP server URL.",
+                        )
+                        .into());
                 }
                 Ok(McpTransport::Http {
                     url: url.to_string(),
@@ -190,7 +201,12 @@ impl McpEditorState {
             TransportKind::Sse => {
                 let url = self.url.trim();
                 if url.is_empty() {
-                    return Err("Informe a URL do servidor SSE.".into());
+                    return Err(lang
+                        .t(
+                            "Informe a URL do servidor SSE.",
+                            "Enter the SSE server URL.",
+                        )
+                        .into());
                 }
                 Ok(McpTransport::Sse {
                     url: url.to_string(),
@@ -203,15 +219,16 @@ impl McpEditorState {
 
 impl PrumoApp {
     pub(super) fn mcp_editor_ui(&mut self, ui: &mut egui::Ui, cwd: &Path, ctx: &egui::Context) {
+        let lang = self.config.language;
         let busy = self.mcp.busy.is_some();
         let mut cancel = false;
         let mut submit: Option<EditorSubmit> = None;
 
         if let Some(ed) = &mut self.mcp.editor {
             let title = if ed.editing.is_some() {
-                "Editar servidor MCP"
+                lang.t("Editar servidor MCP", "Edit MCP server")
             } else {
-                "Novo servidor MCP"
+                lang.t("Novo servidor MCP", "New MCP server")
             };
             ui.horizontal(|ui| {
                 ui.label(
@@ -222,8 +239,8 @@ impl PrumoApp {
                 );
                 ui.add_space(12.0);
                 for (tab, label) in [
-                    (EditorTab::Form, "Formulário"),
-                    (EditorTab::PasteJson, "Colar JSON"),
+                    (EditorTab::Form, lang.t("Formulário", "Form")),
+                    (EditorTab::PasteJson, lang.t("Colar JSON", "Paste JSON")),
                 ] {
                     let active = ed.tab == tab;
                     if ui
@@ -257,7 +274,7 @@ impl PrumoApp {
                         {
                             let enabled_opt = ed.editing.is_none() || ed.target == t;
                             ui.add_enabled_ui(enabled_opt, |ui| {
-                                if ui.selectable_label(ed.target == t, t.label()).clicked() {
+                                if ui.selectable_label(ed.target == t, t.label(lang)).clicked() {
                                     ed.target = t;
                                 }
                             });
@@ -266,12 +283,15 @@ impl PrumoApp {
                     ui.end_row();
 
                     if ed.target.includes(Provider::Claude) {
-                        ui.label("Escopo (Claude)");
+                        ui.label(lang.t("Escopo (Claude)", "Scope (Claude)"));
                         egui::ComboBox::from_id_salt("mcp_scope_combo")
-                            .selected_text(ed.scope.label())
+                            .selected_text(ed.scope.label_for(lang))
                             .show_ui(ui, |ui| {
                                 for sc in [McpScope::User, McpScope::Local, McpScope::Project] {
-                                    if ui.selectable_label(ed.scope == sc, sc.label()).clicked() {
+                                    if ui
+                                        .selectable_label(ed.scope == sc, sc.label_for(lang))
+                                        .clicked()
+                                    {
                                         ed.scope = sc;
                                     }
                                 }
@@ -288,17 +308,17 @@ impl PrumoApp {
                         .num_columns(2)
                         .spacing([12.0, 6.0])
                         .show(ui, |ui| {
-                            ui.label("Nome");
+                            ui.label(lang.t("Nome", "Name"));
                             ui.add(
                                 egui::TextEdit::singleline(&mut ed.name)
-                                    .hint_text("ex.: supabase")
+                                    .hint_text(lang.t("ex.: supabase", "e.g., supabase"))
                                     .desired_width(420.0),
                             );
                             ui.end_row();
 
-                            ui.label("Transporte");
+                            ui.label(lang.t("Transporte", "Transport"));
                             egui::ComboBox::from_id_salt("mcp_transport_combo")
-                                .selected_text(ed.transport_kind.label())
+                                .selected_text(ed.transport_kind.label(lang))
                                 .show_ui(ui, |ui| {
                                     for tk in [
                                         TransportKind::Stdio,
@@ -306,7 +326,10 @@ impl PrumoApp {
                                         TransportKind::Sse,
                                     ] {
                                         if ui
-                                            .selectable_label(ed.transport_kind == tk, tk.label())
+                                            .selectable_label(
+                                                ed.transport_kind == tk,
+                                                tk.label(lang),
+                                            )
                                             .clicked()
                                         {
                                             ed.transport_kind = tk;
@@ -317,18 +340,21 @@ impl PrumoApp {
 
                             match ed.transport_kind {
                                 TransportKind::Stdio => {
-                                    ui.label("Comando");
+                                    ui.label(lang.t("Comando", "Command"));
                                     ui.add(
                                         egui::TextEdit::singleline(&mut ed.command)
-                                            .hint_text("ex.: npx.cmd")
+                                            .hint_text(lang.t("ex.: npx.cmd", "e.g., npx.cmd"))
                                             .desired_width(420.0),
                                     );
                                     ui.end_row();
 
-                                    ui.label("Argumentos");
+                                    ui.label(lang.t("Argumentos", "Arguments"));
                                     ui.add(
                                         egui::TextEdit::singleline(&mut ed.args_text)
-                                            .hint_text("ex.: -y @supabase/mcp-server-supabase")
+                                            .hint_text(lang.t(
+                                                "ex.: -y @supabase/mcp-server-supabase",
+                                                "e.g., -y @supabase/mcp-server-supabase",
+                                            ))
                                             .desired_width(420.0),
                                     );
                                     ui.end_row();
@@ -337,7 +363,10 @@ impl PrumoApp {
                                     ui.label("URL");
                                     ui.add(
                                         egui::TextEdit::singleline(&mut ed.url)
-                                            .hint_text("https://mcp.exemplo.com/mcp")
+                                            .hint_text(lang.t(
+                                                "https://mcp.exemplo.com/mcp",
+                                                "https://mcp.example.com/mcp",
+                                            ))
                                             .desired_width(420.0),
                                     );
                                     ui.end_row();
@@ -345,16 +374,16 @@ impl PrumoApp {
                             }
                         });
 
-                    for warning in editor_warnings(ed) {
+                    for warning in editor_warnings(ed, lang) {
                         ui.add_space(4.0);
                         ui.label(RichText::new(warning).size(11.5).color(style::AMBER));
                     }
 
                     ui.add_space(8.0);
                     let pairs_label = if ed.transport_kind == TransportKind::Stdio {
-                        "Variáveis de ambiente (env)"
+                        lang.t("Variáveis de ambiente (env)", "Environment variables (env)")
                     } else {
-                        "Cabeçalhos HTTP (headers)"
+                        lang.t("Cabeçalhos HTTP (headers)", "HTTP headers")
                     };
                     ui.horizontal(|ui| {
                         ui.label(
@@ -364,7 +393,7 @@ impl PrumoApp {
                         );
                         if style::ghost_button(
                             ui,
-                            RichText::new("+ Adicionar")
+                            RichText::new(lang.t("+ Adicionar", "+ Add"))
                                 .size(11.5)
                                 .color(style::TEXT_SECONDARY),
                         )
@@ -379,12 +408,12 @@ impl PrumoApp {
                         ui.horizontal(|ui| {
                             ui.add(
                                 egui::TextEdit::singleline(k)
-                                    .hint_text("CHAVE")
+                                    .hint_text(lang.t("CHAVE", "KEY"))
                                     .desired_width(180.0),
                             );
                             ui.add(
                                 egui::TextEdit::singleline(v)
-                                    .hint_text("valor")
+                                    .hint_text(lang.t("valor", "value"))
                                     .password(mcp::is_sensitive_key(k))
                                     .desired_width(340.0),
                             );
@@ -404,9 +433,10 @@ impl PrumoApp {
                 }
                 EditorTab::PasteJson => {
                     ui.label(
-                        RichText::new(
+                        RichText::new(lang.t(
                             "Cole um JSON no formato `{\"mcpServers\": { \"nome\": { ... } }}` ou um objeto de servidor.",
-                        )
+                            "Paste JSON in the format `{\"mcpServers\": { \"name\": { ... } }}` or a server object.",
+                        ))
                         .size(12.0)
                         .color(style::TEXT_SECONDARY),
                     );
@@ -425,9 +455,9 @@ impl PrumoApp {
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let save_label = if ed.tab == EditorTab::PasteJson {
-                        "Importar e salvar"
+                        lang.t("Importar e salvar", "Import and save")
                     } else {
-                        "Salvar"
+                        lang.t("Salvar", "Save")
                     };
                     if style::primary_button(ui, save_label, !busy).clicked() {
                         match ed.tab {
@@ -435,11 +465,14 @@ impl PrumoApp {
                                 let name = ed.name.trim().to_string();
                                 if name.is_empty() || name.chars().any(char::is_whitespace) {
                                     ed.error = Some(
-                                        "Informe um nome válido (sem espaços) para o servidor."
-                                            .into(),
+                                        lang.t(
+                                            "Informe um nome válido (sem espaços) para o servidor.",
+                                            "Enter a valid name (no spaces) for the server.",
+                                        )
+                                        .into(),
                                     );
                                 } else {
-                                    match ed.build_transport() {
+                                    match ed.build_transport(lang) {
                                         Ok(transport) => {
                                             submit = Some((
                                                 vec![(name, transport)],
@@ -466,8 +499,11 @@ impl PrumoApp {
                                     }
                                     if missing_name {
                                         ed.error = Some(
-                                            "O JSON não traz o nome do servidor — preencha na aba Formulário ou use `{\"mcpServers\": {\"nome\": {...}}}`."
-                                                .into(),
+                                            lang.t(
+                                                "O JSON não traz o nome do servidor — preencha na aba Formulário ou use `{\"mcpServers\": {\"nome\": {...}}}`.",
+                                                "The JSON does not include the server name — fill it in on the Form tab or use `{\"mcpServers\": {\"name\": {...}}}`.",
+                                            )
+                                            .into(),
                                         );
                                     } else {
                                         submit = Some((
@@ -484,7 +520,7 @@ impl PrumoApp {
                     }
                     if style::ghost_button(
                         ui,
-                        RichText::new("Cancelar").color(style::TEXT_SECONDARY),
+                        RichText::new(lang.t("Cancelar", "Cancel")).color(style::TEXT_SECONDARY),
                     )
                     .clicked()
                     {
@@ -504,24 +540,34 @@ impl PrumoApp {
 }
 
 /// O que o destino escolhido não vai aceitar ou vai perder.
-fn editor_warnings(ed: &McpEditorState) -> Vec<&'static str> {
+fn editor_warnings(ed: &McpEditorState, lang: Language) -> Vec<&'static str> {
     let mut out = Vec::new();
     let codex = ed.target.includes(Provider::Codex);
     if ed.transport_kind == TransportKind::Sse {
         if ed.target.includes(Provider::Antigravity) {
-            out.push("Aviso: o Antigravity aceita apenas `stdio` e `http` (não `sse`).");
+            out.push(lang.t(
+                "Aviso: o Antigravity aceita apenas `stdio` e `http` (não `sse`).",
+                "Warning: Antigravity only supports `stdio` and `http` (not `sse`).",
+            ));
         }
         if codex {
-            out.push("Aviso: o Codex não aceita `sse`.");
+            out.push(lang.t(
+                "Aviso: o Codex não aceita `sse`.",
+                "Warning: Codex does not support `sse`.",
+            ));
         }
     }
     if codex && ed.transport_kind == TransportKind::Http {
-        out.push("Aviso: o Codex não aceita headers e pode abrir o navegador para o login.");
+        out.push(lang.t(
+            "Aviso: o Codex não aceita headers e pode abrir o navegador para o login.",
+            "Warning: Codex does not support headers and may open the browser to sign in.",
+        ));
     }
     if matches!(ed.editing, Some((Provider::Codex, _, _))) {
-        out.push(
+        out.push(lang.t(
             "Salvar regrava o servidor no Codex: prazos, filtros definidos à mão e comentários dos MCPs no config.toml se perdem.",
-        );
+            "Saving rewrites the server in Codex: timeouts, manual filters, and MCP comments in config.toml will be lost.",
+        ));
     }
     out
 }
@@ -529,6 +575,7 @@ fn editor_warnings(ed: &McpEditorState) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::{EditorTarget, McpEditorState, TransportKind, editor_warnings};
+    use crate::i18n::Language;
     use crate::model::Provider;
     use crate::sources::mcp::{McpScope, McpServer, McpStatus, McpTransport};
     use std::collections::BTreeMap;
@@ -553,10 +600,13 @@ mod tests {
         };
         let mut ed = McpEditorState::from_server(&server);
         assert_eq!(ed.target, EditorTarget::One(Provider::Claude));
-        assert_eq!(ed.build_transport().unwrap(), server.transport);
+        assert_eq!(
+            ed.build_transport(Language::PtBr).unwrap(),
+            server.transport
+        );
 
         ed.command.clear();
-        assert!(ed.build_transport().is_err());
+        assert!(ed.build_transport(Language::PtBr).is_err());
 
         ed.transport_kind = TransportKind::Http;
         ed.url = "https://example.com/mcp".into();
@@ -564,7 +614,7 @@ mod tests {
             ("  ".into(), "ignorado".into()),
             ("Authorization".into(), "Bearer tok".into()),
         ];
-        match ed.build_transport().unwrap() {
+        match ed.build_transport(Language::PtBr).unwrap() {
             McpTransport::Http { url, headers } => {
                 assert_eq!(url, "https://example.com/mcp");
                 assert_eq!(
@@ -577,7 +627,7 @@ mod tests {
         }
 
         ed.url.clear();
-        assert!(ed.build_transport().is_err());
+        assert!(ed.build_transport(Language::PtBr).is_err());
     }
 
     #[test]
@@ -585,18 +635,18 @@ mod tests {
         let mut ed = McpEditorState::new_empty(None);
         ed.target = EditorTarget::All;
         ed.transport_kind = TransportKind::Sse;
-        let warnings = editor_warnings(&ed);
+        let warnings = editor_warnings(&ed, Language::PtBr);
         assert_eq!(warnings.len(), 2);
 
         ed.transport_kind = TransportKind::Http;
         ed.target = EditorTarget::One(Provider::Codex);
         ed.editing = Some((Provider::Codex, McpScope::User, "srv".into()));
-        let warnings = editor_warnings(&ed);
+        let warnings = editor_warnings(&ed, Language::PtBr);
         assert_eq!(warnings.len(), 2);
 
         ed.target = EditorTarget::One(Provider::Claude);
         ed.editing = None;
-        assert!(editor_warnings(&ed).is_empty());
+        assert!(editor_warnings(&ed, Language::PtBr).is_empty());
     }
 
     #[test]

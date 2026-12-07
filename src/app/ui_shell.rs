@@ -54,10 +54,11 @@ impl eframe::App for PrumoApp {
         self.poll_gh_bridge(&ctx);
         self.poll_file_index(&ctx);
         self.mcp.poll(&ctx);
-        if self.account.poll(&ctx) {
+        let lang = self.config.language;
+        if self.account.poll(&ctx, lang) {
             self.workers.refresh_usage();
         }
-        if self.codex_account.poll(&ctx) {
+        if self.codex_account.poll(&ctx, lang) {
             self.codex_skills.clear();
             self.workers.refresh_usage();
         }
@@ -168,7 +169,12 @@ impl eframe::App for PrumoApp {
                                         && !self.confirm_close
                                         && self.confirm_delete.is_none()
                                         && !self.allow_close;
-                                    self.terminal_panel.show(ui, project, interactive);
+                                    self.terminal_panel.show_for(
+                                        ui,
+                                        project,
+                                        interactive,
+                                        self.config.language,
+                                    );
                                 }
                             }
                         });
@@ -184,7 +190,8 @@ impl eframe::App for PrumoApp {
             self.usage_modal(ui.ctx());
         }
         if !self.confirm_close && self.confirm_delete.is_none() {
-            self.terminal_panel.stop_dialog(&ctx);
+            self.terminal_panel
+                .stop_dialog_for(&ctx, self.config.language);
         }
         if self.confirm_close {
             self.close_dialog(&ctx);
@@ -216,7 +223,7 @@ impl eframe::App for PrumoApp {
                 });
         });
 
-        self.images.viewer_ui(&ctx);
+        self.images.viewer_ui(&ctx, self.config.language);
         self.intercept_markdown_links(&ctx);
         self.check_quote_selection(&ctx);
         self.quote_menu(&ctx);

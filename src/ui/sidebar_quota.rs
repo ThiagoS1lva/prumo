@@ -8,6 +8,7 @@ use eframe::egui::{
     Vec2, pos2,
 };
 
+use crate::i18n::{self, Language};
 use crate::model::{Provider, ProviderUsage, UsageGroup, UsageWindow, WindowKind};
 use crate::pace::{self, PaceStatus};
 use crate::time_fmt;
@@ -82,21 +83,26 @@ pub fn agy_group<'a>(usage: &'a ProviderUsage, model: Option<&str>) -> Option<&'
     })
 }
 
-fn kind_label(kind: WindowKind) -> &'static str {
+fn kind_label(kind: WindowKind, lang: Language) -> &'static str {
     match kind {
-        WindowKind::Session => "Sessão",
-        WindowKind::Weekly => "Semana",
+        WindowKind::Session => lang.t("Sessão", "Session"),
+        WindowKind::Weekly => lang.t("Semana", "Week"),
     }
 }
 
-fn placeholder_row(provider: Provider, view: UsageView<'_>, other: bool) -> QuotaRow<'_> {
+fn placeholder_row(
+    provider: Provider,
+    view: UsageView<'_>,
+    other: bool,
+    lang: Language,
+) -> QuotaRow<'_> {
     QuotaRow {
         provider,
         label: "",
         window: None,
         placeholder: Some(match view {
-            UsageView::Failed => "Indisponível",
-            _ => "Lendo…",
+            UsageView::Failed => lang.t("Indisponível", "Unavailable"),
+            _ => lang.t("Lendo…", "Loading…"),
         }),
         other,
     }
@@ -110,6 +116,7 @@ pub fn sidebar_quota_rows<'a>(
     claude: UsageView<'a>,
     agy: UsageView<'a>,
     codex: UsageView<'a>,
+    lang: Language,
 ) -> Vec<QuotaRow<'a>> {
     let (main_view, others) = match active {
         Provider::Claude => (
@@ -128,24 +135,24 @@ pub fn sidebar_quota_rows<'a>(
         UsageView::Ready(usage) => {
             let windows = main_windows(main, usage, agy_model);
             if windows.is_empty() {
-                rows.push(placeholder_row(main, UsageView::Failed, false));
+                rows.push(placeholder_row(main, UsageView::Failed, false, lang));
             }
             rows.extend(windows.into_iter().take(2).map(|w| QuotaRow {
                 provider: main,
-                label: kind_label(w.kind),
+                label: kind_label(w.kind, lang),
                 window: Some(w),
                 placeholder: None,
                 other: false,
             }));
         }
-        view => rows.push(placeholder_row(main, view, false)),
+        view => rows.push(placeholder_row(main, view, false, lang)),
     }
     let (other, other_view) = choose_other(others);
     match other_view {
         UsageView::Ready(usage) => match fullest_window(usage) {
             Some(w) => rows.push(QuotaRow {
                 provider: other,
-                label: kind_label(w.kind),
+                label: kind_label(w.kind, lang),
                 window: Some(w),
                 placeholder: None,
                 other: true,
@@ -155,7 +162,7 @@ pub fn sidebar_quota_rows<'a>(
                 if let Some(w) = usage.groups.iter().flat_map(|g| &g.windows).next() {
                     rows.push(QuotaRow {
                         provider: other,
-                        label: kind_label(w.kind),
+                        label: kind_label(w.kind, lang),
                         window: Some(w),
                         placeholder: None,
                         other: true,
@@ -163,7 +170,7 @@ pub fn sidebar_quota_rows<'a>(
                 }
             }
         },
-        view => rows.push(placeholder_row(other, view, true)),
+        view => rows.push(placeholder_row(other, view, true, lang)),
     }
     rows
 }
@@ -218,8 +225,12 @@ fn choose_other<'a>(candidates: [(Provider, UsageView<'a>); 2]) -> (Provider, Us
 }
 
 /// Tooltip da terceira linha: todas as janelas do outro agente.
-fn other_tooltip(provider: Provider, view: UsageView<'_>) -> String {
-    let mut lines = vec![format!("{} · janela mais cheia", provider.label())];
+fn other_tooltip(provider: Provider, view: UsageView<'_>, lang: Language) -> String {
+    let mut lines = vec![format!(
+        "{} · {}",
+        provider.label(),
+        lang.t("janela mais cheia", "fullest window")
+    )];
     if let UsageView::Ready(usage) = view {
         for g in &usage.groups {
             for w in &g.windows {
@@ -228,9 +239,13 @@ fn other_tooltip(provider: Provider, view: UsageView<'_>) -> String {
                     None => w.label.clone(),
                 };
                 let value = if w.not_started {
-                    "não iniciada".to_string()
+                    lang.t("não iniciada", "not started").to_string()
                 } else {
-                    format!("{:.0}% restante", 100.0 - w.used_percent)
+                    format!(
+                        "{:.0}% {}",
+                        100.0 - w.used_percent,
+                        lang.t("restante", "remaining")
+                    )
                 };
                 lines.push(format!("{name}: {value}"));
             }
@@ -250,7 +265,7 @@ pub enum QuotaClick {
 }
 
 /// Botão "Uso" do cabeçalho do bloco (docs/design/maquete.html): 22 px, ícone e texto.
-fn usage_button(ui: &Ui, rect: Rect, resp: &egui::Response) {
+fn usage_button(ui: &Ui, rect: Rect, resp: &egui::Response, lang: Language) {
     let hovered = resp.hovered();
     let painter = ui.painter();
     painter.rect(
@@ -269,7 +284,7 @@ fn usage_button(ui: &Ui, rect: Rect, resp: &egui::Response) {
     painter.text(
         pos2(rect.left() + 22.0, rect.center().y),
         Align2::LEFT_CENTER,
-        "Uso",
+        lang.t("Uso", "Usage"),
         FontId::new(12.0, style::bold_family()),
         style::TEXT_PRIMARY,
     );
@@ -282,6 +297,7 @@ pub fn quota_block(
     other_views: &[(Provider, UsageView<'_>)],
     updated: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
+    lang: Language,
 ) -> QuotaClick {
     let row_h = 18.0;
     let pad = 10.0;
@@ -291,7 +307,7 @@ pub fn quota_block(
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
     let resp = resp
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Cotas e contexto");
+        .on_hover_text(lang.t("Cotas e contexto", "Quotas and context"));
     if !ui.is_rect_visible(rect) {
         return if resp.clicked() {
             QuotaClick::Panel
@@ -318,27 +334,30 @@ pub fn quota_block(
     painter.text(
         pos2(inner.left(), inner.top() + header_h / 2.0),
         Align2::LEFT_CENTER,
-        "Cotas",
+        lang.t("Cotas", "Quotas"),
         FontId::new(11.5, style::bold_family()),
         style::TEXT_MUTED,
     );
     // O botão vem depois do bloco: o egui entrega o clique ao último widget sob o ponteiro.
+    let btn_w = match lang {
+        Language::PtBr => 46.0,
+        Language::En => 62.0,
+    };
     let button = Rect::from_min_size(
-        pos2(inner.right() - 46.0, inner.top() + header_h / 2.0 - 11.0),
-        Vec2::new(46.0, 22.0),
+        pos2(inner.right() - btn_w, inner.top() + header_h / 2.0 - 11.0),
+        Vec2::new(btn_w, 22.0),
     );
     let button_resp = ui
         .interact(button, resp.id.with("uso"), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Uso de tokens por hora, dia e projeto");
-    usage_button(ui, button, &button_resp);
+        .on_hover_text(lang.t(
+            "Uso de tokens por hora, dia e projeto",
+            "Token usage by hour, day, and project",
+        ));
+    usage_button(ui, button, &button_resp, lang);
     if let Some(at) = updated {
-        let ago = time_fmt::compact_since(at, now);
-        let text = if ago == "agora" {
-            ago
-        } else {
-            format!("há {ago}")
-        };
+        let ago = time_fmt::compact_since_for(lang, at, now);
+        let text = i18n::usage::short_ago(lang, &ago);
         painter.text(
             pos2(button.left() - 8.0, inner.top() + header_h / 2.0),
             Align2::RIGHT_CENTER,
@@ -364,7 +383,7 @@ pub fn quota_block(
             y += 4.0;
         }
         let row_rect = Rect::from_min_size(pos2(inner.left(), y), Vec2::new(inner.width(), row_h));
-        paint_row(ui, &painter, row_rect, row, now);
+        paint_row(ui, &painter, row_rect, row, now, lang);
         if row.other {
             let view = other_views
                 .iter()
@@ -372,7 +391,7 @@ pub fn quota_block(
                 .map(|(_, view)| *view)
                 .unwrap_or(UsageView::Loading);
             ui.interact(row_rect, resp.id.with("outro"), Sense::hover())
-                .on_hover_text(other_tooltip(row.provider, view));
+                .on_hover_text(other_tooltip(row.provider, view, lang));
         }
         y += row_h;
     }
@@ -385,7 +404,14 @@ pub fn quota_block(
     }
 }
 
-fn paint_row(ui: &Ui, painter: &egui::Painter, rect: Rect, row: &QuotaRow<'_>, now: DateTime<Utc>) {
+fn paint_row(
+    ui: &Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    row: &QuotaRow<'_>,
+    now: DateTime<Utc>,
+    lang: Language,
+) {
     let cy = rect.center().y;
     widgets::paint_logo(
         ui,
@@ -418,7 +444,7 @@ fn paint_row(ui: &Ui, painter: &egui::Painter, rect: Rect, row: &QuotaRow<'_>, n
         painter.text(
             pos2(rect.right(), cy),
             Align2::RIGHT_CENTER,
-            "Não iniciada",
+            lang.t("Não iniciada", "Not started"),
             font,
             style::TEXT_MUTED,
         );
@@ -465,21 +491,45 @@ fn paint_row(ui: &Ui, painter: &egui::Painter, rect: Rect, row: &QuotaRow<'_>, n
 }
 
 /// Linha de status no pé: ponto, quais agentes responderam à última sondagem e a versão.
-pub fn status_line(ui: &mut Ui, claude: UsageView<'_>, agy: UsageView<'_>, codex: UsageView<'_>) {
+pub fn status_line(
+    ui: &mut Ui,
+    claude: UsageView<'_>,
+    agy: UsageView<'_>,
+    codex: UsageView<'_>,
+    lang: Language,
+) {
     let ok = |v: UsageView<'_>| matches!(v, UsageView::Ready(_));
     let loading = |v: UsageView<'_>| matches!(v, UsageView::Loading);
     let (color, text) = match (ok(claude), ok(agy), ok(codex)) {
         (true, true, true) => (
             style::GREEN,
-            "Claude, Antigravity e Codex conectados".to_string(),
+            lang.t(
+                "Claude, Antigravity e Codex conectados",
+                "Claude, Antigravity & Codex connected",
+            ),
         ),
         _ if loading(claude) || loading(agy) || loading(codex) => {
-            (style::TEXT_MUTED, "Conectando…".to_string())
+            (style::TEXT_MUTED, lang.t("Conectando…", "Connecting…"))
         }
-        (false, true, true) => (style::AMBER, "Claude indisponível".to_string()),
-        (true, false, true) => (style::AMBER, "Antigravity indisponível".to_string()),
-        (true, true, false) => (style::AMBER, "Codex indisponível".to_string()),
-        _ => (style::RED, "Um ou mais providers indisponíveis".to_string()),
+        (false, true, true) => (
+            style::AMBER,
+            lang.t("Claude indisponível", "Claude unavailable"),
+        ),
+        (true, false, true) => (
+            style::AMBER,
+            lang.t("Antigravity indisponível", "Antigravity unavailable"),
+        ),
+        (true, true, false) => (
+            style::AMBER,
+            lang.t("Codex indisponível", "Codex unavailable"),
+        ),
+        _ => (
+            style::RED,
+            lang.t(
+                "Um ou mais providers indisponíveis",
+                "One or more providers unavailable",
+            ),
+        ),
     };
     egui::containers::Sides::new()
         .shrink_left()
@@ -521,7 +571,7 @@ mod tests {
 
     fn window(kind: WindowKind, used: f64, not_started: bool) -> UsageWindow {
         UsageWindow {
-            label: kind_label(kind).into(),
+            label: kind_label(kind, Language::PtBr).into(),
             kind,
             used_percent: used,
             resets_at: None,
@@ -570,6 +620,7 @@ mod tests {
             UsageView::Ready(&c),
             UsageView::Ready(&a),
             UsageView::Failed,
+            Language::PtBr,
         );
         assert_eq!(rows.len(), 3);
         assert_eq!(
@@ -595,6 +646,7 @@ mod tests {
             UsageView::Ready(&c),
             UsageView::Ready(&a),
             UsageView::Failed,
+            Language::PtBr,
         );
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].provider, Provider::Antigravity);
@@ -619,6 +671,7 @@ mod tests {
             UsageView::Ready(&c),
             UsageView::Ready(&a),
             UsageView::Ready(&codex),
+            Language::PtBr,
         );
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].provider, Provider::Codex);
@@ -636,6 +689,7 @@ mod tests {
             UsageView::Ready(&c),
             UsageView::Loading,
             UsageView::Failed,
+            Language::PtBr,
         );
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].placeholder, Some("Lendo…"));
@@ -648,6 +702,7 @@ mod tests {
             UsageView::Failed,
             UsageView::Loading,
             UsageView::Failed,
+            Language::PtBr,
         );
         assert_eq!(rows[0].placeholder, Some("Indisponível"));
         assert_eq!(rows[1].placeholder, Some("Lendo…"));

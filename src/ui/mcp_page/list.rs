@@ -6,6 +6,7 @@ use std::time::Duration;
 use eframe::egui::{self, CornerRadius, FontId, Margin, RichText, Sense, Stroke, Vec2};
 
 use crate::app::PrumoApp;
+use crate::i18n::{Language, mcp as i18n};
 use crate::model::Provider;
 use crate::sources::mcp::{self, McpScope, McpServer, McpStatus, McpTransport};
 use crate::sources::mcp_probe::{self, ProbeResult};
@@ -20,18 +21,22 @@ const NAME_RESERVED: f32 = 440.0;
 
 impl PrumoApp {
     pub(super) fn mcp_list_ui(&mut self, ui: &mut egui::Ui, cwd: &Path, ctx: &egui::Context) {
+        let lang = self.config.language;
         // Barra: busca, filtro por provider, reler, Verificar conexões e Novo.
         let busy = self.mcp.busy.is_some();
         let editing = self.mcp.editor.is_some();
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.mcp.search)
-                    .hint_text("Buscar por nome, comando ou URL")
+                    .hint_text(lang.t(
+                        "Buscar por nome, comando ou URL",
+                        "Search by name, command, or URL",
+                    ))
                     .desired_width((ui.available_width() - 480.0).max(120.0)),
             );
             ui.add_space(4.0);
             for (opt, label) in [
-                (None, "Todos"),
+                (None, lang.t("Todos", "All")),
                 (Some(Provider::Claude), "Claude"),
                 (Some(Provider::Antigravity), "Antigravity"),
                 (Some(Provider::Codex), "Codex"),
@@ -42,19 +47,26 @@ impl PrumoApp {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if style::primary_button(ui, "Novo", !busy && !editing).clicked() {
+                if style::primary_button(ui, lang.t("Novo", "New"), !busy && !editing).clicked() {
                     self.mcp.editor = Some(McpEditorState::new_empty(self.mcp.filter_provider));
                     self.mcp.feedback = None;
                 }
-                if style::secondary_button(ui, "Verificar conexões")
-                    .on_hover_text("Roda `claude mcp list` em segundo plano para checar a saúde")
+                if style::secondary_button(ui, lang.t("Verificar conexões", "Check connections"))
+                    .on_hover_text(lang.t(
+                        "Roda `claude mcp list` em segundo plano para checar a saúde",
+                        "Runs `claude mcp list` in the background to check health",
+                    ))
                     .clicked()
                     && !busy
                 {
                     self.mcp.spawn_check_health(cwd.to_path_buf(), ctx);
                 }
-                if style::icon_button_small(ui, widgets::SolarIcon::Refresh, "Reler a lista")
-                    .clicked()
+                if style::icon_button_small(
+                    ui,
+                    widgets::SolarIcon::Refresh,
+                    lang.t("Reler a lista", "Reload list"),
+                )
+                .clicked()
                     && !busy
                 {
                     self.mcp.request_refresh(self.selected_cwd(), ctx);
@@ -115,9 +127,15 @@ impl PrumoApp {
                 if filtered.is_empty() {
                     ui.label(
                         RichText::new(if self.mcp.servers.is_empty() {
-                            "Nenhum servidor MCP encontrado. Clique em \"Novo\" para adicionar."
+                            lang.t(
+                                "Nenhum servidor MCP encontrado. Clique em \"Novo\" para adicionar.",
+                                "No MCP servers found. Click \"New\" to add one.",
+                            )
                         } else {
-                            "Nenhum servidor MCP corresponde ao filtro."
+                            lang.t(
+                                "Nenhum servidor MCP corresponde ao filtro.",
+                                "No MCP servers match the filter.",
+                            )
                         })
                         .color(style::TEXT_MUTED),
                     );
@@ -205,10 +223,11 @@ impl PrumoApp {
     /// os argumentos podem ter chaves de API, então ele inteiro só aparece no hover e o `env`
     /// nunca aparece.
     fn mcp_row(&mut self, ui: &mut egui::Ui, s: &McpServer) -> Option<RowAction> {
+        let lang = self.config.language;
         let status = self.mcp.effective_status(s).clone();
         let status_tip = match &status {
-            McpStatus::Error(err) => format!("Erro: {err}"),
-            other => other.label().to_string(),
+            McpStatus::Error(err) => i18n::error_prefix(lang, err),
+            other => other.label_for(lang).to_string(),
         };
         // Quem tem um servidor com este nome, e para quem falta copiar.
         let (has, missing): (Vec<Provider>, Vec<Provider>) =
@@ -244,14 +263,19 @@ impl PrumoApp {
                     });
                     style::pill(ui, s.transport.kind_label(), style::TEXT_SECONDARY);
                     if s.scope != McpScope::User {
-                        style::pill(ui, s.scope.label(), style::TEXT_MUTED);
+                        style::pill(ui, s.scope.label_for(lang), style::TEXT_MUTED);
                     }
                     match &status {
                         McpStatus::Error(_) => {
-                            style::pill(ui, "Erro", style::RED).on_hover_text(&status_tip);
+                            style::pill(ui, lang.t("Erro", "Error"), style::RED)
+                                .on_hover_text(&status_tip);
                         }
                         McpStatus::NeedsAuth => {
-                            style::pill(ui, "Precisa autenticar", style::AMBER);
+                            style::pill(
+                                ui,
+                                lang.t("Precisa autenticar", "Needs authentication"),
+                                style::AMBER,
+                            );
                         }
                         _ => {}
                     }
@@ -268,23 +292,29 @@ impl PrumoApp {
                         let confirming = self.mcp.confirm_remove.as_ref()
                             == Some(&(s.provider, s.scope, s.name.clone()));
                         if confirming {
-                            if style::ghost_button_small(ui, "Cancelar").clicked() {
+                            if style::ghost_button_small(ui, lang.t("Cancelar", "Cancel")).clicked()
+                            {
                                 self.mcp.confirm_remove = None;
                             }
-                            if style::danger_button(ui, "Remover").clicked() {
+                            if style::danger_button(ui, lang.t("Remover", "Remove")).clicked() {
                                 action =
                                     Some(RowAction::Remove(s.provider, s.scope, s.name.clone()));
                             }
                             return;
                         }
 
-                        let more =
-                            style::icon_button_small(ui, widgets::SolarIcon::More, "Mais ações");
+                        let more = style::icon_button_small(
+                            ui,
+                            widgets::SolarIcon::More,
+                            lang.t("Mais ações", "More actions"),
+                        );
                         egui::Popup::menu(&more).show(|ui| {
                             ui.set_min_width(180.0);
-                            let blocked = mcp::edit_block_reason(s);
-                            let edit =
-                                ui.add_enabled(blocked.is_none(), egui::Button::new("Editar"));
+                            let blocked = mcp::edit_block_reason_for(s, lang);
+                            let edit = ui.add_enabled(
+                                blocked.is_none(),
+                                egui::Button::new(lang.t("Editar", "Edit")),
+                            );
                             if let Some(reason) = blocked {
                                 edit.on_disabled_hover_text(reason);
                             } else if edit.clicked() {
@@ -292,8 +322,8 @@ impl PrumoApp {
                             }
                             let mut copyable = Vec::new();
                             for &target in &missing {
-                                let blocked = mcp::copy_block_reason(s, target);
-                                let label = format!("Copiar para o {}", target.label());
+                                let blocked = mcp::copy_block_reason_for(s, target, lang);
+                                let label = i18n::copy_to(lang, target.label());
                                 let button =
                                     ui.add_enabled(blocked.is_none(), egui::Button::new(label));
                                 if let Some(reason) = blocked {
@@ -301,24 +331,29 @@ impl PrumoApp {
                                     continue;
                                 }
                                 copyable.push(target);
-                                if button.on_hover_text(copy_hint(s, target)).clicked() {
+                                if button.on_hover_text(copy_hint(s, target, lang)).clicked() {
                                     action = Some(RowAction::Copy(s.clone(), vec![target]));
                                 }
                             }
-                            if copyable.len() > 1 && ui.button("Copiar para todos").clicked() {
+                            if copyable.len() > 1
+                                && ui.button(lang.t("Copiar para todos", "Copy to all")).clicked()
+                            {
                                 action = Some(RowAction::Copy(s.clone(), copyable));
                             }
                             if is_claude_remote(s)
                                 && ui
-                                    .button("Sair da conta")
-                                    .on_hover_text("Limpa as credenciais OAuth deste MCP")
+                                    .button(lang.t("Sair da conta", "Sign out"))
+                                    .on_hover_text(lang.t(
+                                        "Limpa as credenciais OAuth deste MCP",
+                                        "Clears OAuth credentials for this MCP",
+                                    ))
                                     .clicked()
                             {
                                 action = Some(RowAction::Logout(s.name.clone()));
                             }
                             ui.separator();
                             if ui
-                                .button(RichText::new("Remover").color(style::RED))
+                                .button(RichText::new(lang.t("Remover", "Remove")).color(style::RED))
                                 .clicked()
                             {
                                 self.mcp.confirm_remove =
@@ -329,7 +364,11 @@ impl PrumoApp {
                         if s.provider == Provider::Antigravity {
                             let mut on = s.enabled;
                             if style::toggle(ui, &mut on)
-                                .on_hover_text(if s.enabled { "Desligar" } else { "Ligar" })
+                                .on_hover_text(if s.enabled {
+                                    lang.t("Desligar", "Disable")
+                                } else {
+                                    lang.t("Ligar", "Enable")
+                                })
                                 .changed()
                             {
                                 action = Some(RowAction::ToggleAgy(s.name.clone(), on));
@@ -337,9 +376,15 @@ impl PrumoApp {
                         }
                         if is_claude_remote(s)
                             && matches!(status, McpStatus::NeedsAuth)
-                            && style::secondary_button(ui, RichText::new("Autenticar").size(12.0))
-                                .on_hover_text("Roda `claude mcp login`")
-                                .clicked()
+                            && style::secondary_button(
+                                ui,
+                                RichText::new(lang.t("Autenticar", "Authenticate")).size(12.0),
+                            )
+                            .on_hover_text(lang.t(
+                                "Roda `claude mcp login`",
+                                "Runs `claude mcp login`",
+                            ))
+                            .clicked()
                         {
                             action = Some(RowAction::Login(s.name.clone()));
                         }
@@ -357,11 +402,7 @@ impl PrumoApp {
                                     widgets::paint_logo(ui, p, rect);
                                 });
                             }
-                            resp.on_hover_text(if lit {
-                                format!("Cadastrado no {}", p.label())
-                            } else {
-                                format!("Não está no {}", p.label())
-                            });
+                            resp.on_hover_text(i18n::provider_presence(lang, p.label(), lit));
                         }
                     });
                 });
@@ -374,14 +415,16 @@ impl PrumoApp {
                     ui.add_space(16.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if running {
-                            if style::ghost_button_small(ui, "Cancelar").clicked() {
+                            if style::ghost_button_small(ui, lang.t("Cancelar", "Cancel")).clicked()
+                            {
                                 action = Some(RowAction::CancelTest(key.clone()));
                             }
                         } else if can_test(s)
-                            && style::ghost_button_small(ui, "Conectar")
-                                .on_hover_text(
+                            && style::ghost_button_small(ui, lang.t("Conectar", "Connect"))
+                                .on_hover_text(lang.t(
                                     "Inicia o servidor com esta configuração e mostra se responde",
-                                )
+                                    "Starts the server with this configuration and checks if it responds",
+                                ))
                                 .clicked()
                         {
                             action = Some(RowAction::Test(s.clone()));
@@ -401,7 +444,7 @@ impl PrumoApp {
                     });
                 });
                 if let Some(state) = self.mcp.tests.get(&key) {
-                    test_result_ui(ui, state);
+                    test_result_ui(ui, state, lang);
                     // No Claude com o status "precisa autenticar", o botão já está na linha de cima.
                     let claude = is_claude_remote(s) && !matches!(status, McpStatus::NeedsAuth);
                     let codex = s.provider == Provider::Codex
@@ -413,15 +456,24 @@ impl PrumoApp {
                             ui.add_space(16.0);
                             let (hint, next) = if codex {
                                 (
-                                    "Roda `codex mcp login` e abre o navegador",
+                                    lang.t(
+                                        "Roda `codex mcp login` e abre o navegador",
+                                        "Runs `codex mcp login` and opens the browser",
+                                    ),
                                     RowAction::LoginCodex(s.name.clone()),
                                 )
                             } else {
-                                ("Roda `claude mcp login`", RowAction::Login(s.name.clone()))
+                                (
+                                    lang.t("Roda `claude mcp login`", "Runs `claude mcp login`"),
+                                    RowAction::Login(s.name.clone()),
+                                )
                             };
-                            if style::secondary_button(ui, RichText::new("Autenticar").size(12.0))
-                                .on_hover_text(hint)
-                                .clicked()
+                            if style::secondary_button(
+                                ui,
+                                RichText::new(lang.t("Autenticar", "Authenticate")).size(12.0),
+                            )
+                            .on_hover_text(hint)
+                            .clicked()
                             {
                                 action = Some(next);
                             }
@@ -446,7 +498,7 @@ enum RowAction {
     CancelTest(TestKey),
 }
 
-fn test_result_ui(ui: &mut egui::Ui, state: &TestState) {
+fn test_result_ui(ui: &mut egui::Ui, state: &TestState, lang: Language) {
     let line = |ui: &mut egui::Ui, text: String, color: egui::Color32| {
         ui.horizontal(|ui| {
             ui.add_space(16.0);
@@ -457,33 +509,32 @@ fn test_result_ui(ui: &mut egui::Ui, state: &TestState) {
         TestState::Running { since, .. } => {
             line(
                 ui,
-                format!("Conectando… {} s", since.elapsed().as_secs()),
+                i18n::connecting_elapsed(lang, since.elapsed().as_secs()),
                 style::TEXT_MUTED,
             );
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
         TestState::Done(ProbeResult::Connected { tools }) => {
-            let text = match tools {
-                Some(1) => "Conectado · 1 ferramenta".into(),
-                Some(n) => format!("Conectado · {n} ferramentas"),
-                None => "Conectado".into(),
-            };
-            line(ui, text, style::GREEN);
+            line(ui, i18n::connected_tools(lang, *tools), style::GREEN);
         }
         TestState::Done(ProbeResult::NeedsLogin) => {
             line(
                 ui,
-                "Pede login ou a chave não foi aceita. O Prumo não usa o login do provider: se \
-                 você já entrou por lá, ele continua valendo."
-                    .into(),
+                lang.t(
+                    "Pede login ou a chave não foi aceita. O Prumo não usa o login do provider: se \
+                     você já entrou por lá, ele continua valendo.",
+                    "Requires login or the key was rejected. Prumo does not use the provider's \
+                     login: if you already signed in there, it still applies.",
+                )
+                .into(),
                 style::AMBER,
             );
         }
         TestState::Done(ProbeResult::NotTested(reason)) => {
-            line(ui, format!("Não testado: {reason}."), style::AMBER);
+            line(ui, i18n::not_tested(lang, reason), style::AMBER);
         }
         TestState::Done(ProbeResult::Failed(failure)) => {
-            line(ui, mcp_probe::describe(failure), style::RED);
+            line(ui, mcp_probe::describe_for(failure, lang), style::RED);
             if !failure.output.is_empty() {
                 ui.horizontal(|ui| {
                     ui.add_space(16.0);
@@ -512,10 +563,8 @@ fn is_claude_remote(s: &McpServer) -> bool {
         )
 }
 
-fn copy_hint(s: &McpServer, target: Provider) -> String {
-    let mut hint = format!("Cadastra uma cópia deste servidor no {}", target.label());
-    if target == Provider::Codex && matches!(s.transport, McpTransport::Http { .. }) {
-        hint.push_str(". Pode abrir o navegador para o login");
-    }
-    hint
+fn copy_hint(s: &McpServer, target: Provider, lang: Language) -> String {
+    let opens_browser =
+        target == Provider::Codex && matches!(s.transport, McpTransport::Http { .. });
+    i18n::copy_hint(lang, target.label(), opens_browser)
 }

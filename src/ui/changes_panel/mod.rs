@@ -13,10 +13,11 @@ use eframe::egui::{
 
 use crate::app::{Action, PrumoApp};
 use crate::chat::session::Quote;
+use crate::i18n::{Language, git_github as i18n};
 use crate::sources::git::{ChangedFile, DiffLineKind, DiffSource, GitChanges};
 use crate::ui::{style, widgets};
 
-pub use state::{ChangesState, FileKey, commit_request};
+pub use state::{ChangesState, FileKey, commit_request_for};
 use state::{DiffEntry, LineSelection, MAX_DIFF_LINES, Note, Row, kind_color, quote_text};
 
 const ROW_H: f32 = 20.0;
@@ -37,6 +38,7 @@ impl PrumoApp {
 
     /// Abas Alterações / arquivo `.md`, no lugar do título quando os dois estão abertos.
     pub(crate) fn files_tabs(&mut self, ui: &mut egui::Ui) {
+        let lang = self.config.language;
         let md_name = self
             .md_viewer
             .active_path
@@ -46,7 +48,11 @@ impl PrumoApp {
             .unwrap_or("Markdown")
             .to_string();
         ui.spacing_mut().item_spacing.x = 2.0;
-        if side_tab(ui, "Alterações", !self.changes.show_markdown) {
+        if side_tab(
+            ui,
+            lang.t("Alterações", "Changes"),
+            !self.changes.show_markdown,
+        ) {
             self.changes.show_markdown = false;
         }
         if side_tab(ui, &md_name, self.changes.show_markdown) {
@@ -55,6 +61,7 @@ impl PrumoApp {
     }
 
     fn changes_panel(&mut self, ui: &mut egui::Ui) {
+        let lang = self.config.language;
         let ctx = ui.ctx().clone();
         self.changes.poll();
         self.changes.request_missing(&ctx);
@@ -66,8 +73,12 @@ impl PrumoApp {
 
         // Cabeçalho: título (ou as abas), projeto e contagem; à direita fechar, atualizar e citar.
         style::side_header(ui, |ui| {
-            if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar (Ctrl+Shift+G)")
-                .clicked()
+            if style::icon_button_small(
+                ui,
+                widgets::SolarIcon::Close,
+                lang.t("Fechar (Ctrl+Shift+G)", "Close (Ctrl+Shift+G)"),
+            )
+            .clicked()
             {
                 self.actions.push(Action::CloseChanges);
             }
@@ -78,33 +89,42 @@ impl PrumoApp {
                 .map(|d| d.worktree.clone())
                 .unwrap_or_default();
             if !worktree.is_empty()
-                && style::secondary_button(ui, RichText::new("Pedir commit").size(12.0))
-                    .on_hover_text(
-                        "Coloca no compositor um pedido para o agente commitar estas alterações",
-                    )
-                    .clicked()
+                && style::secondary_button(
+                    ui,
+                    RichText::new(lang.t("Pedir commit", "Ask to commit")).size(12.0),
+                )
+                .on_hover_text(lang.t(
+                    "Coloca no compositor um pedido para o agente commitar estas alterações",
+                    "Fills the composer with a request for the agent to commit these changes",
+                ))
+                .clicked()
             {
                 self.actions.push(Action::PrefillChat(
                     project.clone(),
-                    commit_request(&worktree),
+                    commit_request_for(lang, &worktree),
                     None,
                 ));
             }
-            if style::icon_button_small(ui, widgets::SolarIcon::Refresh, "Atualizar").clicked() {
+            if style::icon_button_small(
+                ui,
+                widgets::SolarIcon::Refresh,
+                lang.t("Atualizar", "Refresh"),
+            )
+            .clicked()
+            {
                 self.actions.push(Action::RefreshGit(project.clone()));
             }
             if let Some(sel) = &self.changes.selection {
                 let n = sel.end - sel.start + 1;
-                let label = if n == 1 {
-                    "Citar 1 linha".to_string()
-                } else {
-                    format!("Citar {n} linhas")
-                };
+                let label = i18n::cite_lines(lang, n);
                 if style::ghost_button(
                     ui,
                     RichText::new(label).size(11.5).color(style::TEXT_SECONDARY),
                 )
-                .on_hover_text("Leva as linhas marcadas ao compositor da conversa")
+                .on_hover_text(lang.t(
+                    "Leva as linhas marcadas ao compositor da conversa",
+                    "Sends the selected lines to the conversation composer",
+                ))
                 .clicked()
                     && let Some((_, DiffEntry::Ready { diff, .. })) =
                         self.changes.diffs.get(&sel.key)
@@ -126,7 +146,7 @@ impl PrumoApp {
                     self.files_tabs(ui);
                     return;
                 }
-                style::side_title(ui, "Alterações");
+                style::side_title(ui, lang.t("Alterações", "Changes"));
                 ui.add(
                     egui::Label::new(
                         RichText::new(format!("{project_name} · {total}"))
@@ -141,7 +161,11 @@ impl PrumoApp {
 
         if self.changes.not_a_repo {
             ui.label(
-                RichText::new("Esta pasta não está num repositório Git.").color(style::TEXT_MUTED),
+                RichText::new(lang.t(
+                    "Esta pasta não está num repositório Git.",
+                    "This folder is not in a Git repository.",
+                ))
+                .color(style::TEXT_MUTED),
             );
             return;
         }
@@ -155,7 +179,10 @@ impl PrumoApp {
             if self.changes.error.is_none() {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Lendo alterações…").color(style::TEXT_MUTED));
+                    ui.label(
+                        RichText::new(lang.t("Lendo alterações…", "Reading changes…"))
+                            .color(style::TEXT_MUTED),
+                    );
                 });
             }
             return;
@@ -280,6 +307,7 @@ impl PrumoApp {
         if !ui.is_rect_visible(rect) {
             return;
         }
+        let lang = self.config.language;
         let painter = ui.painter().clone();
         let accent = style::PRUMO;
         let cy = rect.center().y;
@@ -291,9 +319,9 @@ impl PrumoApp {
                     &data.branch
                 };
                 let title = if *index == 0 {
-                    "Alterações"
+                    lang.t("Alterações", "Changes")
                 } else {
-                    "Commitado na branch"
+                    lang.t("Commitado na branch", "Committed on branch")
                 };
                 let collapsed = self.changes.collapsed[*index];
                 paint_chevron(&painter, pos2(view.left() + 7.0, cy), !collapsed);
@@ -318,7 +346,11 @@ impl PrumoApp {
                             .expanded
                             .contains(&(source.clone(), f.path.clone()))
                     });
-                    let label = if all_open { "Recolher" } else { "Ver tudo" };
+                    let label = if all_open {
+                        lang.t("Recolher", "Collapse")
+                    } else {
+                        lang.t("Ver tudo", "Expand all")
+                    };
                     painter.text(
                         pos2(view.right() - 6.0, cy),
                         Align2::RIGHT_CENTER,
@@ -330,8 +362,7 @@ impl PrumoApp {
                 if *index == 1
                     && let Some(base) = &data.base
                 {
-                    resp.clone()
-                        .on_hover_text(format!("Commits desde {base} (base...HEAD)"));
+                    resp.clone().on_hover_text(i18n::commits_since(lang, base));
                 }
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -341,7 +372,7 @@ impl PrumoApp {
                 painter.text(
                     pos2(view.left() + 16.0, cy),
                     Align2::LEFT_CENTER,
-                    "Nenhuma alteração",
+                    lang.t("Nenhuma alteração", "No changes"),
                     FontId::proportional(12.0),
                     style::TEXT_MUTED,
                 );
@@ -421,24 +452,29 @@ impl PrumoApp {
                         style::TEXT_MUTED,
                     );
                 }
-                let mut tip = format!("{}\n{}", file.path, file.kind.describe());
+                let mut tip = format!("{}\n{}", file.path, file.kind.describe_for(lang));
                 if let Some(old) = &file.old_path {
-                    tip.push_str(&format!(" (de {old})"));
+                    tip.push_str(&i18n::from_old_path(lang, old));
                 }
                 resp.clone().on_hover_text(tip);
             }
             Row::Note(_, note) => {
                 let (text, color) = match note {
-                    Note::Loading => ("Carregando diff…".to_string(), style::TEXT_MUTED),
-                    Note::Failed(e) => (format!("Erro: {e}"), style::RED),
-                    Note::Binary => ("Arquivo binário".to_string(), style::TEXT_MUTED),
-                    Note::NoChanges => {
-                        ("Sem diferenças de conteúdo".to_string(), style::TEXT_MUTED)
-                    }
-                    Note::Big(n) => (
-                        format!("Diff grande ({n} linhas) · Mostrar mesmo assim"),
-                        accent,
+                    Note::Loading => (
+                        lang.t("Carregando diff…", "Loading diff…").to_string(),
+                        style::TEXT_MUTED,
                     ),
+                    Note::Failed(e) => (i18n::diff_error(lang, e), style::RED),
+                    Note::Binary => (
+                        lang.t("Arquivo binário", "Binary file").to_string(),
+                        style::TEXT_MUTED,
+                    ),
+                    Note::NoChanges => (
+                        lang.t("Sem diferenças de conteúdo", "No content differences")
+                            .to_string(),
+                        style::TEXT_MUTED,
+                    ),
+                    Note::Big(n) => (i18n::big_diff(lang, *n), accent),
                 };
                 if matches!(note, Note::Big(_)) && resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -581,12 +617,15 @@ impl PrumoApp {
 }
 
 /// "1 arquivo" / "N arquivos".
+#[allow(dead_code)]
 pub fn files_label(n: u32) -> String {
-    if n == 1 {
-        "1 arquivo".into()
-    } else {
-        format!("{n} arquivos")
-    }
+    files_label_for(Language::PtBr, n)
+}
+
+/// "1 arquivo" / "N arquivos" (ou "1 file" / "N files").
+#[allow(dead_code)]
+pub fn files_label_for(lang: Language, n: u32) -> String {
+    i18n::files_label(lang, n)
 }
 
 /// Aba do topo do painel lateral (Alterações / arquivo `.md`). Devolve se foi clicada.

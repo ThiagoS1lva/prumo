@@ -6,7 +6,8 @@ use eframe::egui::{
 };
 
 use crate::app::{Action, PrumoApp};
-use crate::chat::{self, MODES};
+use crate::chat::MODES;
+use crate::i18n::{Language, chat as chat_i18n};
 use crate::ui::{images, style, widgets};
 
 /// Entrada da faixa de anexos: id local, imagem pronta (se for imagem) e caminho (se for arquivo).
@@ -17,7 +18,13 @@ pub(super) type StripEntry = (
 );
 
 /// Chip de arquivo anexado: nome (truncado) e "x". Devolve `true` ao clicar em remover.
-fn file_chip(ui: &mut egui::Ui, id: &str, seq: u64, path: &std::path::Path) -> bool {
+fn file_chip(
+    ui: &mut egui::Ui,
+    id: &str,
+    seq: u64,
+    path: &std::path::Path,
+    lang: Language,
+) -> bool {
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |n| n.to_string_lossy().into(),
@@ -66,7 +73,7 @@ fn file_chip(ui: &mut egui::Ui, id: &str, seq: u64, path: &std::path::Path) -> b
             Sense::click(),
         )
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Remover arquivo");
+        .on_hover_text(lang.t("Remover arquivo", "Remove file"));
     ui.painter().text(
         x_rect.center(),
         Align2::CENTER_CENTER,
@@ -90,6 +97,7 @@ impl PrumoApp {
         id: &str,
         cwd: Option<&std::path::Path>,
     ) {
+        let lang = self.config.language;
         let project = self.current_project();
         let status = project
             .as_ref()
@@ -109,7 +117,7 @@ impl PrumoApp {
             if let Some(st) = status
                 && let Some(branch) = &st.branch
             {
-                let (extras, hover) = branch_chip_parts(st);
+                let (extras, hover) = branch_chip_parts(st, lang);
                 let extras: Vec<(&str, Color32)> =
                     extras.iter().map(|(t, c)| (t.as_str(), *c)).collect();
                 if chip(ui, branch, &extras).on_hover_text(hover).clicked() {
@@ -118,12 +126,10 @@ impl PrumoApp {
             }
             if let Some((used, max)) = context.filter(|&(_, m)| m > 0) {
                 let frac = (used as f32 / max as f32).clamp(0.0, 1.0);
+                let used_s = crate::ui::usage_panel::compact_tokens(used);
+                let max_s = crate::ui::usage_panel::compact_tokens(max);
                 if context_ring(ui, frac)
-                    .on_hover_text(format!(
-                        "Contexto: {} de {} · abre Cotas",
-                        crate::ui::usage_panel::compact_tokens(used),
-                        crate::ui::usage_panel::compact_tokens(max)
-                    ))
+                    .on_hover_text(chat_i18n::context_hover(lang, &used_s, &max_s))
                     .clicked()
                 {
                     self.side_pane = Some(crate::ui::side_pane::SidePane::Usage);
@@ -131,8 +137,11 @@ impl PrumoApp {
                 // Só com conversa existente e parada: o `/compact` precisa de um turno livre.
                 let can_compact = self.chats.get(id).is_some_and(|c| !c.is_new && !c.running);
                 if can_compact
-                    && chip(ui, "Compactar", &[])
-                        .on_hover_text("Compacta o histórico para liberar contexto (/compact)")
+                    && chip(ui, lang.t("Compactar", "Compact"), &[])
+                        .on_hover_text(lang.t(
+                            "Compacta o histórico para liberar contexto (/compact)",
+                            "Compacts history to free up context (/compact)",
+                        ))
                         .clicked()
                 {
                     self.actions.push(Action::CompactChat(id.into()));
@@ -143,9 +152,12 @@ impl PrumoApp {
                 if ui.available_width() > 0.0 {
                     ui.add(
                         egui::Label::new(
-                            RichText::new("Enter envia · Shift+Enter quebra linha · / comandos")
-                                .size(11.0)
-                                .color(style::TEXT_MUTED),
+                            RichText::new(lang.t(
+                                "Enter envia · Shift+Enter quebra linha · / comandos",
+                                "Enter to send · Shift+Enter for newline · / commands",
+                            ))
+                            .size(11.0)
+                            .color(style::TEXT_MUTED),
                         )
                         .truncate(),
                     );
@@ -162,11 +174,12 @@ impl PrumoApp {
         id: &str,
         attachments: &[StripEntry],
     ) {
+        let lang = self.config.language;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
             for (seq, ready, file) in attachments {
                 if let Some(path) = file {
-                    if file_chip(ui, id, *seq, path) {
+                    if file_chip(ui, id, *seq, path, lang) {
                         self.actions.push(Action::RemoveAttachment(id.into(), *seq));
                     }
                     continue;
@@ -197,7 +210,7 @@ impl PrumoApp {
                         Sense::click(),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text("Remover imagem");
+                    .on_hover_text(lang.t("Remover imagem", "Remove image"));
                 let x_bg = if x_resp.hovered() {
                     Color32::from_black_alpha(230)
                 } else {
@@ -216,7 +229,7 @@ impl PrumoApp {
                 } else if let Some(att) = ready
                     && resp
                         .on_hover_cursor(CursorIcon::ZoomIn)
-                        .on_hover_text("Ver imagem")
+                        .on_hover_text(lang.t("Ver imagem", "View image"))
                         .clicked()
                 {
                     self.images.open_viewer(ui.ctx(), att);
@@ -228,7 +241,10 @@ impl PrumoApp {
 
 /// Sufixos do chip da branch (`+N −N` das linhas; só a contagem de arquivos quando não há
 /// linhas, ex.: só arquivos novos) e o texto do hover.
-fn branch_chip_parts(st: &crate::sources::git::GitStatus) -> (Vec<(String, Color32)>, String) {
+fn branch_chip_parts(
+    st: &crate::sources::git::GitStatus,
+    lang: Language,
+) -> (Vec<(String, Color32)>, String) {
     let files = st.staged + st.unstaged + st.untracked + st.conflicts;
     let mut extras = Vec::new();
     if st.lines_added > 0 {
@@ -238,15 +254,20 @@ fn branch_chip_parts(st: &crate::sources::git::GitStatus) -> (Vec<(String, Color
         extras.push((format!("−{}", st.lines_removed), style::RED));
     }
     if extras.is_empty() && files > 0 {
-        extras.push((crate::ui::changes_panel::files_label(files), style::AMBER));
+        extras.push((chat_i18n::files_label(lang, files), style::AMBER));
     }
     let hover = if files > 0 {
         format!(
-            "{} · Alterações (Ctrl+Shift+G)",
-            crate::ui::changes_panel::files_label(files)
+            "{} · {}",
+            chat_i18n::files_label(lang, files),
+            lang.t("Alterações (Ctrl+Shift+G)", "Changes (Ctrl+Shift+G)")
         )
     } else {
-        "Sem alterações · Alterações (Ctrl+Shift+G)".into()
+        lang.t(
+            "Sem alterações · Alterações (Ctrl+Shift+G)",
+            "No changes · Changes (Ctrl+Shift+G)",
+        )
+        .into()
     };
     (extras, hover)
 }
@@ -321,8 +342,14 @@ fn context_ring(ui: &mut egui::Ui, frac: f32) -> egui::Response {
 }
 
 /// Seletor de modo de permissão em pílula, com popup alinhado acima do botão.
-pub(super) fn mode_picker(ui: &mut egui::Ui, id: &str, current: &str, actions: &mut Vec<Action>) {
-    let label = chat::mode_label(current);
+pub(super) fn mode_picker(
+    ui: &mut egui::Ui,
+    id: &str,
+    current: &str,
+    actions: &mut Vec<Action>,
+    lang: Language,
+) {
+    let label = chat_i18n::mode_label(lang, current);
     // O modo de planejamento fica na cor de assinatura, para lembrar que nada será editado.
     let text_color = if current == "plan" {
         style::accent(ui)
@@ -375,7 +402,8 @@ pub(super) fn mode_picker(ui: &mut egui::Ui, id: &str, current: &str, actions: &
         )
         .show(|ui| {
             ui.set_min_width(156.0);
-            for (value, text) in MODES {
+            for (value, _) in MODES {
+                let text = chat_i18n::mode_label(lang, value);
                 let active = value == current;
                 let (r, resp) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), 28.0),
@@ -433,7 +461,7 @@ mod tests {
             lines_removed: 3,
             ..Default::default()
         };
-        let (extras, hover) = branch_chip_parts(&st);
+        let (extras, hover) = branch_chip_parts(&st, Language::PtBr);
         let texts: Vec<_> = extras.iter().map(|(t, _)| t.as_str()).collect();
         assert_eq!(texts, ["+12", "−3"]);
         assert!(hover.starts_with("2 arquivos"));
@@ -442,8 +470,12 @@ mod tests {
             untracked: 1,
             ..Default::default()
         };
-        let (extras, _) = branch_chip_parts(&st);
+        let (extras, _) = branch_chip_parts(&st, Language::PtBr);
         assert_eq!(extras[0].0, "1 arquivo");
-        assert!(branch_chip_parts(&GitStatus::default()).0.is_empty());
+        assert!(
+            branch_chip_parts(&GitStatus::default(), Language::PtBr)
+                .0
+                .is_empty()
+        );
     }
 }

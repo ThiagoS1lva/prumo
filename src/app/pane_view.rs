@@ -3,6 +3,7 @@
 
 use eframe::egui;
 
+use crate::i18n::Language;
 use crate::model::Provider;
 use crate::ui::style;
 
@@ -182,6 +183,7 @@ impl PrumoApp {
             egui::Order::Foreground,
             egui::Id::unique("arrastar_conversa"),
         ));
+        let lang = self.config.language;
         let released = ctx.input(|i| i.pointer.any_released());
         let over = rects.iter().find(|(_, r)| r.contains(pos));
         let (title, provider) = if let Some(drag) = &thread {
@@ -195,10 +197,12 @@ impl PrumoApp {
                 };
                 let empty = self.workspace.panes()[idx].conversation.is_none();
                 let label = match zone {
-                    _ if already_open => "Ir para a conversa aberta",
-                    DropZone::Center if empty => "Abrir aqui",
-                    DropZone::Center => "Abrir em nova aba",
-                    side => zone_label(side, "Abrir"),
+                    _ if already_open => {
+                        lang.t("Ir para a conversa aberta", "Go to open conversation")
+                    }
+                    DropZone::Center if empty => lang.t("Abrir aqui", "Open here"),
+                    DropZone::Center => lang.t("Abrir em nova aba", "Open in new tab"),
+                    side => zone_label(lang, side, true),
                 };
                 paint_zone(&painter, rect, zone, label);
                 if released && let Some(drag) = egui::DragAndDrop::take_payload::<ThreadDrag>(ctx) {
@@ -219,8 +223,8 @@ impl PrumoApp {
             {
                 let zone = drop_zone(rect, pos, true);
                 let label = match zone {
-                    DropZone::Center => "Trocar de lugar",
-                    side => zone_label(side, "Mover"),
+                    DropZone::Center => lang.t("Trocar de lugar", "Swap panes"),
+                    side => zone_label(lang, side, false),
                 };
                 paint_zone(&painter, rect, zone, label);
                 if released && egui::DragAndDrop::take_payload::<PaneDrag>(ctx).is_some() {
@@ -265,16 +269,16 @@ impl PrumoApp {
 }
 
 /// Rótulo de uma zona de borda: "Abrir à esquerda", "Mover para cima"...
-fn zone_label(zone: DropZone, verb: &str) -> &'static str {
-    match (zone, verb) {
-        (DropZone::Left, "Abrir") => "Abrir à esquerda",
-        (DropZone::Right, "Abrir") => "Abrir à direita",
-        (DropZone::Top, "Abrir") => "Abrir acima",
-        (DropZone::Bottom, "Abrir") => "Abrir abaixo",
-        (DropZone::Left, _) => "Mover para a esquerda",
-        (DropZone::Right, _) => "Mover para a direita",
-        (DropZone::Top, _) => "Mover para cima",
-        _ => "Mover para baixo",
+fn zone_label(lang: Language, zone: DropZone, open: bool) -> &'static str {
+    match (zone, open) {
+        (DropZone::Left, true) => lang.t("Abrir à esquerda", "Open on left"),
+        (DropZone::Right, true) => lang.t("Abrir à direita", "Open on right"),
+        (DropZone::Top, true) => lang.t("Abrir acima", "Open above"),
+        (DropZone::Bottom, true) => lang.t("Abrir abaixo", "Open below"),
+        (DropZone::Left, false) => lang.t("Mover para a esquerda", "Move left"),
+        (DropZone::Right, false) => lang.t("Mover para a direita", "Move right"),
+        (DropZone::Top, false) => lang.t("Mover para cima", "Move up"),
+        _ => lang.t("Mover para baixo", "Move down"),
     }
 }
 

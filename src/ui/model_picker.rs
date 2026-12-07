@@ -11,6 +11,7 @@ use crate::app::{Action, PrumoApp};
 use crate::chat::acp::{DEFAULT_AGY_EFFORTS, DEFAULT_AGY_MODELS};
 use crate::chat::session::SelectOption;
 use crate::chat::{EFFORTS, MODELS};
+use crate::i18n::{self, Language};
 use crate::model::Provider;
 use crate::ui::{style, widgets};
 
@@ -84,6 +85,7 @@ impl PrumoApp {
 
     /// Botão compacto `[logo] Modelo · Esforço` + popover unificado acima do botão.
     pub(crate) fn model_effort_picker(&mut self, ui: &mut Ui, ctx: PickerContext<'_>) {
+        let lang = self.config.language;
         let PickerContext {
             id,
             provider,
@@ -109,12 +111,12 @@ impl PrumoApp {
             .iter()
             .find(|o| o.value == model)
             .map(|o| o.label.clone())
-            .unwrap_or_else(|| default_model_label(provider, model.as_deref()));
+            .unwrap_or_else(|| default_model_label(lang, provider, model.as_deref()));
         let effort_label = live_efforts
             .iter()
             .find(|o| o.value == effort)
             .map(|o| o.label.clone())
-            .unwrap_or_else(|| default_effort_label(provider, effort.as_deref()));
+            .unwrap_or_else(|| default_effort_label(lang, provider, effort.as_deref()));
 
         let pill_text = if effort.is_some() {
             format!("{model_label} · {effort_label}")
@@ -142,12 +144,12 @@ impl PrumoApp {
         let claude_models = if provider == Provider::Claude && !live_models.is_empty() {
             live_models.to_vec()
         } else {
-            claude_default_models()
+            claude_default_models(lang)
         };
         let agy_models = if provider == Provider::Antigravity && !live_models.is_empty() {
             live_models.to_vec()
         } else {
-            agy_default_models()
+            agy_default_models(lang)
         };
         let codex_models = if provider == Provider::Codex {
             live_models.to_vec()
@@ -157,7 +159,7 @@ impl PrumoApp {
         let efforts = if !live_efforts.is_empty() {
             live_efforts.to_vec()
         } else {
-            default_efforts(provider)
+            default_efforts(lang, provider)
         };
 
         // Centralizado acima do botão, dentro da área da conversa (margem de 8 px).
@@ -216,6 +218,8 @@ impl PrumoApp {
 
     /// Busca, Favoritos, os modelos de cada provider e o esforço no rodapé.
     fn picker_body(&mut self, ui: &mut Ui, b: PickerBody<'_>) {
+        let lang = self.config.language;
+        let fav_title = lang.t("Favoritos", "Favorites");
         ui.add_space(8.0);
         let search_id = ui.make_persistent_id(("picker_search", b.id));
         let search_focused = ui.memory(|m| m.has_focus(search_id));
@@ -227,7 +231,10 @@ impl PrumoApp {
                 egui::TextEdit::singleline(&mut self.picker_search)
                     .id(search_id)
                     .frame(egui::Frame::NONE)
-                    .hint_text(RichText::new("Buscar modelos…").color(style::TEXT_MUTED))
+                    .hint_text(
+                        RichText::new(lang.t("Buscar modelos…", "Search models…"))
+                            .color(style::TEXT_MUTED),
+                    )
                     .desired_width(ui.available_width() - 12.0),
             );
             if !search_focused && !resp.has_focus() && self.picker_search.is_empty() {
@@ -247,6 +254,7 @@ impl PrumoApp {
                 None,
                 "",
                 build_entries(
+                    lang,
                     PickerTab::Favorites,
                     &query,
                     &[],
@@ -259,8 +267,9 @@ impl PrumoApp {
             if !self.config.favorite_models.is_empty() {
                 sections.push((
                     None,
-                    "Favoritos",
+                    fav_title,
                     build_entries(
+                        lang,
                         PickerTab::Favorites,
                         "",
                         &self.config.favorite_models,
@@ -276,6 +285,7 @@ impl PrumoApp {
                         Some(p),
                         p.label(),
                         build_entries(
+                            lang,
                             PickerTab::Provider(p),
                             "",
                             &[],
@@ -297,7 +307,7 @@ impl PrumoApp {
                     ui.add_space(20.0);
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            RichText::new("Nenhum modelo encontrado.")
+                            RichText::new(lang.t("Nenhum modelo encontrado.", "No models found."))
                                 .size(12.0)
                                 .color(style::TEXT_MUTED),
                         );
@@ -309,7 +319,7 @@ impl PrumoApp {
                     if !title.is_empty() {
                         section_header(ui, *logo, title);
                     }
-                    let favorites = title == &"Favoritos";
+                    let favorites = *title == fav_title;
                     for entry in entries {
                         let fav_idx = self
                             .config
@@ -324,6 +334,7 @@ impl PrumoApp {
                             .map(|i| format!("Ctrl+{}", i + 1));
                         let (row_clicked, star_clicked) = model_row(
                             ui,
+                            lang,
                             entry.provider,
                             &entry.label,
                             entry.provider == b.provider && &entry.value == b.model,
@@ -356,7 +367,11 @@ impl PrumoApp {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.add_space(14.0);
-            ui.label(RichText::new("Esforço").size(11.5).color(style::TEXT_MUTED));
+            ui.label(
+                RichText::new(i18n::common::effort(lang))
+                    .size(11.5)
+                    .color(style::TEXT_MUTED),
+            );
         });
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
@@ -409,6 +424,7 @@ fn section_header(ui: &mut Ui, logo: Option<Provider>, title: &str) {
 }
 
 fn build_entries(
+    lang: Language,
     tab: PickerTab,
     query: &str,
     favorites: &[String],
@@ -454,7 +470,7 @@ fn build_entries(
                     .iter()
                     .find(|o| o.value == val)
                     .map(|o| o.label.clone())
-                    .unwrap_or_else(|| default_model_label(p, val.as_deref()));
+                    .unwrap_or_else(|| default_model_label(lang, p, val.as_deref()));
                 all.push(PickerEntry {
                     provider: p,
                     value: val,
@@ -518,6 +534,7 @@ fn picker_pill_button(ui: &mut Ui, provider: Provider, text: &str) -> Response {
 /// Linha de modelo: `[logo] Nome [✓]` à esquerda e `[Ctrl+N] [★]` à direita.
 fn model_row(
     ui: &mut Ui,
+    lang: Language,
     provider: Provider,
     label: &str,
     selected: bool,
@@ -612,8 +629,10 @@ fn model_row(
     }
 
     if !allowed {
-        resp.clone()
-            .on_hover_text("Troca de provider disponível em conversas novas");
+        resp.clone().on_hover_text(lang.t(
+            "Troca de provider disponível em conversas novas",
+            "Provider switching is only available in new conversations",
+        ));
     }
 
     let clicked = resp.clicked();
@@ -644,20 +663,24 @@ fn draw_star(ui: &Ui, center: egui::Pos2, r: f32, filled: bool, color: Color32) 
     widgets::paint_solar_icon(ui, icon, rect, color);
 }
 
-fn claude_default_models() -> Vec<SelectOption> {
+fn claude_default_models(lang: Language) -> Vec<SelectOption> {
     MODELS
         .iter()
         .map(|(v, l)| SelectOption {
             value: v.map(str::to_string),
-            label: (*l).to_string(),
+            label: if v.is_none() {
+                i18n::common::claude_default_model(lang).to_string()
+            } else {
+                (*l).to_string()
+            },
         })
         .collect()
 }
 
-fn agy_default_models() -> Vec<SelectOption> {
+fn agy_default_models(lang: Language) -> Vec<SelectOption> {
     let mut out = vec![SelectOption {
         value: None,
-        label: "Padrão do Antigravity".into(),
+        label: i18n::common::agy_default_model(lang).into(),
     }];
     out.extend(DEFAULT_AGY_MODELS.iter().map(|(v, l)| SelectOption {
         value: Some((*v).to_string()),
@@ -666,19 +689,23 @@ fn agy_default_models() -> Vec<SelectOption> {
     out
 }
 
-fn default_efforts(provider: Provider) -> Vec<SelectOption> {
+fn default_efforts(lang: Language, provider: Provider) -> Vec<SelectOption> {
     match provider {
         Provider::Claude => EFFORTS
             .iter()
             .map(|(v, l)| SelectOption {
                 value: v.map(str::to_string),
-                label: (*l).to_string(),
+                label: if v.is_none() {
+                    i18n::common::default_label(lang).to_string()
+                } else {
+                    (*l).to_string()
+                },
             })
             .collect(),
         Provider::Antigravity => {
             let mut out = vec![SelectOption {
                 value: None,
-                label: "Padrão".into(),
+                label: i18n::common::default_label(lang).into(),
             }];
             out.extend(DEFAULT_AGY_EFFORTS.iter().map(|(v, l)| SelectOption {
                 value: Some((*v).to_string()),
@@ -690,9 +717,12 @@ fn default_efforts(provider: Provider) -> Vec<SelectOption> {
     }
 }
 
-fn default_model_label(provider: Provider, model: Option<&str>) -> String {
+fn default_model_label(lang: Language, provider: Provider, model: Option<&str>) -> String {
     match provider {
-        Provider::Claude => crate::chat::model_label(model).to_string(),
+        Provider::Claude => match model {
+            None => i18n::common::claude_default_model(lang).to_string(),
+            some => crate::chat::model_label(some).to_string(),
+        },
         Provider::Antigravity => model
             .and_then(|id| {
                 DEFAULT_AGY_MODELS
@@ -701,14 +731,19 @@ fn default_model_label(provider: Provider, model: Option<&str>) -> String {
                     .map(|(_, l)| (*l).to_string())
             })
             .or_else(|| model.map(str::to_string))
-            .unwrap_or_else(|| "Padrão do Antigravity".into()),
-        Provider::Codex => model.unwrap_or("Padrão do Codex").to_string(),
+            .unwrap_or_else(|| i18n::common::agy_default_model(lang).into()),
+        Provider::Codex => model
+            .unwrap_or(i18n::common::codex_default_model(lang))
+            .to_string(),
     }
 }
 
-fn default_effort_label(provider: Provider, effort: Option<&str>) -> String {
+fn default_effort_label(lang: Language, provider: Provider, effort: Option<&str>) -> String {
     match provider {
-        Provider::Claude => crate::chat::effort_label(effort).to_string(),
+        Provider::Claude => match effort {
+            None => i18n::common::default_label(lang).to_string(),
+            some => crate::chat::effort_label(some).to_string(),
+        },
         Provider::Antigravity => effort
             .and_then(|id| {
                 DEFAULT_AGY_EFFORTS
@@ -717,7 +752,9 @@ fn default_effort_label(provider: Provider, effort: Option<&str>) -> String {
                     .map(|(_, l)| (*l).to_string())
             })
             .or_else(|| effort.map(str::to_string))
-            .unwrap_or_else(|| "Padrão".into()),
-        Provider::Codex => effort.unwrap_or("Padrão").to_string(),
+            .unwrap_or_else(|| i18n::common::default_label(lang).into()),
+        Provider::Codex => effort
+            .unwrap_or(i18n::common::default_label(lang))
+            .to_string(),
     }
 }

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{SourceError, probe};
+use crate::i18n::Language;
 
 #[cfg(test)]
 pub use diff::DiffLine;
@@ -49,39 +50,67 @@ impl GitStatus {
 
     /// Nome curto para a sidebar: a branch, ou o commit quando o HEAD está destacado.
     pub fn label(&self) -> String {
+        self.label_for(Language::PtBr)
+    }
+
+    /// Nome curto para a sidebar no idioma escolhido.
+    pub fn label_for(&self, lang: Language) -> String {
         match (&self.branch, &self.head_short) {
             (Some(b), _) => b.clone(),
             (None, Some(h)) => h.clone(),
-            (None, None) => "(sem commits)".into(),
+            (None, None) => lang.t("(sem commits)", "(no commits)").into(),
         }
     }
 
     /// Texto do tooltip, uma informação por linha.
     pub fn describe(&self) -> String {
+        self.describe_for(Language::PtBr)
+    }
+
+    /// Texto do tooltip no idioma escolhido.
+    pub fn describe_for(&self, lang: Language) -> String {
         let mut lines = Vec::new();
         match (&self.branch, &self.upstream) {
             (Some(b), Some(u)) => lines.push(format!("{b} → {u}")),
-            (Some(b), None) => lines.push(format!("{b} (sem upstream)")),
-            (None, _) => lines.push(format!("HEAD destacado em {}", self.label())),
+            (Some(b), None) => {
+                lines.push(format!("{b} {}", lang.t("(sem upstream)", "(no upstream)")));
+            }
+            (None, _) => lines.push(format!(
+                "{} {}",
+                lang.t("HEAD destacado em", "Detached HEAD at"),
+                self.label_for(lang)
+            )),
         }
         if self.upstream.is_some() {
-            lines.push(format!("{} a enviar · {} a puxar", self.ahead, self.behind));
+            lines.push(match lang {
+                Language::PtBr => format!("{} a enviar · {} a puxar", self.ahead, self.behind),
+                Language::En => format!("{} to push · {} to pull", self.ahead, self.behind),
+            });
         }
         if self.conflicts > 0 {
-            lines.push(format!(
-                "{} em conflito",
-                plural(self.conflicts, "arquivo", "arquivos")
-            ));
+            lines.push(match lang {
+                Language::PtBr => format!(
+                    "{} em conflito",
+                    plural(self.conflicts, "arquivo", "arquivos")
+                ),
+                Language::En => format!("{} in conflict", plural(self.conflicts, "file", "files")),
+            });
         }
         if self.is_dirty() {
-            lines.push(format!(
-                "{} staged · {} não staged · {}",
-                self.staged,
-                self.unstaged,
-                plural(self.untracked, "novo", "novos")
-            ));
+            lines.push(match lang {
+                Language::PtBr => format!(
+                    "{} staged · {} não staged · {}",
+                    self.staged,
+                    self.unstaged,
+                    plural(self.untracked, "novo", "novos")
+                ),
+                Language::En => format!(
+                    "{} staged · {} unstaged · {} new",
+                    self.staged, self.unstaged, self.untracked
+                ),
+            });
         } else {
-            lines.push("Sem alterações locais".into());
+            lines.push(lang.t("Sem alterações locais", "No local changes").into());
         }
         lines.join("\n")
     }
@@ -244,16 +273,21 @@ impl ChangeKind {
         }
     }
 
+    #[allow(dead_code)]
     pub fn describe(self) -> &'static str {
+        self.describe_for(Language::PtBr)
+    }
+
+    pub fn describe_for(self, lang: Language) -> &'static str {
         match self {
-            ChangeKind::Modified => "Alterado",
-            ChangeKind::Added => "Adicionado",
-            ChangeKind::Deleted => "Apagado",
-            ChangeKind::Renamed => "Renomeado",
-            ChangeKind::Copied => "Copiado",
-            ChangeKind::TypeChanged => "Tipo alterado",
-            ChangeKind::Untracked => "Novo (fora do Git)",
-            ChangeKind::Conflict => "Em conflito",
+            ChangeKind::Modified => lang.t("Alterado", "Modified"),
+            ChangeKind::Added => lang.t("Adicionado", "Added"),
+            ChangeKind::Deleted => lang.t("Apagado", "Deleted"),
+            ChangeKind::Renamed => lang.t("Renomeado", "Renamed"),
+            ChangeKind::Copied => lang.t("Copiado", "Copied"),
+            ChangeKind::TypeChanged => lang.t("Tipo alterado", "Type changed"),
+            ChangeKind::Untracked => lang.t("Novo (fora do Git)", "Untracked"),
+            ChangeKind::Conflict => lang.t("Em conflito", "Conflict"),
         }
     }
 

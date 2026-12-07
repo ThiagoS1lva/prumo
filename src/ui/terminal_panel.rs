@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Align2, Color32, Event, FontId, Key, Modifiers, Rect, Stroke, Ui, vec2};
 use portable_pty::PtySize;
 
+use crate::i18n::{Language, git_github as i18n};
 use crate::terminal::embedded::{Session, Snapshot, Status};
 use crate::ui::style;
 
@@ -79,25 +80,30 @@ impl TerminalPanel {
         self.confirm_stop.is_some()
     }
 
+    #[allow(dead_code)]
     pub fn stop_dialog(&mut self, ctx: &egui::Context) {
+        self.stop_dialog_for(ctx, Language::PtBr);
+    }
+
+    pub fn stop_dialog_for(&mut self, ctx: &egui::Context, lang: Language) {
         let Some(project) = self.confirm_stop.as_ref() else {
             return;
         };
         let mut confirmed = false;
         let response = egui::Modal::new(egui::Id::unique("encerrar_terminal")).show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.heading("Encerrar terminal?");
+            ui.heading(lang.t("Encerrar terminal?", "Stop terminal?"));
             ui.add_space(8.0);
-            ui.label(format!(
-                "Os comandos em execução no terminal de {} serão interrompidos.",
-                crate::projects::project_name(project)
+            ui.label(i18n::stop_terminal_body(
+                lang,
+                &crate::projects::project_name(project),
             ));
             ui.add_space(12.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                confirmed = style::danger_button(ui, "Encerrar").clicked();
+                confirmed = style::danger_button(ui, lang.t("Encerrar", "Stop")).clicked();
                 style::ghost_button(
                     ui,
-                    egui::RichText::new("Cancelar").color(style::TEXT_SECONDARY),
+                    egui::RichText::new(lang.t("Cancelar", "Cancel")).color(style::TEXT_SECONDARY),
                 )
                 .clicked()
             })
@@ -113,10 +119,24 @@ impl TerminalPanel {
         }
     }
 
+    #[allow(dead_code)]
     pub fn show(&mut self, ui: &mut Ui, project: Option<PathBuf>, interactive: bool) {
+        self.show_for(ui, project, interactive, Language::PtBr);
+    }
+
+    pub fn show_for(
+        &mut self,
+        ui: &mut Ui,
+        project: Option<PathBuf>,
+        interactive: bool,
+        lang: Language,
+    ) {
         let Some(project) = project else {
             self.hide(ui.ctx());
-            ui.weak("Selecione um projeto para abrir o terminal");
+            ui.weak(lang.t(
+                "Selecione um projeto para abrir o terminal",
+                "Select a project to open the terminal",
+            ));
             return;
         };
         let interactive = interactive && !self.confirming_stop();
@@ -139,12 +159,21 @@ impl TerminalPanel {
             if interactive {
                 match status {
                     Some(Status::Starting | Status::Running) => {
-                        if style::ghost_button_small(ui, "Encerrar terminal").clicked() {
+                        if style::ghost_button_small(
+                            ui,
+                            lang.t("Encerrar terminal", "Stop terminal"),
+                        )
+                        .clicked()
+                        {
                             self.confirm_stop = Some(project.clone());
                         }
                     }
                     Some(Status::Exited | Status::Failed(_)) => {
-                        restart = style::ghost_button_small(ui, "Iniciar terminal").clicked();
+                        restart = style::ghost_button_small(
+                            ui,
+                            lang.t("Iniciar terminal", "Start terminal"),
+                        )
+                        .clicked();
                     }
                     _ => {}
                 }
@@ -175,10 +204,10 @@ impl TerminalPanel {
                     cols: ((area.x / pitch.x).floor() as u16).clamp(2, 400),
                     ..Default::default()
                 };
-                let session =
-                    active.or_insert_with(|| Session::start(&project, size, ui.ctx().clone()));
+                let session = active
+                    .or_insert_with(|| Session::start_for(&project, size, ui.ctx().clone(), lang));
                 if restart {
-                    *session = Session::start(&project, size, ui.ctx().clone());
+                    *session = Session::start_for(&project, size, ui.ctx().clone(), lang);
                 }
                 session.resize(size);
 
@@ -242,19 +271,19 @@ impl TerminalPanel {
                 match view.status {
                     Status::Starting => {
                         status_area(ui, rect, |ui| {
-                            ui.weak("Abrindo PowerShell…");
+                            ui.weak(lang.t("Abrindo PowerShell…", "Opening PowerShell…"));
                         });
                     }
                     Status::Stopping => {
                         status_area(ui, rect, |ui| {
-                            ui.weak("Encerrando terminal…");
+                            ui.weak(lang.t("Encerrando terminal…", "Stopping terminal…"));
                         });
                     }
                     Status::Exited | Status::Failed(_) => {
                         status_area(ui, rect, |ui| {
                             let message = match &view.status {
                                 Status::Failed(error) => error.as_str(),
-                                _ => "Sessão encerrada",
+                                _ => lang.t("Sessão encerrada", "Session ended"),
                             };
                             ui.label(message);
                         });

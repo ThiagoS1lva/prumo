@@ -11,6 +11,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use super::{SourceError, probe};
+use crate::i18n::{Language, sources as i18n};
 
 #[cfg(windows)]
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
@@ -68,26 +69,41 @@ impl ClaudeAuthStatus {
     }
 }
 
+#[allow(dead_code)]
 pub fn parse_claude_status(json: &str) -> Result<ClaudeAuthStatus, SourceError> {
-    serde_json::from_str(json.trim()).map_err(|e| {
-        SourceError::with_raw(format!("Resposta inesperada do `claude auth`: {e}"), json)
-    })
+    parse_claude_status_for(Language::PtBr, json)
+}
+
+pub fn parse_claude_status_for(
+    lang: Language,
+    json: &str,
+) -> Result<ClaudeAuthStatus, SourceError> {
+    serde_json::from_str(json.trim())
+        .map_err(|e| SourceError::with_raw(i18n::claude_auth_unexpected_response(lang, &e), json))
 }
 
 /// `claude auth status --json`: não gasta cota nem grava sessão.
 pub fn claude_status(cwd: &Path) -> Result<ClaudeAuthStatus, SourceError> {
+    claude_status_for(Language::PtBr, cwd)
+}
+
+pub fn claude_status_for(lang: Language, cwd: &Path) -> Result<ClaudeAuthStatus, SourceError> {
     let out = probe::run(
         "claude",
         &["auth", "status", "--json"],
         cwd,
         Duration::from_secs(30),
     )?;
-    parse_claude_status(&out)
+    parse_claude_status_for(lang, &out)
 }
 
 /// `claude auth login` num console próprio: o login pode pedir Enter ou colar um código, e o
 /// navegador abre a partir dele. Bloqueia até o console fechar; chame numa thread.
 pub fn claude_login(cwd: &Path) -> Result<(), SourceError> {
+    claude_login_for(Language::PtBr, cwd)
+}
+
+pub fn claude_login_for(lang: Language, cwd: &Path) -> Result<(), SourceError> {
     let mut cmd = Command::new("claude");
     cmd.args(["auth", "login"]).current_dir(cwd);
     #[cfg(windows)]
@@ -97,18 +113,18 @@ pub fn claude_login(cwd: &Path) -> Result<(), SourceError> {
     }
     let mut child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            SourceError::new("`claude` não encontrado no PATH")
+            SourceError::new(i18n::claude_not_found_in_path(lang))
         } else {
-            SourceError::new(format!("Falha ao abrir o login do Claude: {e}"))
+            SourceError::new(i18n::claude_login_spawn_failed(lang, &e))
         }
     })?;
     let status = child
         .wait()
-        .map_err(|e| SourceError::new(format!("Falha ao aguardar o login do Claude: {e}")))?;
+        .map_err(|e| SourceError::new(i18n::claude_login_wait_failed(lang, &e)))?;
     if status.success() {
         Ok(())
     } else {
-        Err(SourceError::new("O login do Claude não foi concluído"))
+        Err(SourceError::new(i18n::claude_login_incomplete(lang)))
     }
 }
 
@@ -189,19 +205,37 @@ pub fn codex_status(binary: Option<&Path>, cwd: &Path) -> Result<CodexAuthStatus
 }
 
 pub fn codex_login(binary: Option<&Path>, cwd: &Path) -> Result<(), SourceError> {
-    codex_cli_action(binary, cwd, "login")
+    codex_login_for(Language::PtBr, binary, cwd)
+}
+
+pub fn codex_login_for(
+    lang: Language,
+    binary: Option<&Path>,
+    cwd: &Path,
+) -> Result<(), SourceError> {
+    codex_cli_action(lang, binary, cwd, "login")
 }
 
 pub fn codex_logout(binary: Option<&Path>, cwd: &Path) -> Result<(), SourceError> {
-    codex_cli_action(binary, cwd, "logout")
+    codex_logout_for(Language::PtBr, binary, cwd)
 }
 
-fn codex_cli_action(binary: Option<&Path>, cwd: &Path, action: &str) -> Result<(), SourceError> {
-    let binary = crate::sources::codex_bin::find(binary).ok_or_else(|| {
-        SourceError::new(
-            "`codex` não encontrado; informe o caminho do executável nas configurações",
-        )
-    })?;
+pub fn codex_logout_for(
+    lang: Language,
+    binary: Option<&Path>,
+    cwd: &Path,
+) -> Result<(), SourceError> {
+    codex_cli_action(lang, binary, cwd, "logout")
+}
+
+fn codex_cli_action(
+    lang: Language,
+    binary: Option<&Path>,
+    cwd: &Path,
+    action: &str,
+) -> Result<(), SourceError> {
+    let binary = crate::sources::codex_bin::find(binary)
+        .ok_or_else(|| SourceError::new(i18n::codex_not_found(lang)))?;
     let mut command = Command::new(binary);
     command.arg(action).current_dir(cwd);
     #[cfg(windows)]
@@ -209,19 +243,17 @@ fn codex_cli_action(binary: Option<&Path>, cwd: &Path, action: &str) -> Result<(
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NEW_CONSOLE);
     }
-    let mut child = command.spawn().map_err(|error| {
-        SourceError::new(format!(
-            "Não foi possível abrir o console do Codex: {error}"
-        ))
-    })?;
-    let status = child.wait().map_err(|error| {
-        SourceError::new(format!("Falha ao aguardar `codex {action}`: {error}"))
-    })?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| SourceError::new(i18n::codex_console_spawn_failed(lang, &error)))?;
+    let status = child
+        .wait()
+        .map_err(|error| SourceError::new(i18n::codex_action_wait_failed(lang, action, &error)))?;
     if status.success() {
         Ok(())
     } else {
-        Err(SourceError::new(format!(
-            "`codex {action}` não foi concluído"
+        Err(SourceError::new(i18n::codex_action_incomplete(
+            lang, action,
         )))
     }
 }

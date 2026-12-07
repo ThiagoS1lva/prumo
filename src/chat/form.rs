@@ -3,6 +3,8 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::i18n::{Language, sources as i18n};
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Form {
     pub fields: Vec<FormField>,
@@ -66,12 +68,17 @@ impl Form {
 
     /// `content` da resposta, ou a primeira pendência para mostrar no cartão.
     pub fn content(&self) -> Result<Value, String> {
+        self.content_for(Language::PtBr)
+    }
+
+    /// `content` da resposta com mensagens de validação no idioma informado.
+    pub fn content_for(&self, lang: Language) -> Result<Value, String> {
         let mut out = Map::new();
         for f in &self.fields {
-            if let Some(v) = f.value()? {
+            if let Some(v) = f.value(lang)? {
                 out.insert(f.name.clone(), v);
             } else if f.required {
-                return Err(format!("Preencha \"{}\".", f.label()));
+                return Err(i18n::form_required_field(lang, f.label()));
             }
         }
         Ok(Value::Object(out))
@@ -191,7 +198,7 @@ impl FormField {
     }
 
     /// Valor para o `content`; `None` quando vazio.
-    fn value(&self) -> Result<Option<Value>, String> {
+    fn value(&self, lang: Language) -> Result<Option<Value>, String> {
         let label = self.label();
         match &self.kind {
             FieldKind::Bool => Ok(Some(json!(self.checked))),
@@ -204,7 +211,7 @@ impl FormField {
                 }
                 let len = text.chars().count() as u64;
                 if min_len.is_some_and(|m| len < m) || max_len.is_some_and(|m| len > m) {
-                    return Err(format!("\"{label}\" está fora do tamanho pedido."));
+                    return Err(i18n::form_length_out_of_range(lang, label));
                 }
                 Ok(Some(json!(text)))
             }
@@ -215,12 +222,12 @@ impl FormField {
                 }
                 let n: f64 = text
                     .parse()
-                    .map_err(|_| format!("\"{label}\" precisa ser um número."))?;
+                    .map_err(|_| i18n::form_must_be_number(lang, label))?;
                 if *integer && n.fract() != 0.0 {
-                    return Err(format!("\"{label}\" precisa ser um número inteiro."));
+                    return Err(i18n::form_must_be_integer(lang, label));
                 }
                 if min.is_some_and(|m| n < m) || max.is_some_and(|m| n > m) {
-                    return Err(format!("\"{label}\" está fora do intervalo pedido."));
+                    return Err(i18n::form_number_out_of_range(lang, label));
                 }
                 Ok(Some(if *integer { json!(n as i64) } else { json!(n) }))
             }

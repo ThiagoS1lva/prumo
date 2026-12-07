@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use crate::chat::backend::{Answer, Approval};
 use crate::chat::form::Form;
 use crate::chat::request::{Question, QuestionOption, RequestKind};
+use crate::i18n::{Language, sources as i18n};
 use crate::sources::claude_transcript::Item;
 
 /// Pedido do servidor esperando a resposta do usuário.
@@ -23,22 +24,29 @@ pub(super) fn to_approval(
     params: &Value,
     items: &[Item],
 ) -> Option<Approval> {
+    to_approval_for(Language::PtBr, key, method, params, items)
+}
+
+/// Cartão para o pedido no idioma informado.
+pub(super) fn to_approval_for(
+    lang: Language,
+    key: String,
+    method: &str,
+    params: &Value,
+    items: &[Item],
+) -> Option<Approval> {
     match method {
         "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
-            Some(tool_approval(key, method, params, items))
+            Some(tool_approval(lang, key, method, params, items))
         }
-        "item/permissions/requestApproval" => Some(permissions_approval(key, params)),
+        "item/permissions/requestApproval" => Some(permissions_approval(lang, key, params)),
         "mcpServer/elicitation/request" => Some(elicitation_approval(key, params)),
         "item/tool/requestUserInput" => {
             let questions = parse_questions(params);
             if questions.is_empty() {
                 return None;
             }
-            let summary = if questions.len() == 1 {
-                "Uma pergunta para você".to_string()
-            } else {
-                format!("{} perguntas para você", questions.len())
-            };
+            let summary = i18n::questions_summary(lang, questions.len());
             Some(Approval::request(
                 key,
                 RequestKind::Questions(questions),
@@ -111,7 +119,13 @@ fn decision(answer: Answer) -> &'static str {
     }
 }
 
-fn tool_approval(key: String, method: &str, params: &Value, items: &[Item]) -> Approval {
+fn tool_approval(
+    lang: Language,
+    key: String,
+    method: &str,
+    params: &Value,
+    items: &[Item],
+) -> Approval {
     let item_id = params
         .get("itemId")
         .and_then(Value::as_str)
@@ -126,15 +140,15 @@ fn tool_approval(key: String, method: &str, params: &Value, items: &[Item]) -> A
         let command = params
             .get("command")
             .and_then(Value::as_str)
-            .unwrap_or("comando");
+            .unwrap_or(lang.t("comando", "command"));
         (
-            format!("Rodar `{}`", command.trim()),
+            i18n::run_command_summary(lang, command.trim()),
             command.to_owned(),
             None,
         )
     } else {
         (
-            "Editar arquivos".into(),
+            i18n::edit_files_summary(lang).into(),
             str_of(params, "reason").to_owned(),
             None,
         )
@@ -143,11 +157,14 @@ fn tool_approval(key: String, method: &str, params: &Value, items: &[Item]) -> A
 }
 
 /// Pedido de permissões extras do sandbox: pastas para ler ou gravar e acesso à rede.
-fn permissions_approval(key: String, params: &Value) -> Approval {
+fn permissions_approval(lang: Language, key: String, params: &Value) -> Approval {
     let perms = &params["permissions"];
     let mut lines = Vec::new();
     let fs = &perms["fileSystem"];
-    for (field, label) in [("read", "Ler"), ("write", "Gravar")] {
+    for (field, label) in [
+        ("read", i18n::sandbox_read_label(lang)),
+        ("write", i18n::sandbox_write_label(lang)),
+    ] {
         for path in fs[field].as_array().into_iter().flatten() {
             if let Some(path) = path.as_str() {
                 lines.push(format!("{label} {path}"));
@@ -156,9 +173,9 @@ fn permissions_approval(key: String, params: &Value) -> Approval {
     }
     for entry in fs["entries"].as_array().into_iter().flatten() {
         let access = match str_of(entry, "access") {
-            "read" => "Ler",
-            "write" => "Gravar",
-            "deny" => "Bloquear",
+            "read" => i18n::sandbox_read_label(lang),
+            "write" => i18n::sandbox_write_label(lang),
+            "deny" => i18n::sandbox_deny_label(lang),
             other => other,
         };
         let path = &entry["path"];
@@ -173,12 +190,9 @@ fn permissions_approval(key: String, params: &Value) -> Approval {
         lines.push(format!("{access} {target}"));
     }
     if perms["network"]["enabled"].as_bool() == Some(true) {
-        lines.push("Acessar a rede".into());
+        lines.push(i18n::sandbox_network_label(lang).into());
     }
-    let summary = match str_of(params, "reason").trim() {
-        "" => "Pede permissões extras do sandbox".to_string(),
-        reason => format!("Pede permissões extras: {reason}"),
-    };
+    let summary = i18n::sandbox_permissions_summary(lang, str_of(params, "reason"));
     Approval::permission(key, summary, lines.join("\n"), None, true, false)
 }
 

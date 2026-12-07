@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, Color32, RichText};
 
+use crate::i18n::Language;
 use crate::ui::style;
 
 /// Distância mínima do fim da transcrição (em px) para exibir o botão "Ir para o fim".
@@ -42,6 +43,7 @@ pub(super) fn jump_to_bottom_button(
     id: &str,
     viewport: egui::Rect,
     has_new: bool,
+    lang: Language,
 ) -> egui::Response {
     let area_id = ui.make_persistent_id(("jump_bottom_area", id));
     let btn_id = ui.make_persistent_id(("jump_bottom_btn", id));
@@ -92,9 +94,9 @@ pub(super) fn jump_to_bottom_button(
                             stroke,
                         );
                         let label = if has_new {
-                            "Novas mensagens"
+                            lang.t("Novas mensagens", "New messages")
                         } else {
-                            "Ir para o fim"
+                            lang.t("Ir para o fim", "Jump to bottom")
                         };
                         ui.add(
                             egui::Label::new(
@@ -148,7 +150,7 @@ mod tests {
         let mut height = 0.0;
         for _ in 0..2 {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                let resp = jump_to_bottom_button(ui, "conv-1", viewport, true);
+                let resp = jump_to_bottom_button(ui, "conv-1", viewport, true, Language::PtBr);
                 center_x = resp.rect.center().x;
                 height = resp.rect.height();
             });

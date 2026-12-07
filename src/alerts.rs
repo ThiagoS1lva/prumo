@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, Utc};
 
+use crate::i18n::{Language, alerts as i18n_alerts};
 use crate::model::{Provider, ProviderUsage};
 use crate::pace::{self, PaceStatus};
 use crate::sources::github::{GithubSnapshot, ReviewDecision};
@@ -38,8 +39,20 @@ struct WindowState {
 
 impl AlertTracker {
     /// Registra uma leitura de cota e devolve os avisos novos.
+    #[allow(dead_code)]
     pub fn observe(
         &mut self,
+        provider: Provider,
+        usage: &ProviderUsage,
+        now: DateTime<Utc>,
+    ) -> Vec<Alert> {
+        self.observe_for(Language::PtBr, provider, usage, now)
+    }
+
+    /// Registra uma leitura de cota e devolve os avisos novos no idioma escolhido.
+    pub fn observe_for(
+        &mut self,
+        lang: Language,
         provider: Provider,
         usage: &ProviderUsage,
         now: DateTime<Utc>,
@@ -79,10 +92,10 @@ impl AlertTracker {
                 let reset_text = window
                     .resets_at
                     .map(|r| {
-                        format!(
-                            "Reseta em {} ({}).",
-                            time_fmt::until(r, now),
-                            time_fmt::short_local(r)
+                        i18n_alerts::reset_in(
+                            lang,
+                            &time_fmt::until_for(lang, r, now),
+                            &time_fmt::short_local_for(lang, r),
                         )
                     })
                     .unwrap_or_default();
@@ -93,7 +106,7 @@ impl AlertTracker {
                     state.ahead_sent = true;
                     if primed {
                         alerts.push(Alert {
-                            title: format!("{name}: restam {remaining:.0}%"),
+                            title: i18n_alerts::remaining_title(lang, &name, remaining),
                             body: reset_text.clone(),
                         });
                     }
@@ -105,11 +118,12 @@ impl AlertTracker {
                     state.ahead_sent = true;
                     if primed {
                         alerts.push(Alert {
-                            title: format!("{name} acima do ritmo"),
-                            body: format!(
-                                "Usado {:.0}% com {:.0}% da janela decorrida. {reset_text}",
+                            title: i18n_alerts::ahead_title(lang, &name),
+                            body: i18n_alerts::ahead_body(
+                                lang,
                                 window.used_percent,
-                                p.elapsed * 100.0
+                                p.elapsed * 100.0,
+                                &reset_text,
                             ),
                         });
                     }
@@ -131,8 +145,19 @@ pub struct GithubAlertTracker {
 }
 
 impl GithubAlertTracker {
+    #[allow(dead_code)]
     pub fn observe(
         &mut self,
+        project_path: &Path,
+        project_name: &str,
+        snap: &GithubSnapshot,
+    ) -> Vec<Alert> {
+        self.observe_for(Language::PtBr, project_path, project_name, snap)
+    }
+
+    pub fn observe_for(
+        &mut self,
+        lang: Language,
         project_path: &Path,
         project_name: &str,
         snap: &GithubSnapshot,
@@ -144,8 +169,8 @@ impl GithubAlertTracker {
         for run in snap.branch_runs() {
             if run.is_failed() && self.seen_failed_runs.insert(run.id) && primed {
                 alerts.push(Alert {
-                    title: format!("CI falhou em {project_name}"),
-                    body: format!("{} na branch {}", run.workflow_name, run.head_branch),
+                    title: i18n_alerts::ci_failed_title(lang, project_name),
+                    body: i18n_alerts::ci_failed_body(lang, &run.workflow_name, &run.head_branch),
                 });
             }
         }
@@ -156,11 +181,15 @@ impl GithubAlertTracker {
             if primed && prev.flatten() != pr.review_decision {
                 match pr.review_decision {
                     Some(ReviewDecision::Approved) => alerts.push(Alert {
-                        title: format!("PR #{} aprovado em {project_name}", pr.number),
+                        title: i18n_alerts::pr_approved_title(lang, pr.number, project_name),
                         body: pr.title.clone(),
                     }),
                     Some(ReviewDecision::ChangesRequested) => alerts.push(Alert {
-                        title: format!("PR #{} pediu mudanças em {project_name}", pr.number),
+                        title: i18n_alerts::pr_changes_requested_title(
+                            lang,
+                            pr.number,
+                            project_name,
+                        ),
                         body: pr.title.clone(),
                     }),
                     _ => {}

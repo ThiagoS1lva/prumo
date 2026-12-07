@@ -8,6 +8,7 @@ use eframe::egui::{self, FontId, Margin, RichText, Stroke};
 
 use super::mcp_page::command_preview;
 use crate::app::PrumoApp;
+use crate::i18n::{Language, mcp as i18n};
 use crate::model::Provider;
 use crate::sources::mcp::{self, McpScope, McpTransport};
 use crate::sources::mcp_apply::{self, Decision, Signature, SyncReport, SystemProviders, Watched};
@@ -178,7 +179,7 @@ fn has_secrets(transport: &McpTransport) -> bool {
 }
 
 /// Em que duas configurações diferem, sem mostrar valores.
-fn difference(a: &McpTransport, b: &McpTransport) -> String {
+fn difference(a: &McpTransport, b: &McpTransport, lang: Language) -> String {
     use McpTransport::{Http, Sse, Stdio};
     let mut out = Vec::new();
     match (a, b) {
@@ -191,13 +192,13 @@ fn difference(a: &McpTransport, b: &McpTransport) -> String {
             },
         ) => {
             if command != c2 {
-                out.push("comando");
+                out.push(lang.t("comando", "command"));
             }
             if args != a2 {
-                out.push("argumentos");
+                out.push(lang.t("argumentos", "arguments"));
             }
             if env != e2 {
-                out.push("variáveis (env)");
+                out.push(lang.t("variáveis (env)", "variables (env)"));
             }
         }
         (
@@ -221,7 +222,7 @@ fn difference(a: &McpTransport, b: &McpTransport) -> String {
                 out.push("headers");
             }
         }
-        _ => out.push("transporte"),
+        _ => out.push(lang.t("transporte", "transport")),
     }
     out.join(", ")
 }
@@ -301,6 +302,11 @@ pub fn items(view: &SyncView) -> Vec<Item> {
 
 /// Resultado da última rodada em uma frase, e se houve falha.
 pub fn feedback(view: &SyncView) -> Option<(String, bool)> {
+    feedback_for(view, Language::PtBr)
+}
+
+/// Resultado da última rodada em uma frase, no idioma pedido.
+pub fn feedback_for(view: &SyncView, lang: Language) -> Option<(String, bool)> {
     let report = &view.report;
     let mut lines: Vec<String> = view.error.iter().cloned().collect();
     let failed = !report.failed.is_empty() || view.error.is_some();
@@ -308,15 +314,10 @@ pub fn feedback(view: &SyncView) -> Option<(String, bool)> {
         lines.push(format!("{} (`{name}`): {message}", provider.label()));
     }
     if !report.done.is_empty() {
-        lines.insert(
-            0,
-            format!("Sincronização: {} alteração(ões).", report.done.len()),
-        );
+        lines.insert(0, i18n::sync_changes(lang, report.done.len()));
     }
     for (name, _) in &report.login_pending {
-        lines.push(format!(
-            "`{name}` foi gravado no Codex, mas o login ficou pendente (`codex mcp login`)."
-        ));
+        lines.push(i18n::sync_login_pending(lang, name));
     }
     (!lines.is_empty()).then(|| (lines.join("\n"), failed))
 }
@@ -371,6 +372,7 @@ fn item_ui(
     view: &SyncView,
     item: &Item,
     confirm_remove: &mut Option<String>,
+    lang: Language,
 ) -> Option<SyncOp> {
     let mut op = None;
     let decide = |d: Decision| Some(SyncOp::Decide(d));
@@ -385,13 +387,16 @@ fn item_ui(
             title(
                 ui,
                 name,
-                &format!("copiar do {} para {}", from.label(), labels(&to)),
+                &i18n::sync_copy_title(lang, from.label(), &labels(&to)),
             );
             version_line(ui, view, *from, name);
             if *secrets {
                 note(
                     ui,
-                    "Leva chaves, que serão gravadas em texto no destino.",
+                    lang.t(
+                        "Leva chaves, que serão gravadas em texto no destino.",
+                        "Contains keys that will be written in plain text at the destination.",
+                    ),
                     style::AMBER,
                 );
             }
@@ -404,21 +409,26 @@ fn item_ui(
                     // Antes da aprovação, só o que abre o navegador tem botão próprio.
                     let browser = target == Provider::Codex && http;
                     if (browser || (view.approved && !automatic))
-                        && small(
-                            ui,
-                            &format!("Copiar para o {} (abre o navegador)", target.label()),
-                        )
+                        && small(ui, &i18n::sync_copy_browser_btn(lang, target.label()))
                     {
                         op = Some(SyncOp::AddOne(name.clone(), target));
                     }
                 }
-                if style::ghost_button_small(ui, "Não sincronizar").clicked() {
+                if style::ghost_button_small(ui, lang.t("Não sincronizar", "Don't sync")).clicked()
+                {
                     op = decide(Decision::Ignore { name: name.clone() });
                 }
             });
         }
         Item::Conflict { name, providers } => {
-            title(ui, name, "está diferente entre os providers");
+            title(
+                ui,
+                name,
+                lang.t(
+                    "está diferente entre os providers",
+                    "differs between providers",
+                ),
+            );
             for &p in providers {
                 version_line(ui, view, p, name);
             }
@@ -431,23 +441,26 @@ fn item_ui(
             {
                 note(
                     ui,
-                    format!("Diferem em: {}.", difference(a, b)),
+                    i18n::sync_diff_in(lang, &difference(a, b, lang)),
                     style::AMBER,
                 );
             }
             ui.horizontal_wrapped(|ui| {
                 for &p in providers {
-                    if small(ui, &format!("Usar a do {}", p.label())) {
+                    if small(ui, &i18n::sync_use_version(lang, p.label())) {
                         op = decide(Decision::UseVersion {
                             name: name.clone(),
                             source: p,
                         });
                     }
                 }
-                if style::ghost_button_small(ui, "Manter diferentes").clicked() {
+                if style::ghost_button_small(ui, lang.t("Manter diferentes", "Keep different"))
+                    .clicked()
+                {
                     op = decide(Decision::KeepDifferent { name: name.clone() });
                 }
-                if style::ghost_button_small(ui, "Não sincronizar").clicked() {
+                if style::ghost_button_small(ui, lang.t("Não sincronizar", "Don't sync")).clicked()
+                {
                     op = decide(Decision::Ignore { name: name.clone() });
                 }
             });
@@ -457,16 +470,18 @@ fn item_ui(
             source,
             targets,
         } => {
-            title(ui, name, &format!("mudou no {}", source.label()));
+            title(ui, name, &i18n::sync_changed_in(lang, source.label()));
             version_line(ui, view, *source, name);
             ui.horizontal_wrapped(|ui| {
-                if small(ui, &format!("Aplicar em {}", labels(targets))) {
+                if small(ui, &i18n::sync_apply_in(lang, &labels(targets))) {
                     op = decide(Decision::UseVersion {
                         name: name.clone(),
                         source: *source,
                     });
                 }
-                if style::ghost_button_small(ui, "Manter diferentes").clicked() {
+                if style::ghost_button_small(ui, lang.t("Manter diferentes", "Keep different"))
+                    .clicked()
+                {
                     op = decide(Decision::KeepDifferent { name: name.clone() });
                 }
             });
@@ -476,30 +491,32 @@ fn item_ui(
             gone,
             remaining,
         } => {
-            title(ui, name, &format!("foi removido do {}", labels(gone)));
+            title(ui, name, &i18n::sync_removed_from(lang, &labels(gone)));
             note(
                 ui,
-                format!("Continua em {}.", labels(remaining)),
+                i18n::sync_remains_in(lang, &labels(remaining)),
                 style::TEXT_MUTED,
             );
             ui.horizontal_wrapped(|ui| {
                 if confirm_remove.as_ref() == Some(name) {
-                    if style::danger_button(ui, "Remover").clicked() {
+                    if style::danger_button(ui, lang.t("Remover", "Remove")).clicked() {
                         op = decide(Decision::RemoveEverywhere { name: name.clone() });
                         *confirm_remove = None;
                     }
-                    if style::ghost_button_small(ui, "Cancelar").clicked() {
+                    if style::ghost_button_small(ui, lang.t("Cancelar", "Cancel")).clicked() {
                         *confirm_remove = None;
                     }
                     return;
                 }
-                if small(ui, "Remover dos outros") {
+                if small(ui, lang.t("Remover dos outros", "Remove from others")) {
                     *confirm_remove = Some(name.clone());
                 }
-                if small(ui, "Restaurar") {
+                if small(ui, lang.t("Restaurar", "Restore")) {
                     op = decide(Decision::Restore { name: name.clone() });
                 }
-                if style::ghost_button_small(ui, "Manter nos outros").clicked() {
+                if style::ghost_button_small(ui, lang.t("Manter nos outros", "Keep in others"))
+                    .clicked()
+                {
                     op = decide(Decision::KeepRemoval { name: name.clone() });
                 }
             });
@@ -508,7 +525,7 @@ fn item_ui(
             title(
                 ui,
                 &format!("{first} · {second}"),
-                "parecem o mesmo servidor",
+                lang.t("parecem o mesmo servidor", "look like the same server"),
             );
             for name in [first, second] {
                 for p in Provider::ALL {
@@ -520,14 +537,14 @@ fn item_ui(
                 }
             }
             ui.horizontal_wrapped(|ui| {
-                if small(ui, "São diferentes") {
+                if small(ui, lang.t("São diferentes", "They are different")) {
                     op = decide(Decision::NotDuplicate {
                         first: first.clone(),
                         second: second.clone(),
                     });
                 }
                 for name in [first, second] {
-                    let label = format!("Não sincronizar {}", command_preview(name, 24));
+                    let label = i18n::sync_dont_sync_item(lang, &command_preview(name, 24));
                     if style::ghost_button_small(ui, &label).clicked() {
                         op = decide(Decision::Ignore { name: name.clone() });
                     }
@@ -535,7 +552,7 @@ fn item_ui(
             });
         }
         Item::Blocked { name, reasons } => {
-            title(ui, name, "não dá para copiar");
+            title(ui, name, lang.t("não dá para copiar", "cannot be copied"));
             for (p, reason) in reasons {
                 note(ui, format!("{}: {reason}", p.label()), style::TEXT_MUTED);
             }
@@ -544,8 +561,13 @@ fn item_ui(
     op
 }
 
-/// Desenha o cartão e devolve o que o usuário pediu.
-pub fn card(ui: &mut egui::Ui, sync: &mut SyncUi, busy: bool) -> Option<SyncOp> {
+/// Desenha o cartão no idioma pedido e devolve o que o usuário pediu.
+pub fn card_for(
+    ui: &mut egui::Ui,
+    sync: &mut SyncUi,
+    busy: bool,
+    lang: Language,
+) -> Option<SyncOp> {
     let view = sync.view.clone()?;
     let list = items(&view);
     let copies = list
@@ -559,19 +581,30 @@ pub fn card(ui: &mut egui::Ui, sync: &mut SyncUi, busy: bool) -> Option<SyncOp> 
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("Sincronização")
+                    RichText::new(lang.t("Sincronização", "Sync"))
                         .size(13.0)
                         .strong()
                         .color(style::TEXT_PRIMARY),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if !view.approved {
-                        if style::primary_button(ui, "Aprovar e copiar", !busy).clicked() {
+                        if style::primary_button(
+                            ui,
+                            lang.t("Aprovar e copiar", "Approve and copy"),
+                            !busy,
+                        )
+                        .clicked()
+                        {
                             op = Some(SyncOp::Approve);
                         }
                     } else if list.iter().any(
                         |i| matches!(i, Item::Copy { targets, .. } if targets.iter().any(|t| t.1)),
-                    ) && style::primary_button(ui, "Sincronizar agora", !busy).clicked()
+                    ) && style::primary_button(
+                        ui,
+                        lang.t("Sincronizar agora", "Sync now"),
+                        !busy,
+                    )
+                    .clicked()
                     {
                         op = Some(SyncOp::Now);
                     }
@@ -580,15 +613,23 @@ pub fn card(ui: &mut egui::Ui, sync: &mut SyncUi, busy: bool) -> Option<SyncOp> 
             if !view.approved {
                 note(
                     ui,
-                    "Nada é copiado até você aprovar. Depois, os MCPs novos são copiados sozinhos \
-                     (dá para desligar). Cada provider passará a subir os servidores que receber, e o Codex apaga os \
-                     comentários dos MCPs no config.toml.",
+                    lang.t(
+                        "Nada é copiado até você aprovar. Depois, os MCPs novos são copiados sozinhos \
+                         (dá para desligar). Cada provider passará a subir os servidores que receber, e o Codex apaga os \
+                         comentários dos MCPs no config.toml.",
+                        "Nothing is copied until you approve. After that, new MCPs are copied automatically \
+                         (can be turned off). Each provider will start the servers it receives, and Codex removes \
+                         MCP comments in config.toml.",
+                    ),
                     style::TEXT_SECONDARY,
                 );
                 if copies == 0 {
                     note(
                         ui,
-                        "Não há cópias prontas: resolva as pendências abaixo.",
+                        lang.t(
+                            "Não há cópias prontas: resolva as pendências abaixo.",
+                            "No copies ready: resolve the pending items below.",
+                        ),
                         style::TEXT_MUTED,
                     );
                 }
@@ -596,9 +637,12 @@ pub fn card(ui: &mut egui::Ui, sync: &mut SyncUi, busy: bool) -> Option<SyncOp> 
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Copiar os MCPs novos sozinho")
-                            .size(12.0)
-                            .color(style::TEXT_SECONDARY),
+                        RichText::new(lang.t(
+                            "Copiar os MCPs novos sozinho",
+                            "Copy new MCPs automatically",
+                        ))
+                        .size(12.0)
+                        .color(style::TEXT_SECONDARY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mut on = !view.auto_off;
@@ -613,10 +657,21 @@ pub fn card(ui: &mut egui::Ui, sync: &mut SyncUi, busy: bool) -> Option<SyncOp> 
                     |i| matches!(i, Item::Copy { targets, .. } if targets.iter().any(|t| t.1)),
                 );
                 if view.auto_off && pending {
-                    note(ui, "Ligar copia o que está pendente.", style::TEXT_MUTED);
+                    note(
+                        ui,
+                        lang.t(
+                            "Ligar copia o que está pendente.",
+                            "Turning it on copies what is pending.",
+                        ),
+                        style::TEXT_MUTED,
+                    );
                 }
                 if list.is_empty() {
-                    note(ui, "Tudo sincronizado.", style::TEXT_MUTED);
+                    note(
+                        ui,
+                        lang.t("Tudo sincronizado.", "Everything is in sync."),
+                        style::TEXT_MUTED,
+                    );
                 }
             }
             for item in &list {
@@ -628,7 +683,9 @@ pub fn card(ui: &mut egui::Ui, sync: &mut SyncUi, busy: bool) -> Option<SyncOp> 
                 ui.add_enabled_ui(!busy, |ui| {
                     let id = format!("{item:?}");
                     ui.push_id(id, |ui| {
-                        if let Some(chosen) = item_ui(ui, &view, item, &mut sync.confirm_remove) {
+                        if let Some(chosen) =
+                            item_ui(ui, &view, item, &mut sync.confirm_remove, lang)
+                        {
                             op = Some(chosen);
                         }
                     });
@@ -638,12 +695,13 @@ pub fn card(ui: &mut egui::Ui, sync: &mut SyncUi, busy: bool) -> Option<SyncOp> 
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
-                        RichText::new("Fora da sincronização:")
+                        RichText::new(lang.t("Fora da sincronização:", "Excluded from sync:"))
                             .size(11.5)
                             .color(style::TEXT_MUTED),
                     );
                     for name in &view.ignored {
-                        if style::ghost_button_small(ui, &format!("{name} (voltar)")).clicked()
+                        if style::ghost_button_small(ui, &i18n::sync_unignore_item(lang, name))
+                            .clicked()
                             && !busy
                         {
                             op = Some(SyncOp::Decide(Decision::Unignore { name: name.clone() }));
@@ -658,7 +716,7 @@ pub fn card(ui: &mut egui::Ui, sync: &mut SyncUi, busy: bool) -> Option<SyncOp> 
 impl PrumoApp {
     pub(crate) fn mcp_sync_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let busy = self.mcp.busy.is_some();
-        if let Some(op) = card(ui, &mut self.mcp.sync, busy)
+        if let Some(op) = card_for(ui, &mut self.mcp.sync, busy, self.config.language)
             && !busy
         {
             self.mcp.spawn_sync(op, ctx);
@@ -717,8 +775,14 @@ mod tests {
     #[test]
     fn diz_em_que_diferem_e_se_ha_chaves_sem_mostrar_valores() {
         let a = stdio("npx", "PASTA");
-        assert_eq!(difference(&a, &stdio("cmd", "PASTA")), "comando");
-        assert_eq!(difference(&a, &stdio("npx", "OUTRA")), "variáveis (env)");
+        assert_eq!(
+            difference(&a, &stdio("cmd", "PASTA"), Language::PtBr),
+            "comando"
+        );
+        assert_eq!(
+            difference(&a, &stdio("npx", "OUTRA"), Language::PtBr),
+            "variáveis (env)"
+        );
         assert!(!has_secrets(&a));
         assert!(has_secrets(&stdio("npx", "API_KEY")));
         let http = McpTransport::Http {
@@ -726,6 +790,6 @@ mod tests {
             headers: BTreeMap::new(),
         };
         assert!(has_secrets(&http));
-        assert_eq!(difference(&a, &http), "transporte");
+        assert_eq!(difference(&a, &http, Language::PtBr), "transporte");
     }
 }

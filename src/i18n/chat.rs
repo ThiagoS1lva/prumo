@@ -1,0 +1,171 @@
+//! Strings de transcrição, compositor, chat e comandos (`src/ui/transcript/`, `src/ui/composer/`,
+//! `src/ui/md_viewer.rs`, `src/ui/images.rs`).
+
+use crate::i18n::Language;
+
+/// Nome localizado de um modo de permissão (`"default"`, `"acceptEdits"`, `"plan"`,
+/// `"bypassPermissions"`).
+pub fn mode_label(lang: Language, mode: &str) -> &str {
+    match mode {
+        "default" => lang.t("Supervisionado", "Supervised"),
+        "acceptEdits" => lang.t("Aceitar edições", "Accept edits"),
+        "plan" => lang.t("Plano", "Plan"),
+        "bypassPermissions" => lang.t("Acesso total", "Full access"),
+        other => other,
+    }
+}
+
+/// Rótulo de contagem de arquivos: "1 arquivo" / "3 arquivos" (PT-BR) ou "1 file" / "3 files" (EN).
+pub fn files_label(lang: Language, count: u32) -> String {
+    match (lang, count) {
+        (Language::PtBr, 1) => "1 arquivo".into(),
+        (Language::PtBr, n) => format!("{n} arquivos"),
+        (Language::En, 1) => "1 file".into(),
+        (Language::En, n) => format!("{n} files"),
+    }
+}
+
+/// "+1 imagem" / "+N imagens" (PT-BR) ou "+1 image" / "+N images" (EN).
+pub fn plus_images(lang: Language, count: usize) -> String {
+    match (lang, count) {
+        (Language::PtBr, 1) => "+1 imagem".into(),
+        (Language::PtBr, n) => format!("+{n} imagens"),
+        (Language::En, 1) => "+1 image".into(),
+        (Language::En, n) => format!("+{n} images"),
+    }
+}
+
+/// "Mostrar N anteriores" / "Show N earlier".
+pub fn show_earlier(lang: Language, count: usize) -> String {
+    match lang {
+        Language::PtBr => format!("Mostrar {count} anteriores"),
+        Language::En => format!("Show {count} earlier"),
+    }
+}
+
+/// "Escreva para o {provider}…" / "Message {provider}…".
+pub fn write_to_provider(lang: Language, provider: &str) -> String {
+    match lang {
+        Language::PtBr => format!("Escreva para o {provider}…"),
+        Language::En => format!("Message {provider}…"),
+    }
+}
+
+/// "Entrar no {provider}" / "Sign in to {provider}".
+pub fn sign_in_to(lang: Language, provider: &str) -> String {
+    match lang {
+        Language::PtBr => format!("Entrar no {provider}"),
+        Language::En => format!("Sign in to {provider}"),
+    }
+}
+
+/// "atualizado agora" / "atualizado há {ago}" (PT-BR) ou "updated now" / "updated {ago} ago" (EN).
+pub fn updated_ago(lang: Language, ago: &str) -> String {
+    match lang {
+        Language::PtBr if ago == "agora" => "atualizado agora".into(),
+        Language::PtBr => format!("atualizado há {ago}"),
+        Language::En if ago == "now" => "updated now".into(),
+        Language::En => format!("updated {ago} ago"),
+    }
+}
+
+/// "Voltar para {file}" / "Back to {file}".
+pub fn back_to_file(lang: Language, name: &str) -> String {
+    match lang {
+        Language::PtBr => format!("Voltar para {name}"),
+        Language::En => format!("Back to {name}"),
+    }
+}
+
+/// "Contexto: {used} de {max} · abre Cotas" / "Context: {used} of {max} · opens Usage".
+pub fn context_hover(lang: Language, used: &str, max: &str) -> String {
+    match lang {
+        Language::PtBr => format!("Contexto: {used} de {max} · abre Cotas"),
+        Language::En => format!("Context: {used} of {max} · opens Usage"),
+    }
+}
+
+/// "Comandos e skills do {provider}" / "{provider} commands and skills".
+pub fn commands_and_skills_of(lang: Language, provider: &str) -> String {
+    match lang {
+        Language::PtBr => format!("Comandos e skills do {provider}"),
+        Language::En => format!("{provider} commands and skills"),
+    }
+}
+
+/// Mensagem de erro ao carregar skills do Codex.
+pub const fn codex_skills_failed(lang: Language) -> &'static str {
+    lang.t(
+        "Falha ao carregar skills. Reabra o menu para tentar novamente.",
+        "Failed to load skills. Reopen the menu to try again.",
+    )
+}
+
+/// "Arquivos em {project}" / "Files in {project}".
+pub fn files_in_project(lang: Language, project: &str) -> String {
+    match lang {
+        Language::PtBr => format!("Arquivos em {project}"),
+        Language::En => format!("Files in {project}"),
+    }
+}
+
+/// "  … mais N linhas" / "  … N more lines".
+pub fn more_diff_lines(lang: Language, count: usize) -> String {
+    match lang {
+        Language::PtBr => format!("  … mais {count} linhas"),
+        Language::En => format!("  … {count} more lines"),
+    }
+}
+
+/// " · N falhou/falharam" / " · N failed".
+pub fn failed_count(lang: Language, count: usize) -> String {
+    match lang {
+        Language::PtBr => {
+            let word = if count == 1 { "falhou" } else { "falharam" };
+            format!(" · {count} {word}")
+        }
+        Language::En => format!(" · {count} failed"),
+    }
+}
+
+/// Formatação de tamanho em bytes para o visualizador de imagens.
+pub fn human_size(lang: Language, bytes: usize) -> String {
+    if bytes >= 1_000_000 {
+        let s = format!("{:.1} MB", bytes as f32 / 1_000_000.0);
+        match lang {
+            Language::PtBr => s.replace('.', ","),
+            Language::En => s,
+        }
+    } else {
+        format!("{} KB", bytes.div_ceil(1000))
+    }
+}
+
+/// Formatação de duração de ferramenta: "< 0,1 s" / "< 0.1 s", "0,4 s" / "0.4 s", etc.
+pub fn format_duration(lang: Language, d: std::time::Duration) -> String {
+    let secs = d.as_secs_f32();
+    if secs < 0.1 {
+        lang.t("< 0,1 s", "< 0.1 s").into()
+    } else if secs < 10.0 {
+        let s = format!("{secs:.1} s");
+        match lang {
+            Language::PtBr => s.replace('.', ","),
+            Language::En => s,
+        }
+    } else if secs < 60.0 {
+        format!("{} s", secs.round() as u32)
+    } else if secs < 3600.0 {
+        format!("{} min", (secs / 60.0).round() as u32)
+    } else {
+        let mins = (secs / 60.0).round() as u32;
+        format!("{} h {} min", mins / 60, mins % 60)
+    }
+}
+
+pub fn slash_menu_heading(lang: Language, skills_only: bool, provider: &str) -> String {
+    if skills_only {
+        lang.t("Skills do Codex", "Codex skills").to_owned()
+    } else {
+        commands_and_skills_of(lang, provider)
+    }
+}

@@ -12,6 +12,8 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, select_bias
 use eframe::egui;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+use crate::i18n::Language;
+
 const SCROLLBACK: usize = 2_000;
 
 #[derive(Clone)]
@@ -75,17 +77,28 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    #[allow(dead_code)]
     pub fn start(cwd: &Path, size: PtySize, ctx: egui::Context) -> Self {
+        Self::start_for(cwd, size, ctx, Language::PtBr)
+    }
+
+    pub fn start_for(cwd: &Path, size: PtySize, ctx: egui::Context, lang: Language) -> Self {
         let executable = std::env::var_os("SystemRoot")
             .map(PathBuf::from)
             .map(|root| root.join("System32/WindowsPowerShell/v1.0/powershell.exe"))
             .unwrap_or_else(|| PathBuf::from("powershell.exe"));
         let mut command = CommandBuilder::new(executable);
         command.arg("-NoLogo");
-        Self::spawn(cwd.to_path_buf(), command, size, ctx)
+        Self::spawn(cwd.to_path_buf(), command, size, ctx, lang)
     }
 
-    fn spawn(cwd: PathBuf, mut command: CommandBuilder, size: PtySize, ctx: egui::Context) -> Self {
+    fn spawn(
+        cwd: PathBuf,
+        mut command: CommandBuilder,
+        size: PtySize,
+        ctx: egui::Context,
+        lang: Language,
+    ) -> Self {
         let (input, input_rx) = unbounded();
         let state = Arc::new(Mutex::new(State {
             parser: vt100::Parser::new_with_callbacks(
@@ -100,7 +113,9 @@ impl Session {
         let shared = state.clone();
         let worker = thread::spawn(move || {
             command.cwd(&cwd);
-            let status = match run(&cwd, command, size, &shared, &ctx, input_rx, resize_rx) {
+            let status = match run(
+                &cwd, command, size, &shared, &ctx, input_rx, resize_rx, lang,
+            ) {
                 Ok(()) => Status::Exited,
                 Err(err) => Status::Failed(format!("{err:#}")),
             };
@@ -120,7 +135,7 @@ impl Session {
     pub(crate) fn test_shell(cwd: PathBuf, script: &str, ctx: egui::Context) -> Self {
         let mut command = CommandBuilder::new("powershell.exe");
         command.args(["-NoLogo", "-NoProfile", "-Command", script]);
-        Self::spawn(cwd, command, PtySize::default(), ctx)
+        Self::spawn(cwd, command, PtySize::default(), ctx, Language::PtBr)
     }
 
     #[cfg(all(test, windows))]
@@ -218,6 +233,7 @@ fn restore_ctrl_c() {
     unsafe { SetConsoleCtrlHandler(std::ptr::null(), 0) };
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     cwd: &Path,
     command: CommandBuilder,
@@ -226,26 +242,32 @@ fn run(
     ctx: &egui::Context,
     input: Receiver<Vec<u8>>,
     resize: Receiver<PtySize>,
+    lang: Language,
 ) -> Result<()> {
     if matches!(state.lock().unwrap().status, Status::Stopping) {
         return Ok(());
     }
     ensure!(
         cwd.is_dir(),
-        "A pasta do projeto não está disponível: {}",
+        "{}: {}",
+        lang.t(
+            "A pasta do projeto não está disponível",
+            "The project folder is not available",
+        ),
         cwd.display()
     );
-    let pty = native_pty_system()
-        .openpty(size)
-        .context("Não foi possível abrir a pseudoconsole")?;
+    let pty = native_pty_system().openpty(size).context(lang.t(
+        "Não foi possível abrir a pseudoconsole",
+        "Could not open the pseudoconsole",
+    ))?;
     let mut reader = pty.master.try_clone_reader()?;
     let mut writer = pty.master.take_writer()?;
     #[cfg(windows)]
     restore_ctrl_c();
-    let mut child = pty
-        .slave
-        .spawn_command(command)
-        .context("Não foi possível abrir o PowerShell")?;
+    let mut child = pty.slave.spawn_command(command).context(lang.t(
+        "Não foi possível abrir o PowerShell",
+        "Could not open PowerShell",
+    ))?;
     drop(pty.slave);
 
     let state_reader = state.clone();
@@ -299,9 +321,10 @@ fn run(
                         NonZeroU16::new(size.rows).unwrap(),
                         NonZeroU16::new(size.cols).unwrap(),
                     );
-                    pty.master
-                        .resize(size)
-                        .context("Não foi possível redimensionar o terminal")?;
+                    pty.master.resize(size).context(lang.t(
+                        "Não foi possível redimensionar o terminal",
+                        "Could not resize the terminal",
+                    ))?;
                     ctx.request_repaint();
                 }
                 Err(RecvTimeoutError::Timeout) => {}
@@ -373,7 +396,13 @@ mod tests {
             cols: 80,
             ..Default::default()
         };
-        let mut session = Session::spawn(cwd.clone(), command, size, egui::Context::default());
+        let mut session = Session::spawn(
+            cwd.clone(),
+            command,
+            size,
+            egui::Context::default(),
+            Language::PtBr,
+        );
         wait_until(&session, "inicialização", |screen, _| {
             let text = screen.contents();
             let reported_cwd = text.lines().find_map(|line| line.strip_prefix("DIR="));
@@ -419,6 +448,7 @@ mod tests {
             command,
             PtySize::default(),
             egui::Context::default(),
+            Language::PtBr,
         );
         wait_until(&session, "início do comando", |screen, _| {
             screen.contents().contains("PRUMO_READY")

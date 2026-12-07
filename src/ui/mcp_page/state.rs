@@ -9,6 +9,7 @@ use std::time::Instant;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use eframe::egui;
 
+use crate::i18n::{Language, mcp as i18n};
 use crate::model::Provider;
 use crate::sources::SourceError;
 use crate::sources::mcp::{self, McpScope, McpServer, McpStatus, McpTransport};
@@ -74,6 +75,8 @@ pub struct McpUiState {
     pub search: String,
     /// `codex_binary` do config do Prumo, atualizado ao abrir a página.
     pub codex_binary: Option<PathBuf>,
+    /// Idioma da interface, atualizado ao abrir a página.
+    pub language: Language,
     pub busy: Option<String>,
     pub feedback: Option<(String, bool)>,
     pub confirm_remove: Option<(Provider, McpScope, String)>,
@@ -100,6 +103,7 @@ impl Default for McpUiState {
             filter_provider: None,
             search: String::new(),
             codex_binary: None,
+            language: Language::PtBr,
             busy: None,
             feedback: None,
             confirm_remove: None,
@@ -137,7 +141,11 @@ impl McpUiState {
         self.sync.stale = false;
         if op != SyncOp::Refresh {
             self.sync.writing = true;
-            self.busy = Some("Sincronizando os MCPs...".into());
+            self.busy = Some(
+                self.language
+                    .t("Sincronizando os MCPs...", "Syncing MCPs...")
+                    .into(),
+            );
             self.feedback = None;
         }
         // Nos testes, nunca tocar nas configurações e no histórico da máquina.
@@ -234,7 +242,7 @@ impl McpUiState {
             match view {
                 Some(view) => {
                     if self.busy.is_none()
-                        && let Some(message) = mcp_sync_card::feedback(&view)
+                        && let Some(message) = mcp_sync_card::feedback_for(&view, self.language)
                     {
                         self.feedback = Some(message);
                     }
@@ -258,7 +266,7 @@ impl McpUiState {
                         self.busy = None;
                     }
                     self.sync.running = false;
-                    if let Some(message) = mcp_sync_card::feedback(&view) {
+                    if let Some(message) = mcp_sync_card::feedback_for(&view, self.language) {
                         self.feedback = Some(message);
                     }
                     // Houve escrita: a lista de servidores também mudou.
@@ -284,10 +292,8 @@ impl McpUiState {
                             for (name, status) in list {
                                 self.health_overrides.insert(name, status);
                             }
-                            self.feedback = Some((
-                                format!("Conexões verificadas ({count} servidor(es) no Claude)."),
-                                false,
-                            ));
+                            self.feedback =
+                                Some((i18n::health_checked(self.language, count), false));
                         }
                         Err(e) => {
                             self.feedback = Some((e.message, true));
@@ -357,10 +363,16 @@ impl McpUiState {
             && entries
                 .iter()
                 .any(|(_, t)| matches!(t, McpTransport::Http { .. }));
+        let lang = self.language;
         self.busy = Some(if opens_browser {
-            "Salvando... o Codex pode abrir o navegador para o login.".into()
+            lang.t(
+                "Salvando... o Codex pode abrir o navegador para o login.",
+                "Saving... Codex may open the browser to sign in.",
+            )
+            .into()
         } else {
-            "Salvando servidor MCP...".into()
+            lang.t("Salvando servidor MCP...", "Saving MCP server...")
+                .into()
         });
         self.feedback = None;
         let tx = self.tx.clone();
@@ -385,6 +397,7 @@ impl McpUiState {
                     original,
                     codex_binary,
                     cwd,
+                    lang,
                 };
                 let (ok_message, result) = match job.run() {
                     Ok(msg) => (msg, Ok(())),
@@ -409,7 +422,8 @@ impl McpUiState {
         ctx: &egui::Context,
     ) {
         let codex_binary = self.codex_binary.clone();
-        self.busy = Some(format!("Removendo `{name}`..."));
+        let lang = self.language;
+        self.busy = Some(i18n::removing_server(lang, &name));
         self.feedback = None;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -420,7 +434,7 @@ impl McpUiState {
                 let _guard = mcp_apply::write_lock();
                 let res = remove_from(provider, &name, scope, codex_binary.as_deref(), &cwd);
                 let _ = tx.send(McpTaskResult::Mutated {
-                    ok_message: format!("Servidor `{name}` removido."),
+                    ok_message: i18n::server_removed(lang, &name),
                     result: res,
                     refresh_cwd,
                 });
@@ -436,10 +450,8 @@ impl McpUiState {
         cwd: PathBuf,
         ctx: &egui::Context,
     ) {
-        self.busy = Some(format!(
-            "{} `{name}` no Antigravity...",
-            if enabled { "Ativando" } else { "Desativando" }
-        ));
+        let lang = self.language;
+        self.busy = Some(i18n::agy_toggling(lang, &name, enabled));
         self.feedback = None;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -450,10 +462,7 @@ impl McpUiState {
                 let _guard = mcp_apply::write_lock();
                 let res = mcp::set_agy_enabled(&name, enabled, &cwd);
                 let _ = tx.send(McpTaskResult::Mutated {
-                    ok_message: format!(
-                        "`{name}` {} globalmente no Antigravity.",
-                        if enabled { "ativado" } else { "desativado" }
-                    ),
+                    ok_message: i18n::agy_toggled(lang, &name, enabled),
                     result: res,
                     refresh_cwd,
                 });
@@ -463,7 +472,14 @@ impl McpUiState {
     }
 
     pub fn spawn_check_health(&mut self, cwd: PathBuf, ctx: &egui::Context) {
-        self.busy = Some("Verificando conexões no Claude...".into());
+        self.busy = Some(
+            self.language
+                .t(
+                    "Verificando conexões no Claude...",
+                    "Checking connections in Claude...",
+                )
+                .into(),
+        );
         self.feedback = None;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -478,7 +494,8 @@ impl McpUiState {
     }
 
     pub fn spawn_claude_login(&mut self, name: String, cwd: PathBuf, ctx: &egui::Context) {
-        self.busy = Some(format!("Aguardando autenticação de `{name}`..."));
+        let lang = self.language;
+        self.busy = Some(i18n::waiting_claude_auth(lang, &name));
         self.feedback = None;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -488,7 +505,7 @@ impl McpUiState {
             .spawn(move || {
                 let res = mcp::claude_login(&name, &cwd).map(|_| ());
                 let _ = tx.send(McpTaskResult::Mutated {
-                    ok_message: format!("Autenticação concluída para `{name}`."),
+                    ok_message: i18n::claude_auth_done(lang, &name),
                     result: res,
                     refresh_cwd,
                 });
@@ -499,7 +516,8 @@ impl McpUiState {
 
     /// Abre o navegador do Codex e espera o login terminar.
     pub fn spawn_codex_login(&mut self, name: String, cwd: PathBuf, ctx: &egui::Context) {
-        self.busy = Some(format!("Aguardando o login de `{name}` no Codex..."));
+        let lang = self.language;
+        self.busy = Some(i18n::waiting_codex_login(lang, &name));
         self.feedback = None;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -511,7 +529,7 @@ impl McpUiState {
                 let res = mcp::CodexCli::discover(codex_binary.as_deref())
                     .and_then(|cli| cli.login(&name, &cwd));
                 let _ = tx.send(McpTaskResult::Mutated {
-                    ok_message: format!("Login de `{name}` concluído no Codex."),
+                    ok_message: i18n::codex_login_done(lang, &name),
                     result: res,
                     refresh_cwd,
                 });
@@ -521,7 +539,8 @@ impl McpUiState {
     }
 
     pub fn spawn_claude_logout(&mut self, name: String, cwd: PathBuf, ctx: &egui::Context) {
-        self.busy = Some(format!("Desconectando `{name}`..."));
+        let lang = self.language;
+        self.busy = Some(i18n::disconnecting(lang, &name));
         self.feedback = None;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
@@ -531,7 +550,7 @@ impl McpUiState {
             .spawn(move || {
                 let res = mcp::claude_logout(&name, &cwd);
                 let _ = tx.send(McpTaskResult::Mutated {
-                    ok_message: format!("Credenciais de `{name}` removidas."),
+                    ok_message: i18n::credentials_removed(lang, &name),
                     result: res,
                     refresh_cwd,
                 });
@@ -564,6 +583,7 @@ struct SaveJob {
     original: Option<McpServer>,
     codex_binary: Option<PathBuf>,
     cwd: PathBuf,
+    lang: Language,
 }
 
 impl SaveJob {
@@ -609,10 +629,7 @@ impl SaveJob {
             )?;
         }
         let names: Vec<&str> = saved.iter().map(|p| p.label()).collect();
-        let mut message = format!("Salvo em: {}.", names.join(", "));
-        if login_pending {
-            message.push_str(" No Codex, o login ficou pendente (`codex mcp login`).");
-        }
+        let message = i18n::saved_in(self.lang, &names.join(", "), login_pending);
         if failed.is_empty() {
             return Ok(message);
         }
@@ -638,7 +655,7 @@ impl SaveJob {
         name: &str,
         transport: &McpTransport,
     ) -> Result<bool, SourceError> {
-        if let Some(reason) = mcp::unsupported_reason(transport, provider) {
+        if let Some(reason) = mcp::unsupported_reason_for(transport, provider, self.lang) {
             return Err(SourceError::new(reason));
         }
         let in_place = self
@@ -661,7 +678,10 @@ impl SaveJob {
                     .iter()
                     .any(|s| s.provider == provider && s.name == name);
                 if exists && in_place.is_none() {
-                    return Err(SourceError::new("já existe um servidor com este nome"));
+                    return Err(SourceError::new(self.lang.t(
+                        "já existe um servidor com este nome",
+                        "a server with this name already exists",
+                    )));
                 }
                 mcp::add_server(provider, name, McpScope::User, transport, &self.cwd)?;
                 // O `add` reativa: um servidor desligado continua desligado depois de editado.

@@ -19,6 +19,7 @@ use eframe::egui::{
 };
 
 use crate::app::{Action, PrumoApp, UsageState};
+use crate::i18n::Language;
 use crate::model::{Provider, Thread, UsageEvent, UsageWindow, WindowKind};
 use crate::projects;
 use crate::ui::settings::{select_width, settings_modal_size};
@@ -70,13 +71,11 @@ fn weekly_quotas(usage: &HashMap<Provider, UsageState>) -> Vec<(Provider, UsageW
 
 /// Abre o diálogo de salvar e grava o CSV do período mostrado. `None` se o usuário cancelou;
 /// senão a mensagem e se deu certo.
-fn export_csv(snapshot: &Snapshot) -> Option<(String, bool)> {
-    let name = format!(
-        "uso-de-tokens-{}.csv",
-        chrono::Local::now().format("%Y-%m-%d")
-    );
+fn export_csv(snapshot: &Snapshot, lang: Language) -> Option<(String, bool)> {
+    let prefix = lang.t("uso-de-tokens", "token-usage");
+    let name = format!("{prefix}-{}.csv", chrono::Local::now().format("%Y-%m-%d"));
     let path: PathBuf = rfd::FileDialog::new()
-        .set_title("Exportar uso de tokens")
+        .set_title(lang.t("Exportar uso de tokens", "Export token usage"))
         .set_file_name(name)
         .add_filter("CSV", &["csv"])
         .save_file()?;
@@ -86,9 +85,19 @@ fn export_csv(snapshot: &Snapshot) -> Option<(String, bool)> {
                 let file = path
                     .file_name()
                     .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                (format!("CSV salvo em {file}"), true)
+                let msg = match lang {
+                    Language::PtBr => format!("CSV salvo em {file}"),
+                    Language::En => format!("CSV saved to {file}"),
+                };
+                (msg, true)
             }
-            Err(e) => (format!("Não foi possível salvar o CSV: {e}"), false),
+            Err(e) => {
+                let msg = match lang {
+                    Language::PtBr => format!("Não foi possível salvar o CSV: {e}"),
+                    Language::En => format!("Could not save CSV: {e}"),
+                };
+                (msg, false)
+            }
         },
     )
 }
@@ -146,6 +155,7 @@ impl PrumoApp {
         ctx.request_repaint_after(Duration::from_secs(30));
 
         // O modal é do app, não de um agente: usa a cor do Prumo (não puxa para um provider).
+        let lang = self.config.language;
         let accent = style::PRUMO;
         let loading = !self.threads_loaded;
         let threads = &self.threads;
@@ -166,7 +176,13 @@ impl PrumoApp {
                     Vec2::splat(28.0),
                 );
                 ui.scope_builder(UiBuilder::new().max_rect(close_rect), |ui| {
-                    if style::icon_button(ui, SolarIcon::Close, "Fechar (Esc)").clicked() {
+                    if style::icon_button(
+                        ui,
+                        SolarIcon::Close,
+                        lang.t("Fechar (Esc)", "Close (Esc)"),
+                    )
+                    .clicked()
+                    {
                         close = true;
                     }
                 });
@@ -176,7 +192,7 @@ impl PrumoApp {
                 );
                 ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
                     ui.set_clip_rect(rect);
-                    header(ui, &mut modal, rect, &mut export);
+                    header(ui, &mut modal, rect, &mut export, lang);
                     let snapshot = modal.cache.as_ref().map(|c| &c.snapshot);
                     if let Some(snapshot) = snapshot {
                         egui::ScrollArea::vertical()
@@ -190,13 +206,14 @@ impl PrumoApp {
                                     threads,
                                     accent,
                                     loading,
+                                    lang,
                                 );
                             });
                     }
                 });
             });
         if export && let Some(cache) = &modal.cache {
-            modal.notice = export_csv(&cache.snapshot).map(|(m, ok)| (m, ok, Instant::now()));
+            modal.notice = export_csv(&cache.snapshot, lang).map(|(m, ok)| (m, ok, Instant::now()));
         }
         if modal
             .notice
@@ -215,18 +232,26 @@ impl PrumoApp {
 }
 
 /// Título, frase de apoio e a barra de controles; termina com o divisor do cabeçalho.
-fn header(ui: &mut Ui, modal: &mut UsageModal, modal_rect: egui::Rect, export: &mut bool) {
+fn header(
+    ui: &mut Ui,
+    modal: &mut UsageModal,
+    modal_rect: egui::Rect,
+    export: &mut bool,
+    lang: Language,
+) {
     ui.label(
-        RichText::new("Uso de tokens")
+        RichText::new(lang.t("Uso de tokens", "Token usage"))
             .font(FontId::new(20.0, style::bold_family()))
             .color(style::TEXT_PRIMARY),
     );
     ui.add_space(2.0);
     ui.label(
-        RichText::new(
+        RichText::new(lang.t(
             "Lido das conversas locais do Claude e do Codex, só leitura. O valor em US$ é o \
              custo equivalente em API, não o que a assinatura cobra.",
-        )
+            "Read from local Claude and Codex conversations, read-only. The USD value is the \
+             API-equivalent cost, not what your subscription charges.",
+        ))
         .size(12.5)
         .color(style::TEXT_MUTED),
     );
@@ -237,28 +262,31 @@ fn header(ui: &mut Ui, modal: &mut UsageModal, modal_rect: egui::Rect, export: &
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
         seg_group(ui, |ui| {
-            for (g, label) in [(Granularity::Hour, "Hora"), (Granularity::Day, "Dia")] {
+            for (g, label) in [
+                (Granularity::Hour, lang.t("Hora", "Hour")),
+                (Granularity::Day, lang.t("Dia", "Day")),
+            ] {
                 if style::segment(ui, label, query.granularity == g).clicked() {
                     query.set_granularity(g);
                 }
             }
         });
         seg_group(ui, |ui| {
-            for &(count, label) in Query::periods(query.granularity) {
+            for &(count, label) in Query::periods_for(query.granularity, lang) {
                 if style::segment(ui, label, query.count == count).clicked() {
                     query.count = count;
                 }
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if style::secondary_button(ui, "Exportar CSV").clicked() {
+            if style::secondary_button(ui, lang.t("Exportar CSV", "Export CSV")).clicked() {
                 *export = true;
             }
             let options = options.unwrap_or_default();
             let models = choices(
                 &options.models,
                 &query.model,
-                "Todos os modelos",
+                lang.t("Todos os modelos", "All models"),
                 str::to_string,
             );
             if let Some(v) = select_width(ui, "uso_modelo", &query.model, &models, 150.0) {
@@ -267,14 +295,14 @@ fn header(ui: &mut Ui, modal: &mut UsageModal, modal_rect: egui::Rect, export: &
             let projects = choices(
                 &options.projects,
                 &query.project,
-                "Todos os projetos",
+                lang.t("Todos os projetos", "All projects"),
                 |p| projects::project_name(Path::new(p)),
             );
             if let Some(v) = select_width(ui, "uso_projeto", &query.project, &projects, 160.0) {
                 query.project = v;
             }
             let providers = [
-                (None, "Todos os agentes".to_string()),
+                (None, lang.t("Todos os agentes", "All agents").to_string()),
                 (Some(Provider::Claude), "Claude".to_string()),
                 (Some(Provider::Codex), "Codex".to_string()),
             ];
@@ -338,17 +366,21 @@ fn body(
     threads: &[Thread],
     accent: Color32,
     loading: bool,
+    lang: Language,
 ) {
     ui.spacing_mut().item_spacing.y = 14.0;
-    stat_cards(ui, s);
+    stat_cards(ui, s, lang);
     card(ui, |ui| {
-        chart_header(ui, query, accent);
+        chart_header(ui, query, accent, lang);
         ui.add_space(10.0);
         if s.is_empty() {
             let msg = if loading {
-                "Lendo as conversas…"
+                lang.t("Lendo as conversas…", "Loading conversations…")
             } else {
-                "Sem uso neste período com esses filtros."
+                lang.t(
+                    "Sem uso neste período com esses filtros.",
+                    "No usage in this period with these filters.",
+                )
             };
             let (rect, _) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 230.0), Sense::hover());
@@ -367,6 +399,7 @@ fn body(
                 accent,
                 query.hide_cache_read,
                 230.0,
+                lang,
             );
         }
     });
@@ -379,31 +412,44 @@ fn body(
         ui.spacing_mut().item_spacing.x = gap;
         ui.allocate_ui_with_layout(Vec2::new(left, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.set_width(left);
-            panels::heatmap_card(ui, &s.heatmap, s.heatmap_days, accent);
+            panels::heatmap_card(ui, &s.heatmap, s.heatmap_days, accent, lang);
         });
         ui.allocate_ui_with_layout(Vec2::new(right, 0.0), Layout::top_down(Align::Min), |ui| {
             ui.set_width(right);
-            panels::breakdown_card(ui, tab, s.breakdown(*tab));
+            panels::breakdown_card(ui, tab, s.breakdown(*tab), lang);
         });
     });
-    panels::ranking_card(ui, &s.sessions, threads);
-    panels::projection_card(ui, &s.projections);
+    panels::ranking_card(ui, &s.sessions, threads, lang);
+    panels::projection_card(ui, &s.projections, lang);
     if s.total.unpriced > 0 {
         ui.add_space(2.0);
+        let unpriced_count = fmt::thousands_for(lang, s.total.unpriced as u64);
+        let unpriced_msg = match lang {
+            Language::PtBr => {
+                format!(
+                    "{unpriced_count} respostas de modelos sem preço conhecido ficam fora do custo."
+                )
+            }
+            Language::En => {
+                format!(
+                    "{unpriced_count} responses from models without known pricing are excluded from cost."
+                )
+            }
+        };
         ui.label(
-            RichText::new(format!(
-                "{} respostas de modelos sem preço conhecido ficam fora do custo.",
-                fmt::thousands(s.total.unpriced as u64)
-            ))
-            .size(11.5)
-            .color(style::TEXT_MUTED),
+            RichText::new(unpriced_msg)
+                .size(11.5)
+                .color(style::TEXT_MUTED),
         );
     }
     if query.provider.is_none_or(|p| p == Provider::Codex) {
         ui.label(
-            RichText::new("O custo do Codex usa a tarifa padrão, mesmo acima de 272K de entrada.")
-                .size(11.5)
-                .color(style::TEXT_MUTED),
+            RichText::new(lang.t(
+                "O custo do Codex usa a tarifa padrão, mesmo acima de 272K de entrada.",
+                "Codex cost uses the standard rate, even above 272K input.",
+            ))
+            .size(11.5)
+            .color(style::TEXT_MUTED),
         );
     }
 }
@@ -422,11 +468,11 @@ pub(super) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
-fn chart_header(ui: &mut Ui, query: &mut Query, accent: Color32) {
+fn chart_header(ui: &mut Ui, query: &mut Query, accent: Color32, lang: Language) {
     ui.horizontal(|ui| {
         let title = match query.granularity {
-            Granularity::Hour => "Tokens por hora",
-            Granularity::Day => "Tokens por dia",
+            Granularity::Hour => lang.t("Tokens por hora", "Tokens per hour"),
+            Granularity::Day => lang.t("Tokens por dia", "Tokens per day"),
         };
         ui.label(
             RichText::new(title)
@@ -435,7 +481,10 @@ fn chart_header(ui: &mut Ui, query: &mut Query, accent: Color32) {
         );
         ui.add_space(6.0);
         seg_group(ui, |ui| {
-            for (hide, label) in [(false, "Tudo"), (true, "Sem cache lido")] {
+            for (hide, label) in [
+                (false, lang.t("Tudo", "All")),
+                (true, lang.t("Sem cache lido", "No cache read")),
+            ] {
                 if style::segment(ui, label, query.hide_cache_read == hide).clicked() {
                     query.hide_cache_read = hide;
                 }
@@ -444,10 +493,10 @@ fn chart_header(ui: &mut Ui, query: &mut Query, accent: Color32) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             let items = [
-                ("Cache lido", chart::CACHE_READ),
-                ("Cache escrito", chart::CACHE_WRITE),
-                ("Saída", accent),
-                ("Entrada", chart::INPUT),
+                (lang.t("Cache lido", "Cache read"), chart::CACHE_READ),
+                (lang.t("Cache escrito", "Cache write"), chart::CACHE_WRITE),
+                (lang.t("Saída", "Output"), accent),
+                (lang.t("Entrada", "Input"), chart::INPUT),
             ];
             for (name, color) in items {
                 ui.label(RichText::new(name).size(11.5).color(style::TEXT_SECONDARY));
@@ -458,7 +507,7 @@ fn chart_header(ui: &mut Ui, query: &mut Query, accent: Color32) {
     });
 }
 
-fn stat_cards(ui: &mut Ui, s: &Snapshot) {
+fn stat_cards(ui: &mut Ui, s: &Snapshot, lang: Language) {
     let (t, p) = (&s.total, &s.previous);
     let usd = if t.usd > 0.0 {
         widgets::usd(t.usd)
@@ -472,40 +521,50 @@ fn stat_cards(ui: &mut Ui, s: &Snapshot) {
         stat_card(
             &mut cols[0],
             "Tokens",
-            &fmt::tokens(t.tokens.total()),
-            delta(s, t.tokens.total() as f64, p.tokens.total() as f64),
+            &fmt::tokens_for(lang, t.tokens.total()),
+            delta(s, t.tokens.total() as f64, p.tokens.total() as f64, lang),
+            lang,
         );
         stat_card(
             &mut cols[1],
-            "Custo equivalente",
+            lang.t("Custo equivalente", "Equivalent cost"),
             &usd,
             if t.usd > 0.0 {
-                delta(s, t.usd, p.usd)
+                delta(s, t.usd, p.usd, lang)
             } else {
-                Foot::Text("sem preço conhecido")
+                Foot::Text(lang.t("sem preço conhecido", "no known pricing"))
             },
+            lang,
         );
         stat_card(
             &mut cols[2],
-            "Respostas",
-            &fmt::thousands(t.responses as u64),
-            delta(s, t.responses as f64, p.responses as f64),
+            lang.t("Respostas", "Responses"),
+            &fmt::thousands_for(lang, t.responses as u64),
+            delta(s, t.responses as f64, p.responses as f64, lang),
+            lang,
         );
         stat_card(
             &mut cols[3],
-            "Cache reaproveitado",
+            lang.t("Cache reaproveitado", "Cache reused"),
             &cache,
-            Foot::Text("da entrada total, sem custo cheio"),
+            Foot::Text(lang.t(
+                "da entrada total, sem custo cheio",
+                "of total input, below full cost",
+            )),
+            lang,
         );
     });
 }
 
 /// Variação sobre o período anterior, só quando o histórico o cobre.
-fn delta(s: &Snapshot, now: f64, before: f64) -> Foot {
+fn delta(s: &Snapshot, now: f64, before: f64, lang: Language) -> Foot {
     if s.previous_is_complete {
         Foot::Delta(change_percent(now, before))
     } else {
-        Foot::Text("sem histórico do período anterior")
+        Foot::Text(lang.t(
+            "sem histórico do período anterior",
+            "no history for previous period",
+        ))
     }
 }
 
@@ -514,7 +573,7 @@ enum Foot {
     Text(&'static str),
 }
 
-fn stat_card(ui: &mut Ui, label: &str, value: &str, foot: Foot) {
+fn stat_card(ui: &mut Ui, label: &str, value: &str, foot: Foot, lang: Language) {
     egui::Frame::new()
         .fill(style::BG_SURFACE)
         .stroke(Stroke::new(1.0, style::BORDER))
@@ -547,14 +606,14 @@ fn stat_card(ui: &mut Ui, label: &str, value: &str, foot: Foot) {
                                 .color(color),
                         );
                         ui.label(
-                            RichText::new("vs. período anterior")
+                            RichText::new(lang.t("vs. período anterior", "vs. previous period"))
                                 .size(11.5)
                                 .color(style::TEXT_MUTED),
                         );
                     }
                     Foot::Delta(None) => {
                         ui.label(
-                            RichText::new("sem período anterior")
+                            RichText::new(lang.t("sem período anterior", "no previous period"))
                                 .size(11.5)
                                 .color(style::TEXT_MUTED),
                         );

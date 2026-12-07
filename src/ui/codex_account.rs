@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use eframe::egui;
 
+use crate::i18n::{self, Language};
 use crate::sources::SourceError;
 use crate::sources::account::{self, CodexAuthStatus};
 
@@ -65,16 +66,16 @@ impl CodexAccountState {
         }
     }
 
-    pub fn login(&mut self, ctx: &egui::Context, binary: Option<PathBuf>) {
-        self.busy = Some("Conclua o login na janela do terminal e no navegador...");
+    pub fn login(&mut self, ctx: &egui::Context, binary: Option<PathBuf>, lang: Language) {
+        self.busy = Some(i18n::settings::complete_login_in_terminal(lang));
         self.feedback = None;
         self.spawn(ctx, "codex-account-login", move |cwd| {
             Message::Login(account::codex_login(binary.as_deref(), &cwd))
         });
     }
 
-    pub fn logout(&mut self, ctx: &egui::Context, binary: Option<PathBuf>) {
-        self.busy = Some("Saindo da conta Codex...");
+    pub fn logout(&mut self, ctx: &egui::Context, binary: Option<PathBuf>, lang: Language) {
+        self.busy = Some(lang.t("Saindo da conta Codex...", "Signing out of Codex..."));
         self.feedback = None;
         self.spawn(ctx, "codex-account-logout", move |cwd| {
             Message::Logout(account::codex_logout(binary.as_deref(), &cwd))
@@ -98,7 +99,7 @@ impl CodexAccountState {
             });
     }
 
-    pub fn poll(&mut self, ctx: &egui::Context) -> bool {
+    pub fn poll(&mut self, ctx: &egui::Context, lang: Language) -> bool {
         let mut changed = false;
         while let Ok(message) = self.rx.try_recv() {
             match message {
@@ -107,10 +108,21 @@ impl CodexAccountState {
                     self.status = Some(result);
                 }
                 Message::Login(result) => {
-                    changed |= self.finish(result, "Login do Codex concluído.", ctx)
+                    changed |= self.finish(
+                        result,
+                        lang.t("Login do Codex concluído.", "Codex sign-in complete."),
+                        ctx,
+                    )
                 }
                 Message::Logout(result) => {
-                    changed |= self.finish(result, "Você saiu da conta do Codex.", ctx)
+                    changed |= self.finish(
+                        result,
+                        lang.t(
+                            "Você saiu da conta do Codex.",
+                            "Signed out of Codex account.",
+                        ),
+                        ctx,
+                    )
                 }
             }
         }

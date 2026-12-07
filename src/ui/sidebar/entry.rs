@@ -7,6 +7,7 @@ use eframe::egui::{self, RichText};
 
 use crate::app::Action;
 use crate::app::panes::ThreadDrag;
+use crate::i18n::Language;
 use crate::model::Thread;
 use crate::ui::style;
 use crate::ui::widgets::{self, RowStatus, RowStyle};
@@ -35,6 +36,7 @@ pub(super) fn thread_entry(
     project_order: &[String],
     status: &std::collections::HashMap<String, RowStatus>,
     now: DateTime<Utc>,
+    lang: Language,
     actions: &mut Vec<Action>,
 ) {
     let pinned = matches!(entry, Entry::Pinned { .. });
@@ -57,7 +59,7 @@ pub(super) fn thread_entry(
         title: thread.title.clone(),
     });
     if let Entry::Pinned { project } = entry {
-        resp = resp.on_hover_text(format!("Projeto: {project}"));
+        resp = resp.on_hover_text(format!("{}: {project}", lang.t("Projeto", "Project")));
     }
     if resp.clicked() {
         let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
@@ -76,8 +78,12 @@ pub(super) fn thread_entry(
     resp.context_menu(|ui| {
         if is_multi && multi_selected.len() > 1 {
             let n = multi_selected.len();
+            let delete_label = match lang {
+                Language::PtBr => format!("Excluir {n} conversas"),
+                Language::En => format!("Delete {n} conversations"),
+            };
             if ui
-                .button(RichText::new(format!("Excluir {n} conversas")).color(style::RED))
+                .button(RichText::new(delete_label).color(style::RED))
                 .clicked()
             {
                 actions.push(Action::RequestDeleteThreads(
@@ -85,40 +91,51 @@ pub(super) fn thread_entry(
                 ));
                 ui.close();
             }
-            if ui.button("Limpar seleção").clicked() {
+            if ui
+                .button(lang.t("Limpar seleção", "Clear selection"))
+                .clicked()
+            {
                 actions.push(Action::ClearMultiSelect);
                 ui.close();
             }
             ui.separator();
         }
-        if ui.button("Abrir ao lado").clicked() {
+        if ui.button(lang.t("Abrir ao lado", "Open beside")).clicked() {
             actions.push(Action::OpenInPane(thread.provider, thread.id.clone()));
             ui.close();
         }
         ui.separator();
         if ui
-            .button(if pinned { "Desafixar" } else { "Fixar no topo" })
+            .button(if pinned {
+                lang.t("Desafixar", "Unpin")
+            } else {
+                lang.t("Fixar no topo", "Pin to top")
+            })
             .clicked()
         {
             actions.push(Action::TogglePin(key.clone()));
             ui.close();
         }
         if ui
-            .button(if archived { "Desarquivar" } else { "Arquivar" })
+            .button(if archived {
+                lang.t("Desarquivar", "Unarchive")
+            } else {
+                lang.t("Arquivar", "Archive")
+            })
             .clicked()
         {
             actions.push(Action::ToggleArchive(key.clone()));
             ui.close();
         }
         if ui
-            .button(RichText::new("Excluir").color(style::RED))
+            .button(RichText::new(lang.t("Excluir", "Delete")).color(style::RED))
             .clicked()
         {
             actions.push(Action::RequestDeleteThreads(vec![key.clone()]));
             ui.close();
         }
         ui.separator();
-        if ui.button("Abrir pasta").clicked() {
+        if ui.button(lang.t("Abrir pasta", "Open folder")).clicked() {
             actions.push(Action::OpenFolder(thread.cwd.clone()));
             ui.close();
         }

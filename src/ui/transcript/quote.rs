@@ -73,6 +73,7 @@ impl PrumoApp {
             screen.top() + 8.0,
             (screen.bottom() - 80.0).max(screen.top() + 8.0),
         );
+        let lang = self.config.language;
         let mut copy = false;
         let mut quote = false;
         let area = egui::Area::new(egui::Id::unique("quote_menu"))
@@ -87,7 +88,10 @@ impl PrumoApp {
                     .inner_margin(egui::Margin::same(4))
                     .show(ui, |ui| {
                         ui.set_width(MENU_WIDTH - 8.0);
-                        for (label, flag) in [("Copiar", &mut copy), ("Citar", &mut quote)] {
+                        for (label, flag) in [
+                            (lang.t("Copiar", "Copy"), &mut copy),
+                            (lang.t("Citar", "Quote"), &mut quote),
+                        ] {
                             let resp = ui.add_sized(
                                 [ui.available_width(), 26.0],
                                 egui::Button::new(RichText::new(label).color(style::TEXT_PRIMARY))
@@ -131,6 +135,7 @@ impl PrumoApp {
         let Some(mut pq) = self.pending_quote.take() else {
             return;
         };
+        let lang = self.config.language;
         let width = 330.0;
         let screen = ctx.content_rect();
         let x = (pq.pos.x - width * 0.4).clamp(
@@ -198,8 +203,11 @@ impl PrumoApp {
                             .id_salt("quote_comment")
                             .frame(egui::Frame::NONE)
                             .hint_text(
-                                RichText::new("Adicionar um comentário opcional…")
-                                    .color(style::TEXT_MUTED),
+                                RichText::new(lang.t(
+                                    "Adicionar um comentário opcional…",
+                                    "Add an optional comment…",
+                                ))
+                                .color(style::TEXT_MUTED),
                             )
                             .desired_rows(2)
                             .desired_width(f32::INFINITY)
@@ -222,12 +230,13 @@ impl PrumoApp {
 
                         ui.add_space(8.0);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if style::primary_button(ui, "Salvar", true).clicked() {
+                            if style::primary_button(ui, lang.t("Salvar", "Save"), true).clicked() {
                                 save = true;
                             }
                             if style::ghost_button(
                                 ui,
-                                RichText::new("Cancelar").color(style::TEXT_SECONDARY),
+                                RichText::new(lang.t("Cancelar", "Cancel"))
+                                    .color(style::TEXT_SECONDARY),
                             )
                             .clicked()
                             {

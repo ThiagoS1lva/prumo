@@ -5,10 +5,14 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Language;
 use crate::model::Provider;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
+    /// Idioma da interface do Prumo (`pt-br` ou `en`).
+    #[serde(default)]
+    pub language: Language,
     #[serde(default = "default_refresh_minutes")]
     pub refresh_minutes: u64,
     /// Notificações do Windows quando uma janela passa do ritmo ou está quase no fim.
@@ -128,6 +132,7 @@ fn default_true() -> bool {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            language: Language::default(),
             refresh_minutes: default_refresh_minutes(),
             notifications: true,
             idle_minutes: default_idle_minutes(),

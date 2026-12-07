@@ -13,26 +13,28 @@ use serde_json::{Map, Value, json};
 use super::backend::{Answer, Approval};
 use super::protocol::{self, PermissionRequest};
 use super::request::{Question, QuestionOption, RequestKind};
+use crate::i18n::{Language, sources as i18n};
 use crate::sources::claude_transcript;
 
 /// Cartão para o pedido do Claude.
 pub fn to_approval(req: &PermissionRequest, cwd: &Path) -> Approval {
+    to_approval_for(Language::PtBr, req, cwd)
+}
+
+/// Cartão para o pedido do Claude no idioma informado.
+pub fn to_approval_for(lang: Language, req: &PermissionRequest, cwd: &Path) -> Approval {
     let id = req.request_id.clone();
     if req.tool_name == "AskUserQuestion"
         && let Some(questions) = parse_questions(&req.input)
     {
-        let summary = if questions.len() == 1 {
-            "Uma pergunta para você".to_string()
-        } else {
-            format!("{} perguntas para você", questions.len())
-        };
+        let summary = i18n::questions_summary(lang, questions.len());
         return Approval::request(id, RequestKind::Questions(questions), summary);
     }
     if req.tool_name == "ExitPlanMode"
         && let Some(plan) = req.input.get("plan").and_then(Value::as_str)
     {
         let kind = RequestKind::Plan(plan.to_string());
-        return Approval::request(id, kind, "Plano pronto para revisar".into());
+        return Approval::request(id, kind, i18n::plan_ready_summary(lang).into());
     }
     Approval::permission(
         id,

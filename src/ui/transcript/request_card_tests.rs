@@ -41,6 +41,7 @@ impl CardHarness {
                 approval,
                 cache,
                 actions,
+                Language::PtBr,
             );
         });
         out.textures_delta.clear();

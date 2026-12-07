@@ -14,6 +14,7 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 
 use crate::chat::codex_protocol::SkillInvocation;
+use crate::i18n::Language;
 use crate::model::Provider;
 use crate::sources::claude_sessions::claude_dir;
 
@@ -52,6 +53,7 @@ impl SlashCommand {
     }
 }
 
+#[allow(dead_code)]
 pub const CODEX_BUILTINS: [(&str, &str, Option<&str>); 5] = [
     ("skills", "Listar as skills deste projeto", None),
     ("model", "Escolher o modelo e o esforço da conversa", None),
@@ -62,63 +64,6 @@ pub const CODEX_BUILTINS: [(&str, &str, Option<&str>); 5] = [
     ),
     ("compact", "Compactar o histórico da conversa", None),
     ("review", "Revisar as alterações locais do Git", None),
-];
-
-/// Built-ins base do Claude Code usados enquanto o probe `initialize` ainda não respondeu.
-const CLAUDE_BUILTINS: [(&str, &str, &str); 11] = [
-    (
-        "plan",
-        "Entrar em modo de planejamento antes de editar arquivos",
-        "",
-    ),
-    (
-        "compact",
-        "Compactar o histórico da conversa para liberar contexto",
-        "[instruções]",
-    ),
-    (
-        "clear",
-        "Iniciar uma nova conversa com contexto limpo",
-        "[nome]",
-    ),
-    ("review", "Revisar alterações de código", ""),
-    ("doctor", "Diagnosticar a instalação do Claude Code", ""),
-    ("cost", "Mostrar gasto estimado da sessão", ""),
-    ("context", "Visualizar uso da janela de contexto", ""),
-    ("model", "Trocar o modelo da conversa", "[modelo]"),
-    ("memory", "Editar arquivos de memória CLAUDE.md", ""),
-    ("init", "Inicializar CLAUDE.md no projeto", ""),
-    ("verify", "Verificar alterações ponta a ponta", ""),
-];
-
-/// Built-ins conhecidos do Antigravity usados antes da primeira sessão ACP devolver a lista viva.
-const AGY_BUILTINS: [(&str, &str); 11] = [
-    ("plan", "Planejar cuidadosamente antes de executar a tarefa"),
-    (
-        "artifact",
-        "Abrir artefatos .md desta conversa no leitor lateral",
-    ),
-    (
-        "compact",
-        "Compactar a conversa agora para liberar janela de contexto",
-    ),
-    ("goal", "Executar até concluir totalmente o objetivo"),
-    (
-        "schedule",
-        "Agendar uma instrução recorrente ou timer único",
-    ),
-    ("browser", "Acionar o agente de navegador para tarefas web"),
-    ("grill-me", "Entrevista para alinhar um plano ou decisão"),
-    ("teamwork", "Acionar time de agentes para projetos grandes"),
-    (
-        "learn",
-        "Refletir sobre correções recentes e capturar skills ou regras",
-    ),
-    (
-        "boost",
-        "Acionar o orquestrador multi-agente para tarefas complexas",
-    ),
-    ("swarm", "Rodar vários agentes em paralelo na mesma tarefa"),
 ];
 
 /// Remove duplicatas por nome (case-insensitive), preservando a primeira ocorrência.
@@ -193,8 +138,233 @@ pub fn parse_claude_commands(response: &Value) -> Vec<SlashCommand> {
     dedupe_commands(parsed)
 }
 
+/// Built-ins do Codex traduzidos para o idioma informado.
+pub fn codex_builtins(lang: Language) -> [(&'static str, &'static str, Option<&'static str>); 5] {
+    [
+        (
+            "skills",
+            lang.t(
+                "Listar as skills deste projeto",
+                "List skills in this project",
+            ),
+            None,
+        ),
+        (
+            "model",
+            lang.t(
+                "Escolher o modelo e o esforço da conversa",
+                "Choose model and reasoning effort",
+            ),
+            None,
+        ),
+        (
+            "artifact",
+            lang.t(
+                "Abrir os artefatos Markdown da conversa",
+                "Open Markdown artifacts from this conversation",
+            ),
+            Some(lang.t("[filtro]", "[filter]")),
+        ),
+        (
+            "compact",
+            lang.t(
+                "Compactar o histórico da conversa",
+                "Compact conversation history",
+            ),
+            None,
+        ),
+        (
+            "review",
+            lang.t(
+                "Revisar as alterações locais do Git",
+                "Review local Git changes",
+            ),
+            None,
+        ),
+    ]
+}
+
+fn claude_builtins(lang: Language) -> [(&'static str, &'static str, &'static str); 11] {
+    [
+        (
+            "plan",
+            lang.t(
+                "Entrar em modo de planejamento antes de editar arquivos",
+                "Enter planning mode before editing files",
+            ),
+            "",
+        ),
+        (
+            "compact",
+            lang.t(
+                "Compactar o histórico da conversa para liberar contexto",
+                "Compact conversation history to free up context",
+            ),
+            lang.t("[instruções]", "[instructions]"),
+        ),
+        (
+            "clear",
+            lang.t(
+                "Iniciar uma nova conversa com contexto limpo",
+                "Start a new conversation with clean context",
+            ),
+            lang.t("[nome]", "[name]"),
+        ),
+        (
+            "review",
+            lang.t("Revisar alterações de código", "Review code changes"),
+            "",
+        ),
+        (
+            "doctor",
+            lang.t(
+                "Diagnosticar a instalação do Claude Code",
+                "Diagnose Claude Code installation",
+            ),
+            "",
+        ),
+        (
+            "cost",
+            lang.t(
+                "Mostrar gasto estimado da sessão",
+                "Show estimated session cost",
+            ),
+            "",
+        ),
+        (
+            "context",
+            lang.t(
+                "Visualizar uso da janela de contexto",
+                "View context window usage",
+            ),
+            "",
+        ),
+        (
+            "model",
+            lang.t("Trocar o modelo da conversa", "Switch conversation model"),
+            lang.t("[modelo]", "[model]"),
+        ),
+        (
+            "memory",
+            lang.t(
+                "Editar arquivos de memória CLAUDE.md",
+                "Edit CLAUDE.md memory files",
+            ),
+            "",
+        ),
+        (
+            "init",
+            lang.t(
+                "Inicializar CLAUDE.md no projeto",
+                "Initialize CLAUDE.md in the project",
+            ),
+            "",
+        ),
+        (
+            "verify",
+            lang.t(
+                "Verificar alterações ponta a ponta",
+                "Verify changes end-to-end",
+            ),
+            "",
+        ),
+    ]
+}
+
+fn agy_builtins(lang: Language) -> [(&'static str, &'static str); 11] {
+    [
+        (
+            "plan",
+            lang.t(
+                "Planejar cuidadosamente antes de executar a tarefa",
+                "Plan carefully before executing the task",
+            ),
+        ),
+        (
+            "artifact",
+            lang.t(
+                "Abrir artefatos .md desta conversa no leitor lateral",
+                "Open .md artifacts from this conversation in the side reader",
+            ),
+        ),
+        (
+            "compact",
+            lang.t(
+                "Compactar a conversa agora para liberar janela de contexto",
+                "Compact the conversation now to free up context window",
+            ),
+        ),
+        (
+            "goal",
+            lang.t(
+                "Executar até concluir totalmente o objetivo",
+                "Run until the goal is fully achieved",
+            ),
+        ),
+        (
+            "schedule",
+            lang.t(
+                "Agendar uma instrução recorrente ou timer único",
+                "Schedule a recurring instruction or one-shot timer",
+            ),
+        ),
+        (
+            "browser",
+            lang.t(
+                "Acionar o agente de navegador para tarefas web",
+                "Launch the browser agent for web tasks",
+            ),
+        ),
+        (
+            "grill-me",
+            lang.t(
+                "Entrevista para alinhar um plano ou decisão",
+                "Interview to align on a plan or decision",
+            ),
+        ),
+        (
+            "teamwork",
+            lang.t(
+                "Acionar time de agentes para projetos grandes",
+                "Launch a team of agents for large projects",
+            ),
+        ),
+        (
+            "learn",
+            lang.t(
+                "Refletir sobre correções recentes e capturar skills ou regras",
+                "Reflect on recent fixes and capture skills or rules",
+            ),
+        ),
+        (
+            "boost",
+            lang.t(
+                "Acionar o orquestrador multi-agente para tarefas complexas",
+                "Launch the multi-agent orchestrator for complex tasks",
+            ),
+        ),
+        (
+            "swarm",
+            lang.t(
+                "Rodar vários agentes em paralelo na mesma tarefa",
+                "Run multiple agents in parallel on the same task",
+            ),
+        ),
+    ]
+}
+
 /// Lê comandos e skills localmente (somente leitura) para resposta instantânea no compositor.
+#[allow(dead_code)]
 pub fn local_commands(provider: Provider, cwd: Option<&Path>) -> Vec<SlashCommand> {
+    local_commands_for(Language::PtBr, provider, cwd)
+}
+
+/// Lê comandos e skills localmente com descrições de built-ins no idioma informado.
+pub fn local_commands_for(
+    lang: Language,
+    provider: Provider,
+    cwd: Option<&Path>,
+) -> Vec<SlashCommand> {
     let mut cmds = Vec::new();
     match provider {
         Provider::Claude => {
@@ -207,7 +377,7 @@ pub fn local_commands(provider: Provider, cwd: Option<&Path>) -> Vec<SlashComman
                 scan_skills_dir(&cdir.join("skills"), &mut cmds);
                 scan_markdown_commands_dir(&cdir.join("commands"), &mut cmds);
             }
-            for (name, desc, hint) in CLAUDE_BUILTINS {
+            for (name, desc, hint) in claude_builtins(lang) {
                 cmds.push(SlashCommand {
                     name: name.to_string(),
                     description: desc.to_string(),
@@ -218,7 +388,7 @@ pub fn local_commands(provider: Provider, cwd: Option<&Path>) -> Vec<SlashComman
             }
         }
         Provider::Antigravity => {
-            for (name, desc) in AGY_BUILTINS {
+            for (name, desc) in agy_builtins(lang) {
                 cmds.push(SlashCommand {
                     name: name.to_string(),
                     description: desc.to_string(),
@@ -249,7 +419,7 @@ pub fn local_commands(provider: Provider, cwd: Option<&Path>) -> Vec<SlashComman
         }
         Provider::Codex => {
             cmds.extend(
-                CODEX_BUILTINS.map(|(name, description, hint)| SlashCommand {
+                codex_builtins(lang).map(|(name, description, hint)| SlashCommand {
                     name: name.into(),
                     description: description.into(),
                     argument_hint: hint.map(str::to_owned),

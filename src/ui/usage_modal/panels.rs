@@ -7,6 +7,7 @@ use eframe::egui::{
 
 use super::snapshot::QuotaProjection;
 use super::{card, fmt, seg_group};
+use crate::i18n::Language;
 use crate::model::Thread;
 use crate::pace::Projection;
 use crate::projects;
@@ -15,8 +16,16 @@ use crate::ui::style;
 use crate::ui::widgets;
 use crate::usage_stats::{Dimension, Heatmap, SessionRank, Sum};
 
-const WEEKDAYS: [&str; 7] = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+const WEEKDAYS_PT: [&str; 7] = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+const WEEKDAYS_EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const LABEL_W: f32 = 30.0;
+
+fn weekdays(lang: Language) -> &'static [&'static str; 7] {
+    match lang {
+        Language::PtBr => &WEEKDAYS_PT,
+        Language::En => &WEEKDAYS_EN,
+    }
+}
 
 fn card_title(ui: &mut Ui, title: &str) {
     ui.label(
@@ -27,21 +36,21 @@ fn card_title(ui: &mut Ui, title: &str) {
 }
 
 /// Mapa de calor hora do dia × dia da semana; a intensidade é a assinatura sobre `BG_ACTIVE`.
-pub fn heatmap_card(ui: &mut Ui, heat: &Heatmap, days: i64, accent: Color32) {
+pub fn heatmap_card(ui: &mut Ui, heat: &Heatmap, days: i64, accent: Color32, lang: Language) {
     card(ui, |ui| {
         ui.horizontal(|ui| {
-            card_title(ui, "Quando você mais usa");
+            card_title(ui, lang.t("Quando você mais usa", "When you use it most"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!("hora × dia da semana, últimos {days} dias"))
-                        .size(11.5)
-                        .color(style::TEXT_MUTED),
-                );
+                let subtitle = match lang {
+                    Language::PtBr => format!("hora × dia da semana, últimos {days} dias"),
+                    Language::En => format!("hour × day of week, last {days} days"),
+                };
+                ui.label(RichText::new(subtitle).size(11.5).color(style::TEXT_MUTED));
             });
         });
         ui.add_space(12.0);
         if heat.max == 0 {
-            empty(ui, 150.0);
+            empty(ui, 150.0, lang);
             return;
         }
         let width = ui.available_width();
@@ -71,7 +80,8 @@ pub fn heatmap_card(ui: &mut Ui, heat: &Heatmap, days: i64, accent: Color32) {
                 vec2(cell_w - gap, cell_h),
             )
         };
-        for (d, name) in WEEKDAYS.iter().enumerate() {
+        let days_labels = weekdays(lang);
+        for (d, name) in days_labels.iter().enumerate() {
             painter.text(
                 pos2(
                     rect.left(),
@@ -106,15 +116,19 @@ pub fn heatmap_card(ui: &mut Ui, heat: &Heatmap, days: i64, accent: Color32) {
             );
             let text = format!(
                 "{}, {h:02}h: {}",
-                WEEKDAYS[d],
-                fmt::tokens(heat.cells[d][h])
+                days_labels[d],
+                fmt::tokens_for(lang, heat.cells[d][h])
             );
             resp.on_hover_text(text);
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(RichText::new("menos").size(11.0).color(style::TEXT_MUTED));
+            ui.label(
+                RichText::new(lang.t("menos", "less"))
+                    .size(11.0)
+                    .color(style::TEXT_MUTED),
+            );
             let (bar, _) = ui.allocate_exact_size(vec2(110.0, 6.0), Sense::hover());
             for i in 0..22 {
                 let seg = Rect::from_min_size(
@@ -128,43 +142,47 @@ pub fn heatmap_card(ui: &mut Ui, heat: &Heatmap, days: i64, accent: Color32) {
                     style::lerp_color(style::BG_ACTIVE, accent, 0.2 + 0.8 * t.sqrt()),
                 );
             }
-            ui.label(RichText::new("mais").size(11.0).color(style::TEXT_MUTED));
+            ui.label(
+                RichText::new(lang.t("mais", "more"))
+                    .size(11.0)
+                    .color(style::TEXT_MUTED),
+            );
         });
     });
 }
 
-fn empty(ui: &mut Ui, height: f32) {
+fn empty(ui: &mut Ui, height: f32, lang: Language) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
-        "Sem uso neste período.",
+        lang.t("Sem uso neste período.", "No usage in this period."),
         FontId::proportional(12.5),
         style::TEXT_MUTED,
     );
 }
 
 /// Nome de um grupo da quebra: pasta do projeto (só o nome) ou o próprio rótulo.
-fn group_label(dimension: Dimension, key: &str) -> String {
+fn group_label(dimension: Dimension, key: &str, lang: Language) -> String {
     match dimension {
-        Dimension::Project if key.is_empty() => "(sem projeto)".into(),
+        Dimension::Project if key.is_empty() => lang.t("(sem projeto)", "(no project)").into(),
         Dimension::Project => projects::project_name(std::path::Path::new(key)),
         _ => key.to_string(),
     }
 }
 
 /// "Onde foi o gasto": barras de participação por projeto, modelo ou agente.
-pub fn breakdown_card(ui: &mut Ui, tab: &mut Dimension, groups: &[(String, Sum)]) {
+pub fn breakdown_card(ui: &mut Ui, tab: &mut Dimension, groups: &[(String, Sum)], lang: Language) {
     const SHOWN: usize = 6;
     card(ui, |ui| {
         ui.horizontal(|ui| {
-            card_title(ui, "Onde foi o gasto");
+            card_title(ui, lang.t("Onde foi o gasto", "Where usage went"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 seg_group(ui, |ui| {
                     for (d, label) in [
-                        (Dimension::Provider, "Agente"),
-                        (Dimension::Model, "Modelo"),
-                        (Dimension::Project, "Projeto"),
+                        (Dimension::Provider, lang.t("Agente", "Agent")),
+                        (Dimension::Model, lang.t("Modelo", "Model")),
+                        (Dimension::Project, lang.t("Projeto", "Project")),
                     ] {
                         if style::segment(ui, label, *tab == d).clicked() {
                             *tab = d;
@@ -175,7 +193,7 @@ pub fn breakdown_card(ui: &mut Ui, tab: &mut Dimension, groups: &[(String, Sum)]
         });
         ui.add_space(12.0);
         if groups.is_empty() {
-            empty(ui, 110.0);
+            empty(ui, 110.0, lang);
             return;
         }
         let max = groups[0].1.tokens.total().max(1);
@@ -183,8 +201,8 @@ pub fn breakdown_card(ui: &mut Ui, tab: &mut Dimension, groups: &[(String, Sum)]
         for (key, sum) in &groups[..shown] {
             share_row(
                 ui,
-                &group_label(*tab, key),
-                &fmt::tokens(sum.tokens.total()),
+                &group_label(*tab, key, lang),
+                &fmt::tokens_for(lang, sum.tokens.total()),
                 sum.tokens.total() as f32 / max as f32,
             );
         }
@@ -192,8 +210,8 @@ pub fn breakdown_card(ui: &mut Ui, tab: &mut Dimension, groups: &[(String, Sum)]
             let rest: u64 = groups[shown..].iter().map(|(_, s)| s.tokens.total()).sum();
             share_row(
                 ui,
-                &format!("Outros ({})", groups.len() - shown),
-                &fmt::tokens(rest),
+                &format!("{} ({})", lang.t("Outros", "Others"), groups.len() - shown),
+                &fmt::tokens_for(lang, rest),
                 rest as f32 / max as f32,
             );
         }
@@ -229,25 +247,28 @@ fn share_row(ui: &mut Ui, label: &str, value: &str, fraction: f32) {
     painter.rect_filled(fill, CornerRadius::same(3), style::TEXT_SECONDARY);
 }
 
-fn thread_title(threads: &[Thread], rank: &SessionRank) -> String {
+fn thread_title(threads: &[Thread], rank: &SessionRank, lang: Language) -> String {
     threads
         .iter()
         .find(|t| t.provider == rank.provider && *t.id == *rank.session)
         .map(|t| t.title.clone())
         .unwrap_or_else(|| {
             let short: String = rank.session.chars().take(8).collect();
-            format!("Conversa {short}")
+            format!("{} {short}", lang.t("Conversa", "Conversation"))
         })
 }
 
 /// Conversas que mais consumiram tokens no período.
-pub fn ranking_card(ui: &mut Ui, ranking: &[SessionRank], threads: &[Thread]) {
+pub fn ranking_card(ui: &mut Ui, ranking: &[SessionRank], threads: &[Thread], lang: Language) {
     card(ui, |ui| {
         ui.horizontal(|ui| {
-            card_title(ui, "Conversas que mais consumiram");
+            card_title(
+                ui,
+                lang.t("Conversas que mais consumiram", "Top conversations"),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    RichText::new("no período")
+                    RichText::new(lang.t("no período", "in period"))
                         .size(11.5)
                         .color(style::TEXT_MUTED),
                 );
@@ -255,20 +276,21 @@ pub fn ranking_card(ui: &mut Ui, ranking: &[SessionRank], threads: &[Thread]) {
         });
         ui.add_space(8.0);
         if ranking.is_empty() {
-            empty(ui, 70.0);
+            empty(ui, 70.0, lang);
             return;
         }
         let width = ui.available_width();
         let (cols, widths) = columns(width);
-        header_row(ui, width, &cols, &widths);
+        header_row(ui, width, &cols, &widths, lang);
         for rank in ranking {
             rank_row(
                 ui,
                 rank,
-                &thread_title(threads, rank),
+                &thread_title(threads, rank, lang),
                 width,
                 &cols,
                 &widths,
+                lang,
             );
         }
     });
@@ -283,18 +305,22 @@ fn columns(width: f32) -> ([f32; 3], [f32; 3]) {
     ([usd, resp, tokens], widths)
 }
 
-fn header_row(ui: &mut Ui, width: f32, cols: &[f32; 3], _widths: &[f32; 3]) {
+fn header_row(ui: &mut Ui, width: f32, cols: &[f32; 3], _widths: &[f32; 3], lang: Language) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 18.0), Sense::hover());
     let p = ui.painter_at(rect);
     let font = FontId::proportional(11.5);
     p.text(
         rect.left_center(),
         Align2::LEFT_CENTER,
-        "Conversa",
+        lang.t("Conversa", "Conversation"),
         font.clone(),
         style::TEXT_MUTED,
     );
-    for (x, text) in cols.iter().zip(["US$", "Respostas", "Tokens"]) {
+    for (x, text) in cols.iter().zip([
+        lang.t("US$", "USD"),
+        lang.t("Respostas", "Responses"),
+        "Tokens",
+    ]) {
         p.text(
             pos2(rect.left() + x - 4.0, rect.center().y),
             Align2::RIGHT_CENTER,
@@ -312,6 +338,7 @@ fn rank_row(
     width: f32,
     cols: &[f32; 3],
     widths: &[f32; 3],
+    lang: Language,
 ) {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 46.0), Sense::hover());
     let p = ui.painter_at(rect);
@@ -353,12 +380,15 @@ fn rank_row(
     let mono = FontId::monospace(12.0);
     let values = [
         if rank.sum.usd > 0.0 {
-            format!("{:.2}", rank.sum.usd).replace('.', ",")
+            match lang {
+                Language::PtBr => format!("{:.2}", rank.sum.usd).replace('.', ","),
+                Language::En => format!("{:.2}", rank.sum.usd),
+            }
         } else {
             "—".to_string()
         },
-        fmt::thousands(rank.sum.responses as u64),
-        fmt::tokens(rank.sum.tokens.total()),
+        fmt::thousands_for(lang, rank.sum.responses as u64),
+        fmt::tokens_for(lang, rank.sum.tokens.total()),
     ];
     for (x, text) in cols.iter().zip(values) {
         p.text(
@@ -382,45 +412,68 @@ fn strong(text: impl Into<String>) -> Piece {
     (text.into(), true)
 }
 
-/// Frase da projeção: quando a cota acaba (ou com quanto chega ao reset) e o dia mais pesado.
+/// Frase da projeção em PT-BR (mantida para os testes).
+#[cfg(test)]
 fn describe<Tz: TimeZone>(
     p: &Projection,
     busiest: Option<(NaiveDate, f64)>,
     now: DateTime<Utc>,
     tz: &Tz,
 ) -> Vec<Piece> {
+    describe_for(p, busiest, now, tz, Language::PtBr)
+}
+
+/// Frase da projeção: quando a cota acaba (ou com quanto chega ao reset) e o dia mais pesado.
+fn describe_for<Tz: TimeZone>(
+    p: &Projection,
+    busiest: Option<(NaiveDate, f64)>,
+    now: DateTime<Utc>,
+    tz: &Tz,
+    lang: Language,
+) -> Vec<Piece> {
     let mut out = if p.exhausted {
         vec![
-            plain("A cota desta janela já acabou; reseta em "),
-            strong(time_fmt::until(p.resets_at, now)),
+            plain(lang.t(
+                "A cota desta janela já acabou; reseta em ",
+                "This window's quota is exhausted; resets in ",
+            )),
+            strong(time_fmt::until_for(lang, p.resets_at, now)),
             plain("."),
         ]
     } else if let Some(at) = p.exhausts_at {
         let local = at.with_timezone(tz).naive_local();
         vec![
-            plain("No ritmo médio desta janela a cota acaba "),
+            plain(lang.t(
+                "No ritmo médio desta janela a cota acaba ",
+                "At this window's average pace, quota runs out ",
+            )),
             strong(format!(
                 "{} {}",
-                fmt::weekday_short(local.weekday()),
+                fmt::weekday_short_for(lang, local.weekday()),
                 local.format("%H:%M")
             )),
-            plain(", cerca de "),
-            strong(time_fmt::until(p.resets_at, at)),
-            plain(" antes de resetar."),
+            plain(lang.t(", cerca de ", ", about ")),
+            strong(time_fmt::until_for(lang, p.resets_at, at)),
+            plain(lang.t(" antes de resetar.", " before reset.")),
         ]
     } else {
         vec![
-            plain("No ritmo médio desta janela você chega ao reset com cerca de "),
+            plain(lang.t(
+                "No ritmo médio desta janela você chega ao reset com cerca de ",
+                "At this window's average pace, you'll reach reset with about ",
+            )),
             strong(format!("{:.0}%", p.at_reset_percent)),
-            plain(" usado."),
+            plain(lang.t(" usado.", " used.")),
         ]
     };
     if let Some((day, share)) = busiest {
         out.push(plain(" "));
-        out.push(strong(fmt::weekday_short(day.weekday())));
-        out.push(plain(&format!(
-            " foi o dia mais pesado ({share:.0}% dos tokens da janela)."
-        )));
+        out.push(strong(fmt::weekday_short_for(lang, day.weekday())));
+        let tail = match lang {
+            Language::PtBr => format!(" foi o dia mais pesado ({share:.0}% dos tokens da janela)."),
+            Language::En => format!(" was the heaviest day ({share:.0}% of window tokens)."),
+        };
+        out.push(plain(&tail));
     }
     out
 }
@@ -440,15 +493,19 @@ fn rich_label(ui: &mut Ui, pieces: &[Piece]) {
 }
 
 /// Projeção da cota semanal de cada agente que tem cota lida.
-pub fn projection_card(ui: &mut Ui, projections: &[QuotaProjection]) {
+pub fn projection_card(ui: &mut Ui, projections: &[QuotaProjection], lang: Language) {
     card(ui, |ui| {
-        card_title(ui, "Projeção da cota semanal");
+        card_title(
+            ui,
+            lang.t("Projeção da cota semanal", "Weekly quota projection"),
+        );
         ui.add_space(10.0);
         if projections.is_empty() {
             ui.label(
-                RichText::new(
+                RichText::new(lang.t(
                     "Sem base para projetar: a janela semanal ainda não começou ou a cota não foi lida.",
-                )
+                    "Not enough data to project: the weekly window hasn't started or quota wasn't read.",
+                ))
                 .size(12.5)
                 .color(style::TEXT_MUTED),
             );
@@ -459,12 +516,12 @@ pub fn projection_card(ui: &mut Ui, projections: &[QuotaProjection]) {
             if i > 0 {
                 ui.add_space(14.0);
             }
-            projection_row(ui, q, now);
+            projection_row(ui, q, now, lang);
         }
     });
 }
 
-fn projection_row(ui: &mut Ui, q: &QuotaProjection, now: DateTime<Utc>) {
+fn projection_row(ui: &mut Ui, q: &QuotaProjection, now: DateTime<Utc>, lang: Language) {
     let p = &q.projection;
     ui.horizontal(|ui| {
         let (logo, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
@@ -509,21 +566,32 @@ fn projection_row(ui: &mut Ui, q: &QuotaProjection, now: DateTime<Utc>) {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!("{:.0}% usado", p.used_percent))
-                        .size(11.0)
-                        .color(style::TEXT_MUTED),
+                    RichText::new(format!(
+                        "{:.0}% {}",
+                        p.used_percent,
+                        lang.t("usado", "used")
+                    ))
+                    .size(11.0)
+                    .color(style::TEXT_MUTED),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        RichText::new(format!("ritmo esperado {:.0}%", p.elapsed_percent))
-                            .size(11.0)
-                            .color(style::TEXT_MUTED),
+                        RichText::new(format!(
+                            "{} {:.0}%",
+                            lang.t("ritmo esperado", "expected pace"),
+                            p.elapsed_percent
+                        ))
+                        .size(11.0)
+                        .color(style::TEXT_MUTED),
                     );
                 });
             });
         });
         ui.vertical(|ui| {
-            rich_label(ui, &describe(p, q.busiest_day, now, &chrono::Local));
+            rich_label(
+                ui,
+                &describe_for(p, q.busiest_day, now, &chrono::Local, lang),
+            );
         });
     });
 }

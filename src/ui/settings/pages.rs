@@ -2,11 +2,12 @@
 
 use std::path::PathBuf;
 
-use eframe::egui::{self, FontId, RichText, Ui};
+use eframe::egui::{self, RichText, Ui};
 
 use crate::app::{Action, PrumoApp};
 use crate::chat::acp::{DEFAULT_AGY_EFFORTS, DEFAULT_AGY_MODELS};
 use crate::chat::{EFFORTS, MODELS, MODES};
+use crate::i18n::{self, Language};
 use crate::model::Provider;
 use crate::ui::style;
 
@@ -18,18 +19,43 @@ const IDLE_OPTIONS: [(u64, &str); 3] = [(15, "15 min"), (30, "30 min"), (60, "1 
 
 impl PrumoApp {
     pub(super) fn page_general(&mut self, ui: &mut Ui) {
+        let lang = self.config.language;
         page_title(
             ui,
-            "Geral",
-            "Como as conversas aparecem e quando os chats param.",
+            lang.t("Geral", "General"),
+            lang.t(
+                "Como as conversas aparecem e quando os chats param.",
+                "How conversations appear and when idle chats stop.",
+            ),
         );
         ui.add_space(16.0);
-        group(ui, Some("Conversas"), |ui| {
+        group(ui, Some(i18n::settings::language_group(lang)), |ui| {
+            let current = self.config.language;
+            let options: Vec<(Language, String)> = Language::ALL
+                .into_iter()
+                .map(|l| (l, l.label().to_string()))
+                .collect();
+            row(
+                ui,
+                i18n::settings::language_label(lang),
+                Some(i18n::settings::language_desc(lang)),
+                |ui| {
+                    if let Some(selected) = select(ui, "idioma", &current, &options) {
+                        self.actions.push(Action::SetLanguage(selected));
+                    }
+                },
+            );
+        });
+        ui.add_space(16.0);
+        group(ui, Some(lang.t("Conversas", "Conversations")), |ui| {
             let mut thinking = self.config.show_thinking;
             row(
                 ui,
-                "Mostrar o raciocínio",
-                Some("Os blocos de thinking aparecem na transcrição."),
+                lang.t("Mostrar o raciocínio", "Show reasoning"),
+                Some(lang.t(
+                    "Os blocos de thinking aparecem na transcrição.",
+                    "Thinking blocks appear in the transcript.",
+                )),
                 |ui| {
                     if style::toggle(ui, &mut thinking).changed() {
                         self.actions.push(Action::ToggleShowThinking);
@@ -47,8 +73,11 @@ impl PrumoApp {
             }
             row(
                 ui,
-                "Encerrar chat parado após",
-                Some("O processo de um chat parado é encerrado; com o agente trabalhando, nunca."),
+                lang.t("Encerrar chat parado após", "Stop idle chat after"),
+                Some(lang.t(
+                    "O processo de um chat parado é encerrado; com o agente trabalhando, nunca.",
+                    "An idle chat process is stopped; never while the agent is working.",
+                )),
                 |ui| {
                     if let Some(m) = select(ui, "inatividade", &current, &options) {
                         self.actions.push(Action::SetIdleMinutes(m));
@@ -59,18 +88,25 @@ impl PrumoApp {
     }
 
     pub(super) fn page_notifications(&mut self, ui: &mut Ui) {
+        let lang = self.config.language;
         page_title(
             ui,
-            "Avisos",
-            "Notificações do Windows sobre cotas e GitHub.",
+            lang.t("Avisos", "Notifications"),
+            lang.t(
+                "Notificações do Windows sobre cotas e GitHub.",
+                "Windows notifications for quotas and GitHub.",
+            ),
         );
         ui.add_space(16.0);
         group(ui, None, |ui| {
             let mut notifications = self.config.notifications;
             row(
                 ui,
-                "Avisos do Windows",
-                Some("Ritmo acima do esperado, cota no fim, CI que falhou e PR revisado."),
+                lang.t("Avisos do Windows", "Windows notifications"),
+                Some(lang.t(
+                    "Ritmo acima do esperado, cota no fim, CI que falhou e PR revisado.",
+                    "High usage pace, low quota, failed CI, and reviewed PR.",
+                )),
                 |ui| {
                     if style::toggle(ui, &mut notifications).changed() {
                         self.actions.push(Action::ToggleNotifications);
@@ -80,10 +116,13 @@ impl PrumoApp {
             divider(ui);
             row(
                 ui,
-                "Testar aviso",
-                Some("Mostra um aviso de exemplo agora."),
+                lang.t("Testar aviso", "Test notification"),
+                Some(lang.t(
+                    "Mostra um aviso de exemplo agora.",
+                    "Shows a sample notification now.",
+                )),
                 |ui| {
-                    if style::secondary_button(ui, "Testar").clicked() {
+                    if style::secondary_button(ui, lang.t("Testar", "Test")).clicked() {
                         self.actions.push(Action::TestNotification);
                     }
                 },
@@ -92,10 +131,14 @@ impl PrumoApp {
     }
 
     pub(super) fn page_usage(&mut self, ui: &mut Ui) {
+        let lang = self.config.language;
         page_title(
             ui,
-            "Cotas",
-            "Os dados vêm só do /usage dos apps oficiais do Claude e do Antigravity.",
+            lang.t("Cotas", "Quotas"),
+            lang.t(
+                "Os dados vêm só do /usage dos apps oficiais do Claude e do Antigravity.",
+                "Data comes only from /usage in the official Claude and Antigravity apps.",
+            ),
         );
         ui.add_space(16.0);
         group(ui, None, |ui| {
@@ -106,8 +149,11 @@ impl PrumoApp {
                 .collect();
             row(
                 ui,
-                "Atualizar a cada",
-                Some("Cada leitura roda o /usage, sem gastar tokens."),
+                i18n::settings::refresh_every(lang),
+                Some(lang.t(
+                    "Cada leitura roda o /usage, sem gastar tokens.",
+                    "Each check runs /usage without spending tokens.",
+                )),
                 |ui| {
                     if let Some(m) = select(ui, "intervalo_cotas", &current, &options) {
                         self.actions.push(Action::SetRefreshMinutes(m));
@@ -118,58 +164,89 @@ impl PrumoApp {
     }
 
     pub(super) fn page_claude(&mut self, ui: &mut Ui) {
+        let lang = self.config.language;
         page_title(
             ui,
             "Claude",
-            "Conta e padrões das conversas novas. O login usa o `claude auth login` oficial; o Prumo não lê o token.",
+            lang.t(
+                "Conta e padrões das conversas novas. O login usa o `claude auth login` oficial; o Prumo não lê o token.",
+                "Account and defaults for new conversations. Sign-in uses the official `claude auth login`; Prumo does not read the token.",
+            ),
         );
         ui.add_space(16.0);
         self.claude_account_group(ui);
-        group(ui, Some("Conversas novas"), |ui| {
-            let model = self.config.model.clone();
-            let models: Vec<(Option<String>, String)> = MODELS
-                .iter()
-                .map(|(v, l)| (v.map(str::to_string), l.to_string()))
-                .collect();
-            row(ui, "Modelo", None, |ui| {
-                if let Some(v) = select(ui, "modelo_padrao", &model, &models) {
-                    self.actions.push(Action::SetDefaultModel(v));
-                }
-            });
-            divider(ui);
-            let effort = self.config.effort.clone();
-            let efforts: Vec<(Option<String>, String)> = EFFORTS
-                .iter()
-                .map(|(v, l)| (v.map(str::to_string), l.to_string()))
-                .collect();
-            row(ui, "Esforço", None, |ui| {
-                if let Some(v) = select(ui, "esforco_padrao", &effort, &efforts) {
-                    self.actions.push(Action::SetDefaultEffort(v));
-                }
-            });
-            divider(ui);
-            let mode = self.config.permission_mode.clone();
-            let modes: Vec<(String, String)> = MODES
-                .iter()
-                .map(|(v, l)| (v.to_string(), l.to_string()))
-                .collect();
-            row(
-                ui,
-                "Permissões",
-                Some("O que o Claude pode fazer sem pedir."),
-                |ui| {
-                    if let Some(v) = select(ui, "modo_padrao", &mode, &modes) {
-                        self.actions.push(Action::SetDefaultMode(v));
+        group(
+            ui,
+            Some(i18n::settings::new_conversations_group(lang)),
+            |ui| {
+                let model = self.config.model.clone();
+                let models: Vec<(Option<String>, String)> = MODELS
+                    .iter()
+                    .map(|(v, l)| {
+                        let label = if v.is_none() {
+                            i18n::common::claude_default_model(lang)
+                        } else {
+                            *l
+                        };
+                        (v.map(str::to_string), label.to_string())
+                    })
+                    .collect();
+                row(ui, i18n::common::model(lang), None, |ui| {
+                    if let Some(v) = select(ui, "modelo_padrao", &model, &models) {
+                        self.actions.push(Action::SetDefaultModel(v));
                     }
-                },
-            );
-        });
+                });
+                divider(ui);
+                let effort = self.config.effort.clone();
+                let efforts: Vec<(Option<String>, String)> = EFFORTS
+                    .iter()
+                    .map(|(v, l)| {
+                        let label = if v.is_none() {
+                            i18n::common::default_label(lang)
+                        } else {
+                            *l
+                        };
+                        (v.map(str::to_string), label.to_string())
+                    })
+                    .collect();
+                row(ui, i18n::common::effort(lang), None, |ui| {
+                    if let Some(v) = select(ui, "esforco_padrao", &effort, &efforts) {
+                        self.actions.push(Action::SetDefaultEffort(v));
+                    }
+                });
+                divider(ui);
+                let mode = self.config.permission_mode.clone();
+                let modes: Vec<(String, String)> = MODES
+                    .iter()
+                    .map(|(v, _)| {
+                        (
+                            v.to_string(),
+                            i18n::common::permission_mode_label(lang, v).to_string(),
+                        )
+                    })
+                    .collect();
+                row(
+                    ui,
+                    i18n::common::permissions(lang),
+                    Some(lang.t(
+                        "O que o Claude pode fazer sem pedir.",
+                        "What Claude can do without asking.",
+                    )),
+                    |ui| {
+                        if let Some(v) = select(ui, "modo_padrao", &mode, &modes) {
+                            self.actions.push(Action::SetDefaultMode(v));
+                        }
+                    },
+                );
+            },
+        );
     }
 
     /// Conta do Claude: quem está conectado e os botões Entrar/Sair (`claude auth`). Se as cotas
     /// acusaram falta de login, oferece Entrar mesmo com o status dizendo conectado: o status lê
     /// o login guardado e não sabe se a renovação da sessão falhou.
     fn claude_account_group(&mut self, ui: &mut Ui) {
+        let lang = self.config.language;
         let ctx = ui.ctx().clone();
         self.account.ensure_loaded(&ctx);
         let usage_needs_login = self
@@ -180,9 +257,9 @@ impl PrumoApp {
         let busy = self.account.busy.is_some();
         let mut login = false;
         let mut logout = false;
-        group(ui, Some("Conta"), |ui| {
+        group(ui, Some(i18n::settings::account_group(lang)), |ui| {
             match &self.account.status {
-                None => row(ui, "Verificando a conta...", None, |ui| {
+                None => row(ui, i18n::settings::checking_account(lang), None, |ui| {
                     ui.add(egui::Spinner::new().size(14.0));
                 }),
                 Some(Ok(s)) if s.logged_in => {
@@ -191,38 +268,63 @@ impl PrumoApp {
                         parts.push(email.clone());
                     }
                     if let Some(plan) = s.plan_label() {
-                        parts.push(format!("Plano {plan}"));
+                        parts.push(i18n::settings::plan_label(lang, &plan));
                     }
                     if usage_needs_login {
-                        parts.push("as cotas indicam que a sessão expirou; entre de novo".into());
+                        parts.push(
+                            lang.t(
+                                "as cotas indicam que a sessão expirou; entre de novo",
+                                "quotas indicate the session expired; sign in again",
+                            )
+                            .into(),
+                        );
                     }
                     let desc = parts.join(" · ");
                     let title = if usage_needs_login {
-                        "Sessão expirada"
+                        i18n::settings::session_expired(lang)
                     } else {
-                        "Conectado"
+                        i18n::settings::connected(lang)
                     };
                     row(ui, title, Some(&desc), |ui| {
                         if usage_needs_login {
-                            login = style::primary_button(ui, "Entrar de novo", !busy).clicked();
+                            login = style::primary_button(
+                                ui,
+                                i18n::settings::sign_in_again(lang),
+                                !busy,
+                            )
+                            .clicked();
                         }
                         logout = ui
-                            .add_enabled_ui(!busy, |ui| style::secondary_button(ui, "Sair"))
+                            .add_enabled_ui(!busy, |ui| {
+                                style::secondary_button(ui, i18n::settings::sign_out(lang))
+                            })
                             .inner
                             .clicked();
                     });
                 }
                 Some(Ok(_)) => row(
                     ui,
-                    "Desconectado",
-                    Some("Entre para usar o chat e ver as cotas do Claude."),
-                    |ui| login = style::primary_button(ui, "Entrar", !busy).clicked(),
+                    i18n::settings::disconnected(lang),
+                    Some(lang.t(
+                        "Entre para usar o chat e ver as cotas do Claude.",
+                        "Sign in to use chat and view Claude quotas.",
+                    )),
+                    |ui| {
+                        login = style::primary_button(ui, i18n::settings::sign_in(lang), !busy)
+                            .clicked()
+                    },
                 ),
                 Some(Err(e)) => {
                     let desc = e.message.clone();
-                    row(ui, "Não deu para ler a conta", Some(&desc), |ui| {
-                        login = style::primary_button(ui, "Entrar", !busy).clicked();
-                    });
+                    row(
+                        ui,
+                        i18n::settings::account_read_error(lang),
+                        Some(&desc),
+                        |ui| {
+                            login = style::primary_button(ui, i18n::settings::sign_in(lang), !busy)
+                                .clicked();
+                        },
+                    );
                 }
             }
             if let Some(text) = self.account.busy {
@@ -242,18 +344,22 @@ impl PrumoApp {
             }
         });
         if login {
-            self.account.login(&ctx);
+            self.account.login(&ctx, lang);
         }
         if logout {
-            self.account.logout(&ctx);
+            self.account.logout(&ctx, lang);
         }
     }
 
     pub(super) fn page_agy(&mut self, ui: &mut Ui) {
+        let lang = self.config.language;
         page_title(
             ui,
             "Antigravity",
-            "Conta e padrões das conversas novas do Antigravity.",
+            lang.t(
+                "Conta e padrões das conversas novas do Antigravity.",
+                "Account and defaults for new Antigravity conversations.",
+            ),
         );
         ui.add_space(16.0);
         let usage_needs_login = self
@@ -261,82 +367,100 @@ impl PrumoApp {
             .get(&Provider::Antigravity)
             .and_then(|s| s.result.as_ref())
             .is_some_and(|r| r.as_ref().is_err_and(|e| e.needs_login));
-        group(ui, Some("Conta"), |ui| {
+        group(ui, Some(i18n::settings::account_group(lang)), |ui| {
             let title = if usage_needs_login {
-                "Sem login"
+                lang.t("Sem login", "Not signed in")
             } else {
-                "Login pelo Antigravity"
+                lang.t("Login pelo Antigravity", "Signed in via Antigravity")
             };
             row(
                 ui,
                 title,
-                Some(
+                Some(lang.t(
                     "O `agy` usa a conta do app Antigravity. Para entrar ou trocar de conta, abra o Antigravity e faça login por lá.",
-                ),
+                    "`agy` uses the Antigravity app account. To sign in or switch accounts, open Antigravity and sign in there.",
+                )),
                 |_| {},
             );
         });
-        group(ui, Some("Conversas novas"), |ui| {
-            let model = self.config.agy_model.clone();
-            let mut models: Vec<(Option<String>, String)> =
-                vec![(None, "Padrão do Antigravity".to_string())];
-            models.extend(
-                DEFAULT_AGY_MODELS
-                    .iter()
-                    .map(|(v, l)| (Some(v.to_string()), l.to_string())),
-            );
-            if let Some(id) = &model
-                && !models.iter().any(|(v, _)| v.as_ref() == Some(id))
-            {
-                models.push((Some(id.clone()), id.clone()));
-            }
-            row(ui, "Modelo", None, |ui| {
-                if let Some(v) = select(ui, "agy_modelo_padrao", &model, &models) {
-                    self.actions.push(Action::SetAgyDefaultModel(v));
+        group(
+            ui,
+            Some(i18n::settings::new_conversations_group(lang)),
+            |ui| {
+                let model = self.config.agy_model.clone();
+                let mut models: Vec<(Option<String>, String)> =
+                    vec![(None, i18n::common::agy_default_model(lang).to_string())];
+                models.extend(
+                    DEFAULT_AGY_MODELS
+                        .iter()
+                        .map(|(v, l)| (Some(v.to_string()), l.to_string())),
+                );
+                if let Some(id) = &model
+                    && !models.iter().any(|(v, _)| v.as_ref() == Some(id))
+                {
+                    models.push((Some(id.clone()), id.clone()));
                 }
-            });
-            divider(ui);
-            let effort = self.config.agy_effort.clone();
-            let mut efforts: Vec<(Option<String>, String)> = vec![(None, "Padrão".to_string())];
-            efforts.extend(
-                DEFAULT_AGY_EFFORTS
-                    .iter()
-                    .map(|(v, l)| (Some(v.to_string()), l.to_string())),
-            );
-            if let Some(id) = &effort
-                && !efforts.iter().any(|(v, _)| v.as_ref() == Some(id))
-            {
-                efforts.push((Some(id.clone()), id.clone()));
-            }
-            row(ui, "Esforço", None, |ui| {
-                if let Some(v) = select(ui, "agy_esforco_padrao", &effort, &efforts) {
-                    self.actions.push(Action::SetAgyDefaultEffort(v));
-                }
-            });
-            divider(ui);
-            let mode = self.config.agy_permission_mode.clone();
-            let modes: Vec<(String, String)> = MODES
-                .iter()
-                .map(|(v, l)| (v.to_string(), l.to_string()))
-                .collect();
-            row(
-                ui,
-                "Permissões",
-                Some("O que o Antigravity pode fazer sem pedir."),
-                |ui| {
-                    if let Some(v) = select(ui, "agy_modo_padrao", &mode, &modes) {
-                        self.actions.push(Action::SetAgyDefaultMode(v));
+                row(ui, i18n::common::model(lang), None, |ui| {
+                    if let Some(v) = select(ui, "agy_modelo_padrao", &model, &models) {
+                        self.actions.push(Action::SetAgyDefaultModel(v));
                     }
-                },
-            );
-        });
+                });
+                divider(ui);
+                let effort = self.config.agy_effort.clone();
+                let mut efforts: Vec<(Option<String>, String)> =
+                    vec![(None, i18n::common::default_label(lang).to_string())];
+                efforts.extend(
+                    DEFAULT_AGY_EFFORTS
+                        .iter()
+                        .map(|(v, l)| (Some(v.to_string()), l.to_string())),
+                );
+                if let Some(id) = &effort
+                    && !efforts.iter().any(|(v, _)| v.as_ref() == Some(id))
+                {
+                    efforts.push((Some(id.clone()), id.clone()));
+                }
+                row(ui, i18n::common::effort(lang), None, |ui| {
+                    if let Some(v) = select(ui, "agy_esforco_padrao", &effort, &efforts) {
+                        self.actions.push(Action::SetAgyDefaultEffort(v));
+                    }
+                });
+                divider(ui);
+                let mode = self.config.agy_permission_mode.clone();
+                let modes: Vec<(String, String)> = MODES
+                    .iter()
+                    .map(|(v, _)| {
+                        (
+                            v.to_string(),
+                            i18n::common::permission_mode_label(lang, v).to_string(),
+                        )
+                    })
+                    .collect();
+                row(
+                    ui,
+                    i18n::common::permissions(lang),
+                    Some(lang.t(
+                        "O que o Antigravity pode fazer sem pedir.",
+                        "What Antigravity can do without asking.",
+                    )),
+                    |ui| {
+                        if let Some(v) = select(ui, "agy_modo_padrao", &mode, &modes) {
+                            self.actions.push(Action::SetAgyDefaultMode(v));
+                        }
+                    },
+                );
+            },
+        );
     }
 
     pub(super) fn page_codex(&mut self, ui: &mut Ui) {
+        let lang = self.config.language;
         page_title(
             ui,
             "Codex",
-            "Conta e padrão das conversas novas. O Prumo consulta o app-server e usa o CLI oficial para entrar ou sair; credenciais não são lidas.",
+            lang.t(
+                "Conta e padrão das conversas novas. O Prumo consulta o app-server e usa o CLI oficial para entrar ou sair; credenciais não são lidas.",
+                "Account and defaults for new conversations. Prumo queries app-server and uses the official CLI to sign in or out; credentials are not read.",
+            ),
         );
         ui.add_space(16.0);
         let ctx = ui.ctx().clone();
@@ -350,9 +474,9 @@ impl PrumoApp {
         let busy = self.codex_account.busy.is_some();
         let mut login = false;
         let mut logout = false;
-        group(ui, Some("Conta"), |ui| {
+        group(ui, Some(i18n::settings::account_group(lang)), |ui| {
             match &self.codex_account.status {
-                None => row(ui, "Verificando a conta...", None, |ui| {
+                None => row(ui, i18n::settings::checking_account(lang), None, |ui| {
                     ui.add(egui::Spinner::new().size(14.0));
                 }),
                 Some(Ok(status)) if status.logged_in => {
@@ -361,40 +485,65 @@ impl PrumoApp {
                         parts.push(email.clone());
                     }
                     if let Some(plan) = &status.plan_type {
-                        parts.push(format!("Plano {plan}"));
+                        parts.push(i18n::settings::plan_label(lang, &plan));
                     }
                     if let Some(workspace) = &status.workspace_name {
                         parts.push(workspace.clone());
                     }
                     if usage_needs_login {
-                        parts.push("a sessão das cotas precisa entrar de novo".into());
+                        parts.push(
+                            lang.t(
+                                "a sessão das cotas precisa entrar de novo",
+                                "quota session needs to sign in again",
+                            )
+                            .into(),
+                        );
                     }
                     let title = if usage_needs_login {
-                        "Sessão expirada"
+                        i18n::settings::session_expired(lang)
                     } else {
-                        "Conectado"
+                        i18n::settings::connected(lang)
                     };
                     row(ui, title, Some(&parts.join(" · ")), |ui| {
                         if usage_needs_login {
-                            login = style::primary_button(ui, "Entrar de novo", !busy).clicked();
+                            login = style::primary_button(
+                                ui,
+                                i18n::settings::sign_in_again(lang),
+                                !busy,
+                            )
+                            .clicked();
                         }
                         logout = ui
-                            .add_enabled_ui(!busy, |ui| style::secondary_button(ui, "Sair"))
+                            .add_enabled_ui(!busy, |ui| {
+                                style::secondary_button(ui, i18n::settings::sign_out(lang))
+                            })
                             .inner
                             .clicked();
                     });
                 }
                 Some(Ok(_)) => row(
                     ui,
-                    "Desconectado",
-                    Some("Entre para usar o chat e consultar as cotas do Codex."),
-                    |ui| login = style::primary_button(ui, "Entrar", !busy).clicked(),
+                    i18n::settings::disconnected(lang),
+                    Some(lang.t(
+                        "Entre para usar o chat e consultar as cotas do Codex.",
+                        "Sign in to use chat and view Codex quotas.",
+                    )),
+                    |ui| {
+                        login = style::primary_button(ui, i18n::settings::sign_in(lang), !busy)
+                            .clicked()
+                    },
                 ),
                 Some(Err(error)) => {
                     let message = error.message.clone();
-                    row(ui, "Não deu para ler a conta", Some(&message), |ui| {
-                        login = style::primary_button(ui, "Entrar", !busy).clicked()
-                    });
+                    row(
+                        ui,
+                        i18n::settings::account_read_error(lang),
+                        Some(&message),
+                        |ui| {
+                            login = style::primary_button(ui, i18n::settings::sign_in(lang), !busy)
+                                .clicked()
+                        },
+                    );
                 }
             }
             if let Some(message) = self.codex_account.busy {
@@ -418,12 +567,12 @@ impl PrumoApp {
             }
         });
         if login {
-            self.codex_account.login(&ctx, binary.clone());
+            self.codex_account.login(&ctx, binary.clone(), lang);
         }
         if logout {
-            self.codex_account.logout(&ctx, binary);
+            self.codex_account.logout(&ctx, binary, lang);
         }
-        group(ui, Some("Executável"), |ui| {
+        group(ui, Some(lang.t("Executável", "Executable")), |ui| {
             if self.codex_account.binary_draft.is_empty()
                 && let Some(path) = &self.config.codex_binary
             {
@@ -431,8 +580,11 @@ impl PrumoApp {
             }
             let response = row_text(
                 ui,
-                "Caminho do codex",
-                Some("Deixe vazio para localizar a instalação automaticamente."),
+                lang.t("Caminho do codex", "Codex path"),
+                Some(lang.t(
+                    "Deixe vazio para localizar a instalação automaticamente.",
+                    "Leave empty to locate the installation automatically.",
+                )),
                 &mut self.codex_account.binary_draft,
             );
             if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
@@ -442,58 +594,77 @@ impl PrumoApp {
                 ));
             }
         });
-        group(ui, Some("Conversas novas"), |ui| {
-            let model = self.config.codex_model.clone();
-            row(ui, "Modelo", None, |ui| {
-                let options = vec![(None, "Padrão do Codex".to_string())];
-                if let Some(value) = select(ui, "codex_model_default", &model, &options) {
-                    self.actions.push(Action::SetCodexDefaultModel(value));
-                }
-            });
-            divider(ui);
-            let effort = self.config.codex_effort.clone();
-            let efforts: Vec<(Option<String>, String)> =
-                ["low", "medium", "high", "xhigh", "max", "ultra"]
-                    .into_iter()
-                    .map(|v| (Some(v.into()), v.into()))
-                    .collect();
-            row(ui, "Esforço", None, |ui| {
-                if let Some(value) = select(ui, "codex_effort_default", &effort, &efforts) {
-                    self.actions.push(Action::SetCodexDefaultEffort(value));
-                }
-            });
-            divider(ui);
-            let mode = self.config.codex_permission_mode.clone();
-            let modes: Vec<(String, String)> = MODES
-                .iter()
-                .map(|(value, label)| (value.to_string(), label.to_string()))
-                .collect();
-            row(
-                ui,
-                "Permissões",
-                Some("Modo padrão dos chats Codex."),
-                |ui| {
-                    if let Some(value) = select(ui, "codex_mode_default", &mode, &modes) {
-                        self.actions.push(Action::SetCodexDefaultMode(value));
+        group(
+            ui,
+            Some(i18n::settings::new_conversations_group(lang)),
+            |ui| {
+                let model = self.config.codex_model.clone();
+                row(ui, i18n::common::model(lang), None, |ui| {
+                    let options = vec![(None, i18n::common::codex_default_model(lang).to_string())];
+                    if let Some(value) = select(ui, "codex_model_default", &model, &options) {
+                        self.actions.push(Action::SetCodexDefaultModel(value));
                     }
-                },
-            );
-        });
+                });
+                divider(ui);
+                let effort = self.config.codex_effort.clone();
+                let efforts: Vec<(Option<String>, String)> =
+                    ["low", "medium", "high", "xhigh", "max", "ultra"]
+                        .into_iter()
+                        .map(|v| (Some(v.into()), v.into()))
+                        .collect();
+                row(ui, i18n::common::effort(lang), None, |ui| {
+                    if let Some(value) = select(ui, "codex_effort_default", &effort, &efforts) {
+                        self.actions.push(Action::SetCodexDefaultEffort(value));
+                    }
+                });
+                divider(ui);
+                let mode = self.config.codex_permission_mode.clone();
+                let modes: Vec<(String, String)> = MODES
+                    .iter()
+                    .map(|(value, _)| {
+                        (
+                            value.to_string(),
+                            i18n::common::permission_mode_label(lang, value).to_string(),
+                        )
+                    })
+                    .collect();
+                row(
+                    ui,
+                    i18n::common::permissions(lang),
+                    Some(lang.t(
+                        "Modo padrão dos chats Codex.",
+                        "Default mode for Codex chats.",
+                    )),
+                    |ui| {
+                        if let Some(value) = select(ui, "codex_mode_default", &mode, &modes) {
+                            self.actions.push(Action::SetCodexDefaultMode(value));
+                        }
+                    },
+                );
+            },
+        );
     }
 
     pub(super) fn page_github(&mut self, ui: &mut Ui) {
+        let lang = self.config.language;
         page_title(
             ui,
             "GitHub",
-            "PR, CI e issues do projeto pelo `gh`. O Git local (branch e alterações) continua sempre ligado.",
+            lang.t(
+                "PR, CI e issues do projeto pelo `gh`. O Git local (branch e alterações) continua sempre ligado.",
+                "Project PRs, CI, and issues via `gh`. Local Git (branch and changes) is always enabled.",
+            ),
         );
         ui.add_space(16.0);
         group(ui, None, |ui| {
             let mut enabled = self.config.github_enabled;
             row(
                 ui,
-                "Integrar com o GitHub",
-                Some("Usa o `gh` já autenticado nesta máquina."),
+                lang.t("Integrar com o GitHub", "Integrate with GitHub"),
+                Some(lang.t(
+                    "Usa o `gh` já autenticado nesta máquina.",
+                    "Uses `gh` already authenticated on this machine.",
+                )),
                 |ui| {
                     if style::toggle(ui, &mut enabled).changed() {
                         self.actions.push(Action::ToggleGithubEnabled);
@@ -507,136 +678,11 @@ impl PrumoApp {
                     .iter()
                     .map(|m| (*m, format!("{m} min")))
                     .collect();
-                row(ui, "Atualizar a cada", None, |ui| {
+                row(ui, i18n::settings::refresh_every(lang), None, |ui| {
                     if let Some(m) = select(ui, "intervalo_github", &current, &options) {
                         self.actions.push(Action::SetGithubRefreshMinutes(m));
                     }
                 });
-            }
-        });
-    }
-
-    pub(super) fn page_about(&mut self, ui: &mut Ui) {
-        use crate::updater::State;
-
-        page_title(
-            ui,
-            "Sobre o Prumo",
-            "Conversas do Claude, Antigravity e Codex organizadas por projeto.",
-        );
-        ui.add_space(16.0);
-        group(ui, None, |ui| {
-            row(ui, "Versão", None, |ui| {
-                ui.label(
-                    RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
-                        .font(FontId::monospace(12.5))
-                        .color(style::TEXT_SECONDARY),
-                );
-            });
-            divider(ui);
-
-            let status = match &self.app_update {
-                State::Checking => "Procurando atualizações…".into(),
-                State::UpToDate => "Você está na versão mais recente.".into(),
-                State::Available { info, error } => {
-                    let version = &info.TargetFullRelease.Version;
-                    if error.is_some() {
-                        format!("Não foi possível baixar a versão v{version}.")
-                    } else {
-                        format!("Versão v{version} disponível.")
-                    }
-                }
-                State::Downloading(version) => format!("Baixando a versão v{version}…"),
-                State::Ready(package) => {
-                    format!("Versão v{} pronta para aplicar.", package.Version)
-                }
-                State::CheckFailed(_) => "Não foi possível procurar atualizações.".into(),
-                State::Unavailable => "O atualizador está indisponível nesta cópia.".into(),
-            };
-
-            let mut control = |ui: &mut Ui| match &self.app_update {
-                State::Checking | State::Downloading(_) => {
-                    ui.add(egui::Spinner::new().size(14.0));
-                }
-                State::UpToDate | State::CheckFailed(_) => {
-                    let button = style::secondary_button(ui, "Procurar atualizações");
-                    let button = match &self.app_update {
-                        State::CheckFailed(error) => button.on_hover_text(error),
-                        _ => button,
-                    };
-                    if button.clicked() {
-                        self.actions.push(Action::CheckAppUpdate);
-                    }
-                }
-                State::Available { error, .. } => {
-                    let button = style::primary_button(ui, "Baixar atualização", true);
-                    let button = if let Some(error) = error {
-                        button.on_hover_text(error)
-                    } else {
-                        button
-                    };
-                    if button.clicked() {
-                        self.actions.push(Action::DownloadAppUpdate);
-                    }
-                }
-                State::Ready(_) => {
-                    if style::primary_button(ui, "Reiniciar para atualizar", true).clicked() {
-                        self.actions.push(Action::ApplyUpdate);
-                    }
-                }
-                State::Unavailable => {
-                    if style::secondary_button(ui, "Ver versões no GitHub").clicked() {
-                        ui.ctx()
-                            .open_url(egui::OpenUrl::new_tab(crate::updater::RELEASES_URL));
-                    }
-                }
-            };
-            if ui.available_width() >= 350.0 {
-                row(ui, "Atualizações", Some(&status), control);
-            } else {
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new("Atualizações")
-                        .size(13.5)
-                        .color(style::TEXT_PRIMARY),
-                );
-                ui.label(RichText::new(status).size(12.0).color(style::TEXT_MUTED));
-                ui.add_space(4.0);
-                control(ui);
-                ui.add_space(8.0);
-            }
-            for (title, button, path) in [
-                (
-                    "Pasta de configuração",
-                    "Abrir pasta de configuração",
-                    crate::config::config_dir(),
-                ),
-                (
-                    "Pasta de dados locais",
-                    "Abrir pasta de dados locais",
-                    crate::config::data_dir(),
-                ),
-            ] {
-                divider(ui);
-                let desc = path.as_ref().map(|p| p.to_string_lossy());
-                let mut control = |ui: &mut Ui| {
-                    ui.add_enabled_ui(path.is_some(), |ui| {
-                        if style::secondary_button(ui, button).clicked()
-                            && let Some(path) = &path
-                        {
-                            self.actions.push(Action::OpenOrCreateFolder(path.clone()));
-                        }
-                    });
-                };
-                let desc = desc.as_deref().unwrap_or("Pasta indisponível");
-                if ui.available_width() >= 400.0 {
-                    row(ui, title, Some(desc), control);
-                } else {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(desc).size(12.0).color(style::TEXT_MUTED));
-                    control(ui);
-                    ui.add_space(8.0);
-                }
             }
         });
     }

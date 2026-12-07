@@ -9,6 +9,7 @@ use eframe::egui::{
 };
 
 use crate::app::PrumoApp;
+use crate::i18n::chat as chat_i18n;
 use crate::sources::files::{ProjectFile, filter_files_ranked};
 use crate::ui::{style, widgets};
 
@@ -185,6 +186,7 @@ impl PrumoApp {
         post_cursor: usize,
     ) {
         self.mention_menu.clear_popup_rect(id);
+        let lang = self.config.language;
         let mut clicked_mention: Option<(MentionTrigger, String)> = None;
         if let Some(dir) = cwd {
             let post_mention_trigger = {
@@ -226,7 +228,7 @@ impl PrumoApp {
                         .file_name()
                         .and_then(|n| n.to_str())
                         .filter(|n| !n.is_empty())
-                        .unwrap_or("projeto");
+                        .unwrap_or(lang.t("projeto", "project"));
                     let popup_width = card_rect.width().clamp(280.0, 540.0);
                     let area_resp = egui::Area::new(ui.make_persistent_id(("mention_popup", id)))
                         .order(Order::Foreground)
@@ -248,16 +250,19 @@ impl PrumoApp {
                                             .fit_to_exact_size(egui::Vec2::splat(13.0)),
                                         );
                                         ui.label(
-                                            RichText::new(format!("Arquivos em {project_name}"))
-                                                .size(11.5)
-                                                .color(style::TEXT_SECONDARY),
+                                            RichText::new(chat_i18n::files_in_project(
+                                                lang,
+                                                project_name,
+                                            ))
+                                            .size(11.5)
+                                            .color(style::TEXT_SECONDARY),
                                         );
                                         ui.with_layout(
                                             egui::Layout::right_to_left(Align::Center),
                                             |ui| {
                                                 ui.add_space(4.0);
                                                 let right_text = if loading && files.is_empty() {
-                                                    "Indexando…".to_string()
+                                                    lang.t("Indexando…", "Indexing…").to_string()
                                                 } else {
                                                     format!("{}", matches.len())
                                                 };
@@ -281,9 +286,12 @@ impl PrumoApp {
                                         ui.horizontal(|ui| {
                                             ui.add_space(6.0);
                                             ui.label(
-                                                RichText::new("Indexando arquivos do projeto…")
-                                                    .size(12.0)
-                                                    .color(style::TEXT_MUTED),
+                                                RichText::new(lang.t(
+                                                    "Indexando arquivos do projeto…",
+                                                    "Indexing project files…",
+                                                ))
+                                                .size(12.0)
+                                                .color(style::TEXT_MUTED),
                                             );
                                         });
                                         ui.add_space(4.0);

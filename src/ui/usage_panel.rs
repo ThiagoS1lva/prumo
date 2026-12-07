@@ -5,6 +5,7 @@ use chrono::Utc;
 use eframe::egui::{self, Align2, CornerRadius, FontId, Rect, RichText, Sense, Stroke, pos2};
 
 use crate::app::{Action, PrumoApp};
+use crate::i18n::{self, Language};
 use crate::model::{Provider, cost_since};
 use crate::sources::mcp::{McpServer, McpStatus};
 use crate::time_fmt;
@@ -12,6 +13,7 @@ use crate::ui::{mcp_page, style, widgets};
 
 impl PrumoApp {
     pub(crate) fn usage_panel(&mut self, ui: &mut egui::Ui) {
+        let lang = self.config.language;
         let now = Utc::now();
         let selected_context = self
             .selected()
@@ -24,7 +26,11 @@ impl PrumoApp {
 
                 style::side_header(ui, |ui| {
                     {
-                        if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar cotas")
+                        if style::icon_button_small(
+                            ui,
+                            widgets::SolarIcon::Close,
+                            lang.t("Fechar cotas", "Close quotas"),
+                        )
                         .clicked()
                         {
                             self.side_pane = None;
@@ -32,7 +38,7 @@ impl PrumoApp {
                         if style::icon_button_small(
                             ui,
                             widgets::SolarIcon::Refresh,
-                            "Consultar as cotas agora",
+                            lang.t("Consultar as cotas agora", "Refresh quotas now"),
                         )
                         .clicked()
                         {
@@ -40,16 +46,12 @@ impl PrumoApp {
                         }
                         let latest = self.usage.values().filter_map(|s| s.at).max();
                         if let Some(at) = latest {
-                            let ago = time_fmt::compact_since(at, now);
-                            let text = if ago == "agora" {
-                                "agora".to_string()
-                            } else {
-                                format!("há {ago}")
-                            };
+                            let ago = time_fmt::compact_since_for(lang, at, now);
+                            let text = i18n::usage::short_ago(lang, &ago);
                             ui.label(RichText::new(text).size(11.0).color(style::TEXT_MUTED));
                         }
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            style::side_title(ui, "Cotas");
+                            style::side_title(ui, lang.t("Cotas", "Quotas"));
                         });
                     }
                 });
@@ -95,10 +97,16 @@ impl PrumoApp {
                                         .map(|reset| {
                                             let since = reset - window.kind.duration();
                                             let usd = cost_since(&self.claude_costs, since);
-                                            format!(
-                                                "Gasto nesta janela: {} (equivalente em API, sessões desta máquina)",
-                                                widgets::usd(usd)
-                                            )
+                                            match lang {
+                                                Language::PtBr => format!(
+                                                    "Gasto nesta janela: {} (equivalente em API, sessões desta máquina)",
+                                                    widgets::usd(usd)
+                                                ),
+                                                Language::En => format!(
+                                                    "Spent in this window: {} (API equivalent, sessions on this machine)",
+                                                    widgets::usd(usd)
+                                                ),
+                                            }
                                         });
                                     widgets::usage_bar(ui, provider, group.name.as_deref(), window, now, extra.as_deref());
                                 }
@@ -114,7 +122,10 @@ impl PrumoApp {
                             }
                             if err.needs_login {
                                 ui.add_space(4.0);
-                                let label = format!("Entrar no {}", provider.label());
+                                let label = match lang {
+                                    Language::PtBr => format!("Entrar no {}", provider.label()),
+                                    Language::En => format!("Sign in to {}", provider.label()),
+                                };
                                 if style::secondary_button(ui, label.as_str()).clicked() {
                                     self.actions.push(Action::OpenSettings(Some(
                                         crate::ui::settings::SettingsPage::for_provider(provider),
@@ -141,14 +152,17 @@ impl PrumoApp {
                     .and_then(|t| t.cost_usd);
                 style::card_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    context_row(ui, selected_context);
+                    context_row(ui, selected_context, lang);
                     if let Some(cost) = cost {
                         ui.add_space(2.0);
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new("Gasto estimado da conversa")
-                                    .size(12.0)
-                                    .color(style::TEXT_SECONDARY),
+                                RichText::new(lang.t(
+                                    "Gasto estimado da conversa",
+                                    "Estimated conversation cost",
+                                ))
+                                .size(12.0)
+                                .color(style::TEXT_SECONDARY),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -178,6 +192,7 @@ impl PrumoApp {
     }
 
     fn mcp_panel_section(&mut self, ui: &mut egui::Ui) {
+        let lang = self.config.language;
         let ctx = ui.ctx().clone();
         let selected_cwd = self.selected_cwd();
         let selected_provider = self.selected().map(|(p, _)| *p);
@@ -220,21 +235,20 @@ impl PrumoApp {
             if self.mcp.loading || self.mcp.busy.is_some() {
                 ui.add(egui::Spinner::new().size(10.0));
             } else if !visible.is_empty() {
-                let lbl = if active_count == 1 {
-                    "1 ativo".to_string()
-                } else {
-                    format!("{active_count} ativos")
-                };
+                let lbl = i18n::usage::active_count(lang, active_count);
                 ui.label(RichText::new(lbl).size(11.0).color(style::TEXT_MUTED));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if style::ghost_button(
                     ui,
-                    RichText::new("Configurar")
+                    RichText::new(lang.t("Configurar", "Configure"))
                         .size(11.5)
                         .color(style::TEXT_SECONDARY),
                 )
-                .on_hover_text("Servidores MCP nas configurações")
+                .on_hover_text(lang.t(
+                    "Servidores MCP nas configurações",
+                    "MCP servers in settings",
+                ))
                 .clicked()
                 {
                     self.actions.push(Action::OpenSettings(Some(
@@ -248,9 +262,9 @@ impl PrumoApp {
 
         if visible.is_empty() {
             let empty_text = if self.mcp.loading {
-                "Carregando servidores MCP..."
+                lang.t("Carregando servidores MCP...", "Loading MCP servers...")
             } else {
-                "Nenhum MCP configurado"
+                lang.t("Nenhum MCP configurado", "No MCP configured")
             };
             ui.label(
                 RichText::new(empty_text)
@@ -303,19 +317,29 @@ impl PrumoApp {
                         s.transport.summary()
                     );
                     if !s.tools.is_empty() {
-                        tip.push_str(&format!("\n{} ferramenta(s) em cache", s.tools.len()));
+                        tip.push_str(&match lang {
+                            Language::PtBr => format!("\n{} ferramenta(s) em cache", s.tools.len()),
+                            Language::En => format!("\n{} cached tool(s)", s.tools.len()),
+                        });
                     }
                     if s.provider == Provider::Codex {
-                        tip.push_str("\nNo Codex ainda não há controle por projeto.");
+                        tip.push_str(lang.t(
+                            "\nNo Codex ainda não há controle por projeto.",
+                            "\nCodex does not support per-project control yet.",
+                        ));
                     }
                     if s.provider == Provider::Antigravity && s.enabled {
-                        tip.push_str(
+                        tip.push_str(lang.t(
                             "\nAtivo globalmente no Antigravity (desmarcar desativa globalmente para permitir uso só por projeto).",
-                        );
+                            "\nEnabled globally in Antigravity (unchecking disables globally to allow per-project use only).",
+                        ));
                     } else if project_only_agy {
-                        tip.push_str("\nInjetado só neste projeto via ACP.");
+                        tip.push_str(lang.t(
+                            "\nInjetado só neste projeto via ACP.",
+                            "\nInjected only in this project via ACP.",
+                        ));
                     } else if let McpStatus::Error(err) = base_status {
-                        tip.push_str(&format!("\nErro: {err}"));
+                        tip.push_str(&format!("\n{}: {err}", lang.t("Erro", "Error")));
                     }
 
                     ui.horizontal(|ui| {
@@ -410,7 +434,7 @@ pub(crate) fn context_color(frac: f32, base: egui::Color32) -> egui::Color32 {
 }
 
 /// Linha de contexto na base do card: `Contexto  [====------]  357k / 1m`.
-fn context_row(ui: &mut egui::Ui, context: Option<(u64, u64)>) {
+fn context_row(ui: &mut egui::Ui, context: Option<(u64, u64)>, lang: Language) {
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), Sense::hover());
     let target = context
@@ -427,7 +451,7 @@ fn context_row(ui: &mut egui::Ui, context: Option<(u64, u64)>) {
         painter.text(
             pos2(rect.left(), rect.center().y),
             Align2::LEFT_CENTER,
-            "Contexto",
+            lang.t("Contexto", "Context"),
             font.clone(),
             style::TEXT_SECONDARY,
         );
@@ -469,13 +493,24 @@ fn context_row(ui: &mut egui::Ui, context: Option<(u64, u64)>) {
         } else {
             (used as f64 / max as f64) * 100.0
         };
-        resp.on_hover_text(format!(
-            "Contexto: {} de {} tokens ({pct:.0}%)",
-            thousands(used),
-            thousands(max),
-        ));
+        let tip = match lang {
+            Language::PtBr => format!(
+                "Contexto: {} de {} tokens ({pct:.0}%)",
+                thousands(used, lang),
+                thousands(max, lang),
+            ),
+            Language::En => format!(
+                "Context: {} of {} tokens ({pct:.0}%)",
+                thousands(used, lang),
+                thousands(max, lang),
+            ),
+        };
+        resp.on_hover_text(tip);
     } else {
-        resp.on_hover_text("Uso da janela de contexto aparece após o primeiro turno.");
+        resp.on_hover_text(lang.t(
+            "Uso da janela de contexto aparece após o primeiro turno.",
+            "Context window usage appears after the first turn.",
+        ));
     }
 }
 
@@ -494,12 +529,16 @@ pub fn compact_tokens(n: u64) -> String {
     }
 }
 
-fn thousands(n: u64) -> String {
+fn thousands(n: u64, lang: Language) -> String {
+    let sep = match lang {
+        Language::PtBr => '.',
+        Language::En => ',',
+    };
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push('.');
+            out.push(sep);
         }
         out.push(c);
     }

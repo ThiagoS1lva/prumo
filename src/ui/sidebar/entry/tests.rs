@@ -41,6 +41,7 @@ fn quadro(ctx: &egui::Context, events: Vec<egui::Event>, actions: &mut Vec<Actio
             &[],
             &HashMap::new(),
             Utc::now(),
+            crate::i18n::Language::PtBr,
             actions,
         );
     });

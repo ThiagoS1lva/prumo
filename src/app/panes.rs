@@ -466,6 +466,13 @@ impl Workspace {
         &mut self.panes
     }
 
+    /// Limpa o cache de alturas/Markdown de todos os painéis (ex.: ao trocar o idioma).
+    pub fn clear_layouts(&mut self) {
+        for pane in &mut self.panes {
+            pane.layout = Default::default();
+        }
+    }
+
     /// Painel cuja transcrição contém o ponto (no quadro atual).
     pub fn pane_containing(&self, pos: egui::Pos2) -> Option<&Pane> {
         self.panes

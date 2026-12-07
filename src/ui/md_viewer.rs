@@ -9,6 +9,7 @@ use eframe::egui::{self, Color32, CornerRadius, FontId, Margin, RichText, Stroke
 use regex::Regex;
 
 use crate::app::PrumoApp;
+use crate::i18n::chat as chat_i18n;
 use crate::ui::transcript::preserve_chat_line_breaks;
 use crate::ui::{style, widgets};
 
@@ -140,6 +141,7 @@ impl PrumoApp {
     /// Painel lateral direito com o leitor de arquivos Markdown (Estilizado / Puro).
     pub(crate) fn md_viewer_panel(&mut self, ui: &mut egui::Ui) {
         self.md_viewer.refresh_if_changed();
+        let lang = self.config.language;
 
         let active_path = self.md_viewer.active_path.clone();
         let file_name = active_path
@@ -156,14 +158,18 @@ impl PrumoApp {
         // Cabeçalho: nome do arquivo (ou as abas), Puro/Estilizado, copiar e fechar.
         style::side_header(ui, |ui| {
             {
-                if style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar leitor")
-                    .clicked()
+                if style::icon_button_small(
+                    ui,
+                    widgets::SolarIcon::Close,
+                    lang.t("Fechar leitor", "Close viewer"),
+                )
+                .clicked()
                 {
                     self.md_viewer.close();
                 }
 
-                if style::ghost_button_small(ui, "Copiar")
-                    .on_hover_text("Copiar Markdown puro")
+                if style::ghost_button_small(ui, lang.t("Copiar", "Copy"))
+                    .on_hover_text(lang.t("Copiar Markdown puro", "Copy raw Markdown"))
                     .clicked()
                 {
                     ui.ctx().copy_text(self.md_viewer.content.clone());
@@ -177,12 +183,17 @@ impl PrumoApp {
                     .inner_margin(Margin::same(2))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
-                        mode_chip(ui, "Puro", self.md_viewer.raw_mode, || {
+                        mode_chip(ui, lang.t("Puro", "Raw"), self.md_viewer.raw_mode, || {
                             self.md_viewer.raw_mode = true;
                         });
-                        mode_chip(ui, "Estilizado", !self.md_viewer.raw_mode, || {
-                            self.md_viewer.raw_mode = false;
-                        });
+                        mode_chip(
+                            ui,
+                            lang.t("Estilizado", "Rendered"),
+                            !self.md_viewer.raw_mode,
+                            || {
+                                self.md_viewer.raw_mode = false;
+                            },
+                        );
                     });
 
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -210,12 +221,13 @@ impl PrumoApp {
         let mut go_back = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let back_tip = previous
-                .as_deref()
-                .and_then(|p| p.file_name())
-                .map_or("Nenhum arquivo anterior".to_string(), |n| {
-                    format!("Voltar para {}", n.to_string_lossy())
-                });
+            let back_tip = previous.as_deref().and_then(|p| p.file_name()).map_or_else(
+                || {
+                    lang.t("Nenhum arquivo anterior", "No previous file")
+                        .to_string()
+                },
+                |n| chat_i18n::back_to_file(lang, &n.to_string_lossy()),
+            );
             let back = ui.add_enabled_ui(previous.is_some(), |ui| {
                 style::icon_button_small(ui, widgets::SolarIcon::ArrowLeft, &back_tip)
             });
@@ -223,12 +235,8 @@ impl PrumoApp {
             if let Some(at) = self.md_viewer.modified_at() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let at: chrono::DateTime<chrono::Utc> = at.into();
-                    let ago = crate::time_fmt::compact_since(at, chrono::Utc::now());
-                    let text = if ago == "agora" {
-                        "atualizado agora".to_string()
-                    } else {
-                        format!("atualizado há {ago}")
-                    };
+                    let ago = crate::time_fmt::compact_since_for(lang, at, chrono::Utc::now());
+                    let text = chat_i18n::updated_ago(lang, &ago);
                     ui.label(RichText::new(text).size(11.0).color(style::TEXT_MUTED));
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add(

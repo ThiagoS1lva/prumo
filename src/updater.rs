@@ -6,6 +6,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use eframe::egui;
 use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, sources::GithubSource};
 
+use crate::i18n::{Language, alerts as i18n_alerts};
 use crate::worker::Update;
 
 const REPO_URL: &str = "https://github.com/ThiagoS1lva/prumo";
@@ -132,10 +133,17 @@ fn run(
 }
 
 /// Fecha o app, aplica a atualização baixada e reabre.
+#[allow(dead_code)]
 pub fn apply_and_restart(package: &VelopackAsset) -> Result<(), String> {
-    let um = manager().ok_or("Atualização indisponível fora do instalador")?;
+    apply_and_restart_for(Language::PtBr, package)
+}
+
+/// Fecha o app, aplica a atualização baixada e reabre (mensagens de erro no idioma escolhido).
+#[allow(dead_code)]
+pub fn apply_and_restart_for(lang: Language, package: &VelopackAsset) -> Result<(), String> {
+    let um = manager().ok_or_else(|| i18n_alerts::updater_unavailable(lang).to_string())?;
     um.apply_updates_and_restart(package)
-        .map_err(|e| format!("Não foi possível aplicar a atualização: {e}"))
+        .map_err(|e| i18n_alerts::updater_apply_failed(lang, &e))
 }
 
 #[cfg(test)]
