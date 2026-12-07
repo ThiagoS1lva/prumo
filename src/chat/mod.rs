@@ -15,6 +15,7 @@ pub mod process;
 pub mod protocol;
 pub mod request;
 pub mod session;
+pub mod tasks;
 
 /// Modelos do seletor: `None` é o padrão do Claude Code (sem `--model`).
 pub const MODELS: [(Option<&str>, &str); 5] = [

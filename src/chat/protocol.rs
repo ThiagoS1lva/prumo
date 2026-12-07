@@ -11,6 +11,7 @@
 use serde_json::{Value, json};
 
 use super::attachment::Attachment;
+use super::tasks::{BackgroundTask, TaskKind, TaskStatus};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -28,6 +29,10 @@ pub enum Event {
     ConversationReset(String),
     /// O CLI avisou que não conseguiu gravar a transcrição em disco (ex.: disco cheio).
     SessionWritesLost,
+    /// Atualização de uma tarefa ou subagente em background.
+    TaskUpsert(Box<BackgroundTask>),
+    /// Snapshot autoritativo das tarefas em background vivas (`background_tasks_changed`).
+    TasksSnapshot(Vec<BackgroundTask>),
     /// Começou um bloco de texto da resposta (zera o texto parcial).
     TextStart,
     /// Pedaço de texto da resposta em andamento.
@@ -108,6 +113,17 @@ pub fn parse(line: &str) -> Option<Event> {
                 .filter(|id| !id.is_empty())
                 .map(|id| Event::ConversationReset(id.to_string())),
             "session_writes_lost" => Some(Event::SessionWritesLost),
+            "task_started" | "task_progress" | "task_updated" | "task_notification" => {
+                parse_task_event(&v).map(|t| Event::TaskUpsert(Box::new(t)))
+            }
+            "background_tasks_changed" => {
+                let list = v
+                    .get("tasks")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(parse_task_event).collect())
+                    .unwrap_or_default();
+                Some(Event::TasksSnapshot(list))
+            }
             _ => None,
         },
         "stream_event" => {
@@ -206,6 +222,7 @@ pub fn parse(line: &str) -> Option<Event> {
                 seven_day: window("seven_day"),
             }))
         }
+        "tool_progress" => parse_tool_progress(&v).map(|t| Event::TaskUpsert(Box::new(t))),
         "result" => Some(Event::Result {
             is_error: v.get("is_error").and_then(Value::as_bool) == Some(true),
             subtype: s(&v, "subtype"),
@@ -283,12 +300,122 @@ pub fn interrupt_request(cancel_queued: bool) -> Value {
     })
 }
 
+pub fn stop_task_request(task_id: &str) -> Value {
+    json!({
+        "subtype": "stop_task",
+        "task_id": task_id,
+    })
+}
+
 pub fn elicitation_response(request_id: &str, action: &str, content: Option<Value>) -> String {
     let mut response = json!({ "action": action });
     if let Some(c) = content {
         response["content"] = c;
     }
     control_response(request_id, response)
+}
+
+fn parse_task_event(v: &Value) -> Option<BackgroundTask> {
+    let id = v
+        .get("task_id")
+        .or_else(|| v.get("id"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let task_type = v
+        .get("task_type")
+        .or_else(|| v.get("type"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let subagent_type = v
+        .get("subagent_type")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let kind =
+        if task_type.contains("shell") || task_type.contains("bash") || task_type == "local_bash" {
+            TaskKind::Shell
+        } else if task_type.contains("hook") {
+            TaskKind::Hook
+        } else {
+            TaskKind::Subagent {
+                agent_type: subagent_type,
+            }
+        };
+    let description = v
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mut task = BackgroundTask::new(id, kind, description);
+    task.parent_id = v
+        .get("parent_task_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    task.last_tool = v
+        .get("last_tool_name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    task.summary = v
+        .get("summary")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    task.duration_ms = v.get("duration_ms").and_then(Value::as_u64);
+    task.tokens = v
+        .pointer("/usage/total_tokens")
+        .or_else(|| v.pointer("/usage/output_tokens"))
+        .and_then(Value::as_u64);
+    task.output_file = v
+        .get("output_file")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
+    task.status = match v.get("status").and_then(Value::as_str).unwrap_or("running") {
+        "completed" | "done" | "success" => TaskStatus::Done,
+        "failed" | "error" => TaskStatus::Failed,
+        "stopped" | "cancelled" | "killed" => TaskStatus::Stopped,
+        "retrying" => TaskStatus::Retrying,
+        _ => TaskStatus::Running,
+    };
+    task.can_stop = task.status.is_active();
+    Some(task)
+}
+
+fn parse_tool_progress(v: &Value) -> Option<BackgroundTask> {
+    let id = v
+        .get("tool_use_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let is_hook = id.starts_with("hook-");
+    let subagent_type = v
+        .get("subagent_type")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if !is_hook && subagent_type.is_none() && v.get("subagent_retry").is_none() {
+        return None;
+    }
+    let kind = if is_hook {
+        TaskKind::Hook
+    } else {
+        TaskKind::Subagent {
+            agent_type: subagent_type,
+        }
+    };
+    let description = v
+        .get("description")
+        .or_else(|| v.get("tool_name"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mut task = BackgroundTask::new(id, kind, description);
+    if v.get("subagent_retry").is_some_and(|r| !r.is_null()) {
+        task.status = TaskStatus::Retrying;
+    }
+    task.can_stop = !is_hook;
+    Some(task)
 }
 
 pub fn control_request(request_id: &str, request: Value) -> String {
@@ -550,5 +677,31 @@ mod tests {
             interrupt_request(true),
             json!({ "subtype": "interrupt", "cancel_queued": true })
         );
+        assert_eq!(
+            stop_task_request("t-1"),
+            json!({ "subtype": "stop_task", "task_id": "t-1" })
+        );
+
+        let started = parse(
+            r#"{"type":"system","subtype":"task_started","task_id":"t-1","parent_task_id":"p-0","task_type":"subagent","subagent_type":"research","description":"Explorar repo"}"#,
+        );
+        assert!(matches!(
+            started,
+            Some(Event::TaskUpsert(t))
+                if t.id == "t-1" && t.parent_id.as_deref() == Some("p-0") && t.can_stop
+        ));
+
+        let snap = parse(
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"t-2","task_type":"local_bash","description":"cargo test","status":"running"}]}"#,
+        );
+        assert!(matches!(snap, Some(Event::TasksSnapshot(list)) if list.len() == 1));
+
+        let retry = parse(
+            r#"{"type":"tool_progress","tool_use_id":"tu-1","subagent_type":"research","description":"Aguardando cota","subagent_retry":{"attempt":1}}"#,
+        );
+        assert!(matches!(
+            retry,
+            Some(Event::TaskUpsert(t)) if t.status == TaskStatus::Retrying
+        ));
     }
 }

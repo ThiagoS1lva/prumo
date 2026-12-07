@@ -8,6 +8,7 @@ use eframe::egui;
 use super::attachment::Attachment;
 use super::protocol::RateLimit;
 pub use super::request::RequestKind;
+use super::tasks::BackgroundTask;
 use crate::model::Provider;
 use crate::sources::claude_transcript::{DiffLine, Item};
 pub use crate::sources::commands::SlashCommand;
@@ -127,6 +128,10 @@ pub enum BackendEvent {
     SessionId(String),
     ActiveModel(String),
     ContextBreakdown(ContextBreakdown),
+    /// Atualização de uma tarefa/subagente em background.
+    TaskUpsert(Box<BackgroundTask>),
+    /// Snapshot autoritativo das tarefas em background vivas.
+    TasksSnapshot(Vec<BackgroundTask>),
     /// Modo canônico do Prumo em vigor.
     ModeChanged(String),
     /// Começou um novo bloco de texto parcial (zera o buffer).
@@ -216,6 +221,9 @@ pub trait ChatBackend {
 
     /// Aplica modelo e esforço escolhidos pelo usuário.
     fn set_model_effort(&mut self, model: Option<&str>, effort: Option<&str>, running: bool);
+
+    /// Para uma tarefa/subagente em background pelo ID, quando o provider suporta.
+    fn stop_task(&mut self, _task_id: &str) {}
 
     /// Liga ou desliga um servidor MCP ao vivo na sessão (quando suportado pelo provider).
     fn toggle_mcp(&mut self, _name: &str, _enabled: bool, _running: bool) {}

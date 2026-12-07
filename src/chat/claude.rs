@@ -142,6 +142,8 @@ impl ClaudeBackend {
                     detail: None,
                 });
             }
+            Event::TaskUpsert(task) => out.push(BackendEvent::TaskUpsert(task)),
+            Event::TasksSnapshot(tasks) => out.push(BackendEvent::TasksSnapshot(tasks)),
             Event::TextStart => out.push(BackendEvent::StreamingReset),
             Event::TextDelta(t) => out.push(BackendEvent::StreamingDelta(t)),
             Event::Assistant(v) => {
@@ -345,6 +347,12 @@ impl ChatBackend for ClaudeBackend {
     fn interrupt(&mut self) {
         if let Some(p) = &mut self.process {
             let _ = p.control(protocol::interrupt_request(true));
+        }
+    }
+
+    fn stop_task(&mut self, task_id: &str) {
+        if let Some(p) = &mut self.process {
+            let _ = p.control(protocol::stop_task_request(task_id));
         }
     }
 
