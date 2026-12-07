@@ -13,11 +13,13 @@ use super::{SourceError, probe};
 use crate::model::{Provider, ProviderUsage, UsageGroup, UsageWindow, WindowKind};
 
 pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
-    // Os MCPs que o `agy` sobe abrem consoles que piscam; na desktop invisível ninguém os vê.
-    let out = probe::run_hidden(
+    // O atualizador em segundo plano do `agy` (`--bg-updater` → `agy --version`) cria um console
+    // novo, que o Windows abre como Windows Terminal e pisca. Desligá-lo evita o filho.
+    let out = probe::run_env(
         "agy",
         &["-p", "/usage", "--output-format", "json"],
         probe_dir,
+        &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true".as_ref())],
         Duration::from_secs(60),
     )
     .map_err(|e| e.check_login(Provider::Antigravity))?;

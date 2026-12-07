@@ -52,6 +52,19 @@ pub fn run(
     finish(binary, out)
 }
 
+/// Como `run`, com variáveis de ambiente extras para o processo.
+pub fn run_env(
+    binary: &str,
+    args: &[&str],
+    cwd: &Path,
+    envs: &[(&str, &std::ffi::OsStr)],
+    timeout: Duration,
+) -> Result<String, SourceError> {
+    let out = run_with(binary, args, cwd, envs, timeout, OnTimeout::KillTree)
+        .map_err(|e| e.into_source_error(binary))?;
+    finish(binary, out)
+}
+
 fn finish(binary: &str, out: ProbeOutput) -> Result<String, SourceError> {
     if !out.success && out.stdout.trim().is_empty() {
         let code = out
