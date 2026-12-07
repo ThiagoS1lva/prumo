@@ -7,7 +7,7 @@ use crate::model::Provider;
 use crate::ui::style;
 
 use super::pane_status::{STRIP_GAP, STRIP_HEIGHT};
-use super::pane_tabs::{BarEvent, PANE_BAR_HEIGHT, pane_bar};
+use super::pane_tabs::{BarEvent, PANE_BAR_HEIGHT, pane_bar, truncated_galley};
 use super::panes::{Dir, DropZone, PaneDrag, Side, ThreadDrag, drop_zone, zone_rect};
 use super::{Action, PrumoApp};
 
@@ -99,9 +99,9 @@ impl PrumoApp {
                     rect,
                     egui::CornerRadius::same(8),
                     egui::Stroke::new(
-                        if focused { 1.5 } else { 1.0 },
+                        1.0,
                         if focused {
-                            style::PRUMO
+                            style::PRUMO.gamma_multiply(0.55)
                         } else {
                             style::BORDER_STRONG
                         },
@@ -184,7 +184,7 @@ impl PrumoApp {
         ));
         let released = ctx.input(|i| i.pointer.any_released());
         let over = rects.iter().find(|(_, r)| r.contains(pos));
-        let title = if let Some(drag) = &thread {
+        let (title, provider) = if let Some(drag) = &thread {
             let conversation = (drag.provider, drag.id.clone());
             let already_open = self.workspace.pane_with(&conversation).is_some();
             if let Some(&(idx, rect)) = over {
@@ -210,7 +210,7 @@ impl PrumoApp {
                     ));
                 }
             }
-            drag.title.clone()
+            (drag.title.clone(), Some(drag.provider))
         } else {
             let drag = pane.expect("um dos dois payloads existe");
             // Sobre o próprio painel não há o que mover; sobre os outros vale a mesma divisão.
@@ -227,23 +227,13 @@ impl PrumoApp {
                     self.actions.push(Action::MovePane(drag.from, idx, zone));
                 }
             }
-            drag.title.clone()
+            let provider = self.workspace.panes()[drag.from]
+                .conversation
+                .as_ref()
+                .map(|c| c.0);
+            (drag.title.clone(), provider)
         };
-        // Etiqueta com o título junto ao ponteiro, para o arrasto não parecer vazio.
-        let galley =
-            painter.layout_no_wrap(title, egui::FontId::proportional(13.0), style::TEXT_PRIMARY);
-        let chip = egui::Rect::from_min_size(
-            pos + egui::vec2(14.0, 14.0),
-            galley.size() + egui::vec2(16.0, 8.0),
-        );
-        painter.rect_filled(chip, 6, style::BG_SURFACE);
-        painter.rect_stroke(
-            chip,
-            6,
-            egui::Stroke::new(1.0, style::BORDER_STRONG),
-            egui::StrokeKind::Inside,
-        );
-        painter.galley(chip.min + egui::vec2(8.0, 4.0), galley, style::TEXT_PRIMARY);
+        paint_drag_card(&painter, pos, &title, provider);
     }
 
     /// Conversa solta num painel: divide, ou abre numa aba nova se for no centro (e nunca
@@ -289,6 +279,48 @@ fn zone_label(zone: DropZone, verb: &str) -> &'static str {
 }
 
 /// Realça a área que a conversa vai ocupar se soltar na zona, com o rótulo no meio dela.
+/// Cartão da conversa flutuando junto ao ponteiro (como o item da sidebar "solto" da lista):
+/// sombra, ponto do agente e título cortado.
+fn paint_drag_card(
+    painter: &egui::Painter,
+    pos: egui::Pos2,
+    title: &str,
+    provider: Option<Provider>,
+) {
+    let card = egui::Rect::from_min_size(pos + egui::vec2(12.0, 10.0), egui::vec2(250.0, 38.0));
+    painter.add(
+        egui::Shadow {
+            offset: [0, 6],
+            blur: 16,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(110),
+        }
+        .as_shape(card, 10),
+    );
+    painter.rect_filled(card, 10, style::BG_SURFACE);
+    painter.rect_stroke(
+        card,
+        10,
+        egui::Stroke::new(1.0, style::BORDER_STRONG),
+        egui::StrokeKind::Inside,
+    );
+    let mid = card.center().y;
+    let dot = provider.map_or(style::TEXT_MUTED, style::accent_of);
+    painter.circle_filled(egui::pos2(card.left() + 16.0, mid), 4.5, dot);
+    let galley = truncated_galley(
+        painter,
+        title,
+        13.0,
+        style::TEXT_PRIMARY,
+        card.width() - 42.0,
+    );
+    painter.galley(
+        egui::pos2(card.left() + 30.0, mid - galley.size().y / 2.0),
+        galley,
+        style::TEXT_PRIMARY,
+    );
+}
+
 fn paint_zone(painter: &egui::Painter, rect: egui::Rect, zone: DropZone, label: &str) {
     let target = zone_rect(rect, zone).shrink(4.0);
     painter.rect_filled(target, 8, style::PRUMO.gamma_multiply(0.16));

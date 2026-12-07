@@ -35,12 +35,16 @@ pub struct TranscriptLayout {
 
 impl TranscriptLayout {
     /// Esquece as medidas ao trocar de conversa, de largura ou de filtro de raciocínio.
-    pub(super) fn prepare(&mut self, id: &str, show_thinking: bool, width: f32) {
+    ///
+    /// Com `resizing` (arrasto de divisor, a largura muda a cada quadro) as alturas antigas
+    /// continuam valendo para pular o que está fora da tela: apagá-las a cada quadro obrigava a
+    /// desenhar a transcrição inteira. Ao soltar o divisor, a largura final refaz as medidas.
+    pub(super) fn prepare(&mut self, id: &str, show_thinking: bool, width: f32, resizing: bool) {
         let width = width.round() as u32;
         if self
             .key
             .as_ref()
-            .is_some_and(|(k, t, w)| k == id && *t == show_thinking && *w == width)
+            .is_some_and(|(k, t, w)| k == id && *t == show_thinking && (*w == width || resizing))
         {
             return;
         }
@@ -273,6 +277,18 @@ mod tests {
     }
 
     #[test]
+    fn largura_nova_durante_o_arrasto_mantem_as_alturas() {
+        let mut layout = TranscriptLayout::default();
+        layout.prepare("c", true, 600.0, false);
+        layout.set_height(0, 1, 40.0);
+        layout.set_height(0, 1, 40.0);
+        layout.prepare("c", true, 580.0, true);
+        assert_eq!(layout.height(0, 1), Some(40.0), "arrastando: mantém");
+        layout.prepare("c", true, 560.0, false);
+        assert_eq!(layout.height(0, 1), None, "solto: refaz as medidas");
+    }
+
+    #[test]
     fn agrupa_acoes_seguidas_e_deixa_acao_sozinha_como_esta() {
         let items = [
             assistant(),
@@ -400,7 +416,7 @@ mod tests {
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
                         column(ui, |ui| {
-                            layout.prepare("t", true, ui.available_width());
+                            layout.prepare("t", true, ui.available_width(), false);
                             items_ui(
                                 ui,
                                 &visible,
@@ -521,7 +537,7 @@ mod bench {
                         .stick_to_bottom(true)
                         .show(&mut child, |ui| {
                             column(ui, |ui| {
-                                layout.prepare("bench", true, ui.available_width());
+                                layout.prepare("bench", true, ui.available_width(), false);
                                 items_ui(
                                     ui,
                                     &visible,

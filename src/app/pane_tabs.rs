@@ -475,7 +475,7 @@ fn draw_tab(
         style::TEXT_PRIMARY,
     );
 
-    if close_resp.is_some_and(|r| r.clicked()) || (closable && resp.middle_clicked()) {
+    if close_resp.is_some_and(|r| r.clicked()) || resp.middle_clicked() {
         TabEvent::Close
     } else if resp.clicked() {
         TabEvent::Activate

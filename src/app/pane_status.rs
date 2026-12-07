@@ -191,7 +191,7 @@ fn draw_chip(
     let state = state_label(chip.status);
     let awaiting = matches!(chip.status, TabStatus::Awaiting(_));
     let (fill, stroke) = if chip.current {
-        (style::BG_SURFACE, style::PRUMO)
+        (style::BG_SURFACE, style::PRUMO.gamma_multiply(0.55))
     } else if awaiting {
         (
             style::AMBER.gamma_multiply(0.1),

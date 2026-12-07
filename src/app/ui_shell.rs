@@ -156,7 +156,7 @@ impl eframe::App for PrumoApp {
                         .inner_margin(egui::Margin::symmetric(14, 12))
                         .show(ui, |ui| {
                             ui.set_min_size(ui.available_size());
-                            self.side_pane_toolbar(ui, 0.0);
+                            self.side_pane_toolbar(ui, 0.0, false);
                             match pane {
                                 SidePane::Files => self.side_panel(ui),
                                 SidePane::Github => self.github_panel(ui),
@@ -210,7 +210,7 @@ impl eframe::App for PrumoApp {
                     if pane.is_none() {
                         // Mesmo alinhamento de quando a barra está dentro do painel direito.
                         ui.add_space(4.0);
-                        self.side_pane_toolbar(ui, 6.0);
+                        self.side_pane_toolbar(ui, 6.0, true);
                     }
                     self.central(ui, &ctx);
                 });

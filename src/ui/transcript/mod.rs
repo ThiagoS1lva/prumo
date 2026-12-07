@@ -226,7 +226,9 @@ impl PrumoApp {
                     {
                         want_all = true;
                     }
-                    transcript_layout.prepare(id, show_thinking, ui.available_width());
+                    // Arrastar um divisor muda a largura a cada quadro: veja `prepare`.
+                    let resizing = ui.ctx().dragged_id().is_some();
+                    transcript_layout.prepare(id, show_thinking, ui.available_width(), resizing);
                     // Agente agindo agora (rodando e sem texto chegando): o último grupo de
                     // ações mostra no cabeçalho o que está em andamento.
                     let live = loaded.is_none()

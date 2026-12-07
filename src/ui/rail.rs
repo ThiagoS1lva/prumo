@@ -12,6 +12,8 @@ use crate::ui::widgets::{self, SolarIcon};
 
 pub const RAIL_WIDTH: f32 = 48.0;
 const BUTTON: f32 = 34.0;
+/// Botões da barra do painel lateral (mais baixa que a faixa de projetos).
+const TOOLBAR_BUTTON: f32 = 28.0;
 
 /// Marcador no canto de um botão da faixa.
 enum Badge {
@@ -88,10 +90,14 @@ impl PrumoApp {
         });
     }
 
-    pub(crate) fn side_pane_toolbar(&mut self, ui: &mut Ui, inset: f32) {
+    /// Botões do painel lateral. `compact` encolhe a barra quando ela divide a coluna com as
+    /// conversas (sem painel lateral aberto).
+    pub(crate) fn side_pane_toolbar(&mut self, ui: &mut Ui, inset: f32, compact: bool) {
         let before = self.side_pane;
+        // Mesmo tamanho aberto ou fechado: os botões não saem do lugar ao alternar o painel.
+        let size = TOOLBAR_BUTTON;
         let layout = egui::Layout::right_to_left(egui::Align::Center);
-        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), BUTTON), layout, |ui| {
+        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), size), layout, |ui| {
             ui.add_space(inset);
             ui.spacing_mut().item_spacing.x = 2.0;
             let changed = self
@@ -104,6 +110,7 @@ impl PrumoApp {
                 && !(self.md_viewer.open && self.changes.show_markdown);
             if pane_button(
                 ui,
+                size,
                 SolarIcon::Changes,
                 files_shown,
                 "Alterações (Ctrl+Shift+G)",
@@ -131,6 +138,7 @@ impl PrumoApp {
             };
             if pane_button(
                 ui,
+                size,
                 SolarIcon::Github,
                 self.side_pane == Some(SidePane::Github),
                 gh_hover,
@@ -145,6 +153,7 @@ impl PrumoApp {
 
             if pane_button(
                 ui,
+                size,
                 SolarIcon::Gauge,
                 self.side_pane == Some(SidePane::Usage),
                 "Cotas e contexto",
@@ -156,6 +165,7 @@ impl PrumoApp {
             }
             if pane_button(
                 ui,
+                size,
                 SolarIcon::Run,
                 self.side_pane == Some(SidePane::Terminal),
                 "Terminal",
@@ -169,7 +179,9 @@ impl PrumoApp {
         if self.side_pane != before {
             ui.ctx().request_repaint();
         }
-        ui.add_space(4.0);
+        if !compact {
+            ui.add_space(4.0);
+        }
     }
 }
 
@@ -181,8 +193,15 @@ fn rail_button(ui: &mut Ui, icon: SolarIcon, active: bool, tip: &str, badge: Bad
     navigation_button(ui, rect, icon, active, tip, badge, Some(rail.left()))
 }
 
-fn pane_button(ui: &mut Ui, icon: SolarIcon, active: bool, tip: &str, badge: Badge) -> Response {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(BUTTON), Sense::hover());
+fn pane_button(
+    ui: &mut Ui,
+    size: f32,
+    icon: SolarIcon,
+    active: bool,
+    tip: &str,
+    badge: Badge,
+) -> Response {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     navigation_button(ui, rect, icon, active, tip, badge, None)
 }
 
