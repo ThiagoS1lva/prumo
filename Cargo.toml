@@ -1,6 +1,6 @@
 [package]
 name = "prumo"
-version = "0.17.0"
+version = "0.18.0"
 edition = "2024"
 description = "ADE minimalista: conversas do Claude, Antigravity e Codex por projeto e o ritmo (pace) das cotas."
 publish = false
