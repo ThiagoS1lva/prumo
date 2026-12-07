@@ -29,14 +29,8 @@ fn salvos() -> SavedPanes {
             b: Box::new(Layout::Leaf(1)),
         }),
         panes: vec![
-            SavedPane {
-                provider: Provider::Claude,
-                id: "a".into(),
-            },
-            SavedPane {
-                provider: Provider::Codex,
-                id: "b".into(),
-            },
+            SavedPane::new(Provider::Claude, "a"),
+            SavedPane::new(Provider::Codex, "b"),
         ],
     }
 }

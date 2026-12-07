@@ -192,6 +192,7 @@ impl eframe::App for PrumoApp {
         if self.confirm_delete.is_some() {
             self.delete_dialog(&ctx);
         }
+        self.tab_close_dialog(&ctx);
 
         self.sync_panes_config(&ctx);
         self.workspace.clear_rects();

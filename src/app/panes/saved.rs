@@ -8,15 +8,58 @@ use crate::model::Provider;
 
 use super::{Conversation, Layout, MAX_PANES, Pane, Workspace};
 
-/// Uma conversa aberta num painel.
+/// Uma conversa numa aba.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SavedPane {
+pub struct SavedTab {
     pub provider: Provider,
     pub id: String,
 }
 
-/// Tabela `[paineis]` do `config.toml`. Só vale com dois ou mais painéis: com um só, o app abre
-/// sem conversa selecionada, como sempre abriu.
+/// Um painel: a conversa à vista e, com mais de uma aba, a lista delas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPane {
+    /// Conversa da aba ativa.
+    pub provider: Provider,
+    pub id: String,
+    /// Todas as abas, na ordem (só com mais de uma; a ativa também está aqui).
+    #[serde(default, rename = "aba", skip_serializing_if = "Vec::is_empty")]
+    pub tabs: Vec<SavedTab>,
+    /// Posição da aba ativa em `tabs`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub active: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+impl SavedPane {
+    #[cfg(test)]
+    pub fn new(provider: Provider, id: impl Into<String>) -> Self {
+        Self {
+            provider,
+            id: id.into(),
+            tabs: Vec::new(),
+            active: 0,
+        }
+    }
+
+    /// As conversas do painel, na ordem das abas, e qual está ativa.
+    fn conversations(&self) -> (Vec<Conversation>, usize) {
+        if self.tabs.is_empty() {
+            return (vec![(self.provider, self.id.clone())], 0);
+        }
+        let list = self
+            .tabs
+            .iter()
+            .map(|t| (t.provider, t.id.clone()))
+            .collect();
+        (list, self.active.min(self.tabs.len() - 1))
+    }
+}
+
+/// Tabela `[paineis]` do `config.toml`. Só vale com dois ou mais painéis, ou com um painel de
+/// várias abas: com uma conversa só, o app abre sem conversa selecionada, como sempre abriu.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct SavedPanes {
     /// Índice (em `panes`) do painel que estava em foco.
@@ -52,19 +95,38 @@ impl Layout {
     }
 }
 
+impl Pane {
+    /// Conversas das abas (as abas vazias não entram) e a posição da ativa entre elas.
+    fn saved_conversations(&self) -> (Vec<Conversation>, usize) {
+        let list: Vec<Conversation> = (0..self.tab_count())
+            .filter_map(|k| self.tab_conversation(k).cloned())
+            .collect();
+        let active = self
+            .conversation
+            .as_ref()
+            .and_then(|c| list.iter().position(|x| x == c))
+            .unwrap_or(0);
+        (list, active)
+    }
+}
+
 impl Workspace {
     /// O que vai para o `config.toml`: só os painéis com conversa (um painel vazio não tem o que
-    /// reabrir) e só com dois ou mais.
+    /// reabrir) e só com dois ou mais painéis ou com abas.
     pub fn to_saved(&self) -> SavedPanes {
-        let filled: Vec<usize> = (0..self.panes.len())
-            .filter(|&i| self.panes[i].conversation.is_some())
+        let saved: Vec<(usize, Vec<Conversation>, usize)> = (0..self.panes.len())
+            .filter_map(|i| {
+                let (list, active) = self.panes[i].saved_conversations();
+                (!list.is_empty()).then_some((i, list, active))
+            })
             .collect();
-        if filled.len() < 2 {
+        if saved.len() < 2 && !saved.iter().any(|(_, list, _)| list.len() > 1) {
             return SavedPanes::default();
         }
+        let filled: Vec<usize> = saved.iter().map(|(i, _, _)| *i).collect();
         let mut layout = self.layout.clone();
         for idx in (0..self.panes.len()).rev() {
-            if self.panes[idx].conversation.is_none() {
+            if !filled.contains(&idx) {
                 let Some(rest) = layout.remove(idx) else {
                     return SavedPanes::default();
                 };
@@ -76,21 +138,35 @@ impl Workspace {
         SavedPanes {
             focus,
             layout: Some(layout),
-            panes: filled
-                .iter()
-                .filter_map(|&i| self.panes[i].conversation.clone())
-                .map(|(provider, id)| SavedPane { provider, id })
+            panes: saved
+                .into_iter()
+                .map(|(_, list, active)| {
+                    let (provider, id) = list[active].clone();
+                    let tabs = if list.len() > 1 {
+                        list.into_iter()
+                            .map(|(provider, id)| SavedTab { provider, id })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    SavedPane {
+                        provider,
+                        id,
+                        tabs,
+                        active,
+                    }
+                })
                 .collect(),
         }
     }
 
     /// Refaz os painéis do `config.toml`. `exists` diz se a conversa ainda existe (não foi
     /// apagada nem arquivada); as que não existem somem e a divisão se recolhe. `None` quando
-    /// não há o que restaurar (menos de dois painéis salvos ou divisão inconsistente): o app abre
-    /// com um painel só.
+    /// não há o que restaurar (menos de dois painéis salvos, sem abas, ou divisão inconsistente):
+    /// o app abre com um painel só.
     pub fn from_saved(saved: &SavedPanes, exists: impl Fn(&Conversation) -> bool) -> Option<Self> {
         let n = saved.panes.len();
-        if !(2..=MAX_PANES).contains(&n) {
+        if n == 0 || n > MAX_PANES || (n == 1 && saved.panes[0].tabs.len() < 2) {
             return None;
         }
         let mut layout = saved.layout.clone()?;
@@ -105,9 +181,24 @@ impl Workspace {
             panes: saved
                 .panes
                 .iter()
-                .map(|p| Pane {
-                    conversation: Some((p.provider, p.id.clone())),
-                    ..Pane::default()
+                .map(|p| {
+                    // Só ficam as abas cuja conversa ainda existe; se a ativa sumiu, vale a
+                    // próxima viva (ou a última).
+                    let (list, active) = p.conversations();
+                    let alive: Vec<bool> = list.iter().map(&exists).collect();
+                    let shown = (active..list.len())
+                        .chain((0..active).rev())
+                        .find(|&k| alive[k]);
+                    let Some(shown) = shown else {
+                        return Pane::default();
+                    };
+                    let position = alive[..shown].iter().filter(|a| **a).count();
+                    let kept = list
+                        .into_iter()
+                        .zip(alive)
+                        .filter_map(|(c, a)| a.then_some(c))
+                        .collect();
+                    Pane::with_tabs(kept, position)
                 })
                 .collect(),
             layout,
@@ -116,8 +207,7 @@ impl Workspace {
             rects: Vec::new(),
         };
         for idx in (0..n).rev() {
-            let alive = ws.panes[idx].conversation.as_ref().is_some_and(&exists);
-            if alive {
+            if ws.panes[idx].conversation.is_some() {
                 continue;
             }
             if ws.panes.len() > 1 {

@@ -175,8 +175,9 @@ fn janela_apertada_recusa_dividir_de_novo_em_vez_de_espremer() {
     let antes = app.workspace.pane_count();
     app.workspace
         .place((Provider::Codex, "novo".into()), 0, DropZone::Right);
-    // Sem espaço lado a lado, a conversa substitui a do painel em vez de espremer os outros.
+    // Sem espaço lado a lado, a conversa vira uma aba do painel em vez de espremer os outros.
     assert_eq!(app.workspace.pane_count(), antes);
+    assert_eq!(app.workspace.panes()[0].tab_count(), 2);
     assert_eq!(
         app.workspace.panes()[0].conversation,
         Some((Provider::Codex, "novo".into()))

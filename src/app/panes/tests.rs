@@ -219,14 +219,14 @@ fn soltar_a_direita_abre_o_painel_novo_depois_do_atual() {
 }
 
 #[test]
-fn soltar_no_meio_ou_sem_espaco_substitui_a_conversa_do_painel() {
+fn soltar_no_meio_ou_sem_espaco_abre_aba_e_painel_vazio_recebe_a_conversa() {
     let mut ws = Workspace::default();
     ws.set_selected_for_test(conv("a"));
     ws.place(conv("b"), 0, DropZone::Center);
     assert_eq!(ws.pane_count(), 1);
     assert_eq!(ws.focused().conversation, Some(conv("b")));
 
-    // No máximo de painéis, soltar nas bordas também substitui o painel alvo.
+    // No máximo de painéis, soltar nas bordas abre uma aba no painel alvo.
     let mut ws = cheio();
     ws.place(conv("novo"), 0, DropZone::Left);
     assert_eq!(ws.pane_count(), MAX_PANES);
@@ -381,10 +381,7 @@ fn foco_salvo_acompanha_o_indice_depois_de_tirar_painel_vazio() {
             }),
         }),
         panes: ["a", "b", "c"]
-            .map(|id| saved::SavedPane {
-                provider: Provider::Claude,
-                id: id.into(),
-            })
+            .map(|id| saved::SavedPane::new(Provider::Claude, id))
             .to_vec(),
     };
     let ws = Workspace::from_saved(&saved, |(_, id)| id != "b").expect("restaura");
@@ -468,7 +465,6 @@ fn painel_pequeno_demais_recusa_dividir_e_a_zona_vira_substituir() {
         drop_zone(pequeno, egui::pos2(250.0, 10.0), true),
         DropZone::Center
     );
-    assert!(!can_split_rect(pequeno, true));
     let largo = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 300.0));
     assert_eq!(
         drop_zone(largo, egui::pos2(10.0, 150.0), true),
@@ -611,10 +607,7 @@ fn grade_salva_e_restaurada_mantem_a_direcao_dos_divisores() {
 #[test]
 fn mais_de_quatro_paineis_salvos_abrem_com_um_so() {
     let mut saved = cheio().to_saved();
-    saved.panes.push(SavedPane {
-        provider: Provider::Claude,
-        id: "e".into(),
-    });
+    saved.panes.push(SavedPane::new(Provider::Claude, "e"));
     assert!(Workspace::from_saved(&saved, |_| true).is_none());
 }
 

@@ -58,7 +58,7 @@ pub enum DropZone {
 }
 
 impl DropZone {
-    /// Direção da divisão que esta zona cria (`None` no centro, que só substitui).
+    /// Direção da divisão que esta zona cria (`None` no centro, que abre uma aba).
     pub fn dir(self) -> Option<Dir> {
         match self {
             DropZone::Left | DropZone::Right => Some(Dir::Row),
@@ -150,9 +150,9 @@ pub fn neighbor(rects: &[(usize, egui::Rect)], from: usize, side: Side) -> Optio
         .map(|(i, _, _)| i)
 }
 
-/// Zona sob o ponteiro: terços das bordas dividem; o meio substitui. Os lados têm preferência
+/// Zona sob o ponteiro: terços das bordas dividem; o meio abre uma aba. Os lados têm preferência
 /// nos cantos. Sem espaço para dividir (máximo de painéis, ou o painel é pequeno demais para
-/// dois), a zona vira o centro e o painel inteiro substitui.
+/// dois), a zona vira o centro e a conversa abre numa aba do painel.
 pub fn drop_zone(rect: egui::Rect, pos: egui::Pos2, can_split: bool) -> DropZone {
     let tx = (pos.x - rect.left()) / rect.width().max(1.0);
     let ty = (pos.y - rect.top()) / rect.height().max(1.0);
@@ -171,11 +171,6 @@ pub fn drop_zone(rect: egui::Rect, pos: egui::Pos2, can_split: bool) -> DropZone
         Some(dir) if can_split && dir.fits(rect) => zone,
         _ => DropZone::Center,
     }
-}
-
-/// Dá para dividir este painel em alguma direção?
-pub fn can_split_rect(rect: egui::Rect, can_split: bool) -> bool {
-    can_split && (Dir::Row.fits(rect) || Dir::Column.fits(rect))
 }
 
 /// Área que a conversa vai ocupar se soltar nesta zona (para o realce durante o arrasto).
@@ -218,6 +213,10 @@ pub struct Pane {
     pub transcript_rect: Option<egui::Rect>,
     /// Alturas medidas dos itens da transcrição (pula os fora da tela) e Markdown já formatado.
     pub layout: TranscriptLayout,
+    /// Abas do painel, na ordem da barra (vazio com uma aba só). Os campos acima são os da aba
+    /// ativa; o lugar dela aqui é um `Tab` vazio. Veja `panes/tabs.rs`.
+    tabs: Vec<Tab>,
+    active: usize,
 }
 
 /// Como os painéis se dividem na tela: uma folha é um painel (índice em `Workspace::panes`).
@@ -474,38 +473,6 @@ impl Workspace {
             .find(|p| p.transcript_rect.is_some_and(|r| r.contains(pos)))
     }
 
-    /// Índice do painel que mostra a conversa `id`, ou o em foco se nenhum a mostra.
-    fn pane_index_for(&self, id: &str) -> usize {
-        self.panes
-            .iter()
-            .position(|p| p.conversation.as_ref().is_some_and(|(_, c)| c == id))
-            .unwrap_or(self.focused)
-    }
-
-    /// Compositor ocioso da conversa `id` (o do painel que a mostra).
-    pub fn idle(&self, id: &str) -> &IdleComposer {
-        &self.panes[self.pane_index_for(id)].idle
-    }
-
-    pub fn idle_mut(&mut self, id: &str) -> &mut IdleComposer {
-        let idx = self.pane_index_for(id);
-        &mut self.panes[idx].idle
-    }
-
-    /// Listas de anexos de todos os painéis (o preparo de uma imagem termina em qualquer uma).
-    pub fn idle_attachment_lists_mut(
-        &mut self,
-    ) -> impl Iterator<Item = &mut Vec<PendingAttachment>> {
-        self.panes.iter_mut().map(|p| &mut p.idle.attachments)
-    }
-
-    /// Painel que já mostra a conversa: uma conversa só pode estar em um lugar.
-    pub fn pane_with(&self, conversation: &Conversation) -> Option<usize> {
-        self.panes
-            .iter()
-            .position(|p| p.conversation.as_ref() == Some(conversation))
-    }
-
     /// Esquece a área de todas as transcrições; cada painel a preenche de novo ao desenhar.
     pub fn clear_rects(&mut self) {
         for pane in &mut self.panes {
@@ -547,11 +514,11 @@ impl Workspace {
     }
 
     /// Mostra a conversa no painel `target`, conforme a zona onde foi solta, e dá o foco a ela.
-    /// Se já estiver aberta em algum painel, só leva o foco até ele (nunca duplica a sessão).
-    /// Sem espaço para dividir, a conversa substitui a do painel. Devolve o painel que a mostra.
+    /// Se já estiver aberta em algum painel ou aba, só a leva à vista (nunca duplica a sessão).
+    /// No centro, ou sem espaço para dividir, vira uma aba nova do painel (ou ocupa o painel se
+    /// ele estava vazio). Devolve o painel que a mostra.
     pub fn place(&mut self, conversation: Conversation, target: usize, zone: DropZone) -> usize {
-        if let Some(idx) = self.pane_with(&conversation) {
-            self.focused = idx;
+        if let Some(idx) = self.reveal(&conversation) {
             return idx;
         }
         let target = target.min(self.panes.len() - 1);
@@ -568,14 +535,18 @@ impl Workspace {
             return new;
         }
         let pane = &mut self.panes[target];
-        pane.conversation = Some(conversation);
-        pane.transcript = None;
+        if pane.conversation.is_some() {
+            pane.push_tab(Some(conversation));
+        } else {
+            pane.conversation = Some(conversation);
+            pane.transcript = None;
+        }
         self.focused = target;
         target
     }
 
     /// Painel que ocupa o lugar de uma conversa nova "ao lado": um painel vazio à direita do que
-    /// está em foco ou, no máximo de painéis, o que não está em foco, esvaziado.
+    /// está em foco ou, no máximo de painéis, uma aba vazia no que não está em foco.
     pub fn open_empty_beside(&mut self) -> usize {
         if let Some(dir) = self.free_direction() {
             let new = self.panes.len();
@@ -586,8 +557,9 @@ impl Workspace {
         }
         let target = self.other_pane();
         let pane = &mut self.panes[target];
-        pane.conversation = None;
-        pane.transcript = None;
+        if pane.conversation.is_some() {
+            pane.push_tab(None);
+        }
         self.focused = target;
         target
     }
@@ -685,30 +657,6 @@ impl Workspace {
         self.layout.arrange(rect, id, divider, &mut out);
         out
     }
-
-    /// A conversa `old` passou a se chamar `new` (a sessão ganhou o id definitivo).
-    pub fn rename_conversation(&mut self, old: &Conversation, new: Conversation) {
-        for pane in &mut self.panes {
-            if pane.conversation.as_ref() == Some(old) {
-                pane.conversation = Some(new.clone());
-            }
-        }
-    }
-
-    /// Conversas abertas, na ordem dos painéis.
-    pub fn open_conversations(&self) -> Vec<Option<Conversation>> {
-        self.panes.iter().map(|p| p.conversation.clone()).collect()
-    }
-
-    /// Esvazia os painéis cuja conversa foi apagada.
-    pub fn drop_conversations(&mut self, gone: impl Fn(&Conversation) -> bool) {
-        for pane in &mut self.panes {
-            if pane.conversation.as_ref().is_some_and(&gone) {
-                pane.conversation = None;
-                pane.transcript = None;
-            }
-        }
-    }
 }
 
 impl PrumoApp {
@@ -718,12 +666,11 @@ impl PrumoApp {
         self.workspace.focused().conversation.as_ref()
     }
 
-    /// Mostra a conversa no painel em foco, ou leva o foco ao painel que já a mostra.
+    /// Mostra a conversa no painel em foco, ou leva à vista a aba que já a tem.
     pub fn set_selected(&mut self, conversation: Option<Conversation>) {
         if let Some(conv) = &conversation
-            && let Some(idx) = self.workspace.pane_with(conv)
+            && self.workspace.reveal(conv).is_some()
         {
-            self.workspace.set_focus(idx);
             return;
         }
         self.workspace.focused_mut().conversation = conversation;
@@ -731,9 +678,13 @@ impl PrumoApp {
 }
 
 mod saved;
+mod tabs;
 #[cfg(test)]
 pub use saved::SavedPane;
 pub use saved::SavedPanes;
+pub use tabs::Tab;
 
+#[cfg(test)]
+mod tabs_tests;
 #[cfg(test)]
 mod tests;

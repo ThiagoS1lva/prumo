@@ -447,14 +447,8 @@ mod paineis_tests {
                 b: Box::new(Layout::Leaf(1)),
             }),
             panes: vec![
-                crate::app::panes::SavedPane {
-                    provider: Provider::Claude,
-                    id: "conversa-a".into(),
-                },
-                crate::app::panes::SavedPane {
-                    provider: Provider::Codex,
-                    id: "conversa-b".into(),
-                },
+                crate::app::panes::SavedPane::new(Provider::Claude, "conversa-a"),
+                crate::app::panes::SavedPane::new(Provider::Codex, "conversa-b"),
             ],
         };
         config

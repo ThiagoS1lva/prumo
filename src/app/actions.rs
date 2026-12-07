@@ -84,6 +84,9 @@ impl PrumoApp {
                     self.save_config();
                 }
                 Action::ClosePane(idx) => self.close_pane(idx),
+                Action::ActivateTab(pane, tab) => self.workspace.activate_tab(pane, tab),
+                Action::CloseTab(pane, tab) => self.request_close_tab(pane, tab),
+                Action::NewTab(pane) => self.workspace.new_tab(pane),
                 Action::MovePane(from, target, zone) => {
                     self.workspace.move_pane(from, target, zone);
                 }

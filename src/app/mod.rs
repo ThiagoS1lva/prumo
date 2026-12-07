@@ -9,6 +9,9 @@ mod pane_isolation_tests;
 mod pane_sync;
 #[cfg(test)]
 mod pane_sync_tests;
+mod pane_tabs;
+#[cfg(test)]
+mod pane_tabs_tests;
 mod pane_view;
 #[cfg(test)]
 mod pane_view_tests;
@@ -85,6 +88,12 @@ pub enum Action {
     OpenInPane(Provider, String),
     /// Conversa arrastada da sidebar e solta no painel `target`, na zona indicada.
     PlaceInPane(Provider, String, usize, panes::DropZone),
+    /// Mostra a aba `tab` do painel `pane`.
+    ActivateTab(usize, usize),
+    /// Fecha a aba `tab` do painel `pane` (pede confirmação se a conversa está rodando).
+    CloseTab(usize, usize),
+    /// Abre uma aba vazia (tela de nova conversa) no painel.
+    NewTab(usize),
     /// Painel arrastado pelo cabeçalho e solto sobre o painel `target`, na zona indicada.
     MovePane(usize, usize, panes::DropZone),
     /// Chat novo no projeto, num painel ao lado do que está em foco.
@@ -333,6 +342,8 @@ pub struct PrumoApp {
     pub chats: HashMap<String, ChatSession>,
     /// Pedido de fechar com conversas ou terminais abertos, esperando confirmação.
     pub confirm_close: bool,
+    /// Aba (painel, posição) com conversa rodando que o usuário pediu para fechar.
+    tab_close_confirm: Option<(usize, usize)>,
     allow_close: bool,
     ignored_dirs: Vec<PathBuf>,
     alerts: crate::alerts::AlertTracker,
@@ -451,6 +462,7 @@ impl PrumoApp {
             local_command_cache: HashMap::new(),
             chats: HashMap::new(),
             confirm_close: false,
+            tab_close_confirm: None,
             allow_close: false,
             ignored_dirs,
             alerts: Default::default(),

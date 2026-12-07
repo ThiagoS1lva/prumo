@@ -4,20 +4,16 @@
 use eframe::egui;
 
 use crate::model::Provider;
-use crate::ui::{style, widgets};
+use crate::ui::style;
 
-use super::panes::{
-    Dir, DropZone, PaneDrag, Side, ThreadDrag, can_split_rect, drop_zone, zone_rect,
-};
+use super::pane_tabs::{BarEvent, PANE_BAR_HEIGHT, pane_bar};
+use super::panes::{Dir, DropZone, PaneDrag, Side, ThreadDrag, drop_zone, zone_rect};
 use super::{Action, PrumoApp};
-
-/// Altura da faixa com o botão de fechar no alto de cada painel.
-const PANE_BAR_HEIGHT: f32 = 24.0;
 
 impl PrumoApp {
     pub(super) fn central(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let area = ui.available_rect_before_wrap();
-        let rects = if self.workspace.pane_count() == 1 {
+        let rects = if !self.workspace.needs_chrome() {
             self.draw_pane(ui, ctx);
             vec![(0, area)]
         } else {
@@ -63,25 +59,41 @@ impl PrumoApp {
                     .scope_id(base.with(("painel", idx))),
             );
             child.set_clip_rect(rect.intersect(ui.clip_rect()));
-            let title = self.pane_title(idx);
-            if pane_bar(&mut child, idx, title, shared_folder) {
-                self.actions.push(Action::ClosePane(idx));
-            }
+            let tabs = self.tab_infos(idx);
+            let active = self.workspace.panes()[idx].active_tab();
+            // A faixa encosta no conteúdo: sem o espaço entre itens depois dela.
+            let gap = child.spacing().item_spacing.y;
+            child.spacing_mut().item_spacing.y = 0.0;
+            let (bar, _) = child.allocate_exact_size(
+                egui::vec2(child.available_width(), PANE_BAR_HEIGHT),
+                egui::Sense::hover(),
+            );
+            child.spacing_mut().item_spacing.y = gap;
+            let action = match pane_bar(&mut child, bar, idx, &tabs, active, shared_folder) {
+                BarEvent::None => None,
+                BarEvent::ClosePane => Some(Action::ClosePane(idx)),
+                BarEvent::Activate(k) => Some(Action::ActivateTab(idx, k)),
+                BarEvent::CloseTab(k) => Some(Action::CloseTab(idx, k)),
+                BarEvent::NewTab => Some(Action::NewTab(idx)),
+            };
+            self.actions.extend(action);
             self.draw_pane(&mut child, ctx);
             let focused = idx == focus;
-            ui.painter().rect_stroke(
-                rect,
-                egui::CornerRadius::same(8),
-                egui::Stroke::new(
-                    if focused { 1.5 } else { 1.0 },
-                    if focused {
-                        style::PRUMO
-                    } else {
-                        style::BORDER_STRONG
-                    },
-                ),
-                egui::StrokeKind::Inside,
-            );
+            if rects.len() > 1 {
+                ui.painter().rect_stroke(
+                    rect,
+                    egui::CornerRadius::same(8),
+                    egui::Stroke::new(
+                        if focused { 1.5 } else { 1.0 },
+                        if focused {
+                            style::PRUMO
+                        } else {
+                            style::BORDER_STRONG
+                        },
+                    ),
+                    egui::StrokeKind::Inside,
+                );
+            }
         }
         self.workspace.set_focus(focus);
         self.workspace.set_drawing_focus(None);
@@ -90,9 +102,9 @@ impl PrumoApp {
     }
 
     /// `Ctrl+Alt+setas` leva o foco ao painel vizinho (e ao compositor dele); `Ctrl+Shift+W`
-    /// fecha o painel em foco quando há mais de um.
+    /// fecha a aba em foco (ou o painel, se ele tem uma aba só) quando há o que fechar.
     pub(super) fn pane_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.workspace.pane_count() < 2 {
+        if !self.workspace.needs_chrome() {
             return;
         }
         let nav = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
@@ -115,8 +127,13 @@ impl PrumoApp {
         }
         let close = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
         if ctx.input_mut(|i| i.consume_key(close, egui::Key::W)) {
-            self.actions
-                .push(Action::ClosePane(self.workspace.focused_index()));
+            let pane = self.workspace.focused_index();
+            let tabs = self.workspace.focused().tab_count();
+            self.actions.push(if tabs > 1 {
+                Action::CloseTab(pane, self.workspace.focused().active_tab())
+            } else {
+                Action::ClosePane(pane)
+            });
         }
     }
 
@@ -165,10 +182,7 @@ impl PrumoApp {
                 let label = match zone {
                     _ if already_open => "Ir para a conversa aberta",
                     DropZone::Center if empty => "Abrir aqui",
-                    DropZone::Center if !can_split_rect(rect, self.workspace.can_split()) => {
-                        "Substituir (sem espaço para dividir)"
-                    }
-                    DropZone::Center => "Substituir esta conversa",
+                    DropZone::Center => "Abrir em nova aba",
                     side => zone_label(side, "Abrir"),
                 };
                 paint_zone(&painter, rect, zone, label);
@@ -217,24 +231,8 @@ impl PrumoApp {
         painter.galley(chip.min + egui::vec2(8.0, 4.0), galley, style::TEXT_PRIMARY);
     }
 
-    /// Título da conversa do painel `idx` (para a etiqueta do arrasto).
-    fn pane_title(&self, idx: usize) -> String {
-        let Some((_, id)) = &self.workspace.panes()[idx].conversation else {
-            return "Painel vazio".into();
-        };
-        self.chats
-            .get(id)
-            .and_then(|c| c.title.clone())
-            .or_else(|| {
-                self.threads
-                    .iter()
-                    .find(|t| t.id == *id)
-                    .map(|t| t.title.clone())
-            })
-            .unwrap_or_else(|| "Conversa".into())
-    }
-
-    /// Conversa solta num painel: divide ou substitui conforme a zona (e nunca duplica a sessão).
+    /// Conversa solta num painel: divide, ou abre numa aba nova se for no centro (e nunca
+    /// duplica a sessão).
     pub(super) fn place_in_pane(
         &mut self,
         provider: Provider,
@@ -259,46 +257,6 @@ impl PrumoApp {
         self.workspace.open_beside((provider, id));
         self.md_viewer.close();
     }
-}
-
-/// Faixa fina no alto de cada painel (só com mais de um): botão de fechar e, se os painéis
-/// trabalham na mesma pasta, um aviso discreto. Arrastar a faixa move o painel. Devolve se
-/// clicou em fechar.
-fn pane_bar(ui: &mut egui::Ui, idx: usize, title: String, shared_folder: bool) -> bool {
-    let bar = egui::Rect::from_min_size(
-        ui.cursor().min,
-        egui::vec2(ui.available_width(), PANE_BAR_HEIGHT),
-    );
-    // Registrada antes dos botões, para o de fechar ficar por cima dela.
-    let grip = ui
-        .interact(
-            bar,
-            ui.scope_id().with("arrastar_painel"),
-            egui::Sense::drag(),
-        )
-        .on_hover_cursor(egui::CursorIcon::Grab);
-    grip.dnd_set_drag_payload(PaneDrag { from: idx, title });
-    let mut close = false;
-    ui.allocate_ui_with_layout(
-        egui::vec2(bar.width(), PANE_BAR_HEIGHT),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            ui.add_space(4.0);
-            close =
-                style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar painel").clicked();
-            if shared_folder {
-                ui.label(
-                    egui::RichText::new("Mesma pasta do outro painel")
-                        .size(11.5)
-                        .color(style::AMBER),
-                )
-                .on_hover_text(
-                    "Os dois agentes trabalham na mesma pasta e podem editar os mesmos arquivos.",
-                );
-            }
-        },
-    );
-    close
 }
 
 /// Rótulo de uma zona de borda: "Abrir à esquerda", "Mover para cima"...

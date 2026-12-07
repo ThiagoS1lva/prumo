@@ -217,7 +217,7 @@ fn solta(ctx: &egui::Context, app: &mut PrumoApp, pos: egui::Pos2) {
 }
 
 #[test]
-fn soltar_a_conversa_da_sidebar_nas_bordas_do_chat_divide_e_no_meio_substitui() {
+fn soltar_a_conversa_da_sidebar_nas_bordas_do_chat_divide_e_no_meio_abre_aba() {
     use super::panes::DropZone;
     let ctx = egui::Context::default();
     let (workers, _updates) = Workers::with_test_updates();
@@ -300,7 +300,7 @@ fn acao_de_soltar_aplica_no_painel_e_nao_duplica() {
     use super::panes::DropZone;
     let ctx = egui::Context::default();
     let (mut app, a, b) = app_com_dois_paineis(&ctx);
-    // No máximo de painéis, soltar sobre o painel 0 substitui a conversa dele.
+    // No máximo de painéis, soltar sobre o painel 0 abre uma aba nele.
     for id in ["c", "d"] {
         app.workspace
             .place((Provider::Codex, id.into()), 0, DropZone::Bottom);
