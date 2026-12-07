@@ -578,6 +578,25 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
 .drop-demo.show{display:block}
 .drop-demo .zone{position:absolute;inset:6px;border-radius:8px;border:1.5px solid #F59E0B;background:rgba(245,158,11,.16);display:flex;align-items:center;justify-content:center;font-size:15px;color:var(--text)}
 .drop-demo .chip{position:absolute;right:26%;bottom:22%;background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:6px;padding:4px 8px;font-size:13px}
+/* ---------- faixa de status dos agentes (v0.17, proposta) ---------- */
+.sstrip{flex:none;display:flex;align-items:center;gap:10px;height:40px;margin-top:8px;padding:0 10px 0 12px;background:var(--bg-panel);border:1px solid var(--border-strong);border-radius:var(--r-lg)}
+.sstrip .lbl{color:var(--text-3);font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;flex:none}
+.sstrip .chips{display:flex;gap:6px;min-width:0;flex:1;overflow:hidden}
+.sstrip .chip{display:flex;align-items:center;gap:8px;min-width:0;height:26px;padding:0 10px 0 9px;border-radius:13px;border:1px solid var(--border-strong);background:var(--bg-surface);color:var(--text-2);font-size:12.5px;flex:0 1 auto}
+.sstrip .chip:hover{background:var(--bg-hover);color:var(--text)}
+.sstrip .chip.on{border-color:#F59E0B;color:var(--text)}
+.sstrip .chip .pv{width:9px;height:9px;border-radius:50%;background:var(--c);flex:none}
+.sstrip .chip .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:40px;max-width:170px}
+.sstrip .chip .stt{display:inline-flex;align-items:center;gap:6px;flex:none;color:var(--text-3);font-size:11.5px;padding-left:8px;border-left:1px solid var(--border-strong)}
+.sstrip .chip.warn{border-color:rgba(224,168,74,.55);background:rgba(224,168,74,.1);color:var(--text)}
+.sstrip .chip.warn .stt{color:var(--amber)}
+.sstrip .chip.err .stt{color:var(--red)}
+.sstrip .chip.ok .stt{color:var(--green)}
+.sstrip .badge{min-width:14px;height:14px;border-radius:7px;background:var(--amber);color:#1a1200;font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;padding:0 4px}
+.sstrip .ck{font-size:12px}
+.sstrip .sum{flex:none;color:var(--text-3);font-size:11.5px;white-space:nowrap}
+.sstrip .sum b{color:var(--text-2);font-weight:600}
+.sstrip .sum b.w{color:var(--amber)} .sstrip .sum b.r{color:var(--red)} .sstrip .sum b.g{color:var(--green)}
 .drop-demo .tabghost{position:absolute;left:440px;top:-30px;display:flex;height:27px;align-items:center;padding:0 10px;border:1.5px dashed #F59E0B;border-radius:7px 7px 0 0;color:#F59E0B;font-size:12px}
 </style>
 </head>
@@ -951,6 +970,17 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
           </div>
           <div class="pn-body"><div class="pn-view on"><div class="msgs"><div class="u">Ctrl+Alt+setas deve mover o foco.</div><div class="a">Pronto: o foco vai para o painel vizinho e para o compositor dele.</div></div><div class="comp">Peça algo ao Claude…</div></div></div>
         </div>
+      </div>
+      <!-- faixa de status dos agentes (proposta da v0.17) -->
+      <div class="sstrip" id="sstrip">
+        <span class="lbl">Agentes</span>
+        <div class="chips">
+          <button class="chip warn" data-focus-pane="a" data-focus-tab="t2" title="Revisar migração do banco · aguardando você"><span class="pv" style="--c:#9B87F5"></span><span class="tt">Revisar migração do banco</span><span class="stt"><span class="badge">1</span>Aguardando você</span></button>
+          <button class="chip" data-focus-pane="a" data-focus-tab="t1" title="Paleta nova e configurações · rodando"><span class="pv" style="--c:#CF6B47"></span><span class="tt">Paleta nova e configurações</span><span class="stt"><span class="dot pulse"></span>Rodando · 2 min</span></button>
+          <button class="chip err" data-focus-pane="b" title="Ajustar atalhos de foco · erro"><span class="pv" style="--c:#CF6B47"></span><span class="tt">Ajustar atalhos de foco</span><span class="stt"><span class="dot red"></span>Erro</span></button>
+          <button class="chip ok" data-focus-pane="a" data-focus-tab="t3" title="Testes do parser · concluído"><span class="pv" style="--c:#3F88FC"></span><span class="tt">Testes do parser</span><span class="stt"><span class="ck">&#10003;</span>Concluído</span></button>
+        </div>
+        <span class="sum"><b class="w">1</b> aguardando · <b>1</b> rodando · <b class="r">1</b> erro · <b class="g">1</b> concluído</span>
       </div>
     </section>
 
@@ -1353,6 +1383,11 @@ $$('#pn-a .tx').forEach(x=>x.onclick=e=>{
 });
 $('#pn-cancel').onclick=()=>$('#pn-confirm').classList.remove('show');
 $('#pn-ok').onclick=()=>{if(closing)closeTab(closing);closing=null;$('#pn-confirm').classList.remove('show')};
+$$('#sstrip .chip').forEach(c=>c.onclick=()=>{
+  $$('#sstrip .chip').forEach(x=>x.classList.toggle('on',x===c));
+  $$('.panes .pn').forEach(p=>p.classList.toggle('focus',p.id==='pn-'+c.dataset.focusPane));
+  if(c.dataset.focusTab&&$('#pn-a .pn-tab[data-tab="'+c.dataset.focusTab+'"]'))selectTab(c.dataset.focusTab);
+});
 $('#demoDrop').onclick=()=>{st.screen='panes';st.settings=false;render();$('#drop-demo').classList.toggle('show')};
 $$('[data-set]').forEach(b=>b.onclick=()=>{st.set=b.dataset.set;render()});
 $$('[data-goto-settings]').forEach(b=>b.onclick=()=>{st.settings=true;st.set=b.dataset.gotoSettings;render()});
