@@ -250,6 +250,13 @@ Modal com o mesmo tamanho e moldura das configurações (6.6), aberto pelo botã
 - **Antigravity** entra no gráfico e nos totais quando o banco tem contadores válidos. O custo equivalente usa a tarifa de texto do Gemini quando houver preço conhecido para o modelo. O rodapé indica quantas respostas ficaram fora do custo.
 - **Vazio:** "Sem uso neste período com esses filtros." (ou "Lendo as conversas…" até a primeira leitura) no lugar do gráfico.
 
+### 6.9 Faixa de subagentes e tarefas em background
+
+Cartão compacto (`BG_PANEL`, borda `BORDER`, raio 8 px) logo acima do compositor, exibido só quando a conversa tem tarefas em background (`src/ui/transcript/tasks_strip.rs`). Referência: `#tasksStrip` em `docs/design/maquete.html`.
+
+- **Recolhida (padrão):** seta desenhada (`widgets::collapse_arrow`), spinner discreto quando há tarefa ativa e resumo (`"2 tarefas em andamento (3 no total)"` / `"1 tarefa em background concluída"`).
+- **Expandida:** árvore indentada por `parent_id` (14 px por nível, até 4 níveis): ponto de status (`PRUMO` rodando, `AMBER` aguardando cota, `GREEN` concluída, `RED` erro, `TEXT_MUTED` parada), descrição, ferramenta atual (`· Read`), duração e botão fantasma **Parar** à direita quando o provider suporta parada individual.
+
 ## 7. Interação
 
 - **Cursor de mão em tudo que é clicável:** linhas, chips, bloco de cotas, abas, toggles, opções de menu e botões. No `egui`, use `on_hover_cursor(CursorIcon::PointingHand)` em respostas de `interact` e `Sense::click()` (o `interact_cursor` global só cobre widgets padrão).

@@ -268,6 +268,18 @@ svg{display:block;flex:none}
 .jump-bottom .dot{width:6px;height:6px;background:var(--accent)}
 .jump-bottom .ico{width:13px;height:13px;color:var(--text-2)}
 
+/* ---------- faixa de subagentes e tarefas em background ---------- */
+.tasks-strip{background:var(--bg-panel);border:1px solid var(--border);border-radius:8px;padding:6px 10px;margin-bottom:6px;font-size:12px}
+.tasks-strip-head{display:flex;align-items:center;gap:6px;color:var(--text-secondary);cursor:pointer;user-select:none}
+.tasks-strip-head .chev{width:12px;height:12px;transition:transform .12s;color:var(--text-muted)}
+.tasks-strip.open .tasks-strip-head .chev{transform:rotate(90deg)}
+.tasks-strip-body{display:none;flex-direction:column;gap:4px;margin-top:6px;padding-top:6px;border-top:1px solid var(--border)}
+.tasks-strip.open .tasks-strip-body{display:flex}
+.task-row{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-primary)}
+.task-row.d1{padding-left:14px}
+.task-row .t-tool,.task-row .t-dur{color:var(--text-muted);font-size:11.5px}
+.task-row .t-retry{color:var(--amber);font-size:11px}
+
 /* ---------- composer ---------- */
 .composer-wrap{padding:6px 0 14px;flex:none;position:relative}
 .composer{background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:12px;transition:border-color .12s,box-shadow .12s}
@@ -844,6 +856,17 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
         <div class="col" id="compCol" style="gap:0;position:relative">
           <button class="jump-bottom" id="jumpBottom" title="Ir para a mensagem atual"><span class="dot"></span><svg class="ico" viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Ir para o fim</span></button>
           <div class="banner"><span class="dot amber"></span>Conversa alterada fora do Prumo.<span class="sp"></span><button class="btn ghost sm">Ignorar</button><button class="btn secondary sm">Recarregar</button></div>
+          <div class="tasks-strip open" id="tasksStrip">
+            <div class="tasks-strip-head" onclick="this.parentElement.classList.toggle('open')">
+              <svg class="chev" viewBox="0 0 12 12"><path d="M4.5 3l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>2 tarefas em andamento (3 no total)</span>
+            </div>
+            <div class="tasks-strip-body">
+              <div class="task-row"><span class="dot" style="background:var(--prumo)"></span><span>Pesquisar arquitetura do módulo</span><span class="t-tool">· Read</span><span class="t-dur">18s</span><span class="sp"></span><button class="btn ghost sm">Parar</button></div>
+              <div class="task-row d1"><span class="dot amber"></span><span>Executar suíte de integração</span><span class="t-retry">(aguardando cota)</span><span class="t-dur">42s</span><span class="sp"></span><button class="btn ghost sm">Parar</button></div>
+              <div class="task-row"><span class="dot green"></span><span>Verificar formatação</span><span class="t-tool">· cargo fmt</span><span class="t-dur">3s</span></div>
+            </div>
+          </div>
           <div class="composer" id="mainComposer">
             <div class="comp-att">
               <div class="att-img"><div class="thumb"></div><span class="x"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M14.5 9.50002L12 12M12 12L9.5 14.5M12 12L9.49998 9.5M12 12L14.5 14.5"/></g></svg></span></span></div>
