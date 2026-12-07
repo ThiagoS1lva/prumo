@@ -123,13 +123,22 @@ pub fn parse(line: &str) -> Option<Message> {
                 .map(|arr| {
                     arr.iter()
                         .filter_map(|o| {
+                            let mut name = o
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            if let Some(warn) = o
+                                .get("_meta")
+                                .and_then(|m| m.get("agy.security.warning"))
+                                .and_then(Value::as_str)
+                                .filter(|w| !w.trim().is_empty())
+                            {
+                                name = format!("{name} ({})", warn.trim());
+                            }
                             Some(PermissionOption {
                                 option_id: o.get("optionId")?.as_str()?.to_string(),
-                                name: o
-                                    .get("name")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("")
-                                    .to_string(),
+                                name,
                                 kind: o
                                     .get("kind")
                                     .and_then(Value::as_str)

@@ -38,7 +38,14 @@ impl AcpProcess {
         if skip_permissions {
             cmd.arg("--dangerously-skip-permissions");
         }
-        cmd.current_dir(cwd)
+        // Evita que o auto-updater do `agy` rode em paralelo durante a sessão ACP.
+        for (k, _) in std::env::vars_os() {
+            if k.eq_ignore_ascii_case("AGY_CLI_DISABLE_AUTO_UPDATE") {
+                cmd.env_remove(&k);
+            }
+        }
+        cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "1")
+            .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

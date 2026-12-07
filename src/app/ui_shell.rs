@@ -49,6 +49,7 @@ impl eframe::App for PrumoApp {
         let ctx = ui.ctx().clone();
         self.sync_github_worker(&ctx);
         self.poll_chats(&ctx);
+        self.keep_awake.update(self.running_chats() > 0);
         self.images.poll(&ctx);
         self.poll_attachments(&ctx);
         self.poll_gh_bridge(&ctx);

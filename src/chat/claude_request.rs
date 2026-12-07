@@ -11,7 +11,8 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use super::backend::{Answer, Approval};
-use super::protocol::{self, PermissionRequest};
+use super::form::Form;
+use super::protocol::{self, ElicitationRequest, PermissionRequest};
 use super::request::{Question, QuestionOption, RequestKind};
 use crate::i18n::{Language, sources as i18n};
 use crate::sources::claude_transcript;
@@ -44,6 +45,42 @@ pub fn to_approval_for(lang: Language, req: &PermissionRequest, cwd: &Path) -> A
         true,
         true,
     )
+}
+
+/// Cartão para um pedido de elicitação MCP do Claude (formulário ou link OAuth).
+pub fn elicitation_to_approval(req: &ElicitationRequest) -> Approval {
+    let summary = if req.message.trim().is_empty() {
+        format!("MCP {}", req.server_name)
+    } else {
+        req.message.clone()
+    };
+    let kind = if req.mode == "url" && !req.url.trim().is_empty() {
+        RequestKind::Link(req.url.clone())
+    } else {
+        RequestKind::Form(Form::from_schema(&req.requested_schema))
+    };
+    let mut approval = Approval::request(req.request_id.clone(), kind, summary);
+    approval.detail = req.server_name.clone();
+    approval
+}
+
+/// Linha `control_response` para uma elicitação MCP do Claude.
+pub fn elicitation_answer_line(
+    req: &ElicitationRequest,
+    approval: &Approval,
+    answer: Answer,
+) -> String {
+    match (&approval.kind, answer) {
+        (RequestKind::Form(form), Answer::Submit | Answer::Allow) => match form.content() {
+            Ok(content) => protocol::elicitation_response(&req.request_id, "accept", Some(content)),
+            Err(_) => protocol::elicitation_response(&req.request_id, "decline", None),
+        },
+        (RequestKind::Link(_), Answer::Allow | Answer::Submit) => {
+            protocol::elicitation_response(&req.request_id, "accept", None)
+        }
+        (_, Answer::Deny) => protocol::elicitation_response(&req.request_id, "decline", None),
+        _ => protocol::elicitation_response(&req.request_id, "cancel", None),
+    }
 }
 
 /// Linha `control_response` com a resposta do usuário.

@@ -6,7 +6,7 @@ use eframe::egui::{self, RichText, Ui};
 
 use crate::app::{Action, PrumoApp};
 use crate::chat::acp::{DEFAULT_AGY_EFFORTS, DEFAULT_AGY_MODELS};
-use crate::chat::{EFFORTS, MODELS, MODES};
+use crate::chat::{CLAUDE_MODES, EFFORTS, MODELS, MODES};
 use crate::i18n::{self, Language};
 use crate::model::Provider;
 use crate::ui::style;
@@ -59,6 +59,44 @@ impl PrumoApp {
                 |ui| {
                     if style::toggle(ui, &mut thinking).changed() {
                         self.actions.push(Action::ToggleShowThinking);
+                    }
+                },
+            );
+            divider(ui);
+            let noise_options: Vec<(crate::config::ToolNoise, String)> =
+                crate::config::ToolNoise::ALL
+                    .into_iter()
+                    .map(|n| {
+                        let label = match n {
+                            crate::config::ToolNoise::ShowAll => {
+                                lang.t("Mostrar todas", "Show all")
+                            }
+                            crate::config::ToolNoise::HideSuccessful => {
+                                lang.t("Ocultar bem-sucedidas", "Hide successful")
+                            }
+                            crate::config::ToolNoise::HideAll => {
+                                lang.t("Ocultar todas", "Hide all")
+                            }
+                            crate::config::ToolNoise::Zen => lang.t(
+                                "Zen (só prompt e resposta final)",
+                                "Zen (final answer only)",
+                            ),
+                        };
+                        (n, label.to_string())
+                    })
+                    .collect();
+            let current_noise = self.config.tool_noise;
+            row(
+                ui,
+                lang.t("Ferramentas na conversa", "Tool calls in chat"),
+                Some(lang.t(
+                    "Controla quantas chamadas de ferramentas aparecem na transcrição.",
+                    "Controls how many tool calls appear in the transcript.",
+                )),
+                |ui| {
+                    if let Some(v) = select(ui, "ruido_ferramentas", &current_noise, &noise_options)
+                    {
+                        self.actions.push(Action::SetToolNoise(v));
                     }
                 },
             );
@@ -216,7 +254,7 @@ impl PrumoApp {
                 });
                 divider(ui);
                 let mode = self.config.permission_mode.clone();
-                let modes: Vec<(String, String)> = MODES
+                let modes: Vec<(String, String)> = CLAUDE_MODES
                     .iter()
                     .map(|(v, _)| {
                         (

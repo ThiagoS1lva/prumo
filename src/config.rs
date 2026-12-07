@@ -8,6 +8,30 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::Language;
 use crate::model::Provider;
 
+/// Nível de exibição de chamadas de ferramentas na transcrição.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolNoise {
+    /// Mostra todas as chamadas de ferramentas (padrão).
+    #[default]
+    ShowAll,
+    /// Mostra enquanto executam e mantém visíveis só as que falharam.
+    HideSuccessful,
+    /// Oculta todas as chamadas de ferramentas (mantém avisos e aprovações).
+    HideAll,
+    /// Zen: mostra apenas as mensagens do usuário e a resposta final de cada turno.
+    Zen,
+}
+
+impl ToolNoise {
+    pub const ALL: [Self; 4] = [
+        Self::ShowAll,
+        Self::HideSuccessful,
+        Self::HideAll,
+        Self::Zen,
+    ];
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     /// Idioma da interface do Prumo (`pt-br` ou `en`).
@@ -57,6 +81,9 @@ pub struct Config {
     /// Mostrar os blocos de raciocínio (thinking) na transcrição.
     #[serde(default = "default_true")]
     pub show_thinking: bool,
+    /// Nível de ruído de chamadas de ferramentas na transcrição.
+    #[serde(default)]
+    pub tool_noise: ToolNoise,
     /// Projetos na ordem do arquivo (definida pelo usuário) em vez de por atividade recente.
     #[serde(default)]
     pub manual_project_order: bool,
@@ -148,6 +175,7 @@ impl Default for Config {
             codex_model: None,
             codex_effort: None,
             show_thinking: true,
+            tool_noise: ToolNoise::ShowAll,
             manual_project_order: false,
             ignored_suggestions: Vec::new(),
             pinned: Vec::new(),

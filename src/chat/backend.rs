@@ -112,12 +112,21 @@ pub struct SessionConfig {
     pub skill: Option<super::codex_protocol::SkillInvocation>,
 }
 
+/// Detalhamento do uso de contexto devolvido por `get_context_usage` (Claude Code).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContextBreakdown {
+    pub categories: Vec<(String, u64)>,
+    pub mcp_tools: Vec<(String, u64)>,
+    pub memory_files: Vec<(String, u64)>,
+}
+
 /// Eventos comuns devolvidos pelo adaptador a cada `poll`.
 pub enum BackendEvent {
     /// ID real da sessão, quando gerado pelo provider (ex.: `session/new` do ACP).
     #[allow(dead_code)]
     SessionId(String),
     ActiveModel(String),
+    ContextBreakdown(ContextBreakdown),
     /// Modo canônico do Prumo em vigor.
     ModeChanged(String),
     /// Começou um novo bloco de texto parcial (zera o buffer).

@@ -18,6 +18,7 @@ use eframe::egui::{self, Color32, RichText};
 
 use crate::app::panes::Pane;
 use crate::app::{Action, PrumoApp};
+use crate::config::ToolNoise;
 use crate::i18n::{Language, chat as chat_i18n};
 use crate::model::{Provider, Thread};
 use crate::projects::project_name;
@@ -115,6 +116,7 @@ impl PrumoApp {
         self.workspace.focused_mut().transcript_rect = Some(ui.max_rect());
         let lang = self.config.language;
         let show_thinking = self.config.show_thinking;
+        let tool_noise = self.config.tool_noise;
         let start = self.new_chat_start(id);
         let Self {
             chats,
@@ -196,10 +198,7 @@ impl PrumoApp {
                         .and_then(|c| c.streaming.as_deref())
                         .map_or(0, str::len);
                     content_marker = (items.len(), streaming_len);
-                    let visible: Vec<&Item> = items
-                        .iter()
-                        .filter(|i| show_thinking || !matches!(i, Item::Thinking { .. }))
-                        .collect();
+                    let visible = filter_visible_items(items, show_thinking, tool_noise);
                     let hidden = if show_all {
                         0
                     } else {
@@ -237,7 +236,13 @@ impl PrumoApp {
                     }
                     // Arrastar um divisor muda a largura a cada quadro: veja `prepare`.
                     let resizing = ui.ctx().dragged_id().is_some();
-                    transcript_layout.prepare(id, show_thinking, ui.available_width(), resizing);
+                    transcript_layout.prepare(
+                        id,
+                        show_thinking,
+                        tool_noise,
+                        ui.available_width(),
+                        resizing,
+                    );
                     // Agente agindo agora (rodando e sem texto chegando): o último grupo de
                     // ações mostra no cabeçalho o que está em andamento.
                     let live = loaded.is_none()
@@ -427,6 +432,58 @@ fn centered_loading(ui: &mut egui::Ui, lang: Language) {
     });
 }
 
+/// Filtra itens da transcrição segundo `show_thinking` e o nível de ruído `tool_noise`.
+pub(crate) fn filter_visible_items(
+    items: &[Item],
+    show_thinking: bool,
+    tool_noise: ToolNoise,
+) -> Vec<&Item> {
+    if tool_noise == ToolNoise::Zen {
+        // No modo Zen, mantém apenas mensagens do usuário, avisos e a última resposta do
+        // assistente de cada turno (antes do próximo `Item::User` ou do fim da lista).
+        let mut keep = vec![false; items.len()];
+        let mut last_assistant: Option<usize> = None;
+        for (idx, item) in items.iter().enumerate() {
+            match item {
+                Item::User { .. } => {
+                    if let Some(a) = last_assistant.take() {
+                        keep[a] = true;
+                    }
+                    keep[idx] = true;
+                }
+                Item::Assistant { .. } => {
+                    last_assistant = Some(idx);
+                }
+                Item::Notice { .. } => {
+                    keep[idx] = true;
+                }
+                Item::Thinking { .. } | Item::Tool(_) => {}
+            }
+        }
+        if let Some(a) = last_assistant {
+            keep[a] = true;
+        }
+        return items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| keep[i].then_some(item))
+            .collect();
+    }
+
+    items
+        .iter()
+        .filter(|item| match item {
+            Item::Thinking { .. } => show_thinking,
+            Item::Tool(tool) => match tool_noise {
+                ToolNoise::ShowAll => true,
+                ToolNoise::HideSuccessful => tool.result.as_ref().is_none_or(|r| r.is_error),
+                ToolNoise::HideAll | ToolNoise::Zen => false,
+            },
+            Item::User { .. } | Item::Assistant { .. } | Item::Notice { .. } => true,
+        })
+        .collect()
+}
+
 /// Coluna central de leitura, com no máximo `COLUMN_WIDTH`.
 fn column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let width = ui.available_width();
@@ -439,4 +496,84 @@ fn column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
             add(ui);
         });
     });
+}
+
+#[cfg(test)]
+mod noise_tests {
+    use super::*;
+    use crate::sources::claude_transcript::{Tool, ToolResult};
+
+    fn tool(name: &str, result: Option<bool>) -> Item {
+        Item::Tool(Box::new(Tool {
+            id: name.into(),
+            name: name.into(),
+            summary: name.into(),
+            input: String::new(),
+            diff: None,
+            result: result.map(|is_error| ToolResult {
+                text: String::new(),
+                is_error,
+            }),
+            duration: None,
+        }))
+    }
+
+    #[test]
+    fn filtra_niveis_de_ruido_de_ferramentas() {
+        let items = vec![
+            Item::User {
+                text: "oi".into(),
+                images: Vec::new(),
+            },
+            Item::Thinking {
+                text: "pensando".into(),
+            },
+            Item::Assistant {
+                text: "vou checar".into(),
+            },
+            tool("ok", Some(false)),
+            tool("falhou", Some(true)),
+            tool("rodando", None),
+            Item::Assistant {
+                text: "pronto".into(),
+            },
+            Item::Notice {
+                text: "aviso".into(),
+                detail: None,
+            },
+        ];
+
+        assert_eq!(
+            filter_visible_items(&items, true, ToolNoise::ShowAll).len(),
+            8
+        );
+
+        let hide_ok = filter_visible_items(&items, true, ToolNoise::HideSuccessful);
+        assert_eq!(hide_ok.len(), 7);
+        assert!(
+            !hide_ok
+                .iter()
+                .any(|i| matches!(i, Item::Tool(t) if t.name == "ok"))
+        );
+        assert!(
+            hide_ok
+                .iter()
+                .any(|i| matches!(i, Item::Tool(t) if t.name == "falhou"))
+        );
+        assert!(
+            hide_ok
+                .iter()
+                .any(|i| matches!(i, Item::Tool(t) if t.name == "rodando"))
+        );
+
+        let hide_all = filter_visible_items(&items, true, ToolNoise::HideAll);
+        assert_eq!(hide_all.len(), 5);
+        assert!(!hide_all.iter().any(|i| matches!(i, Item::Tool(_))));
+
+        let zen = filter_visible_items(&items, true, ToolNoise::Zen);
+        assert_eq!(zen.len(), 3);
+        assert!(matches!(zen[0], Item::User { .. }));
+        assert!(matches!(zen[1], Item::Assistant { text } if text == "pronto"));
+        assert!(matches!(zen[2], Item::Notice { .. }));
+    }
 }

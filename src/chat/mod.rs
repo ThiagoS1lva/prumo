@@ -35,7 +35,7 @@ pub const EFFORTS: [(Option<&str>, &str); 6] = [
     (Some("max"), "max"),
 ];
 
-/// Modos de permissão do Claude Code e o nome na interface.
+/// Modos de permissão comuns e o nome na interface.
 pub const MODES: [(&str, &str); 4] = [
     ("default", "Supervisionado"),
     ("acceptEdits", "Aceitar edições"),
@@ -43,9 +43,25 @@ pub const MODES: [(&str, &str); 4] = [
     ("bypassPermissions", "Acesso total"),
 ];
 
+/// Modos de permissão do Claude Code (inclui o modo `auto`, com classificador de segurança).
+pub const CLAUDE_MODES: [(&str, &str); 5] = [
+    ("default", "Supervisionado"),
+    ("acceptEdits", "Aceitar edições"),
+    ("auto", "Automático"),
+    ("plan", "Plano"),
+    ("bypassPermissions", "Acesso total"),
+];
+
+pub fn modes_for(provider: crate::model::Provider) -> &'static [(&'static str, &'static str)] {
+    match provider {
+        crate::model::Provider::Claude => &CLAUDE_MODES,
+        _ => &MODES,
+    }
+}
+
 #[allow(dead_code)]
 pub fn mode_label(mode: &str) -> &str {
-    MODES
+    CLAUDE_MODES
         .iter()
         .find(|(m, _)| *m == mode)
         .map(|(_, l)| *l)

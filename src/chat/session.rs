@@ -10,7 +10,7 @@ use eframe::egui;
 use super::acp::AcpBackend;
 use super::attachment::{Attachment, PendingAttachment};
 pub use super::backend::{Answer, Approval, SelectOption, SlashCommand};
-use super::backend::{BackendEvent, ChatBackend, CodexAction, SessionConfig};
+use super::backend::{BackendEvent, ChatBackend, CodexAction, ContextBreakdown, SessionConfig};
 use super::claude::ClaudeBackend;
 use super::codex::CodexBackend;
 use super::codex_protocol::SkillInvocation;
@@ -99,6 +99,7 @@ pub struct ChatSession {
     pub title: Option<String>,
     /// Tokens usados e janela de contexto.
     pub context: Option<(u64, u64)>,
+    pub context_breakdown: Option<ContextBreakdown>,
     pub error: Option<String>,
     pub last_activity: Instant,
     /// Terminou um turno que o usuário ainda não viu.
@@ -148,6 +149,7 @@ impl ChatSession {
             active_model: None,
             title: None,
             context: None,
+            context_breakdown: None,
             error: None,
             last_activity: Instant::now(),
             unseen: false,
@@ -476,6 +478,7 @@ impl ChatSession {
                 self.approvals.push(approval);
             }
             BackendEvent::Context(used, max) => self.context = Some((used, max)),
+            BackendEvent::ContextBreakdown(b) => self.context_breakdown = Some(b),
             BackendEvent::Title(title) => self.title = Some(title),
             BackendEvent::RateLimit(rl) => notices.push(Notice::RateLimit(rl)),
             BackendEvent::Usage(usage) => notices.push(Notice::Usage(self.provider, usage)),
@@ -511,7 +514,7 @@ impl ChatSession {
                     self.error = Some(err);
                 }
                 notices.push(Notice::TurnDone { failed });
-                if let Some(next) = self.queue.pop_front() {
+                if !failed && let Some(next) = self.queue.pop_front() {
                     self.start_turn(next, ctx);
                 }
             }

@@ -3,12 +3,13 @@
 
 use crate::i18n::Language;
 
-/// Nome localizado de um modo de permissão (`"default"`, `"acceptEdits"`, `"plan"`,
+/// Nome localizado de um modo de permissão (`"default"`, `"acceptEdits"`, `"auto"`, `"plan"`,
 /// `"bypassPermissions"`).
 pub fn mode_label(lang: Language, mode: &str) -> &str {
     match mode {
         "default" => lang.t("Supervisionado", "Supervised"),
         "acceptEdits" => lang.t("Aceitar edições", "Accept edits"),
+        "auto" => lang.t("Automático", "Auto"),
         "plan" => lang.t("Plano", "Plan"),
         "bypassPermissions" => lang.t("Acesso total", "Full access"),
         other => other,

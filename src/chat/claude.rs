@@ -11,11 +11,12 @@ use serde_json::json;
 
 use super::attachment::Attachment;
 use super::backend::{
-    Answer, Approval, BackendEvent, ChatBackend, SelectOption, SessionConfig, SlashCommand,
+    Answer, Approval, BackendEvent, ChatBackend, ContextBreakdown, SelectOption, SessionConfig,
+    SlashCommand,
 };
 use super::claude_request;
 use super::process::{ClaudeProcess, Incoming, Options};
-use super::protocol::{self, Event, PermissionRequest};
+use super::protocol::{self, ElicitationRequest, Event, PermissionRequest};
 use super::{EFFORTS, MODELS};
 use crate::model::Provider;
 use crate::sources::claude_transcript::{self, Item, Live};
@@ -30,6 +31,7 @@ pub struct ClaudeBackend {
     process: Option<ClaudeProcess>,
     live: Live,
     pending_approvals: HashMap<String, PermissionRequest>,
+    pending_elicitations: HashMap<String, ElicitationRequest>,
     context_request: Option<String>,
     /// Pedido `mcp_status` em andamento no `stream-json`.
     mcp_status_request: Option<String>,
@@ -37,8 +39,6 @@ pub struct ClaudeBackend {
     temp_mcp_config: Option<PathBuf>,
     /// Comandos `/` e skills devolvidos no `control_response` do `initialize`.
     commands: Vec<SlashCommand>,
-    /// Modelo ou esforço mudaram durante um turno: reabre o processo antes da próxima mensagem.
-    restart_pending: bool,
     projects_dir: Option<PathBuf>,
     file: Option<PathBuf>,
     /// Última versão conhecida do JSONL: (mtime, tamanho, mensagens).
@@ -70,11 +70,11 @@ impl ClaudeBackend {
             process: None,
             live,
             pending_approvals: HashMap::new(),
+            pending_elicitations: HashMap::new(),
             context_request: None,
             mcp_status_request: None,
             temp_mcp_config: None,
             commands: Vec::new(),
-            restart_pending: false,
             projects_dir,
             file: None,
             known: None,
@@ -130,6 +130,18 @@ impl ClaudeBackend {
                 out.push(BackendEvent::ModeChanged(permission_mode));
             }
             Event::PermissionMode(mode) => out.push(BackendEvent::ModeChanged(mode)),
+            Event::SessionState(_) => {}
+            Event::ConversationReset(new_id) => {
+                self.id = new_id.clone();
+                out.push(BackendEvent::SessionId(new_id));
+            }
+            Event::SessionWritesLost => {
+                self.live.items.push(Item::Notice {
+                    text: "O Claude Code não conseguiu gravar o histórico em disco (verifique o espaço disponível)."
+                        .into(),
+                    detail: None,
+                });
+            }
             Event::TextStart => out.push(BackendEvent::StreamingReset),
             Event::TextDelta(t) => out.push(BackendEvent::StreamingDelta(t)),
             Event::Assistant(v) => {
@@ -140,6 +152,11 @@ impl ClaudeBackend {
             Event::Permission(req) => {
                 let approval = claude_request::to_approval(&req, &self.cwd);
                 self.pending_approvals.insert(approval.id.clone(), req);
+                out.push(BackendEvent::Approval(approval));
+            }
+            Event::Elicitation(req) => {
+                let approval = claude_request::elicitation_to_approval(&req);
+                self.pending_elicitations.insert(approval.id.clone(), req);
                 out.push(BackendEvent::Approval(approval));
             }
             Event::ControlResponse {
@@ -157,6 +174,10 @@ impl ClaudeBackend {
                         out.push(BackendEvent::Commands(cmds));
                     }
                     if let Some(p) = &mut self.process {
+                        let _ = p.control(json!({
+                            "subtype": "apply_flag_settings",
+                            "settings": { "askWhenAutoModeCannotCheck": true },
+                        }));
                         self.mcp_status_request =
                             p.control(json!({ "subtype": "mcp_status" })).ok();
                     }
@@ -174,6 +195,9 @@ impl ClaudeBackend {
                     ) {
                         out.push(BackendEvent::Context(total, max));
                     }
+                    if let Some(breakdown) = parse_context_breakdown(&response) {
+                        out.push(BackendEvent::ContextBreakdown(breakdown));
+                    }
                 }
             }
             Event::RateLimit(rl) => out.push(BackendEvent::RateLimit(rl)),
@@ -184,6 +208,7 @@ impl ClaudeBackend {
                 result,
             } => {
                 self.pending_approvals.clear();
+                self.pending_elicitations.clear();
                 // Interrupção já aparece como aviso na transcrição; outros erros vão para o topo.
                 let error = (is_error && subtype != "error_during_execution")
                     .then(|| turn_error(&subtype, &errors, &result));
@@ -198,6 +223,36 @@ impl ClaudeBackend {
             }
         }
     }
+}
+
+/// Extrai o detalhamento por categoria/MCP/memória da resposta de `get_context_usage`.
+fn parse_context_breakdown(response: &serde_json::Value) -> Option<ContextBreakdown> {
+    let parse_list = |key: &str, name_key: &str| -> Vec<(String, u64)> {
+        response
+            .get(key)
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        let name = item.get(name_key).and_then(|v| v.as_str())?;
+                        let tokens = item.get("tokens").and_then(|v| v.as_u64())?;
+                        (tokens > 0).then(|| (name.to_string(), tokens))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let categories = parse_list("categories", "name");
+    let mcp_tools = parse_list("mcpTools", "name");
+    let memory_files = parse_list("memoryFiles", "path");
+    if categories.is_empty() && mcp_tools.is_empty() && memory_files.is_empty() {
+        return None;
+    }
+    Some(ContextBreakdown {
+        categories,
+        mcp_tools,
+        memory_files,
+    })
 }
 
 /// Mensagem de um turno que terminou com erro: `errors`, senão o `result`, senão o `subtype`.
@@ -241,10 +296,6 @@ impl ChatBackend for ClaudeBackend {
         cfg: &SessionConfig,
         ctx: &egui::Context,
     ) -> anyhow::Result<()> {
-        if self.restart_pending {
-            self.process = None;
-            self.restart_pending = false;
-        }
         if self.process.is_none() {
             if let Some(old) = self.temp_mcp_config.take() {
                 mcp::cleanup_claude_session_mcp_config(&old);
@@ -293,15 +344,18 @@ impl ChatBackend for ClaudeBackend {
 
     fn interrupt(&mut self) {
         if let Some(p) = &mut self.process {
-            let _ = p.control(json!({ "subtype": "interrupt" }));
+            let _ = p.control(protocol::interrupt_request(true));
         }
     }
 
     fn answer_approval(&mut self, approval: Approval, answer: Answer) {
-        let Some(req) = self.pending_approvals.remove(&approval.id) else {
+        let line = if let Some(req) = self.pending_approvals.remove(&approval.id) {
+            claude_request::answer_line(&req, &approval, answer)
+        } else if let Some(req) = self.pending_elicitations.remove(&approval.id) {
+            claude_request::elicitation_answer_line(&req, &approval, answer)
+        } else {
             return;
         };
-        let line = claude_request::answer_line(&req, &approval, answer);
         if let Some(p) = &mut self.process {
             let _ = p.send(&line);
         }
@@ -313,13 +367,10 @@ impl ChatBackend for ClaudeBackend {
         }
     }
 
-    fn set_model_effort(&mut self, _model: Option<&str>, _effort: Option<&str>, running: bool) {
-        if self.process.is_some() {
-            if running {
-                self.restart_pending = true;
-            } else {
-                self.process = None;
-            }
+    fn set_model_effort(&mut self, model: Option<&str>, effort: Option<&str>, _running: bool) {
+        if let Some(p) = &mut self.process {
+            let _ = p.control(protocol::set_model_request(model));
+            let _ = p.control(protocol::set_effort_request(effort));
         }
     }
 

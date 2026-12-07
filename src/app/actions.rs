@@ -633,6 +633,10 @@ impl PrumoApp {
                     self.config.show_thinking = !self.config.show_thinking;
                     self.save_config();
                 }
+                Action::SetToolNoise(noise) => {
+                    self.config.tool_noise = noise;
+                    self.save_config();
+                }
                 Action::SetRefreshMinutes(m) => {
                     self.config.refresh_minutes = m;
                     self.workers.set_usage_interval(m);

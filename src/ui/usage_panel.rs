@@ -15,10 +15,9 @@ impl PrumoApp {
     pub(crate) fn usage_panel(&mut self, ui: &mut egui::Ui) {
         let lang = self.config.language;
         let now = Utc::now();
-        let selected_context = self
-            .selected()
-            .and_then(|(_, id)| self.chats.get(id))
-            .and_then(|c| c.context);
+        let selected_chat = self.selected().and_then(|(_, id)| self.chats.get(id));
+        let selected_context = selected_chat.and_then(|c| c.context);
+        let selected_breakdown = selected_chat.and_then(|c| c.context_breakdown.clone());
 
         // O cartão é o do painel lateral (`panel_frame` em `App::ui`).
         egui::Frame::new().show(ui, |ui| {
@@ -152,7 +151,7 @@ impl PrumoApp {
                     .and_then(|t| t.cost_usd);
                 style::card_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    context_row(ui, selected_context, lang);
+                    context_row(ui, selected_context, selected_breakdown.as_ref(), lang);
                     if let Some(cost) = cost {
                         ui.add_space(2.0);
                         ui.horizontal(|ui| {
@@ -434,7 +433,12 @@ pub(crate) fn context_color(frac: f32, base: egui::Color32) -> egui::Color32 {
 }
 
 /// Linha de contexto na base do card: `Contexto  [====------]  357k / 1m`.
-fn context_row(ui: &mut egui::Ui, context: Option<(u64, u64)>, lang: Language) {
+fn context_row(
+    ui: &mut egui::Ui,
+    context: Option<(u64, u64)>,
+    breakdown: Option<&crate::chat::backend::ContextBreakdown>,
+    lang: Language,
+) {
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), Sense::hover());
     let target = context
@@ -493,7 +497,7 @@ fn context_row(ui: &mut egui::Ui, context: Option<(u64, u64)>, lang: Language) {
         } else {
             (used as f64 / max as f64) * 100.0
         };
-        let tip = match lang {
+        let mut tip = match lang {
             Language::PtBr => format!(
                 "Contexto: {} de {} tokens ({pct:.0}%)",
                 thousands(used, lang),
@@ -505,6 +509,30 @@ fn context_row(ui: &mut egui::Ui, context: Option<(u64, u64)>, lang: Language) {
                 thousands(max, lang),
             ),
         };
+        if let Some(b) = breakdown {
+            if !b.categories.is_empty() {
+                tip.push('\n');
+                for (name, tokens) in &b.categories {
+                    tip.push_str(&format!("\n• {name}: {}", compact_tokens(*tokens)));
+                }
+            }
+            if !b.mcp_tools.is_empty() {
+                let mut top = b.mcp_tools.clone();
+                top.sort_by_key(|a| std::cmp::Reverse(a.1));
+                tip.push_str(lang.t("\n\nFerramentas MCP:", "\n\nMCP tools:"));
+                for (name, tokens) in top.into_iter().take(5) {
+                    tip.push_str(&format!("\n• {name}: {}", compact_tokens(tokens)));
+                }
+            }
+            if !b.memory_files.is_empty() {
+                let mut top = b.memory_files.clone();
+                top.sort_by_key(|a| std::cmp::Reverse(a.1));
+                tip.push_str(lang.t("\n\nArquivos de memória:", "\n\nMemory files:"));
+                for (path, tokens) in top.into_iter().take(5) {
+                    tip.push_str(&format!("\n• {path}: {}", compact_tokens(tokens)));
+                }
+            }
+        }
         resp.on_hover_text(tip);
     } else {
         resp.on_hover_text(lang.t(

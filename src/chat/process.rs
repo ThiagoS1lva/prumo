@@ -124,7 +124,8 @@ impl ClaudeProcess {
             "--session-id"
         };
         cmd.args([flag, &opts.session_id]);
-        cmd.current_dir(&opts.cwd)
+        cmd.env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
+            .current_dir(&opts.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

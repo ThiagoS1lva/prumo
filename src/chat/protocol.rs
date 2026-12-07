@@ -22,6 +22,12 @@ pub enum Event {
     },
     /// O modo de permissão mudou (por pedido nosso ou por "Permitir sempre").
     PermissionMode(String),
+    /// Estado ao vivo da sessão (`idle`, `running`, `requires_action`).
+    SessionState(String),
+    /// `/clear` trocou o ID da conversa.
+    ConversationReset(String),
+    /// O CLI avisou que não conseguiu gravar a transcrição em disco (ex.: disco cheio).
+    SessionWritesLost,
     /// Começou um bloco de texto da resposta (zera o texto parcial).
     TextStart,
     /// Pedaço de texto da resposta em andamento.
@@ -31,6 +37,8 @@ pub enum Event {
     /// Linha `user` (resultado de ferramenta ou aviso de interrupção), no formato do JSONL.
     User(Value),
     Permission(PermissionRequest),
+    /// Pedido de elicitação MCP (formulário ou URL OAuth).
+    Elicitation(ElicitationRequest),
     /// Resposta a um pedido de controle nosso.
     ControlResponse {
         request_id: String,
@@ -59,6 +67,16 @@ pub struct PermissionRequest {
     pub suggestions: Vec<Value>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ElicitationRequest {
+    pub request_id: String,
+    pub server_name: String,
+    pub message: String,
+    pub mode: String,
+    pub requested_schema: Value,
+    pub url: String,
+}
+
 /// Utilização (0 a 1) e reset (segundos Unix) das janelas de cota.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RateLimit {
@@ -80,6 +98,16 @@ pub fn parse(line: &str) -> Option<Event> {
                 .get("permissionMode")
                 .and_then(Value::as_str)
                 .map(|m| Event::PermissionMode(m.to_string())),
+            "session_state_changed" => v
+                .get("state")
+                .and_then(Value::as_str)
+                .map(|st| Event::SessionState(st.to_string())),
+            "conversation_reset" => v
+                .get("new_conversation_id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .map(|id| Event::ConversationReset(id.to_string())),
+            "session_writes_lost" => Some(Event::SessionWritesLost),
             _ => None,
         },
         "stream_event" => {
@@ -117,21 +145,45 @@ pub fn parse(line: &str) -> Option<Event> {
         }
         "control_request" => {
             let req = v.get("request")?;
-            if req.get("subtype")?.as_str()? != "can_use_tool" {
-                return None;
+            match req.get("subtype")?.as_str()? {
+                "can_use_tool" => Some(Event::Permission(PermissionRequest {
+                    request_id: s(&v, "request_id"),
+                    tool_name: s(req, "tool_name"),
+                    tool_use_id: s(req, "tool_use_id"),
+                    input: req.get("input").cloned().unwrap_or(Value::Null),
+                    description: s(req, "description"),
+                    suggestions: req
+                        .get("permission_suggestions")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                })),
+                "elicitation" | "elicitation/create" => {
+                    Some(Event::Elicitation(ElicitationRequest {
+                        request_id: s(&v, "request_id"),
+                        server_name: req
+                            .get("mcp_server_name")
+                            .or_else(|| req.get("server_name"))
+                            .or_else(|| req.get("serverName"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        message: s(req, "message"),
+                        mode: req
+                            .get("mode")
+                            .and_then(Value::as_str)
+                            .unwrap_or("form")
+                            .to_string(),
+                        requested_schema: req
+                            .get("requested_schema")
+                            .or_else(|| req.get("requestedSchema"))
+                            .cloned()
+                            .unwrap_or(Value::Null),
+                        url: s(req, "url"),
+                    }))
+                }
+                _ => None,
             }
-            Some(Event::Permission(PermissionRequest {
-                request_id: s(&v, "request_id"),
-                tool_name: s(req, "tool_name"),
-                tool_use_id: s(req, "tool_use_id"),
-                input: req.get("input").cloned().unwrap_or(Value::Null),
-                description: s(req, "description"),
-                suggestions: req
-                    .get("permission_suggestions")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default(),
-            }))
         }
         "control_response" => {
             let r = v.get("response")?;
@@ -197,8 +249,46 @@ pub fn user_message(text: &str, images: &[Attachment]) -> String {
         "message": { "role": "user", "content": content },
         "parent_tool_use_id": null,
         "session_id": "",
+        "origin": { "kind": "human" },
     })
     .to_string()
+}
+
+pub fn set_model_request(model: Option<&str>) -> Value {
+    json!({
+        "subtype": "set_model",
+        "model": model,
+    })
+}
+
+pub fn set_effort_request(effort: Option<&str>) -> Value {
+    json!({
+        "subtype": "apply_flag_settings",
+        "settings": { "effortLevel": effort },
+    })
+}
+
+#[allow(dead_code)]
+pub fn mcp_reconnect_request(server_name: &str) -> Value {
+    json!({
+        "subtype": "mcp_reconnect",
+        "serverName": server_name,
+    })
+}
+
+pub fn interrupt_request(cancel_queued: bool) -> Value {
+    json!({
+        "subtype": "interrupt",
+        "cancel_queued": cancel_queued,
+    })
+}
+
+pub fn elicitation_response(request_id: &str, action: &str, content: Option<Value>) -> String {
+    let mut response = json!({ "action": action });
+    if let Some(c) = content {
+        response["content"] = c;
+    }
+    control_response(request_id, response)
 }
 
 pub fn control_request(request_id: &str, request: Value) -> String {
@@ -420,8 +510,45 @@ mod tests {
             }
         )));
 
-        // Sem imagem, `content` continua string.
+        // Sem imagem, `content` continua string e traz `origin: human` para o modo `auto`.
         let plain: Value = serde_json::from_str(&user_message("oi", &[])).unwrap();
         assert_eq!(plain["message"]["content"], "oi");
+        assert_eq!(plain["origin"]["kind"], "human");
+    }
+
+    #[test]
+    fn eventos_de_sessao_e_controles_ao_vivo() {
+        assert_eq!(
+            parse(
+                r#"{"type":"system","subtype":"session_state_changed","state":"requires_action"}"#
+            ),
+            Some(Event::SessionState("requires_action".into()))
+        );
+        assert_eq!(
+            parse(
+                r#"{"type":"system","subtype":"conversation_reset","new_conversation_id":"abc-123"}"#
+            ),
+            Some(Event::ConversationReset("abc-123".into()))
+        );
+        assert_eq!(
+            parse(r#"{"type":"system","subtype":"session_writes_lost"}"#),
+            Some(Event::SessionWritesLost)
+        );
+        assert_eq!(
+            set_model_request(Some("sonnet")),
+            json!({ "subtype": "set_model", "model": "sonnet" })
+        );
+        assert_eq!(
+            set_effort_request(Some("high")),
+            json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": "high" } })
+        );
+        assert_eq!(
+            mcp_reconnect_request("supabase"),
+            json!({ "subtype": "mcp_reconnect", "serverName": "supabase" })
+        );
+        assert_eq!(
+            interrupt_request(true),
+            json!({ "subtype": "interrupt", "cancel_queued": true })
+        );
     }
 }

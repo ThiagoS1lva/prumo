@@ -202,6 +202,7 @@ pub enum Action {
     RefreshUsage,
     ToggleNotifications,
     ToggleShowThinking,
+    SetToolNoise(crate::config::ToolNoise),
     SetRefreshMinutes(u64),
     /// Abre as configurações; `None` volta à última página vista.
     OpenSettings(Option<crate::ui::settings::SettingsPage>),
@@ -284,6 +285,7 @@ pub struct PrumoApp {
     pub status: Option<String>,
     pub actions: Vec<Action>,
     pub app_update: crate::updater::State,
+    pub(super) keep_awake: crate::keep_awake::KeepAwake,
     pub markdown: egui_commonmark::CommonMarkCache,
     pub settings_open: bool,
     pub settings_page: crate::ui::settings::SettingsPage,
@@ -426,6 +428,7 @@ impl PrumoApp {
             status: None,
             actions: Vec::new(),
             app_update: crate::updater::State::Checking,
+            keep_awake: crate::keep_awake::KeepAwake::new(),
             markdown: crate::ui::style::markdown_cache(),
             settings_open: false,
             settings_page: Default::default(),

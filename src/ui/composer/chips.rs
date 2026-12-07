@@ -6,8 +6,9 @@ use eframe::egui::{
 };
 
 use crate::app::{Action, PrumoApp};
-use crate::chat::MODES;
+use crate::chat::modes_for;
 use crate::i18n::{Language, chat as chat_i18n};
+use crate::model::Provider;
 use crate::ui::{images, style, widgets};
 
 /// Entrada da faixa de anexos: id local, imagem pronta (se for imagem) e caminho (se for arquivo).
@@ -345,6 +346,7 @@ fn context_ring(ui: &mut egui::Ui, frac: f32) -> egui::Response {
 pub(super) fn mode_picker(
     ui: &mut egui::Ui,
     id: &str,
+    provider: Provider,
     current: &str,
     actions: &mut Vec<Action>,
     lang: Language,
@@ -402,7 +404,7 @@ pub(super) fn mode_picker(
         )
         .show(|ui| {
             ui.set_min_width(156.0);
-            for (value, _) in MODES {
+            for &(value, _) in modes_for(provider) {
                 let text = chat_i18n::mode_label(lang, value);
                 let active = value == current;
                 let (r, resp) = ui.allocate_exact_size(

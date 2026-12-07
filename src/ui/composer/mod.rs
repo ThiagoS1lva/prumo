@@ -385,7 +385,7 @@ impl PrumoApp {
                     if style::icon_button(ui, widgets::SolarIcon::Paperclip, hint).clicked() {
                         self.actions.push(Action::PickImages(id.into()));
                     }
-                    mode_picker(ui, id, &mode, &mut self.actions, lang);
+                    mode_picker(ui, id, provider, &mode, &mut self.actions, lang);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = if queues_messages {

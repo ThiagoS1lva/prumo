@@ -7,6 +7,7 @@ mod chat;
 mod config;
 mod i18n;
 mod identity;
+mod keep_awake;
 mod model;
 mod pace;
 mod projects;

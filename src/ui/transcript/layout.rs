@@ -8,6 +8,7 @@ use std::sync::Arc;
 use eframe::egui;
 use egui_commonmark::CommonMarkCache;
 
+use crate::config::ToolNoise;
 use crate::i18n::Language;
 use crate::sources::claude_transcript::Item;
 use crate::ui::images::ImageCache;
@@ -26,7 +27,7 @@ const OVERSCAN: f32 = 600.0;
 /// das 150 mensagens mostradas, e a rolagem engasgava em conversas longas.
 #[derive(Default)]
 pub struct TranscriptLayout {
-    key: Option<(String, bool, u32)>,
+    key: Option<(String, bool, ToolNoise, u32)>,
     /// Por índice em `visible`: impressão digital do item, altura incluindo o espaço antes e se
     /// a altura já se repetiu (o 1º quadro de tabelas e grades do egui só dimensiona).
     heights: Vec<Option<(u64, f32, bool)>>,
@@ -42,12 +43,20 @@ impl TranscriptLayout {
     /// Com `resizing` (arrasto de divisor, a largura muda a cada quadro) as alturas antigas
     /// continuam valendo para pular o que está fora da tela: apagá-las a cada quadro obrigava a
     /// desenhar a transcrição inteira. Ao soltar o divisor, a largura final refaz as medidas.
-    pub(super) fn prepare(&mut self, id: &str, show_thinking: bool, width: f32, resizing: bool) {
+    pub(super) fn prepare(
+        &mut self,
+        id: &str,
+        show_thinking: bool,
+        tool_noise: ToolNoise,
+        width: f32,
+        resizing: bool,
+    ) {
         let width = width.round() as u32;
         self.frozen_width = None;
-        if let Some((k, t, w)) = &self.key
+        if let Some((k, t, n, w)) = &self.key
             && k == id
             && *t == show_thinking
+            && *n == tool_noise
             && (*w == width || resizing)
         {
             // Arrastando: o texto segue na largura medida (cortado ou com sobra à direita) em vez
@@ -57,10 +66,10 @@ impl TranscriptLayout {
             }
             return;
         }
-        if self.key.as_ref().is_none_or(|(k, _, _)| k != id) {
+        if self.key.as_ref().is_none_or(|(k, _, _, _)| k != id) {
             self.formatted.clear();
         }
-        self.key = Some((id.to_string(), show_thinking, width));
+        self.key = Some((id.to_string(), show_thinking, tool_noise, width));
         self.heights.clear();
     }
 
@@ -299,12 +308,12 @@ mod tests {
     #[test]
     fn largura_nova_durante_o_arrasto_mantem_as_alturas() {
         let mut layout = TranscriptLayout::default();
-        layout.prepare("c", true, 600.0, false);
+        layout.prepare("c", true, ToolNoise::ShowAll, 600.0, false);
         layout.set_height(0, 1, 40.0);
         layout.set_height(0, 1, 40.0);
-        layout.prepare("c", true, 580.0, true);
+        layout.prepare("c", true, ToolNoise::ShowAll, 580.0, true);
         assert_eq!(layout.height(0, 1), Some(40.0), "arrastando: mantém");
-        layout.prepare("c", true, 560.0, false);
+        layout.prepare("c", true, ToolNoise::ShowAll, 560.0, false);
         assert_eq!(layout.height(0, 1), None, "solto: refaz as medidas");
     }
 
@@ -437,7 +446,13 @@ mod tests {
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
                         column(ui, |ui| {
-                            layout.prepare("t", true, ui.available_width(), false);
+                            layout.prepare(
+                                "t",
+                                true,
+                                ToolNoise::ShowAll,
+                                ui.available_width(),
+                                false,
+                            );
                             items_ui(
                                 ui,
                                 &visible,
@@ -559,7 +574,13 @@ mod bench {
                         .stick_to_bottom(true)
                         .show(&mut child, |ui| {
                             column(ui, |ui| {
-                                layout.prepare("bench", true, ui.available_width(), false);
+                                layout.prepare(
+                                    "bench",
+                                    true,
+                                    ToolNoise::ShowAll,
+                                    ui.available_width(),
+                                    false,
+                                );
                                 items_ui(
                                     ui,
                                     &visible,
