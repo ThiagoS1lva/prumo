@@ -7,6 +7,7 @@ use eframe::egui::{self, FontId, RichText, Ui};
 use crate::app::{Action, PrumoApp};
 use crate::chat::acp::{DEFAULT_AGY_EFFORTS, DEFAULT_AGY_MODELS};
 use crate::chat::{EFFORTS, MODELS, MODES};
+use crate::i18n::{self, Language};
 use crate::model::Provider;
 use crate::ui::style;
 
@@ -18,11 +19,30 @@ const IDLE_OPTIONS: [(u64, &str); 3] = [(15, "15 min"), (30, "30 min"), (60, "1 
 
 impl PrumoApp {
     pub(super) fn page_general(&mut self, ui: &mut Ui) {
+        let lang = self.config.language;
         page_title(
             ui,
             "Geral",
             "Como as conversas aparecem e quando os chats param.",
         );
+        ui.add_space(16.0);
+        group(ui, Some(i18n::settings::language_group(lang)), |ui| {
+            let current = self.config.language;
+            let options: Vec<(Language, String)> = Language::ALL
+                .into_iter()
+                .map(|l| (l, l.label().to_string()))
+                .collect();
+            row(
+                ui,
+                i18n::settings::language_label(lang),
+                Some(i18n::settings::language_desc(lang)),
+                |ui| {
+                    if let Some(selected) = select(ui, "idioma", &current, &options) {
+                        self.actions.push(Action::SetLanguage(selected));
+                    }
+                },
+            );
+        });
         ui.add_space(16.0);
         group(ui, Some("Conversas"), |ui| {
             let mut thinking = self.config.show_thinking;

@@ -5,6 +5,7 @@ mod alerts;
 mod app;
 mod chat;
 mod config;
+mod i18n;
 mod identity;
 mod model;
 mod pace;

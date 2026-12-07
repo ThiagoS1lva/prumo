@@ -1,12 +1,19 @@
-//! Formatação de tempos para a UI, em PT-BR.
+//! Formatação de tempos para a UI (PT-BR e EN).
 
 use chrono::{DateTime, Local, Utc};
 
-/// Tempo compacto da sidebar: "agora", "26m", "21h", "2d".
+use crate::i18n::Language;
+
+/// Tempo compacto da sidebar: "agora"/"now", "26m", "21h", "2d".
 pub fn compact_since(then: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    compact_since_for(Language::PtBr, then, now)
+}
+
+/// Tempo compacto da sidebar no idioma escolhido.
+pub fn compact_since_for(lang: Language, then: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let secs = (now - then).num_seconds().max(0);
     if secs < 60 {
-        "agora".into()
+        lang.t("agora", "now").into()
     } else if secs < 3600 {
         format!("{}m", secs / 60)
     } else if secs < 86_400 {
@@ -18,9 +25,14 @@ pub fn compact_since(then: DateTime<Utc>, now: DateTime<Utc>) -> String {
 
 /// Duração até um instante futuro: "2d 17h", "3h 25min", "12min", "menos de 1min".
 pub fn until(target: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    until_for(Language::PtBr, target, now)
+}
+
+/// Duração até um instante futuro no idioma escolhido.
+pub fn until_for(lang: Language, target: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let mins = (target - now).num_minutes();
     if mins < 1 {
-        return "menos de 1min".into();
+        return lang.t("menos de 1min", "< 1 min").into();
     }
     let (d, h, m) = (mins / 1440, (mins % 1440) / 60, mins % 60);
     if d > 0 {
@@ -32,16 +44,28 @@ pub fn until(target: DateTime<Utc>, now: DateTime<Utc>) -> String {
     }
 }
 
-/// Data e hora local curtas: "04/12 14:00".
+/// Data e hora local curtas: "04/12 14:00" (PT-BR) ou "12/04 14:00" (EN).
 pub fn short_local(at: DateTime<Utc>) -> String {
-    at.with_timezone(&Local).format("%d/%m %H:%M").to_string()
+    short_local_for(Language::PtBr, at)
 }
 
-/// Data e hora local completas: "04/12/2026 14:00".
+/// Data e hora local curtas no idioma escolhido.
+#[allow(dead_code)]
+pub fn short_local_for(lang: Language, at: DateTime<Utc>) -> String {
+    let fmt = lang.t("%d/%m %H:%M", "%m/%d %H:%M");
+    at.with_timezone(&Local).format(fmt).to_string()
+}
+
+/// Data e hora local completas: "04/12/2026 14:00" (PT-BR) ou "12/04/2026 14:00" (EN).
 pub fn full_local(at: DateTime<Utc>) -> String {
-    at.with_timezone(&Local)
-        .format("%d/%m/%Y %H:%M")
-        .to_string()
+    full_local_for(Language::PtBr, at)
+}
+
+/// Data e hora local completas no idioma escolhido.
+#[allow(dead_code)]
+pub fn full_local_for(lang: Language, at: DateTime<Utc>) -> String {
+    let fmt = lang.t("%d/%m/%Y %H:%M", "%m/%d/%Y %H:%M");
+    at.with_timezone(&Local).format(fmt).to_string()
 }
 
 #[cfg(test)]
@@ -69,5 +93,17 @@ mod tests {
         assert_eq!(until(now() + Duration::minutes(205), now()), "3h 25min");
         assert_eq!(until(now() + Duration::minutes(12), now()), "12min");
         assert_eq!(until(now() - Duration::minutes(1), now()), "menos de 1min");
+    }
+
+    #[test]
+    fn tempo_em_ingles() {
+        assert_eq!(
+            compact_since_for(Language::En, now() - Duration::seconds(30), now()),
+            "now"
+        );
+        assert_eq!(
+            until_for(Language::En, now() - Duration::minutes(1), now()),
+            "< 1 min"
+        );
     }
 }

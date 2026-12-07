@@ -6,6 +6,7 @@
 
 use chrono::{DateTime, Utc};
 
+use crate::i18n::Language;
 use crate::model::UsageWindow;
 
 const TOLERANCE_POINTS: f64 = 5.0;
@@ -19,10 +20,14 @@ pub enum PaceStatus {
 
 impl PaceStatus {
     pub fn label(self) -> &'static str {
+        self.label_for(Language::PtBr)
+    }
+
+    pub fn label_for(self, lang: Language) -> &'static str {
         match self {
-            PaceStatus::Ahead => "Acima do ritmo",
-            PaceStatus::On => "No ritmo",
-            PaceStatus::Under => "Abaixo do ritmo",
+            PaceStatus::Ahead => lang.t("Acima do ritmo", "Ahead of pace"),
+            PaceStatus::On => lang.t("No ritmo", "On pace"),
+            PaceStatus::Under => lang.t("Abaixo do ritmo", "Under pace"),
         }
     }
 }

@@ -149,6 +149,7 @@ pub enum Action {
     DiscardSend(String),
     SetChatMode(String, String),
     SetChatModelEffort(String, Option<String>, Option<String>),
+    SetLanguage(crate::i18n::Language),
     SetIdleMinutes(u64),
     SetDefaultModel(Option<String>),
     SetDefaultEffort(Option<String>),

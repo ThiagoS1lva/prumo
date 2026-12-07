@@ -541,6 +541,12 @@ impl PrumoApp {
                     }
                     self.save_config();
                 }
+                Action::SetLanguage(lang) => {
+                    if self.config.language != lang {
+                        self.config.language = lang;
+                        self.save_config();
+                    }
+                }
                 Action::SetIdleMinutes(m) => {
                     self.config.idle_minutes = m;
                     self.save_config();
