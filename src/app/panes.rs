@@ -20,6 +20,53 @@ pub const MIN_PANE_WIDTH: f32 = 320.0;
 /// Conversa mostrada num painel: provider e id.
 pub type Conversation = (Provider, String);
 
+/// O que a sidebar leva ao arrastar uma conversa (o payload de arrastar e soltar do egui).
+#[derive(Debug, Clone)]
+pub struct ThreadDrag {
+    pub provider: Provider,
+    pub id: String,
+    pub title: String,
+}
+
+/// Onde, dentro de um painel, a conversa arrastada foi solta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DropZone {
+    /// Divide e abre a conversa à esquerda do painel.
+    Left,
+    /// Substitui a conversa do painel.
+    Center,
+    /// Divide e abre a conversa à direita do painel.
+    Right,
+}
+
+/// Zona sob o ponteiro: terços esquerdo e direito dividem; o meio substitui. Sem espaço para
+/// dividir (máximo de painéis), o painel inteiro substitui.
+pub fn drop_zone(rect: egui::Rect, pos: egui::Pos2, can_split: bool) -> DropZone {
+    if !can_split {
+        return DropZone::Center;
+    }
+    let t = (pos.x - rect.left()) / rect.width().max(1.0);
+    if t < 0.3 {
+        DropZone::Left
+    } else if t > 0.7 {
+        DropZone::Right
+    } else {
+        DropZone::Center
+    }
+}
+
+/// Área que a conversa vai ocupar se soltar nesta zona (para o realce durante o arrasto).
+pub fn zone_rect(rect: egui::Rect, zone: DropZone) -> egui::Rect {
+    let half = rect.width() / 2.0;
+    match zone {
+        DropZone::Left => egui::Rect::from_min_size(rect.min, egui::vec2(half, rect.height())),
+        DropZone::Right => {
+            egui::Rect::from_min_max(egui::pos2(rect.left() + half, rect.top()), rect.max)
+        }
+        DropZone::Center => rect,
+    }
+}
+
 /// Uma área de conversa: tudo o que a tela guarda por conversa aberta.
 #[derive(Default)]
 pub struct Pane {
@@ -77,19 +124,23 @@ pub fn split_rects(rect: egui::Rect, ratio: f32, min: f32) -> SplitRects {
 }
 
 impl Layout {
-    /// Troca a folha `target` por uma divisão com ela à esquerda e `new` à direita.
-    fn split_leaf(&mut self, target: usize, new: usize) -> bool {
+    /// Troca a folha `target` por uma divisão com ela e `new`; `new_first` põe `new` à esquerda.
+    fn split_leaf(&mut self, target: usize, new: usize, new_first: bool) -> bool {
         match self {
             Layout::Leaf(i) if *i == target => {
+                let (old, new) = (Layout::Leaf(target), Layout::Leaf(new));
+                let (a, b) = if new_first { (new, old) } else { (old, new) };
                 *self = Layout::Split {
                     ratio: 0.5,
-                    a: Box::new(Layout::Leaf(target)),
-                    b: Box::new(Layout::Leaf(new)),
+                    a: Box::new(a),
+                    b: Box::new(b),
                 };
                 true
             }
             Layout::Leaf(_) => false,
-            Layout::Split { a, b, .. } => a.split_leaf(target, new) || b.split_leaf(target, new),
+            Layout::Split { a, b, .. } => {
+                a.split_leaf(target, new, new_first) || b.split_leaf(target, new, new_first)
+            }
         }
     }
 
@@ -190,7 +241,6 @@ impl Workspace {
         }
     }
 
-    #[cfg(test)]
     pub fn panes(&self) -> &[Pane] {
         &self.panes
     }
@@ -221,31 +271,69 @@ impl Workspace {
         }
     }
 
-    /// Mostra a conversa ao lado da que está em foco e dá o foco a ela. Se já estiver aberta,
-    /// só leva o foco até ela. Com o máximo de painéis, ocupa o painel que não está em foco.
-    pub fn open_beside(&mut self, conversation: Conversation) -> usize {
+    pub fn can_split(&self) -> bool {
+        self.panes.len() < MAX_PANES
+    }
+
+    /// Mostra a conversa no painel `target`, conforme a zona onde foi solta, e dá o foco a ela.
+    /// Se já estiver aberta em algum painel, só leva o foco até ele (nunca duplica a sessão).
+    /// Sem espaço para dividir, a conversa substitui a do painel. Devolve o painel que a mostra.
+    pub fn place(&mut self, conversation: Conversation, target: usize, zone: DropZone) -> usize {
         if let Some(idx) = self.pane_with(&conversation) {
             self.focused = idx;
             return idx;
         }
-        if self.panes.len() < MAX_PANES {
+        let target = target.min(self.panes.len() - 1);
+        if zone != DropZone::Center && self.can_split() {
             let new = self.panes.len();
             self.panes.push(Pane {
                 conversation: Some(conversation),
                 ..Pane::default()
             });
-            self.layout.split_leaf(self.focused, new);
+            self.layout.split_leaf(target, new, zone == DropZone::Left);
             self.focused = new;
             return new;
         }
-        let target = (0..self.panes.len())
-            .find(|&i| i != self.focused)
-            .unwrap_or(self.focused);
         let pane = &mut self.panes[target];
         pane.conversation = Some(conversation);
         pane.transcript = None;
         self.focused = target;
         target
+    }
+
+    /// Painel que ocupa o lugar de uma conversa nova "ao lado": um painel vazio à direita do que
+    /// está em foco ou, no máximo de painéis, o que não está em foco, esvaziado.
+    pub fn open_empty_beside(&mut self) -> usize {
+        if self.can_split() {
+            let new = self.panes.len();
+            self.panes.push(Pane::default());
+            self.layout.split_leaf(self.focused, new, false);
+            self.focused = new;
+            return new;
+        }
+        let target = self.other_pane();
+        let pane = &mut self.panes[target];
+        pane.conversation = None;
+        pane.transcript = None;
+        self.focused = target;
+        target
+    }
+
+    /// Mostra a conversa ao lado da que está em foco e dá o foco a ela. Se já estiver aberta,
+    /// só leva o foco até ela. Com o máximo de painéis, ocupa o painel que não está em foco.
+    pub fn open_beside(&mut self, conversation: Conversation) -> usize {
+        if self.can_split() {
+            return self.place(conversation, self.focused, DropZone::Right);
+        }
+        let target = self.other_pane();
+        self.place(conversation, target, DropZone::Center)
+    }
+
+    /// Um painel que não é o em foco (o próprio, se houver só um).
+    fn other_pane(&self) -> usize {
+        (0..self.panes.len())
+            .find(|&i| i != self.focused)
+            .unwrap_or(self.focused)
     }
 
     /// Fecha o painel `idx` (o último que sobra não fecha). Devolve se fechou.

@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use eframe::egui::{self, RichText};
 
 use crate::app::Action;
+use crate::app::panes::ThreadDrag;
 use crate::model::Thread;
 use crate::ui::style;
 use crate::ui::widgets::{self, RowStatus, RowStyle};
@@ -49,6 +50,12 @@ pub(super) fn thread_entry(
         status: status.get(&thread.id).copied().unwrap_or_default(),
     };
     let mut resp = widgets::thread_row(ui, thread, style, now);
+    // Arrastar a linha até o chat abre a conversa num painel (zonas de soltura em `pane_view`).
+    resp.dnd_set_drag_payload(ThreadDrag {
+        provider: thread.provider,
+        id: thread.id.clone(),
+        title: thread.title.clone(),
+    });
     if let Entry::Pinned { project } = entry {
         resp = resp.on_hover_text(format!("Projeto: {project}"));
     }
@@ -117,3 +124,6 @@ pub(super) fn thread_entry(
         }
     });
 }
+
+#[cfg(test)]
+mod tests;

@@ -157,3 +157,99 @@ impl Workspace {
         self.focused_mut().conversation = Some(c);
     }
 }
+
+fn retangulo() -> egui::Rect {
+    egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(1000.0, 600.0))
+}
+
+#[test]
+fn zonas_de_soltura_dividem_nos_tercos_e_substituem_no_meio() {
+    let r = retangulo();
+    let y = r.center().y;
+    assert_eq!(drop_zone(r, egui::pos2(110.0, y), true), DropZone::Left);
+    assert_eq!(
+        drop_zone(r, egui::pos2(r.center().x, y), true),
+        DropZone::Center
+    );
+    assert_eq!(drop_zone(r, egui::pos2(1090.0, y), true), DropZone::Right);
+    // Sem espaço para dividir, o painel inteiro substitui.
+    assert_eq!(drop_zone(r, egui::pos2(110.0, y), false), DropZone::Center);
+    assert_eq!(drop_zone(r, egui::pos2(1090.0, y), false), DropZone::Center);
+}
+
+#[test]
+fn realce_da_zona_cobre_a_metade_onde_a_conversa_vai_ficar() {
+    let r = retangulo();
+    let esq = zone_rect(r, DropZone::Left);
+    let dir = zone_rect(r, DropZone::Right);
+    assert_eq!((esq.left(), esq.width()), (r.left(), 500.0));
+    assert_eq!((dir.right(), dir.width()), (r.right(), 500.0));
+    assert_eq!(zone_rect(r, DropZone::Center), r);
+}
+
+#[test]
+fn soltar_a_esquerda_abre_o_painel_novo_antes_do_atual() {
+    let mut ws = Workspace::default();
+    ws.set_selected_for_test(conv("a"));
+    let idx = ws.place(conv("b"), 0, DropZone::Left);
+    assert_eq!((idx, ws.pane_count(), ws.focused_index()), (1, 2, 1));
+    let rects = ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    let dono = |i: usize| rects.iter().find(|(p, _)| *p == i).unwrap().1;
+    assert!(dono(1).right() <= dono(0).left(), "b fica à esquerda de a");
+    assert_eq!(ws.panes()[1].conversation, Some(conv("b")));
+}
+
+#[test]
+fn soltar_a_direita_abre_o_painel_novo_depois_do_atual() {
+    let mut ws = Workspace::default();
+    ws.set_selected_for_test(conv("a"));
+    ws.place(conv("b"), 0, DropZone::Right);
+    let rects = ws.arrange(area(), egui::Id::unique("t"), &mut sem_arrasto);
+    let dono = |i: usize| rects.iter().find(|(p, _)| *p == i).unwrap().1;
+    assert!(dono(0).right() <= dono(1).left());
+}
+
+#[test]
+fn soltar_no_meio_ou_sem_espaco_substitui_a_conversa_do_painel() {
+    let mut ws = Workspace::default();
+    ws.set_selected_for_test(conv("a"));
+    ws.place(conv("b"), 0, DropZone::Center);
+    assert_eq!(ws.pane_count(), 1);
+    assert_eq!(ws.focused().conversation, Some(conv("b")));
+
+    // No máximo de painéis, soltar nas bordas também substitui o painel alvo.
+    ws.place(conv("c"), 0, DropZone::Right);
+    assert_eq!(ws.pane_count(), 2);
+    ws.place(conv("d"), 0, DropZone::Left);
+    assert_eq!(ws.pane_count(), MAX_PANES);
+    assert_eq!(ws.panes()[0].conversation, Some(conv("d")));
+    assert_eq!(ws.panes()[1].conversation, Some(conv("c")));
+    assert_eq!(ws.focused_index(), 0);
+}
+
+#[test]
+fn soltar_conversa_ja_aberta_so_da_o_foco() {
+    let mut ws = Workspace::default();
+    ws.set_selected_for_test(conv("a"));
+    ws.place(conv("b"), 0, DropZone::Right);
+    assert_eq!(ws.place(conv("a"), 1, DropZone::Left), 0);
+    assert_eq!(ws.pane_count(), 2);
+    assert_eq!(ws.focused_index(), 0);
+    assert_eq!(ws.panes()[1].conversation, Some(conv("b")));
+}
+
+#[test]
+fn conversa_nova_ao_lado_abre_painel_vazio_e_no_maximo_esvazia_o_outro() {
+    let mut ws = Workspace::default();
+    ws.set_selected_for_test(conv("a"));
+    let novo = ws.open_empty_beside();
+    assert_eq!((novo, ws.pane_count(), ws.focused_index()), (1, 2, 1));
+    assert!(ws.focused().conversation.is_none());
+    assert_eq!(ws.panes()[0].conversation, Some(conv("a")));
+
+    ws.set_focus(0);
+    let outro = ws.open_empty_beside();
+    assert_eq!(outro, 1);
+    assert_eq!(ws.pane_count(), 2);
+    assert_eq!(ws.panes()[0].conversation, Some(conv("a")));
+}

@@ -395,8 +395,10 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
         status,
     } = style;
     let height = 30.0;
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        Sense::click_and_drag(),
+    );
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if !ui.is_rect_visible(rect) {
         return response;

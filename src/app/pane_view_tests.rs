@@ -197,3 +197,155 @@ fn citar_usa_a_conversa_do_painel_onde_o_texto_foi_selecionado() {
     assert!(app.quote_selection.is_none());
     let _ = b;
 }
+
+fn arrastando(ctx: &egui::Context, app: &mut PrumoApp, id: &str, title: &str) {
+    egui::DragAndDrop::set_payload(
+        ctx,
+        super::panes::ThreadDrag {
+            provider: Provider::Antigravity,
+            id: id.into(),
+            title: title.into(),
+        },
+    );
+    let _ = app;
+}
+
+fn solta(ctx: &egui::Context, app: &mut PrumoApp, pos: egui::Pos2) {
+    frame(ctx, app, vec![egui::Event::PointerMoved(pos)]);
+    let [_, up] = click(pos);
+    frame(ctx, app, vec![up]);
+}
+
+#[test]
+fn soltar_a_conversa_da_sidebar_nas_bordas_do_chat_divide_e_no_meio_substitui() {
+    use super::panes::DropZone;
+    let ctx = egui::Context::default();
+    let (workers, _updates) = Workers::with_test_updates();
+    let mut app = PrumoApp::with_workers(&ctx, Config::default(), std::env::temp_dir(), workers);
+    let cwd = std::path::PathBuf::from("C:/projeto-exemplo");
+    let a = app.new_chat(Provider::Claude, cwd);
+    assert_eq!(app.selected().map(|(_, id)| id.clone()), Some(a));
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    let area = rect_of(&app, 0);
+
+    for (x, esperado) in [
+        (area.left() + 20.0, DropZone::Left),
+        (area.center().x, DropZone::Center),
+        (area.right() - 20.0, DropZone::Right),
+    ] {
+        app.actions.clear();
+        arrastando(&ctx, &mut app, "novo", "Conversa nova");
+        solta(&ctx, &mut app, egui::pos2(x, area.center().y));
+        let pedido = app.actions.iter().find_map(|a| match a {
+            Action::PlaceInPane(Provider::Antigravity, id, 0, zona) if id == "novo" => Some(*zona),
+            _ => None,
+        });
+        assert_eq!(pedido, Some(esperado), "x={x}");
+        assert!(
+            !egui::DragAndDrop::has_any_payload(&ctx),
+            "o payload sobrou"
+        );
+    }
+}
+
+#[test]
+fn esc_cancela_o_arrasto_e_soltar_fora_do_chat_nao_faz_nada() {
+    let ctx = egui::Context::default();
+    let (workers, _updates) = Workers::with_test_updates();
+    let mut app = PrumoApp::with_workers(&ctx, Config::default(), std::env::temp_dir(), workers);
+    let cwd = std::path::PathBuf::from("C:/projeto-exemplo");
+    app.new_chat(Provider::Claude, cwd);
+    frame(&ctx, &mut app, vec![]);
+    frame(&ctx, &mut app, vec![]);
+    let area = rect_of(&app, 0);
+
+    arrastando(&ctx, &mut app, "novo", "Conversa nova");
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(area.center())],
+    );
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    assert!(!egui::DragAndDrop::has_any_payload(&ctx));
+    solta(&ctx, &mut app, area.center());
+    assert!(
+        app.actions
+            .iter()
+            .all(|a| !matches!(a, Action::PlaceInPane(..)))
+    );
+
+    // Soltar fora de qualquer painel (por exemplo, sobre a sidebar) também não abre nada.
+    arrastando(&ctx, &mut app, "novo", "Conversa nova");
+    solta(&ctx, &mut app, egui::pos2(2.0, 2.0));
+    assert!(
+        app.actions
+            .iter()
+            .all(|a| !matches!(a, Action::PlaceInPane(..)))
+    );
+}
+
+#[test]
+fn acao_de_soltar_aplica_no_painel_e_nao_duplica() {
+    use super::panes::DropZone;
+    let ctx = egui::Context::default();
+    let (mut app, a, b) = app_com_dois_paineis(&ctx);
+    // No máximo de painéis, soltar sobre o painel 0 substitui a conversa dele.
+    app.actions.push(Action::PlaceInPane(
+        Provider::Antigravity,
+        "x".into(),
+        0,
+        DropZone::Left,
+    ));
+    app.apply_actions(&ctx);
+    assert_eq!(app.workspace.pane_count(), 2);
+    assert_eq!(
+        app.workspace.panes()[0].conversation,
+        Some((Provider::Antigravity, "x".into()))
+    );
+    // Soltar uma que já está aberta só leva o foco.
+    app.actions
+        .push(Action::PlaceInPane(Provider::Codex, b, 0, DropZone::Center));
+    app.apply_actions(&ctx);
+    assert_eq!(app.workspace.focused_index(), 1);
+    assert_eq!(app.workspace.pane_count(), 2);
+    let _ = a;
+}
+
+#[test]
+fn nova_conversa_ao_lado_abre_painel_proprio_sem_tirar_a_atual() {
+    let ctx = egui::Context::default();
+    let (workers, _updates) = Workers::with_test_updates();
+    let mut app = PrumoApp::with_workers(&ctx, Config::default(), std::env::temp_dir(), workers);
+    let cwd = std::path::PathBuf::from("C:/projeto-exemplo");
+    let a = app.new_chat(Provider::Claude, cwd.clone());
+    app.actions
+        .push(Action::NewChatBeside(Provider::Codex, cwd));
+    app.apply_actions(&ctx);
+    assert_eq!(app.workspace.pane_count(), 2);
+    assert_eq!(
+        app.workspace.panes()[0]
+            .conversation
+            .as_ref()
+            .map(|(_, id)| id.clone()),
+        Some(a)
+    );
+    let nova = app
+        .workspace
+        .focused()
+        .conversation
+        .clone()
+        .expect("conversa nova");
+    assert_eq!(nova.0, Provider::Codex);
+    assert!(app.chats.contains_key(&nova.1));
+}

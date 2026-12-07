@@ -80,6 +80,13 @@ impl PrumoApp {
                 }
                 Action::ClosePane(idx) => self.close_pane(idx),
                 Action::OpenInPane(provider, id) => self.open_in_pane(provider, id),
+                Action::PlaceInPane(provider, id, target, zone) => {
+                    self.place_in_pane(provider, id, target, zone)
+                }
+                Action::NewChatBeside(provider, cwd) => {
+                    self.workspace.open_empty_beside();
+                    self.new_chat(provider, cwd);
+                }
                 Action::Select(provider, id) => {
                     let key = format!("{}:{id}", provider.slug());
                     if let Some(view) = self.views.iter().find(|v| {

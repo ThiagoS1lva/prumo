@@ -598,6 +598,16 @@ fn project_menu(
         actions.push(Action::OpenFolder(path.to_path_buf()));
         ui.close();
     }
+    if path.is_dir() {
+        ui.menu_button("Nova conversa ao lado", |ui| {
+            for provider in crate::model::Provider::ALL {
+                if ui.button(provider.label()).clicked() {
+                    actions.push(Action::NewChatBeside(provider, path.to_path_buf()));
+                    ui.close();
+                }
+            }
+        });
+    }
     if has_git && ui.button("Ver alterações").clicked() {
         actions.push(Action::OpenChanges(path.to_path_buf()));
         ui.close();

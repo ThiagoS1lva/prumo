@@ -3,8 +3,10 @@
 
 use eframe::egui;
 
+use crate::model::Provider;
 use crate::ui::{style, widgets};
 
+use super::panes::{DropZone, ThreadDrag, drop_zone, zone_rect};
 use super::{Action, PrumoApp};
 
 /// Altura da faixa com o botão de fechar no alto de cada painel.
@@ -12,11 +14,23 @@ const PANE_BAR_HEIGHT: f32 = 24.0;
 
 impl PrumoApp {
     pub(super) fn central(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        if self.workspace.pane_count() == 1 {
-            self.draw_pane(ui, ctx);
-            return;
-        }
         let area = ui.available_rect_before_wrap();
+        let rects = if self.workspace.pane_count() == 1 {
+            self.draw_pane(ui, ctx);
+            vec![(0, area)]
+        } else {
+            self.draw_split(ui, ctx, area)
+        };
+        self.drag_overlay(ctx, &rects);
+    }
+
+    /// Vários painéis: divide `area`, desenha cada um e devolve as áreas (índice, retângulo).
+    fn draw_split(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        area: egui::Rect,
+    ) -> Vec<(usize, egui::Rect)> {
         let base = ui.scope_id().with("paineis");
         let rects = self
             .workspace
@@ -28,7 +42,7 @@ impl PrumoApp {
                 .flatten()
         });
         let mut focus = self.workspace.focused_index();
-        for (idx, rect) in rects {
+        for &(idx, rect) in &rects {
             if pressed.is_some_and(|p| rect.contains(p)) {
                 focus = idx;
             }
@@ -63,6 +77,97 @@ impl PrumoApp {
         }
         self.workspace.set_focus(focus);
         ui.advance_cursor_after_rect(area);
+        rects
+    }
+
+    /// Conversa arrastada da sidebar sobre o chat: realça a zona de soltura sob o ponteiro e, ao
+    /// soltar, pede para abri-la ali. `Esc` cancela (o egui descarta o payload).
+    fn drag_overlay(&mut self, ctx: &egui::Context, rects: &[(usize, egui::Rect)]) {
+        let Some(drag) = egui::DragAndDrop::payload::<ThreadDrag>(ctx) else {
+            return;
+        };
+        let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else {
+            return;
+        };
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("arrastar_conversa"),
+        ));
+        let conversation = (drag.provider, drag.id.clone());
+        let already_open = self.workspace.pane_with(&conversation).is_some();
+        let over = rects.iter().find(|(_, r)| r.contains(pos));
+        if let Some(&(idx, rect)) = over {
+            let zone = if already_open {
+                DropZone::Center
+            } else {
+                drop_zone(rect, pos, self.workspace.can_split())
+            };
+            let label = match zone {
+                _ if already_open => "Ir para a conversa aberta",
+                DropZone::Left => "Abrir à esquerda",
+                DropZone::Right => "Abrir à direita",
+                DropZone::Center if self.workspace.panes()[idx].conversation.is_none() => {
+                    "Abrir aqui"
+                }
+                DropZone::Center => "Substituir esta conversa",
+            };
+            let target = zone_rect(rect, zone).shrink(4.0);
+            painter.rect_filled(target, 8, style::PRUMO.gamma_multiply(0.16));
+            painter.rect_stroke(
+                target,
+                8,
+                egui::Stroke::new(1.5, style::PRUMO),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                target.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(15.0),
+                style::TEXT_PRIMARY,
+            );
+            if ctx.input(|i| i.pointer.any_released())
+                && let Some(drag) = egui::DragAndDrop::take_payload::<ThreadDrag>(ctx)
+            {
+                self.actions.push(Action::PlaceInPane(
+                    drag.provider,
+                    drag.id.clone(),
+                    idx,
+                    zone,
+                ));
+            }
+        }
+        // Etiqueta com o título junto ao ponteiro, para o arrasto não parecer vazio.
+        let galley = painter.layout_no_wrap(
+            drag.title.clone(),
+            egui::FontId::proportional(13.0),
+            style::TEXT_PRIMARY,
+        );
+        let chip = egui::Rect::from_min_size(
+            pos + egui::vec2(14.0, 14.0),
+            galley.size() + egui::vec2(16.0, 8.0),
+        );
+        painter.rect_filled(chip, 6, style::BG_SURFACE);
+        painter.rect_stroke(
+            chip,
+            6,
+            egui::Stroke::new(1.0, style::BORDER_STRONG),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(chip.min + egui::vec2(8.0, 4.0), galley, style::TEXT_PRIMARY);
+    }
+
+    /// Conversa solta num painel: divide ou substitui conforme a zona (e nunca duplica a sessão).
+    pub(super) fn place_in_pane(
+        &mut self,
+        provider: Provider,
+        id: String,
+        target: usize,
+        zone: DropZone,
+    ) {
+        self.multi_selected.clear();
+        self.workspace.place((provider, id), target, zone);
+        self.md_viewer.close();
     }
 
     pub(super) fn close_pane(&mut self, idx: usize) {
@@ -72,7 +177,7 @@ impl PrumoApp {
     }
 
     /// Abre a conversa ao lado da que está em foco (ou leva o foco até ela, se já estiver aberta).
-    pub(super) fn open_in_pane(&mut self, provider: crate::model::Provider, id: String) {
+    pub(super) fn open_in_pane(&mut self, provider: Provider, id: String) {
         self.multi_selected.clear();
         self.workspace.open_beside((provider, id));
         self.md_viewer.close();

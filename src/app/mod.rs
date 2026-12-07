@@ -74,6 +74,10 @@ pub enum Action {
     ClosePane(usize),
     /// Abre a conversa ao lado da que está em foco.
     OpenInPane(Provider, String),
+    /// Conversa arrastada da sidebar e solta no painel `target`, na zona indicada.
+    PlaceInPane(Provider, String, usize, panes::DropZone),
+    /// Chat novo no projeto, num painel ao lado do que está em foco.
+    NewChatBeside(Provider, PathBuf),
     IgnoreSuggestion(PathBuf),
     RestoreSuggestions,
     AddProject(PathBuf),
