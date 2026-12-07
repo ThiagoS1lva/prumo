@@ -26,6 +26,7 @@ const GENERIC_READ_WRITE: u32 = 0xC000_0000;
 const FILE_SHARE_RW: u32 = 3;
 const OPEN_EXISTING: u32 = 3;
 const WAIT_TIMEOUT: u32 = 0x102;
+const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0000_0400;
 const DESKTOP_NAME: &str = "prumo_sonda";
 
 #[repr(C)]
@@ -164,6 +165,32 @@ fn quote(arg: &str) -> String {
     out
 }
 
+/// Ambiente do processo atual mais `extra`, no formato do `CreateProcessW` (`A=b\0C=d\0\0`).
+/// Variáveis com o mesmo nome (sem diferenciar maiúsculas) são substituídas.
+fn environment_block(extra: &[(&str, &std::ffi::OsStr)]) -> Vec<u16> {
+    let mut block = Vec::new();
+    for (key, value) in std::env::vars_os() {
+        let overridden = extra
+            .iter()
+            .any(|(k, _)| key.to_string_lossy().eq_ignore_ascii_case(k));
+        if overridden {
+            continue;
+        }
+        block.extend(key.encode_wide());
+        block.push(u16::from(b'='));
+        block.extend(value.encode_wide());
+        block.push(0);
+    }
+    for (key, value) in extra {
+        block.extend(key.encode_utf16());
+        block.push(u16::from(b'='));
+        block.extend(value.encode_wide());
+        block.push(0);
+    }
+    block.push(0);
+    block
+}
+
 fn close(handle: Handle) {
     if !handle.is_null() {
         // SAFETY: handle válido e ainda aberto, fechado uma única vez por quem o criou.
@@ -176,6 +203,7 @@ pub fn run(
     binary: &str,
     args: &[&str],
     cwd: &Path,
+    envs: &[(&str, &std::ffi::OsStr)],
     timeout: Duration,
 ) -> Option<Result<ProbeOutput, SpawnError>> {
     let desktop = desktop_name()?;
@@ -221,6 +249,7 @@ pub fn run(
     let mut command_line: Vec<u16> = command_line.encode_utf16().collect();
     let mut desktop_w = wide(format!("winsta0\\{desktop}").as_ref());
     let cwd_w = wide(cwd.as_os_str());
+    let environment = environment_block(envs);
     let startup = StartupInfo {
         cb: std::mem::size_of::<StartupInfo>() as u32,
         reserved: null_mut(),
@@ -255,8 +284,8 @@ pub fn run(
             std::ptr::null(),
             std::ptr::null(),
             1,
-            CREATE_NO_WINDOW,
-            std::ptr::null(),
+            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+            environment.as_ptr().cast(),
             cwd_w.as_ptr(),
             &startup,
             &mut info,
@@ -335,6 +364,7 @@ mod tests {
             "cmd",
             &["/c", "echo oi& exit 3"],
             &dir,
+            &[],
             Duration::from_secs(20),
         )
         .expect("desktop e processo criados")
@@ -345,12 +375,27 @@ mod tests {
     }
 
     #[test]
+    fn variaveis_extras_chegam_ao_processo() {
+        let out = run(
+            "cmd",
+            &["/c", "echo %PRUMO_TESTE_AMBIENTE%"],
+            &std::env::temp_dir(),
+            &[("PRUMO_TESTE_AMBIENTE", "valor-exemplo".as_ref())],
+            Duration::from_secs(20),
+        )
+        .expect("desktop e processo criados")
+        .unwrap();
+        assert_eq!(out.stdout.trim(), "valor-exemplo");
+    }
+
+    #[test]
     fn estourar_o_prazo_encerra_a_arvore() {
         let started = Instant::now();
         let r = run(
             "cmd",
             &["/c", "ping -n 30 127.0.0.1"],
             &std::env::temp_dir(),
+            &[],
             Duration::from_millis(500),
         )
         .expect("processo criado");
@@ -371,6 +416,7 @@ mod tests {
             "powershell",
             &["-NoProfile", "-Command", script],
             &std::env::temp_dir(),
+            &[],
             Duration::from_secs(8),
         )
         .expect("processo criado");

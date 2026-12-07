@@ -210,14 +210,15 @@ pub fn run_hidden(
     binary: &str,
     args: &[&str],
     cwd: &Path,
+    envs: &[(&str, &std::ffi::OsStr)],
     timeout: Duration,
 ) -> Result<String, SourceError> {
     #[cfg(windows)]
-    if let Some(result) = super::hidden_desktop::run(binary, args, cwd, timeout) {
+    if let Some(result) = super::hidden_desktop::run(binary, args, cwd, envs, timeout) {
         let out = result.map_err(|e| e.into_source_error(binary))?;
         return finish(binary, out);
     }
-    run(binary, args, cwd, timeout)
+    run_env(binary, args, cwd, envs, timeout)
 }
 
 #[cfg(all(test, windows))]

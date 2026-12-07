@@ -15,7 +15,8 @@ use crate::model::{Provider, ProviderUsage, UsageGroup, UsageWindow, WindowKind}
 pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
     // O atualizador em segundo plano do `agy` (`--bg-updater` → `agy --version`) cria um console
     // novo, que o Windows abre como Windows Terminal e pisca. Desligá-lo evita o filho.
-    let out = probe::run_env(
+    // Roda na desktop invisível: os consoles dos MCPs do usuário nascem onde ninguém vê.
+    let out = probe::run_hidden(
         "agy",
         &["-p", "/usage", "--output-format", "json"],
         probe_dir,
