@@ -485,7 +485,7 @@ impl PrumoApp {
                         parts.push(email.clone());
                     }
                     if let Some(plan) = &status.plan_type {
-                        parts.push(i18n::settings::plan_label(lang, &plan));
+                        parts.push(i18n::settings::plan_label(lang, plan));
                     }
                     if let Some(workspace) = &status.workspace_name {
                         parts.push(workspace.clone());

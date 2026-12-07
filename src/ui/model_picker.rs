@@ -532,6 +532,7 @@ fn picker_pill_button(ui: &mut Ui, provider: Provider, text: &str) -> Response {
 }
 
 /// Linha de modelo: `[logo] Nome [✓]` à esquerda e `[Ctrl+N] [★]` à direita.
+#[allow(clippy::too_many_arguments)]
 fn model_row(
     ui: &mut Ui,
     lang: Language,

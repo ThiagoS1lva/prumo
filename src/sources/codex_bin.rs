@@ -33,17 +33,46 @@ fn find_with(
 
     if let Some(path) = path {
         for dir in std::env::split_paths(&path) {
-            for name in ["codex.exe", "codex"] {
-                let candidate = dir.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
+            let candidate = dir.join("codex.exe");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+            if let Some(candidate) = npm_binary(&dir) {
+                return Some(candidate);
             }
         }
     }
 
     home.map(|home| home.join(".codex").join(".sandbox-bin").join("codex.exe"))
         .filter(|path| path.is_file())
+}
+
+/// O npm põe no PATH só atalhos (`codex`, um script de shell, e `codex.cmd`), que o
+/// `CreateProcessW` recusa (erro 193). O executável vem no pacote da plataforma.
+fn npm_binary(dir: &Path) -> Option<PathBuf> {
+    if !dir.join("codex.cmd").is_file() {
+        return None;
+    }
+    let (package, triple) = if cfg!(target_arch = "aarch64") {
+        ("codex-win32-arm64", "aarch64-pc-windows-msvc")
+    } else {
+        ("codex-win32-x64", "x86_64-pc-windows-msvc")
+    };
+    let modules = dir.join("node_modules").join("@openai");
+    // Dentro do pacote `codex` ou içado para o lado dele.
+    [
+        modules.join("codex").join("node_modules").join("@openai"),
+        modules,
+    ]
+    .into_iter()
+    .map(|base| {
+        base.join(package)
+            .join("vendor")
+            .join(triple)
+            .join("bin")
+            .join("codex.exe")
+    })
+    .find(|candidate| candidate.is_file())
 }
 
 #[cfg(test)]
@@ -100,6 +129,38 @@ mod tests {
         assert_eq!(
             find_with(None, Some(path), Some(temp.0.join("home"))),
             Some(in_path)
+        );
+    }
+
+    #[test]
+    fn instalacao_npm_usa_o_exe_do_pacote_e_nao_o_script() {
+        let (package, triple) = if cfg!(target_arch = "aarch64") {
+            ("codex-win32-arm64", "aarch64-pc-windows-msvc")
+        } else {
+            ("codex-win32-x64", "x86_64-pc-windows-msvc")
+        };
+        for base in [
+            "npm/node_modules/@openai/codex/node_modules/@openai",
+            "npm/node_modules/@openai",
+        ] {
+            let temp = TempDir::new();
+            temp.file("npm/codex");
+            temp.file("npm/codex.cmd");
+            let exe = temp.file(format!("{base}/{package}/vendor/{triple}/bin/codex.exe"));
+            let path = std::env::join_paths([temp.0.join("npm")]).unwrap();
+            assert_eq!(find_with(None, Some(path), None), Some(exe));
+        }
+    }
+
+    #[test]
+    fn ignora_o_script_sem_extensao_no_path() {
+        let temp = TempDir::new();
+        temp.file("npm/codex");
+        let fallback = temp.file("home/.codex/.sandbox-bin/codex.exe");
+        let path = std::env::join_paths([temp.0.join("npm")]).unwrap();
+        assert_eq!(
+            find_with(None, Some(path), Some(temp.0.join("home"))),
+            Some(fallback)
         );
     }
 

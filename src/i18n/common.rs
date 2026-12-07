@@ -48,7 +48,7 @@ pub const fn codex_default_model(lang: Language) -> &'static str {
     lang.t("Padrão do Codex", "Codex default")
 }
 
-pub fn permission_mode_label<'a>(lang: Language, mode: &'a str) -> &'a str {
+pub fn permission_mode_label(lang: Language, mode: &str) -> &str {
     match mode {
         "default" => lang.t("Supervisionado", "Supervised"),
         "acceptEdits" => lang.t("Aceitar edições", "Accept edits"),
