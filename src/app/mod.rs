@@ -11,6 +11,8 @@ pub mod panes;
 #[cfg(test)]
 mod quote_menu_tests;
 #[cfg(test)]
+mod real_agents_tests;
+#[cfg(test)]
 mod tests;
 mod ui_shell;
 mod updates;
