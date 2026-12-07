@@ -203,6 +203,7 @@ pub enum Action {
     ToggleNotifications,
     ToggleShowThinking,
     SetToolNoise(crate::config::ToolNoise),
+    StopTask(String, String),
     SetRefreshMinutes(u64),
     /// Abre as configurações; `None` volta à última página vista.
     OpenSettings(Option<crate::ui::settings::SettingsPage>),
@@ -608,6 +609,9 @@ impl PrumoApp {
     }
 
     pub fn running_chats(&self) -> usize {
-        self.chats.values().filter(|c| c.running).count()
+        self.chats
+            .values()
+            .filter(|c| c.running || c.tasks.has_active())
+            .count()
     }
 }

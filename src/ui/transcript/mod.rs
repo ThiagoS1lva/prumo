@@ -11,6 +11,7 @@ mod quote;
 mod request_card;
 mod request_form;
 pub(crate) mod request_keys;
+mod tasks_strip;
 
 use std::sync::Arc;
 
@@ -52,7 +53,20 @@ impl PrumoApp {
         egui::Panel::bottom(("compositor", id))
             .resizable(false)
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8)))
-            .show(ui, |ui| column(ui, |ui| self.composer(ui, id)));
+            .show(ui, |ui| {
+                column(ui, |ui| {
+                    if let Some(tasks) = self.chats.get(id).map(|c| c.tasks.clone()) {
+                        tasks_strip::tasks_strip(
+                            ui,
+                            id,
+                            &tasks,
+                            &mut self.actions,
+                            self.config.language,
+                        );
+                    }
+                    self.composer(ui, id);
+                })
+            });
 
         egui::CentralPanel::no_frame().show(ui, |ui| self.conversation_body(ui, id, thread));
     }

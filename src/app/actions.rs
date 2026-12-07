@@ -637,6 +637,11 @@ impl PrumoApp {
                     self.config.tool_noise = noise;
                     self.save_config();
                 }
+                Action::StopTask(chat_id, task_id) => {
+                    if let Some(chat) = self.chats.get_mut(&chat_id) {
+                        chat.stop_task(&task_id);
+                    }
+                }
                 Action::SetRefreshMinutes(m) => {
                     self.config.refresh_minutes = m;
                     self.workers.set_usage_interval(m);
