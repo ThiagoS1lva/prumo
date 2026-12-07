@@ -12,7 +12,7 @@ use super::{Action, PrumoApp};
 
 impl PrumoApp {
     fn intercept_markdown_links(&mut self, ctx: &egui::Context) {
-        let active_id = self.selected.as_ref().map(|(_, id)| id.clone());
+        let active_id = self.selected().map(|(_, id)| id.clone());
         let active_cwd = active_id.as_deref().and_then(|id| self.active_cwd(id));
         let mut open_md: Option<PathBuf> = None;
         ctx.output_mut(|o| {
@@ -64,7 +64,7 @@ impl eframe::App for PrumoApp {
         crate::ui::style::set_active_provider(
             ui,
             crate::ui::style::active_provider(
-                self.selected.as_ref().map(|(p, _)| *p),
+                self.selected().map(|(p, _)| *p),
                 self.config.last_provider,
             ),
         );
@@ -193,7 +193,7 @@ impl eframe::App for PrumoApp {
             self.delete_dialog(&ctx);
         }
 
-        self.transcript_rect = None;
+        self.workspace.clear_rects();
         let central = egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
             left: if show_projects { 0 } else { 2 },
             right: if pane.is_some() { 0 } else { gap },
@@ -253,15 +253,21 @@ impl PrumoApp {
     /// Conteúdo do cartão central: a conversa selecionada ou a tela inicial.
     fn central(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let thread = self.selected_thread().cloned();
-        match self.selected.clone() {
+        match self.selected().cloned() {
             Some((Provider::Claude, id)) if thread.is_some() || self.chats.contains_key(&id) => {
                 if let Some(thread) = &thread
-                    && self.transcript.as_ref().is_none_or(|t| t.id != thread.id)
+                    && self
+                        .workspace
+                        .focused()
+                        .transcript
+                        .as_ref()
+                        .is_none_or(|t| t.id != thread.id)
                 {
-                    self.transcript = Some(crate::transcript::Transcript::new(
-                        thread,
-                        self.config.codex_binary.clone(),
-                    ));
+                    self.workspace.focused_mut().transcript =
+                        Some(crate::transcript::Transcript::new(
+                            thread,
+                            self.config.codex_binary.clone(),
+                        ));
                 }
                 self.conversation(ui, &id, thread.as_ref());
             }
@@ -287,12 +293,18 @@ impl PrumoApp {
             }
             Some((Provider::Codex, id)) if thread.is_some() || self.chats.contains_key(&id) => {
                 if let Some(thread) = &thread
-                    && self.transcript.as_ref().is_none_or(|t| t.id != thread.id)
+                    && self
+                        .workspace
+                        .focused()
+                        .transcript
+                        .as_ref()
+                        .is_none_or(|t| t.id != thread.id)
                 {
-                    self.transcript = Some(crate::transcript::Transcript::new(
-                        thread,
-                        self.config.codex_binary.clone(),
-                    ));
+                    self.workspace.focused_mut().transcript =
+                        Some(crate::transcript::Transcript::new(
+                            thread,
+                            self.config.codex_binary.clone(),
+                        ));
                 }
                 self.conversation(ui, &id, thread.as_ref());
             }
@@ -342,12 +354,11 @@ impl PrumoApp {
         }
         if !self.settings_open
             && !self.usage_modal.open
-            && let Some((_, id)) = &self.selected
-            && let Some(chat) = self.chats.get_mut(id)
+            && let Some((_, id)) = self.selected().cloned()
+            && let Some(chat) = self.chats.get_mut(&id)
             && let Some(answer) = crate::ui::transcript::request_keys::request_shortcuts(ctx, chat)
         {
-            self.actions
-                .push(Action::AnswerApproval(id.clone(), 0, answer));
+            self.actions.push(Action::AnswerApproval(id, 0, answer));
         }
     }
 }

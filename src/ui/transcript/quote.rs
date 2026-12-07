@@ -20,10 +20,10 @@ impl PrumoApp {
         let Some(settled) = captured else {
             return;
         };
-        let Some(transcript_rect) = self.transcript_rect else {
+        let Some(transcript_rect) = self.workspace.focused().transcript_rect else {
             return;
         };
-        let Some((_, chat_id)) = self.selected.clone() else {
+        let Some((_, chat_id)) = self.selected().cloned() else {
             return;
         };
         let trimmed = settled.text.trim();
@@ -45,8 +45,12 @@ impl PrumoApp {
                 .flatten()
         });
         if let Some(pos) = open_at {
-            let inside = self.transcript_rect.is_some_and(|r| r.contains(pos));
-            let current = self.selected.as_ref().map(|(_, id)| id);
+            let inside = self
+                .workspace
+                .focused()
+                .transcript_rect
+                .is_some_and(|r| r.contains(pos));
+            let current = self.selected().map(|(_, id)| id);
             self.quote_menu = (inside
                 && self
                     .quote_selection

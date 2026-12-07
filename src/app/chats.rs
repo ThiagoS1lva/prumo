@@ -268,6 +268,8 @@ impl PrumoApp {
                 return;
             };
             let history = self
+                .workspace
+                .focused()
                 .transcript
                 .as_ref()
                 .filter(|t| t.id == id)
@@ -359,7 +361,7 @@ impl PrumoApp {
         };
         self.apply_project_mcp(&mut session);
         self.chats.insert(id.clone(), session);
-        self.selected = Some((provider, id.clone()));
+        self.set_selected(Some((provider, id.clone())));
         if self.config.last_provider != provider {
             self.config.last_provider = provider;
             self.save_config();
@@ -369,14 +371,10 @@ impl PrumoApp {
 
     pub(super) fn prefill_chat(&mut self, project: PathBuf, text: String, quote: Option<Quote>) {
         let project_key = projects::norm(&project);
-        let target = self
-            .selected
-            .as_ref()
-            .map(|(_, id)| id.clone())
-            .filter(|id| {
-                self.active_cwd(id)
-                    .is_some_and(|cwd| projects::is_within(&projects::norm(&cwd), &project_key))
-            });
+        let target = self.selected().map(|(_, id)| id.clone()).filter(|id| {
+            self.active_cwd(id)
+                .is_some_and(|cwd| projects::is_within(&projects::norm(&cwd), &project_key))
+        });
         let id = match target {
             Some(id) => id,
             None => self.new_chat(self.config.last_provider, project),

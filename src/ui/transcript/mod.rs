@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Color32, RichText};
 
+use crate::app::panes::Pane;
 use crate::app::{Action, PrumoApp};
 use crate::model::{Provider, Thread};
 use crate::projects::project_name;
@@ -99,18 +100,22 @@ impl PrumoApp {
     }
 
     fn conversation_body(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
-        self.transcript_rect = Some(ui.max_rect());
+        self.workspace.focused_mut().transcript_rect = Some(ui.max_rect());
         let show_thinking = self.config.show_thinking;
         let start = self.new_chat_start(id);
         let Self {
             chats,
-            transcript,
+            workspace,
             markdown,
-            transcript_layout,
             actions,
             images,
             ..
         } = self;
+        let Pane {
+            transcript,
+            layout: transcript_layout,
+            ..
+        } = workspace.focused_mut();
 
         // Com chat aberto, a sessão é a fonte; sem chat, o JSONL lido pelo `Transcript`. Nada de
         // copiar os itens: isso roda a cada quadro e uma conversa longa tem milhares deles.
@@ -333,7 +338,13 @@ impl PrumoApp {
         if let Some(thread) = thread {
             parts.push(time_fmt::full_local(thread.last_activity));
         }
-        let loading = chat.is_none() && self.transcript.as_ref().is_some_and(|t| t.loading);
+        let loading = chat.is_none()
+            && self
+                .workspace
+                .focused()
+                .transcript
+                .as_ref()
+                .is_some_and(|t| t.loading);
         ui.horizontal(|ui| {
             ui.label(RichText::new(parts.join("  ·  ")).weak().small())
                 .on_hover_text(format!(

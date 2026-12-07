@@ -66,7 +66,7 @@ impl PrumoApp {
     }
 
     pub(crate) fn selected_cwd(&self) -> Option<PathBuf> {
-        let (_, id) = self.selected.as_ref()?;
+        let (_, id) = self.selected()?;
         self.chats
             .get(id)
             .map(|c| c.cwd.clone())

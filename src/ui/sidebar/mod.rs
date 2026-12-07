@@ -137,7 +137,7 @@ impl PrumoApp {
             view(Provider::Antigravity),
             view(Provider::Codex),
         );
-        let selected = self.selected.as_ref();
+        let selected = self.selected();
         let active = style::active_provider(selected.map(|(p, _)| *p), self.config.last_provider);
         let agy_model = match selected {
             Some((Provider::Antigravity, id)) => self.chats.get(id).and_then(|c| c.model.clone()),
@@ -225,7 +225,7 @@ impl PrumoApp {
         let archived: HashSet<String> = self.config.archived.iter().cloned().collect();
         let query = self.search.trim().to_string();
         let searching = !query.is_empty();
-        let selected = self.selected.clone();
+        let selected = self.selected().cloned();
         let status: std::collections::HashMap<String, RowStatus> = self
             .chats
             .iter()

@@ -371,7 +371,7 @@ impl PrumoApp {
     pub(super) fn poll_chats(&mut self, ctx: &egui::Context) {
         let focused = ctx.input(|i| i.focused);
         let idle = Duration::from_secs(self.config.idle_minutes.max(1) * 60);
-        let selected = self.selected.as_ref().map(|(_, id)| id.clone());
+        let selected = self.selected().map(|(_, id)| id.clone());
         let mut toasts: Vec<(String, String)> = Vec::new();
         let mut rate_limits = Vec::new();
         let mut live_usage = Vec::new();
@@ -422,8 +422,8 @@ impl PrumoApp {
             if let Some(chat) = self.chats.remove(&old_id) {
                 self.chats.insert(new_id.clone(), chat);
             }
-            if self.selected.as_ref() == Some(&(provider, old_id)) {
-                self.selected = Some((provider, new_id));
+            if self.selected() == Some(&(provider, old_id)) {
+                self.set_selected(Some((provider, new_id)));
             }
         }
         if agy_turn_done {

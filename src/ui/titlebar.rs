@@ -23,7 +23,7 @@ impl PrumoApp {
         }
 
         // Breadcrumb da conversa selecionada: (nome do projeto, título).
-        let breadcrumb = self.selected.as_ref().and_then(|(_, id)| {
+        let breadcrumb = self.selected().and_then(|(_, id)| {
             let thread = self.selected_thread();
             let chat = self.chats.get(id);
             let cwd = thread

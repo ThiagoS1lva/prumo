@@ -14,8 +14,7 @@ impl PrumoApp {
     pub(crate) fn usage_panel(&mut self, ui: &mut egui::Ui) {
         let now = Utc::now();
         let selected_context = self
-            .selected
-            .as_ref()
+            .selected()
             .and_then(|(_, id)| self.chats.get(id))
             .and_then(|c| c.context);
 
@@ -137,8 +136,7 @@ impl PrumoApp {
                 ui.add_space(8.0);
                 // Contexto num cartão, com o gasto estimado da conversa aberta.
                 let cost = self
-                    .selected
-                    .as_ref()
+                    .selected()
                     .and_then(|(_, id)| self.threads.iter().find(|t| &t.id == id))
                     .and_then(|t| t.cost_usd);
                 style::card_frame().show(ui, |ui| {
@@ -182,7 +180,7 @@ impl PrumoApp {
     fn mcp_panel_section(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let selected_cwd = self.selected_cwd();
-        let selected_provider = self.selected.as_ref().map(|(p, _)| *p);
+        let selected_provider = self.selected().map(|(p, _)| *p);
         self.mcp.ensure_loaded(selected_cwd.clone(), &ctx);
 
         let visible: Vec<McpServer> = self

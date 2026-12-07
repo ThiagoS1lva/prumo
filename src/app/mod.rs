@@ -2,6 +2,7 @@
 
 mod actions;
 mod chats;
+pub mod panes;
 #[cfg(test)]
 mod quote_menu_tests;
 #[cfg(test)]
@@ -227,7 +228,8 @@ pub struct PrumoApp {
     pub git: HashMap<PathBuf, GitEntry>,
     /// Estado do GitHub (PR e CI) por pasta de projeto.
     pub github: HashMap<PathBuf, GithubState>,
-    pub selected: Option<(Provider, String)>,
+    /// Painéis de conversa; a conversa selecionada é a do painel em foco (`selected()`).
+    pub workspace: panes::Workspace,
     /// Chaves (`Thread::key`) selecionadas em massa dentro de um projeto (Shift+Click / Ctrl+Click).
     pub multi_selected: HashSet<String>,
     /// Última conversa clicada no projeto, usada como âncora do Shift+Click.
@@ -241,11 +243,7 @@ pub struct PrumoApp {
     pub status: Option<String>,
     pub actions: Vec<Action>,
     pub app_update: crate::updater::State,
-    /// Transcrição da conversa do Claude selecionada.
-    pub transcript: Option<crate::transcript::Transcript>,
     pub markdown: egui_commonmark::CommonMarkCache,
-    /// Alturas medidas dos itens da transcrição (pula os fora da tela) e Markdown já formatado.
-    pub transcript_layout: crate::ui::transcript::TranscriptLayout,
     pub settings_open: bool,
     pub settings_page: crate::ui::settings::SettingsPage,
     pub show_sidebar: bool,
@@ -282,8 +280,6 @@ pub struct PrumoApp {
     pub quote_selection: Option<(String, String)>,
     /// Posição do menu de botão direito aberto sobre a seleção.
     pub quote_menu: Option<egui::Pos2>,
-    /// Área da transcrição no quadro atual (filtra seleções fora da conversa).
-    pub transcript_rect: Option<egui::Rect>,
     /// Seleção de texto capturada no `on_end_pass` (após `LabelSelectionState`).
     pub settled_selection: SelectionSink,
     /// Estado da busca e aba ativa no seletor unificado de modelo/esforço.
@@ -382,7 +378,7 @@ impl PrumoApp {
             usage: HashMap::new(),
             git: HashMap::new(),
             github: HashMap::new(),
-            selected: None,
+            workspace: Default::default(),
             multi_selected: HashSet::new(),
             multi_anchor: None,
             confirm_delete: None,
@@ -392,9 +388,7 @@ impl PrumoApp {
             status: None,
             actions: Vec::new(),
             app_update: crate::updater::State::Checking,
-            transcript: None,
             markdown: crate::ui::style::markdown_cache(),
-            transcript_layout: Default::default(),
             settings_open: false,
             settings_page: Default::default(),
             show_sidebar: true,
@@ -419,7 +413,6 @@ impl PrumoApp {
             pending_quote: None,
             quote_selection: None,
             quote_menu: None,
-            transcript_rect: None,
             settled_selection,
             picker_search: String::new(),
             slash_menu: Default::default(),
@@ -452,7 +445,7 @@ impl PrumoApp {
     }
 
     pub fn selected_thread(&self) -> Option<&Thread> {
-        let (provider, id) = self.selected.as_ref()?;
+        let (provider, id) = self.selected()?;
         self.threads
             .iter()
             .find(|t| t.provider == *provider && &t.id == id)
@@ -547,8 +540,7 @@ impl PrumoApp {
     }
 
     pub(crate) fn new_chat_cwd(&self) -> Option<PathBuf> {
-        self.selected
-            .as_ref()
+        self.selected()
             .and_then(|(_, id)| {
                 self.views
                     .iter()
@@ -561,7 +553,7 @@ impl PrumoApp {
 
     /// Projeto da conversa selecionada (o primeiro da sidebar, sem seleção).
     pub(crate) fn current_project(&self) -> Option<PathBuf> {
-        let from_selected = self.selected.as_ref().and_then(|(_, id)| {
+        let from_selected = self.selected().and_then(|(_, id)| {
             self.views
                 .iter()
                 .find(|v| v.threads.iter().any(|t| &t.id == id))

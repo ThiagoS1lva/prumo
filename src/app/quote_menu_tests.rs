@@ -8,8 +8,8 @@ fn menu_de_botao_direito_so_abre_sobre_texto_selecionado() {
     let ctx = egui::Context::default();
     let (workers, _updates) = Workers::with_test_updates();
     let mut app = PrumoApp::with_workers(&ctx, Config::default(), std::env::temp_dir(), workers);
-    app.selected = Some((Provider::Claude, "c1".into()));
-    app.transcript_rect = Some(egui::Rect::from_min_size(
+    app.set_selected(Some((Provider::Claude, "c1".into())));
+    app.workspace.focused_mut().transcript_rect = Some(egui::Rect::from_min_size(
         egui::pos2(100.0, 50.0),
         egui::vec2(400.0, 300.0),
     ));

@@ -88,10 +88,10 @@ impl PrumoApp {
                         self.multi_anchor = Some((view.path.clone(), key));
                     }
                     self.multi_selected.clear();
-                    if self.selected.as_ref() != Some(&(provider, id.clone())) {
+                    if self.selected() != Some(&(provider, id.clone())) {
                         self.md_viewer.close();
                     }
-                    self.selected = Some((provider, id));
+                    self.set_selected(Some((provider, id)));
                 }
                 Action::RangeSelect(project, ordered_keys, target_key) => {
                     let anchor = self
@@ -143,11 +143,11 @@ impl PrumoApp {
                         self.config
                             .archived
                             .retain(|k| !key_set.contains(k.as_str()));
-                        if let Some((p, id)) = &self.selected {
+                        if let Some((p, id)) = self.selected() {
                             let sel_key = format!("{}:{id}", p.slug());
                             if key_set.contains(sel_key.as_str()) {
-                                self.selected = None;
-                                self.transcript = None;
+                                self.set_selected(None);
+                                self.workspace.focused_mut().transcript = None;
                                 self.md_viewer.close();
                             }
                         }
@@ -337,7 +337,7 @@ impl PrumoApp {
                     session.attachments = old.attachments;
                     self.apply_project_mcp(&mut session);
                     self.chats.insert(id.clone(), session);
-                    self.selected = Some((provider, id));
+                    self.set_selected(Some((provider, id)));
                     if self.config.last_provider != provider {
                         self.config.last_provider = provider;
                         self.save_config();
@@ -392,7 +392,7 @@ impl PrumoApp {
                             session.attachments = old.attachments;
                             self.apply_project_mcp(&mut session);
                             self.chats.insert(id.clone(), session);
-                            self.selected = Some((provider, id));
+                            self.set_selected(Some((provider, id)));
                             self.config.last_provider = provider;
                         }
                     } else if let Some(c) = self.chats.get_mut(&id) {
@@ -576,7 +576,7 @@ impl PrumoApp {
                 Action::ReloadChat(id) => {
                     // Derrubar a sessão encerra o processo; a transcrição relê o arquivo.
                     self.chats.remove(&id);
-                    self.transcript = None;
+                    self.workspace.focused_mut().transcript = None;
                 }
                 Action::IgnoreOutsideChange(id) => {
                     if let Some(c) = self.chats.get_mut(&id) {
