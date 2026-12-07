@@ -25,6 +25,8 @@ pub(super) enum TabStatus {
     /// Há pedidos de aprovação ou perguntas esperando o usuário (quantos).
     Awaiting(usize),
     Error,
+    /// Terminou um turno que o usuário ainda não viu.
+    Done,
 }
 
 /// Dados de uma aba para desenhar a faixa.
@@ -59,7 +61,8 @@ impl PrumoApp {
             .unwrap_or_else(|| "Conversa".into())
     }
 
-    fn tab_status(&self, id: &str) -> TabStatus {
+    /// Estado do agente da conversa: o que mais pede a atenção do usuário vence.
+    pub(super) fn tab_status(&self, id: &str) -> TabStatus {
         let Some(chat) = self.chats.get(id) else {
             return TabStatus::Idle;
         };
@@ -69,6 +72,8 @@ impl PrumoApp {
             TabStatus::Error
         } else if chat.running {
             TabStatus::Running
+        } else if chat.unseen {
+            TabStatus::Done
         } else {
             TabStatus::Idle
         }
@@ -297,6 +302,38 @@ pub(super) fn pane_bar(
     event
 }
 
+/// Texto de uma linha só, cortado com "…" quando passa de `max_width`.
+pub(super) fn truncated_galley(
+    painter: &egui::Painter,
+    text: &str,
+    size: f32,
+    color: egui::Color32,
+    max_width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        text.to_owned(),
+        egui::FontId::proportional(size),
+        color,
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    painter.layout_job(job)
+}
+
+/// Um "✓" desenhado à mão (a fonte padrão do egui não tem o glifo).
+pub(super) fn paint_check(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.6, color);
+    let a = center + egui::vec2(-3.5, 0.5);
+    let b = center + egui::vec2(-1.0, 3.0);
+    let c = center + egui::vec2(3.5, -3.0);
+    painter.line_segment([a, b], stroke);
+    painter.line_segment([b, c], stroke);
+}
+
 enum TabEvent {
     None,
     Activate,
@@ -414,25 +451,24 @@ fn draw_tab(
             painter.circle_filled(egui::pos2(right - 5.0, mid), 3.5, style::RED);
             right -= 14.0;
         }
+        TabStatus::Done => {
+            paint_check(painter, egui::pos2(right - 6.0, mid), style::GREEN);
+            right -= 15.0;
+        }
     }
     let text_left = rect.left() + 24.0;
     let max_width = (right - text_left).max(10.0);
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        info.title.clone(),
-        egui::FontId::proportional(12.5),
+    let galley = truncated_galley(
+        painter,
+        &info.title,
+        12.5,
         if active {
             style::TEXT_PRIMARY
         } else {
             style::TEXT_SECONDARY
         },
-    );
-    job.wrap = egui::text::TextWrapping {
         max_width,
-        max_rows: 1,
-        break_anywhere: true,
-        overflow_character: Some('…'),
-    };
-    let galley = painter.layout_job(job);
+    );
     painter.galley(
         egui::pos2(text_left, mid - galley.size().y / 2.0),
         galley,

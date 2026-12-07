@@ -6,6 +6,7 @@ use eframe::egui;
 use crate::model::Provider;
 use crate::ui::style;
 
+use super::pane_status::{STRIP_GAP, STRIP_HEIGHT};
 use super::pane_tabs::{BarEvent, PANE_BAR_HEIGHT, pane_bar};
 use super::panes::{Dir, DropZone, PaneDrag, Side, ThreadDrag, drop_zone, zone_rect};
 use super::{Action, PrumoApp};
@@ -16,6 +17,20 @@ impl PrumoApp {
         let rects = if !self.workspace.needs_chrome() {
             self.draw_pane(ui, ctx);
             vec![(0, area)]
+        } else if self.shows_status_strip() {
+            // A faixa de status fica no pé; os painéis dividem o que sobra.
+            let strip = egui::Rect::from_min_max(
+                egui::pos2(area.left(), area.bottom() - STRIP_HEIGHT),
+                area.max,
+            );
+            let panes_area = egui::Rect::from_min_max(
+                area.min,
+                egui::pos2(area.right(), strip.top() - STRIP_GAP),
+            );
+            let rects = self.draw_split(ui, ctx, panes_area);
+            self.status_strip(ui, strip);
+            ui.advance_cursor_after_rect(area);
+            rects
         } else {
             self.draw_split(ui, ctx, area)
         };

@@ -6,6 +6,9 @@ mod chats;
 mod pane_grid_tests;
 #[cfg(test)]
 mod pane_isolation_tests;
+mod pane_status;
+#[cfg(test)]
+mod pane_status_tests;
 mod pane_sync;
 #[cfg(test)]
 mod pane_sync_tests;
@@ -94,6 +97,8 @@ pub enum Action {
     CloseTab(usize, usize),
     /// Abre uma aba vazia (tela de nova conversa) no painel.
     NewTab(usize),
+    /// Leva a conversa à vista (aba, painel e foco): clique num chip da faixa de status.
+    RevealConversation(Provider, String),
     /// Painel arrastado pelo cabeçalho e solto sobre o painel `target`, na zona indicada.
     MovePane(usize, usize, panes::DropZone),
     /// Chat novo no projeto, num painel ao lado do que está em foco.
