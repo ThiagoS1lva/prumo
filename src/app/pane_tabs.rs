@@ -216,7 +216,8 @@ pub(super) fn pane_bar(
         .scope_builder(egui::UiBuilder::new().max_rect(close_rect), |ui| {
             style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar painel")
         })
-        .inner;
+        .inner
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     if close.clicked() {
         event = BarEvent::ClosePane;
     }
@@ -401,6 +402,7 @@ fn draw_tab(
         let x = egui::Rect::from_center_size(egui::pos2(right - 8.0, mid), egui::vec2(16.0, 16.0));
         let r = ui
             .interact(x, id.with("fechar"), egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text("Fechar aba");
         if active || resp.hovered() || r.hovered() {
             if r.hovered() {

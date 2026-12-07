@@ -14,6 +14,8 @@ pub const RAIL_WIDTH: f32 = 48.0;
 const BUTTON: f32 = 34.0;
 /// Botões da barra do painel lateral (mais baixa que a faixa de projetos).
 const TOOLBAR_BUTTON: f32 = 28.0;
+/// Largura da barra com os quatro botões (e o espaço de 2 px entre eles).
+pub(crate) const TOOLBAR_WIDTH: f32 = TOOLBAR_BUTTON * 4.0 + 6.0;
 
 /// Marcador no canto de um botão da faixa.
 enum Badge {
@@ -88,6 +90,16 @@ impl PrumoApp {
                 ));
             }
         });
+    }
+
+    /// Um só painel, sem painel lateral e com conversa à vista: os botões do painel lateral vão
+    /// na linha do título da conversa em vez de numa linha própria.
+    pub(crate) fn toolbar_in_header(&self) -> bool {
+        self.side_pane.is_none()
+            && !self.workspace.needs_chrome()
+            && self.selected().is_some_and(|(_, id)| {
+                self.selected_thread().is_some() || self.chats.contains_key(id)
+            })
     }
 
     /// Botões do painel lateral. `compact` encolhe a barra quando ela divide a coluna com as

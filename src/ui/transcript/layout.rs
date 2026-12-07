@@ -31,6 +31,8 @@ pub struct TranscriptLayout {
     heights: Vec<Option<(u64, f32, bool)>>,
     /// Markdown já com links das menções `.md` e quebras de linha, por hash do texto original.
     formatted: HashMap<u64, Arc<str>>,
+    /// Largura em que os itens são desenhados enquanto um divisor é arrastado.
+    frozen_width: Option<f32>,
 }
 
 impl TranscriptLayout {
@@ -41,11 +43,17 @@ impl TranscriptLayout {
     /// desenhar a transcrição inteira. Ao soltar o divisor, a largura final refaz as medidas.
     pub(super) fn prepare(&mut self, id: &str, show_thinking: bool, width: f32, resizing: bool) {
         let width = width.round() as u32;
-        if self
-            .key
-            .as_ref()
-            .is_some_and(|(k, t, w)| k == id && *t == show_thinking && (*w == width || resizing))
+        self.frozen_width = None;
+        if let Some((k, t, w)) = &self.key
+            && k == id
+            && *t == show_thinking
+            && (*w == width || resizing)
         {
+            // Arrastando: o texto segue na largura medida (cortado ou com sobra à direita) em vez
+            // de reorganizar tudo a cada quadro; ao soltar, a largura final vale.
+            if *w != width {
+                self.frozen_width = Some(*w as f32);
+            }
             return;
         }
         if self.key.as_ref().is_none_or(|(k, _, _)| k != id) {
@@ -185,7 +193,7 @@ pub(super) fn items_ui(
     cwd: Option<&Path>,
     id: &str,
 ) {
-    let width = ui.available_width();
+    let width = layout.frozen_width.unwrap_or_else(|| ui.available_width());
     // Escopo próprio: pular ou desenhar itens não muda os ids automáticos do que vem depois.
     ui.push_id("itens", |ui| {
         let view = ui.clip_rect().expand2(egui::vec2(0.0, OVERSCAN));

@@ -285,40 +285,28 @@ impl PrumoApp {
             .or_else(|| self.chats.get(id).map(|c| c.cwd.clone()))
             .unwrap_or_default();
         let title = thread
-            .map(|t| t.title.as_str())
-            .or_else(|| self.chats.get(id).and_then(|c| c.title.as_deref()))
-            .unwrap_or("Nova conversa");
+            .map(|t| t.title.clone())
+            .or_else(|| self.chats.get(id).and_then(|c| c.title.clone()))
+            .unwrap_or_else(|| "Nova conversa".to_string());
         let key = format!("{}:{id}", provider.slug());
         let pinned = self.config.pinned.contains(&key);
         let archived = self.config.archived.contains(&key);
-        ui.add_space(6.0);
+        // Sem painel lateral, os botões do painel ficam nesta linha, à direita do título.
+        let toolbar = self.toolbar_in_header();
+        ui.add_space(if toolbar { 4.0 } else { 6.0 });
         ui.horizontal(|ui| {
             ui.add(
                 egui::Image::new(widgets::logo(provider))
                     .fit_to_exact_size(egui::Vec2::splat(18.0)),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if thread.is_some() {
-                    if style::ghost_button(
-                        ui,
-                        RichText::new(if archived { "Desarquivar" } else { "Arquivar" })
-                            .size(12.5)
-                            .color(style::TEXT_SECONDARY),
-                    )
-                    .clicked()
-                    {
-                        self.actions.push(Action::ToggleArchive(key.clone()));
-                    }
-                    if style::ghost_button(
-                        ui,
-                        RichText::new(if pinned { "Desafixar" } else { "Fixar" })
-                            .size(12.5)
-                            .color(style::TEXT_SECONDARY),
-                    )
-                    .clicked()
-                    {
-                        self.actions.push(Action::TogglePin(key.clone()));
-                    }
+                if toolbar {
+                    ui.add_space(6.0);
+                    let size = egui::vec2(crate::ui::rail::TOOLBAR_WIDTH, 28.0);
+                    let layout = egui::Layout::right_to_left(egui::Align::Center);
+                    ui.allocate_ui_with_layout(size, layout, |ui| {
+                        self.side_pane_toolbar(ui, 0.0, true);
+                    });
                 }
                 // O título ocupa o que sobra, alinhado à esquerda.
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -354,19 +342,49 @@ impl PrumoApp {
                 .transcript
                 .as_ref()
                 .is_some_and(|t| t.loading);
+        // Subtítulo à esquerda; Fixar e Arquivar na mesma reta, à direita.
         ui.horizontal(|ui| {
-            ui.label(RichText::new(parts.join("  ·  ")).weak().small())
-                .on_hover_text(format!(
-                    "Pasta: {}\nID: {id}{}",
-                    cwd.display(),
-                    thread
-                        .and_then(|t| t.created_at)
-                        .map(|c| format!("\nCriada em {}", time_fmt::full_local(c)))
-                        .unwrap_or_default()
-                ));
-            if loading {
-                ui.spinner();
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if thread.is_some() {
+                    if style::ghost_button(
+                        ui,
+                        RichText::new(if archived { "Desarquivar" } else { "Arquivar" })
+                            .size(12.5)
+                            .color(style::TEXT_SECONDARY),
+                    )
+                    .clicked()
+                    {
+                        self.actions.push(Action::ToggleArchive(key.clone()));
+                    }
+                    if style::ghost_button(
+                        ui,
+                        RichText::new(if pinned { "Desafixar" } else { "Fixar" })
+                            .size(12.5)
+                            .color(style::TEXT_SECONDARY),
+                    )
+                    .clicked()
+                    {
+                        self.actions.push(Action::TogglePin(key.clone()));
+                    }
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(parts.join("  ·  ")).weak().small())
+                            .truncate(),
+                    )
+                    .on_hover_text(format!(
+                        "Pasta: {}\nID: {id}{}",
+                        cwd.display(),
+                        thread
+                            .and_then(|t| t.created_at)
+                            .map(|c| format!("\nCriada em {}", time_fmt::full_local(c)))
+                            .unwrap_or_default()
+                    ));
+                    if loading {
+                        ui.spinner();
+                    }
+                });
+            });
         });
     }
 }

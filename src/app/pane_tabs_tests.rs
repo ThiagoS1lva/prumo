@@ -133,7 +133,8 @@ fn sem_abas_e_com_um_painel_a_tela_fica_como_antes() {
     let com_faixa = app.workspace.panes()[0].transcript_rect.unwrap().top();
     let descida = com_faixa - sem_faixa;
     assert!(
-        (PANE_BAR_HEIGHT..PANE_BAR_HEIGHT + 6.0).contains(&descida),
+        // Sem a faixa, o cabeçalho leva os botões do painel lateral e fica mais alto.
+        (PANE_BAR_HEIGHT - 12.0..PANE_BAR_HEIGHT + 6.0).contains(&descida),
         "{sem_faixa} -> {com_faixa}"
     );
 }

@@ -207,7 +207,7 @@ impl eframe::App for PrumoApp {
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
-                    if pane.is_none() {
+                    if pane.is_none() && !self.toolbar_in_header() {
                         // Mesmo alinhamento de quando a barra está dentro do painel direito.
                         ui.add_space(4.0);
                         self.side_pane_toolbar(ui, 6.0, true);

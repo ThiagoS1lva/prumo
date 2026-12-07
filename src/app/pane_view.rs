@@ -287,7 +287,8 @@ fn paint_drag_card(
     title: &str,
     provider: Option<Provider>,
 ) {
-    let card = egui::Rect::from_min_size(pos + egui::vec2(12.0, 10.0), egui::vec2(250.0, 38.0));
+    // O ponteiro fica no centro do cartão.
+    let card = egui::Rect::from_center_size(pos, egui::vec2(250.0, 38.0));
     painter.add(
         egui::Shadow {
             offset: [0, 6],
