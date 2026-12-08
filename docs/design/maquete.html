@@ -1230,10 +1230,12 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
             <div class="input"><span class="ico sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="11.5" cy="11.5" r="9.5"/><path d="M18.2168 18.2178L21.9994 22.0004"/></g></svg></span><input placeholder="Buscar por nome, comando ou URL"></div>
             <div class="seg"><button class="on">Todos</button><button>Claude</button><button>Antigravity</button><button>Codex</button></div>
             <button class="btn secondary">Verificar conexões</button>
+            <button class="btn secondary" id="newMcpCu" title="Preenche o formulário com o servidor MCP de controle do Windows (mouse, teclado, apps)">Computer use</button>
             <button class="btn primary" id="newMcp"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M15 12L12 12M12 12L9 12M12 12L12 9M12 12L12 15"/></g></svg></span>Novo</button>
           </div>
           <div class="group hide" id="mcpForm" style="margin-bottom:12px">
             <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--border)"><span style="font-weight:600">Novo servidor MCP</span><div class="seg"><button class="on">Formulário</button><button>Colar JSON</button></div></div>
+            <div id="cuNote" class="hide" style="padding:8px 14px;color:var(--amber);font-size:12px">Este servidor dá ao agente controle do mouse, do teclado e dos apps do PC. Só salve se confiar no pacote.</div>
             <div class="form">
               <span class="fl">Nome</span><div class="input"><input placeholder="ex.: supabase"></div>
               <span class="fl">Provider</span><div><div class="seg"><button>Claude</button><button>Antigravity</button><button>Codex</button><button class="on">Todos</button></div></div>
@@ -1460,7 +1462,8 @@ $('#terminalAction').onclick=()=>{
 $('#cancelTerminal').onclick=()=>$('#scrim-terminal').classList.remove('show');
 $('#stopTerminal').onclick=()=>{setTerminalStopped(true);$('#scrim-terminal').classList.remove('show')};
 $('#scrim-terminal').onclick=e=>{if(e.target.id==='scrim-terminal')$('#scrim-terminal').classList.remove('show')};
-$('#newMcp').onclick=()=>$('#mcpForm').classList.remove('hide');
+$('#newMcp').onclick=()=>{$('#cuNote').classList.add('hide');$('#mcpForm').classList.remove('hide')};
+$('#newMcpCu').onclick=()=>{const i=$('#mcpForm').querySelectorAll('input');i[0].value='windows-mcp';i[1].value='uvx';i[2].value='windows-mcp';$('#cuNote').classList.remove('hide');$('#mcpForm').classList.remove('hide')};
 $('#cancelMcp').onclick=()=>$('#mcpForm').classList.add('hide');
 $$('.toggle').forEach(t=>t.onclick=()=>t.classList.toggle('on'));
 $$('.seg').forEach(s=>s.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{s.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on')})));

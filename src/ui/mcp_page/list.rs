@@ -32,7 +32,7 @@ impl PrumoApp {
                         "Buscar por nome, comando ou URL",
                         "Search by name, command, or URL",
                     ))
-                    .desired_width((ui.available_width() - 480.0).max(120.0)),
+                    .desired_width((ui.available_width() - 600.0).max(120.0)),
             );
             ui.add_space(4.0);
             for (opt, label) in [
@@ -49,6 +49,18 @@ impl PrumoApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if style::primary_button(ui, lang.t("Novo", "New"), !busy && !editing).clicked() {
                     self.mcp.editor = Some(McpEditorState::new_empty(self.mcp.filter_provider));
+                    self.mcp.feedback = None;
+                }
+                if style::secondary_button(ui, "Computer use")
+                    .on_hover_text(lang.t(
+                        "Preenche o formulário com o servidor MCP que controla o Windows (mouse, teclado e apps)",
+                        "Fills the form with the MCP server that controls Windows (mouse, keyboard, apps)",
+                    ))
+                    .clicked()
+                    && !busy
+                    && !editing
+                {
+                    self.mcp.editor = Some(McpEditorState::computer_use());
                     self.mcp.feedback = None;
                 }
                 if style::secondary_button(ui, lang.t("Verificar conexões", "Check connections"))

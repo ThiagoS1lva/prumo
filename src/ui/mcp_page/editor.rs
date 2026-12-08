@@ -13,6 +13,10 @@ use crate::ui::style;
 
 use super::split_args;
 
+const COMPUTER_USE_NAME: &str = "windows-mcp";
+const COMPUTER_USE_COMMAND: &str = "uvx";
+const COMPUTER_USE_ARGS: &str = "windows-mcp";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditorTab {
     Form,
@@ -84,6 +88,8 @@ pub struct McpEditorState {
     pub pairs: Vec<(String, String)>,
     pub json_input: String,
     pub error: Option<String>,
+    /// Aviso de segurança (âmbar) mostrado no topo, como o do preset de computer use.
+    pub warning: bool,
 }
 
 impl McpEditorState {
@@ -102,6 +108,18 @@ impl McpEditorState {
             pairs: Vec::new(),
             json_input: String::new(),
             error: None,
+            warning: false,
+        }
+    }
+
+    /// Formulário já preenchido com o servidor MCP que controla o desktop do Windows.
+    pub fn computer_use() -> Self {
+        Self {
+            name: COMPUTER_USE_NAME.into(),
+            command: COMPUTER_USE_COMMAND.into(),
+            args_text: COMPUTER_USE_ARGS.into(),
+            warning: true,
+            ..Self::new_empty(None)
         }
     }
 
@@ -149,6 +167,7 @@ impl McpEditorState {
             pairs,
             json_input: String::new(),
             error: None,
+            warning: false,
         }
     }
 
@@ -255,6 +274,17 @@ impl PrumoApp {
 
             ui.add_space(8.0);
 
+            if ed.warning {
+                ui.label(
+                    RichText::new(lang.t(
+                        "Este servidor dá ao agente controle do mouse, do teclado e dos apps do PC. Só salve se confiar no pacote.",
+                        "This server lets the agent control your mouse, keyboard, and apps. Only save it if you trust the package.",
+                    ))
+                    .size(12.0)
+                    .color(style::AMBER),
+                );
+                ui.add_space(4.0);
+            }
             if let Some(err) = &ed.error {
                 ui.label(RichText::new(err).size(12.0).color(style::RED));
                 ui.add_space(4.0);
@@ -660,5 +690,18 @@ mod tests {
         assert_eq!(one.providers(), vec![Provider::Codex]);
         assert!(one.includes(Provider::Codex));
         assert!(!one.includes(Provider::Claude));
+    }
+
+    #[test]
+    fn preset_de_computer_use_vira_stdio_uvx_para_todos_com_aviso() {
+        let ed = McpEditorState::computer_use();
+        assert!(ed.warning && ed.editing.is_none());
+        assert_eq!(ed.target, EditorTarget::All);
+        let McpTransport::Stdio { command, args, .. } = ed.build_transport(Language::PtBr).unwrap()
+        else {
+            panic!("esperava stdio");
+        };
+        assert_eq!(command, "uvx");
+        assert_eq!(args, ["windows-mcp"]);
     }
 }
