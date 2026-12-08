@@ -61,9 +61,22 @@ pub fn parse_item(value: &Value) -> Option<Item> {
                 .flatten()
                 .filter(|part| part["type"] == "text")
                 .filter_map(|part| part["text"].as_str())
+                .filter(|part| !is_injected_skill_text(part))
                 .collect();
+            let final_text = if content.is_empty() {
+                let t = text();
+                if is_injected_skill_text(&t) {
+                    return None;
+                }
+                t
+            } else {
+                content
+            };
+            if final_text.trim().is_empty() {
+                return None;
+            }
             Some(Item::User {
-                text: if content.is_empty() { text() } else { content },
+                text: final_text,
                 images: Vec::new(),
             })
         }
@@ -228,6 +241,13 @@ pub fn parse_item(value: &Value) -> Option<Item> {
     }
 }
 
+fn is_injected_skill_text(text: &str) -> bool {
+    let t = text.trim();
+    t.starts_with("Base directory for this skill:")
+        || t.starts_with("<skill>")
+        || t.starts_with("<skill_content>")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,5 +270,23 @@ mod tests {
     fn mensagem_antiga_com_texto_na_raiz_ainda_aparece() {
         let item = parse_item(&json!({ "type": "userMessage", "text": "Olá" }));
         assert!(matches!(item, Some(Item::User { text, .. }) if text == "Olá"));
+    }
+
+    #[test]
+    fn ignora_conteudo_de_skill_injetado_como_mensagem_do_usuario() {
+        let only_skill = parse_item(&json!({
+            "type": "userMessage",
+            "content": [{"type": "text", "text": "<skill>\n<name>grilling</name>\n</skill>"}]
+        }));
+        assert!(only_skill.is_none());
+
+        let mixed = parse_item(&json!({
+            "type": "userMessage",
+            "content": [
+                {"type": "text", "text": "Base directory for this skill: /tmp/s\n# Skill"},
+                {"type": "text", "text": "usa a skill"}
+            ]
+        }));
+        assert!(matches!(mixed, Some(Item::User { text, .. }) if text == "usa a skill"));
     }
 }

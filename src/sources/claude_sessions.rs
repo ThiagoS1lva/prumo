@@ -340,7 +340,9 @@ fn raw_str_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 fn prompt_from_user_line(line: &str) -> Option<String> {
     let v: Value = serde_json::from_str(line).ok()?;
     if v.get("isMeta").and_then(Value::as_bool) == Some(true)
+        || v.get("isSynthetic").and_then(Value::as_bool) == Some(true)
         || v.get("isSidechain").and_then(Value::as_bool) == Some(true)
+        || v.get("sourceToolUseID").and_then(Value::as_str).is_some()
     {
         return None;
     }
@@ -366,7 +368,7 @@ fn clean_prompt(text: &str) -> Option<String> {
         let name = between(text, "<command-name>", "</command-name>").unwrap_or("");
         let args = between(text, "<command-args>", "</command-args>").unwrap_or("");
         format!("{name} {args}")
-    } else if text.starts_with('<') {
+    } else if text.starts_with('<') || text.starts_with("Base directory for this skill:") {
         return None;
     } else {
         text.to_string()

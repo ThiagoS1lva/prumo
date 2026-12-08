@@ -374,7 +374,10 @@ fn collect_results(v: &Value, results: &mut HashMap<String, ToolResult>) {
 }
 
 fn user_line(v: &Value, items: &mut Vec<Item>) {
-    if v.get("isMeta").and_then(Value::as_bool) == Some(true) {
+    if v.get("isMeta").and_then(Value::as_bool) == Some(true)
+        || v.get("isSynthetic").and_then(Value::as_bool) == Some(true)
+        || v.get("sourceToolUseID").and_then(Value::as_str).is_some()
+    {
         return;
     }
     if v.get("isCompactSummary").and_then(Value::as_bool) == Some(true) {
@@ -469,14 +472,17 @@ fn classify_user_text(text: &str) -> UserText {
             .to_string();
         return UserText::Notice(summary, Some(t.to_string()));
     }
-    // Contexto injetado pelo IDE ou pelo harness: não é o que o usuário digitou.
-    for tag in [
+    // Contexto injetado pelo IDE, pelo harness ou por uma skill: não é o que o usuário digitou.
+    for prefix in [
+        "Base directory for this skill:",
+        "<skill>",
+        "<skill_content>",
         "<ide_opened_file>",
         "<ide_selection>",
         "<system-reminder>",
         "<local-command-caveat>",
     ] {
-        if t.starts_with(tag) {
+        if t.starts_with(prefix) {
             return UserText::Hide;
         }
     }

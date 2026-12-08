@@ -229,10 +229,21 @@ impl AcpBackend {
         let trimmed = text.trim();
         if !trimmed.is_empty() || !images.is_empty() {
             match kind {
-                ChunkKind::User => self.items.push(Item::User {
-                    text: trimmed.to_string(),
-                    images,
-                }),
+                ChunkKind::User => {
+                    let is_skill = trimmed.starts_with("Base directory for this skill:")
+                        || trimmed.starts_with("<skill>")
+                        || trimmed.starts_with("<skill_content>");
+                    if !is_skill || !images.is_empty() {
+                        self.items.push(Item::User {
+                            text: if is_skill {
+                                String::new()
+                            } else {
+                                trimmed.to_string()
+                            },
+                            images,
+                        });
+                    }
+                }
                 ChunkKind::Thought => self.items.push(Item::Thinking {
                     text: trimmed.to_string(),
                 }),

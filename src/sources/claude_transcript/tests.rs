@@ -223,6 +223,23 @@ fn esconde_meta_contexto_do_ide_e_subagentes() {
 }
 
 #[test]
+fn esconde_skill_injetada_como_user_sintetico_ou_base_directory() {
+    let jsonl = concat!(
+        r#"{"uuid":"u1","parentUuid":null,"type":"user","isSynthetic":true,"message":{"content":[{"type":"text","text":"Instruções da skill"}]}}"#,
+        "\n",
+        r#"{"uuid":"u2","parentUuid":"u1","type":"user","sourceToolUseID":"toolu_1","message":{"content":[{"type":"text","text":"Conteúdo vindo da tool Skill"}]}}"#,
+        "\n",
+        r#"{"uuid":"u3","parentUuid":"u2","type":"user","message":{"content":[{"type":"text","text":"Base directory for this skill: D:\\proj\\.agents\\skills\\foo\n\n# Foo"}]}}"#,
+        "\n",
+        r#"{"uuid":"u4","parentUuid":"u3","type":"user","message":{"content":"mensagem real"}}"#,
+        "\n",
+    );
+    let items = parse_str(jsonl);
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert!(matches!(&items[0], Item::User { text, .. } if text == "mensagem real"));
+}
+
+#[test]
 fn ao_vivo_liga_resultado_a_ferramenta_e_marca_interrupcao() {
     let v = |j: &str| serde_json::from_str::<Value>(j).unwrap();
     let mut live = Live::new(
