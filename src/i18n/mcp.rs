@@ -56,15 +56,6 @@ pub fn copy_hint(lang: Language, provider: &str, opens_browser: bool) -> String 
     }
 }
 
-pub fn provider_presence(lang: Language, provider: &str, present: bool) -> String {
-    match (lang, present) {
-        (Language::PtBr, true) => format!("Cadastrado no {provider}"),
-        (Language::PtBr, false) => format!("Não está no {provider}"),
-        (Language::En, true) => format!("Configured in {provider}"),
-        (Language::En, false) => format!("Not in {provider}"),
-    }
-}
-
 pub fn health_checked(lang: Language, count: usize) -> String {
     match lang {
         Language::PtBr => format!("Conexões verificadas ({count} servidor(es) no Claude)."),

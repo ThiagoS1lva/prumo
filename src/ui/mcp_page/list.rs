@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use eframe::egui::{self, CornerRadius, FontId, Margin, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{self, CornerRadius, FontId, Margin, RichText, Stroke};
 
 use crate::app::PrumoApp;
 use crate::i18n::{Language, mcp as i18n};
@@ -229,11 +229,7 @@ impl PrumoApp {
         }
     }
 
-    /// Linha de um servidor: ponto de status, nome em mono, pílulas, logos dos três providers
-    /// (apagado em quem não tem um servidor com o mesmo nome) e, à direita,
-    /// Autenticar quando falta, o toggle (Antigravity) e o menu ⋯. Embaixo, o comando cortado:
-    /// os argumentos podem ter chaves de API, então ele inteiro só aparece no hover e o `env`
-    /// nunca aparece.
+    /// Mostra o provedor dono do cadastro e as ações disponíveis para ele.
     fn mcp_row(&mut self, ui: &mut egui::Ui, s: &McpServer) -> Option<RowAction> {
         let lang = self.config.language;
         let status = self.mcp.effective_status(s).clone();
@@ -241,16 +237,18 @@ impl PrumoApp {
             McpStatus::Error(err) => i18n::error_prefix(lang, err),
             other => other.label_for(lang).to_string(),
         };
-        // Quem tem um servidor com este nome, e para quem falta copiar.
-        let (has, missing): (Vec<Provider>, Vec<Provider>) =
-            Provider::ALL.into_iter().partition(|p| {
-                *p == s.provider
-                    || self
+        // Oferece cópia aos provedores que ainda não têm um servidor com este nome.
+        let missing: Vec<_> = Provider::ALL
+            .into_iter()
+            .filter(|p| {
+                *p != s.provider
+                    && !self
                         .mcp
                         .servers
                         .iter()
                         .any(|o| o.provider == *p && o.name == s.name)
-            });
+            })
+            .collect();
         let mut action = None;
 
         egui::Frame::new()
@@ -273,6 +271,7 @@ impl PrumoApp {
                             .truncate(),
                         );
                     });
+                    style::pill(ui, s.provider.label(), style::TEXT_SECONDARY);
                     style::pill(ui, s.transport.kind_label(), style::TEXT_SECONDARY);
                     if s.scope != McpScope::User {
                         style::pill(ui, s.scope.label_for(lang), style::TEXT_MUTED);
@@ -399,22 +398,6 @@ impl PrumoApp {
                             .clicked()
                         {
                             action = Some(RowAction::Login(s.name.clone()));
-                        }
-
-                        // De trás para a frente: o layout aqui é da direita para a esquerda.
-                        for p in Provider::ALL.into_iter().rev() {
-                            let lit = has.contains(&p);
-                            let (rect, resp) =
-                                ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-                            if lit {
-                                widgets::paint_logo(ui, p, rect);
-                            } else {
-                                ui.scope(|ui| {
-                                    ui.set_opacity(0.25);
-                                    widgets::paint_logo(ui, p, rect);
-                                });
-                            }
-                            resp.on_hover_text(i18n::provider_presence(lang, p.label(), lit));
                         }
                     });
                 });
