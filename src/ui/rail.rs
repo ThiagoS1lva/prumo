@@ -35,7 +35,7 @@ impl PrumoApp {
         if rail_button(
             ui,
             SolarIcon::Chat,
-            self.show_sidebar && projects_fit,
+            self.config.sidebar_visible && projects_fit,
             lang.t("Conversas (Ctrl+B)", "Conversations (Ctrl+B)"),
             Badge::None,
         )

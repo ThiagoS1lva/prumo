@@ -59,6 +59,8 @@ pub enum SolarIcon {
     Github,
     /// Conversas (balão), na faixa de ícones.
     Chat,
+    /// Painel lateral (sidebar aberta/compacta).
+    Sidebar,
     Refresh,
     Bell,
     Plug,
@@ -87,6 +89,7 @@ pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
         SolarIcon::Check => egui::include_image!("../../assets/icons/solar/check.svg"),
         SolarIcon::Copy => egui::include_image!("../../assets/icons/solar/copy.svg"),
         SolarIcon::Chat => egui::include_image!("../../assets/icons/solar/chat.svg"),
+        SolarIcon::Sidebar => egui::include_image!("../../assets/icons/solar/sidebar.svg"),
         SolarIcon::Refresh => egui::include_image!("../../assets/icons/solar/refresh.svg"),
         SolarIcon::Bell => egui::include_image!("../../assets/icons/solar/bell.svg"),
         SolarIcon::Plug => egui::include_image!("../../assets/icons/solar/plug.svg"),

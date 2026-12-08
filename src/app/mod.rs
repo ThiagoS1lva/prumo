@@ -24,6 +24,8 @@ mod quote_menu_tests;
 #[cfg(test)]
 mod real_agents_tests;
 #[cfg(test)]
+mod sidebar_mode_tests;
+#[cfg(test)]
 mod tests;
 mod ui_shell;
 mod updates;
@@ -69,6 +71,14 @@ pub struct UsageState {
     pub loading: bool,
     pub result: Option<Result<ProviderUsage, SourceError>>,
     pub at: Option<DateTime<Utc>>,
+}
+
+/// Forma atual da sidebar da esquerda (derivada do `Config`, não serializada).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidebarMode {
+    Expanded,
+    Compact,
+    Hidden,
 }
 
 #[derive(Default)]
@@ -293,7 +303,6 @@ pub struct PrumoApp {
     pub markdown: egui_commonmark::CommonMarkCache,
     pub settings_open: bool,
     pub settings_page: crate::ui::settings::SettingsPage,
-    pub show_sidebar: bool,
     /// Conteúdo do painel lateral da direita (um por vez).
     pub side_pane: Option<crate::ui::side_pane::SidePane>,
     /// `(changes.open, md_viewer.open)` no quadro anterior, para o painel seguir os dois.
@@ -436,7 +445,6 @@ impl PrumoApp {
             markdown: crate::ui::style::markdown_cache(),
             settings_open: false,
             settings_page: Default::default(),
-            show_sidebar: true,
             side_pane: None,
             files_open_before: (false, false),
             images: Default::default(),
@@ -528,6 +536,17 @@ impl PrumoApp {
             self.status = Some(format!("Não foi possível salvar a configuração: {e}"));
         }
         self.regroup();
+    }
+
+    /// Forma atual da sidebar: escondida, compacta ou aberta (derivada do `Config`).
+    pub(crate) fn sidebar_mode(&self) -> SidebarMode {
+        if !self.config.sidebar_visible {
+            SidebarMode::Hidden
+        } else if self.config.sidebar_compact {
+            SidebarMode::Compact
+        } else {
+            SidebarMode::Expanded
+        }
     }
 
     pub(super) fn active_cwd(&self, id: &str) -> Option<PathBuf> {

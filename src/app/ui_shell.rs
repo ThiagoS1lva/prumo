@@ -8,7 +8,7 @@ use eframe::egui;
 use crate::chat::session::ChatSession;
 use crate::model::Provider;
 
-use super::{Action, PrumoApp};
+use super::{Action, PrumoApp, SidebarMode};
 
 impl PrumoApp {
     fn intercept_markdown_links(&mut self, ctx: &egui::Context) {
@@ -106,7 +106,10 @@ impl eframe::App for PrumoApp {
             .show(ui, |ui| self.rail(ui, projects_fit));
 
         // Em janelas estreitas o painel direito ocupa temporariamente o espaço da lista.
-        let show_projects = self.show_sidebar && self.projects_sidebar_fits(workspace_width);
+        let show_projects = matches!(
+            self.sidebar_mode(),
+            SidebarMode::Expanded | SidebarMode::Compact
+        ) && self.projects_sidebar_fits(workspace_width);
         if show_projects {
             let reserve_pane = if self.side_pane.is_some() {
                 MIN_SIDE_PANE
@@ -254,11 +257,23 @@ impl PrumoApp {
 
     pub(crate) fn toggle_projects_sidebar(&mut self, projects_fit: bool) {
         if projects_fit {
-            self.show_sidebar = !self.show_sidebar;
+            self.config.sidebar_visible = !self.config.sidebar_visible;
         } else {
-            self.show_sidebar = true;
+            self.config.sidebar_visible = true;
             self.side_pane = None;
         }
+        self.save_config();
+    }
+
+    /// Alterna entre a sidebar aberta e a compacta (`Ctrl+Shift+B`), mostrando-a se estiver
+    /// escondida. Em janela estreita, fecha o painel direito para caber.
+    pub(crate) fn toggle_sidebar_compact(&mut self, projects_fit: bool) {
+        self.config.sidebar_compact = !self.config.sidebar_compact;
+        self.config.sidebar_visible = true;
+        if !projects_fit {
+            self.side_pane = None;
+        }
+        self.save_config();
     }
 
     /// Desenha a conversa do painel em foco (ou a tela inicial, sem conversa).
@@ -331,8 +346,13 @@ impl PrumoApp {
         {
             return;
         }
-        let (ctrl_b, ctrl_n, ctrl_comma, ctrl_f, ctrl_shift_g) = ctx.input_mut(|i| {
+        let (ctrl_shift_b, ctrl_b, ctrl_n, ctrl_comma, ctrl_f, ctrl_shift_g) = ctx.input_mut(|i| {
             (
+                // Antes do `COMMAND`+B: o `consume_key` ignora o Shift extra e casaria os dois.
+                i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::B,
+                ),
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::B),
                 i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::N),
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma),
@@ -343,14 +363,22 @@ impl PrumoApp {
                 ),
             )
         });
+        if ctrl_shift_b {
+            self.toggle_sidebar_compact(projects_fit);
+        }
         if ctrl_b {
             self.toggle_projects_sidebar(projects_fit);
         }
-        // A busca fica na sidebar: Ctrl+F com ela escondida mostra e foca (no `search_box`).
+        // A busca fica na sidebar aberta: Ctrl+F mostra, expande e foca (no `search_box`).
         if ctrl_f {
-            self.show_sidebar = true;
+            let changed = !self.config.sidebar_visible || self.config.sidebar_compact;
+            self.config.sidebar_visible = true;
+            self.config.sidebar_compact = false;
             if !projects_fit {
                 self.side_pane = None;
+            }
+            if changed {
+                self.save_config();
             }
         }
         self.pane_shortcuts(ctx);

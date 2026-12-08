@@ -112,6 +112,15 @@ pub struct Config {
     /// Intervalo entre sondagens do GitHub com a janela em foco, em minutos.
     #[serde(default = "default_github_refresh_minutes")]
     pub github_refresh_minutes: u64,
+    /// Sidebar visível (aberta ou compacta).
+    #[serde(default = "default_true")]
+    pub sidebar_visible: bool,
+    /// Sidebar na forma compacta (coluna de 56 px) em vez da aberta.
+    #[serde(default)]
+    pub sidebar_compact: bool,
+    /// Largura da sidebar aberta, gravada quando o usuário arrasta a borda.
+    #[serde(default)]
+    pub sidebar_width: Option<f32>,
     #[serde(default, rename = "projeto")]
     pub projects: Vec<ProjectConfig>,
     /// Painéis de conversa abertos (só com dois ou mais). Fica por último: o TOML pede os
@@ -193,6 +202,9 @@ impl Default for Config {
             favorite_models: Vec::new(),
             github_enabled: true,
             github_refresh_minutes: default_github_refresh_minutes(),
+            sidebar_visible: true,
+            sidebar_compact: false,
+            sidebar_width: None,
             projects: Vec::new(),
             panes: Default::default(),
         }
@@ -444,6 +456,30 @@ mod tests {
     fn arquivo_vazio_usa_padroes() {
         let cfg: Config = toml::from_str("").unwrap();
         assert_eq!(cfg, Config::default());
+    }
+
+    #[test]
+    fn config_sem_estado_da_sidebar_usa_padroes() {
+        let cfg: Config = toml::from_str("refresh_minutes = 7\n").unwrap();
+        assert!(cfg.sidebar_visible);
+        assert!(!cfg.sidebar_compact);
+        assert_eq!(cfg.sidebar_width, None);
+    }
+
+    #[test]
+    fn estado_da_sidebar_faz_ida_e_volta_no_toml() {
+        let cfg = Config {
+            sidebar_visible: false,
+            sidebar_compact: true,
+            sidebar_width: Some(312.5),
+            ..Default::default()
+        };
+        let texto = toml::to_string_pretty(&cfg).unwrap();
+        let lido: Config = toml::from_str(&texto).unwrap();
+        assert!(!lido.sidebar_visible);
+        assert!(lido.sidebar_compact);
+        assert_eq!(lido.sidebar_width, Some(312.5));
+        assert_eq!(lido, cfg);
     }
 
     #[test]

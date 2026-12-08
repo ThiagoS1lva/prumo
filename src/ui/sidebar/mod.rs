@@ -38,6 +38,10 @@ impl PrumoApp {
                 {
                     self.actions.push(Action::PickProjectFolder);
                 }
+                if collapse_sidebar_button(ui, lang).clicked() {
+                    self.config.sidebar_compact = true;
+                    self.save_config();
+                }
             });
         });
         if let crate::updater::State::Ready(package) = &self.app_update {
@@ -704,6 +708,29 @@ fn project_menu(
         actions.push(Action::RemoveProject(config_index));
         ui.close();
     }
+}
+
+/// Botão de recolher (ícone de painel) no cabeçalho "Projetos", com id fixo para os testes.
+fn collapse_sidebar_button(ui: &mut egui::Ui, lang: Language) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::hover());
+    let resp = ui
+        .interact(rect, egui::Id::unique("sidebar_collapse"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(lang.t(
+            "Recolher sidebar (Ctrl+Shift+B)",
+            "Collapse sidebar (Ctrl+Shift+B)",
+        ));
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(6), style::BG_HOVER);
+    }
+    widgets::paint_solar_icon(
+        ui,
+        widgets::SolarIcon::Sidebar,
+        egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(13.0)),
+        style::TEXT_SECONDARY,
+    );
+    resp
 }
 
 /// Botão ⋯ do cabeçalho do projeto (24 px), com id fixo para o menu.
