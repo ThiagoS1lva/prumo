@@ -137,6 +137,7 @@ pub fn parse_item(value: &Value) -> Option<Item> {
                 result: (!output.is_empty() || failed).then(|| ToolResult {
                     text: output.into(),
                     is_error: failed,
+                    images: Vec::new(),
                 }),
                 duration: None,
             })))
@@ -202,6 +203,9 @@ pub fn parse_item(value: &Value) -> Option<Item> {
                     result.to_string()
                 },
                 is_error: value.get("error").is_some_and(|e| !e.is_null()),
+                images: crate::sources::claude_transcript::result_images(
+                    result.get("content").or(Some(result)),
+                ),
             });
             Some(Item::Tool(Box::new(Tool {
                 id,

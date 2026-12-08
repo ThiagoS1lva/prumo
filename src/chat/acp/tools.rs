@@ -102,6 +102,11 @@ pub(super) fn tool_diff(tc: &ToolCall) -> Option<Vec<DiffLine>> {
 }
 
 pub(super) fn tool_result(tc: &ToolCall) -> Option<ToolResult> {
+    let images = tc
+        .raw_output
+        .as_ref()
+        .map(|o| claude_transcript::result_images(o.get("content").or(Some(o))))
+        .unwrap_or_default();
     match tc.status.as_str() {
         "completed" => {
             let text = tc
@@ -117,6 +122,7 @@ pub(super) fn tool_result(tc: &ToolCall) -> Option<ToolResult> {
             Some(ToolResult {
                 text,
                 is_error: false,
+                images,
             })
         }
         "failed" => {
@@ -133,6 +139,7 @@ pub(super) fn tool_result(tc: &ToolCall) -> Option<ToolResult> {
             Some(ToolResult {
                 text,
                 is_error: true,
+                images,
             })
         }
         _ => None,

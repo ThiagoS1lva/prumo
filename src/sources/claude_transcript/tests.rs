@@ -141,11 +141,13 @@ fn resultados_de_chamadas_paralelas_ficam_fora_do_caminho() {
         [
             ToolResult {
                 text: "A".into(),
-                is_error: false
+                is_error: false,
+                images: Vec::new(),
             },
             ToolResult {
                 text: "B".into(),
-                is_error: true
+                is_error: true,
+                images: Vec::new(),
             }
         ]
     );
@@ -237,6 +239,21 @@ fn esconde_skill_injetada_como_user_sintetico_ou_base_directory() {
     let items = parse_str(jsonl);
     assert_eq!(items.len(), 1, "{items:?}");
     assert!(matches!(&items[0], Item::User { text, .. } if text == "mensagem real"));
+}
+
+#[test]
+fn resultado_de_ferramenta_com_print_guarda_imagem() {
+    let v = |j: &str| serde_json::from_str::<Value>(j).unwrap();
+    let mut live = Live::new(Vec::new(), Path::new(CWD));
+    live.push(&v(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__browser__screenshot","input":{}}]}}"#));
+    live.push(&v(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"print capturado"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}}]}]}}"#));
+    let Item::Tool(tool) = &live.items[0] else {
+        panic!("{:?}", live.items);
+    };
+    let res = tool.result.as_ref().unwrap();
+    assert!(res.text.contains("print capturado"));
+    assert_eq!(res.images.len(), 1);
+    assert_eq!((res.images[0].width, res.images[0].height), (1, 1));
 }
 
 #[test]

@@ -527,6 +527,7 @@ mod noise_tests {
             result: result.map(|is_error| ToolResult {
                 text: String::new(),
                 is_error,
+                images: Vec::new(),
             }),
             duration: None,
         }))

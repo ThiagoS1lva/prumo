@@ -116,7 +116,9 @@ fn fingerprint(item: &Item) -> u64 {
             tool.summary.len(),
             tool.input.len(),
             tool.diff.as_ref().map(Vec::len),
-            tool.result.as_ref().map(|r| (r.text.len(), r.is_error)),
+            tool.result
+                .as_ref()
+                .map(|r| (r.text.len(), r.is_error, r.images.len())),
         )
             .hash(&mut h),
         Item::Notice { text, detail } => {
@@ -289,6 +291,7 @@ mod tests {
             result: is_error.map(|is_error| ToolResult {
                 text: "saída".into(),
                 is_error,
+                images: Vec::new(),
             }),
         }))
     }

@@ -204,7 +204,8 @@ fn resume_ferramentas_padrao_e_resultado() {
         tool_result(&run),
         Some(ToolResult {
             text: "ok".into(),
-            is_error: false
+            is_error: false,
+            images: Vec::new(),
         })
     );
 
@@ -219,7 +220,8 @@ fn resume_ferramentas_padrao_e_resultado() {
         tool_result(&read),
         Some(ToolResult {
             text: "Ferramenta falhou.".into(),
-            is_error: true
+            is_error: true,
+            images: Vec::new(),
         })
     );
 

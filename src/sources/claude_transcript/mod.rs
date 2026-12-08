@@ -67,6 +67,7 @@ pub struct Tool {
 pub struct ToolResult {
     pub text: String,
     pub is_error: bool,
+    pub images: Vec<Attachment>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -368,6 +369,7 @@ fn collect_results(v: &Value, results: &mut HashMap<String, ToolResult>) {
                 text: friendly
                     .unwrap_or_else(|| truncate(strip_ansi(&result_text(b.get("content"))))),
                 is_error,
+                images: result_images(b.get("content")),
             },
         );
     }
@@ -427,16 +429,35 @@ fn user_line(v: &Value, items: &mut Vec<Item>) {
     }
 }
 
-/// Bloco `{"type":"image","source":{"type":"base64","media_type":...,"data":...}}`.
-fn image_block(b: &Value) -> Option<Attachment> {
-    let source = b.get("source")?;
-    if source.get("type").and_then(Value::as_str) != Some("base64") {
-        return None;
+/// Bloco de imagem em formato Anthropic (`source.type == "base64"`) ou MCP (`data` + `mimeType`).
+pub(crate) fn image_block(b: &Value) -> Option<Attachment> {
+    if let Some(source) = b.get("source")
+        && source.get("type").and_then(Value::as_str) == Some("base64")
+    {
+        return Attachment::from_base64(
+            source.get("media_type")?.as_str()?,
+            source.get("data")?.as_str()?,
+        );
     }
-    Attachment::from_base64(
-        source.get("media_type")?.as_str()?,
-        source.get("data")?.as_str()?,
-    )
+    let data = b.get("data").and_then(Value::as_str)?;
+    let mime = b
+        .get("mimeType")
+        .or_else(|| b.get("mime_type"))
+        .or_else(|| b.get("media_type"))
+        .and_then(Value::as_str)?;
+    Attachment::from_base64(mime, data)
+}
+
+/// Extrai imagens de um `content` de `tool_result` (array de blocos).
+pub(crate) fn result_images(content: Option<&Value>) -> Vec<Attachment> {
+    let Some(blocks) = content.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    blocks
+        .iter()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("image"))
+        .filter_map(image_block)
+        .collect()
 }
 
 enum UserText {

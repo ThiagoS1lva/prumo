@@ -243,7 +243,7 @@ pub(super) fn item_ui(
                 );
             });
         }
-        Item::Tool(tool) => tool_ui(ui, tool, lang),
+        Item::Tool(tool) => tool_ui(ui, tool, image_cache, lang),
         Item::Notice { text, detail } => {
             let label = RichText::new(text).weak().small().italics();
             match detail {
@@ -293,7 +293,7 @@ pub(super) fn summary_job(ui: &egui::Ui, summary: &str, color: Color32) -> egui:
     job
 }
 
-fn tool_ui(ui: &mut egui::Ui, tool: &Tool, lang: Language) {
+fn tool_ui(ui: &mut egui::Ui, tool: &Tool, image_cache: &mut images::ImageCache, lang: Language) {
     let failed = tool.result.as_ref().is_some_and(|r| r.is_error);
     let ok = tool.result.as_ref().is_some_and(|r| !r.is_error);
     let color = if failed {
@@ -321,10 +321,10 @@ fn tool_ui(ui: &mut egui::Ui, tool: &Tool, lang: Language) {
             .inner_margin(egui::Margin::symmetric(8, 3))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                tool_row(ui, tool, title, failed, ok, lang);
+                tool_row(ui, tool, title, failed, ok, image_cache, lang);
             });
     } else {
-        tool_row(ui, tool, title, failed, ok, lang);
+        tool_row(ui, tool, title, failed, ok, image_cache, lang);
     }
 }
 
@@ -334,6 +334,7 @@ fn tool_row(
     title: egui::text::LayoutJob,
     failed: bool,
     ok: bool,
+    image_cache: &mut images::ImageCache,
     lang: Language,
 ) {
     let right = ui.max_rect().right();
@@ -387,6 +388,13 @@ fn tool_row(
                 egui::FontId::proportional(11.5),
                 style::TEXT_MUTED,
             );
+        }
+        // Prints e imagens retornados pela ferramenta aparecem direto no chat (clicáveis).
+        if let Some(result) = &tool.result
+            && !result.images.is_empty()
+        {
+            ui.add_space(6.0);
+            images::bubble_images(ui, &result.images, image_cache, lang);
         }
     });
 }
@@ -505,6 +513,7 @@ mod tests {
             result: is_error.map(|is_error| ToolResult {
                 text: "saída".into(),
                 is_error,
+                images: Vec::new(),
             }),
         }))
     }
