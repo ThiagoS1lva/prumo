@@ -555,11 +555,15 @@ fn cache_expired_banner(
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
+            ui.add(
+                egui::Label::new(
                     RichText::new(chat_i18n::cache_expired_warning(lang, &tokens_str))
                         .color(style::AMBER),
-                );
+                )
+                .wrap(),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if confirming {
                         if style::secondary_button(ui, lang.t("Enviar mesmo assim", "Send anyway"))
@@ -586,6 +590,11 @@ fn cache_expired_banner(
                             actions.push(Action::DismissCacheWarn(id.into()));
                         }
                     } else {
+                        if style::secondary_button(ui, lang.t("Compactar antes", "Compact first"))
+                            .clicked()
+                        {
+                            actions.push(Action::CompactChat(id.into()));
+                        }
                         if style::ghost_button(
                             ui,
                             RichText::new(lang.t("Ignorar", "Ignore")).color(style::TEXT_SECONDARY),
@@ -593,11 +602,6 @@ fn cache_expired_banner(
                         .clicked()
                         {
                             actions.push(Action::DismissCacheWarn(id.into()));
-                        }
-                        if style::secondary_button(ui, lang.t("Compactar antes", "Compact first"))
-                            .clicked()
-                        {
-                            actions.push(Action::CompactChat(id.into()));
                         }
                     }
                 });
