@@ -565,6 +565,10 @@ impl PrumoApp {
                     self.config.permission_mode = m;
                     self.save_config();
                 }
+                Action::SetCacheWarnTokens(tokens) => {
+                    self.config.cache_warn_tokens = tokens;
+                    self.save_config();
+                }
                 Action::SetAgyDefaultModel(m) => {
                     self.config.agy_model = m;
                     self.save_config();
@@ -614,6 +618,21 @@ impl PrumoApp {
                     if let Some(c) = self.chats.get_mut(&id) {
                         c.changed_outside = false;
                     }
+                }
+                Action::DismissCacheWarn(id) => {
+                    self.ensure_chat(&id);
+                    if let Some(c) = self.chats.get_mut(&id) {
+                        c.cache_warn_dismissed = true;
+                        c.cache_warn_confirming = false;
+                    }
+                }
+                Action::ConfirmSendExpiredCache(id) => {
+                    self.ensure_chat(&id);
+                    if let Some(c) = self.chats.get_mut(&id) {
+                        c.cache_warn_dismissed = true;
+                        c.cache_warn_confirming = false;
+                    }
+                    self.send_chat(&id, ctx);
                 }
                 Action::OpenFolder(path) => {
                     self.status = crate::terminal::open_folder(&path).err();

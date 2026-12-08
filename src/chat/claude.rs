@@ -47,6 +47,8 @@ pub struct ClaudeBackend {
     counted: Option<(u64, usize)>,
     /// Contagem rodando numa thread: (mtime e tamanho que a disparou, resultado).
     counting: Option<(Stamp, Receiver<(u64, usize)>)>,
+    /// Estado do cache de prompt da sessão (atualizado a cada resposta `assistant`).
+    cache_state: Option<super::cache_ttl::CacheState>,
     last_check: Instant,
 }
 
@@ -80,6 +82,7 @@ impl ClaudeBackend {
             known: None,
             counted: None,
             counting: None,
+            cache_state: None,
             last_check: Instant::now(),
         }
     }
@@ -147,6 +150,22 @@ impl ClaudeBackend {
             Event::TextStart => out.push(BackendEvent::StreamingReset),
             Event::TextDelta(t) => out.push(BackendEvent::StreamingDelta(t)),
             Event::Assistant(v) => {
+                if let Some(usage) = v.pointer("/message/usage") {
+                    let now = chrono::Utc::now();
+                    if let Some(st) = super::cache_ttl::CacheState::update_from_usage(
+                        self.cache_state,
+                        usage,
+                        now,
+                    ) {
+                        self.cache_state = Some(st);
+                        out.push(BackendEvent::CacheState(st));
+                    }
+                    if let Some(used) = super::cache_ttl::context_tokens_from_usage(usage) {
+                        let model = v.pointer("/message/model").and_then(|m| m.as_str());
+                        let window = super::cache_ttl::estimated_claude_window(model, used);
+                        out.push(BackendEvent::Context(used, window));
+                    }
+                }
                 self.live.push(&v);
                 out.push(BackendEvent::StreamingClear);
             }

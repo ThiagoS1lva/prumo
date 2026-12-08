@@ -101,6 +101,12 @@ pub struct ChatSession {
     /// Tokens usados e janela de contexto.
     pub context: Option<(u64, u64)>,
     pub context_breakdown: Option<ContextBreakdown>,
+    /// Estado do cache de prompt (Claude).
+    pub cache: Option<super::cache_ttl::CacheState>,
+    /// Usuário dispensou o aviso de cache expirado nesta conversa até o próximo turno.
+    pub cache_warn_dismissed: bool,
+    /// Tentou enviar com cache expirado e contexto grande: aguardando confirmação.
+    pub cache_warn_confirming: bool,
     pub error: Option<String>,
     pub last_activity: Instant,
     /// Terminou um turno que o usuário ainda não viu.
@@ -153,6 +159,9 @@ impl ChatSession {
             title: None,
             context: None,
             context_breakdown: None,
+            cache: None,
+            cache_warn_dismissed: false,
+            cache_warn_confirming: false,
             error: None,
             last_activity: Instant::now(),
             unseen: false,
@@ -489,6 +498,11 @@ impl ChatSession {
                 self.approvals.push(approval);
             }
             BackendEvent::Context(used, max) => self.context = Some((used, max)),
+            BackendEvent::CacheState(state) => {
+                self.cache = Some(state);
+                self.cache_warn_dismissed = false;
+                self.cache_warn_confirming = false;
+            }
             BackendEvent::ContextBreakdown(b) => self.context_breakdown = Some(b),
             BackendEvent::TaskUpsert(task) => self.tasks.upsert(*task),
             BackendEvent::TasksSnapshot(tasks) => self.tasks.apply_snapshot(tasks),

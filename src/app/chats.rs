@@ -101,6 +101,18 @@ impl PrumoApp {
             if chat.attachments.iter().any(PendingAttachment::is_preparing) {
                 return;
             }
+            // No Claude, avisa antes de enviar se o cache expirou e o contexto passa do limite.
+            if chat.provider == Provider::Claude
+                && !chat.running
+                && !chat.cache_warn_dismissed
+                && command != "/compact"
+                && let (Some(cache), Some((used, _))) = (chat.cache, chat.context)
+                && cache.should_warn(chrono::Utc::now(), used, self.config.cache_warn_tokens)
+            {
+                chat.cache_warn_confirming = true;
+                ctx.request_repaint();
+                return;
+            }
             let draft = crate::ui::composer::normalize_bullets_to_markdown(&std::mem::take(
                 &mut chat.draft,
             ));
@@ -267,15 +279,21 @@ impl PrumoApp {
             let Some(thread) = self.threads.iter().find(|t| t.id == id).cloned() else {
                 return;
             };
-            let history = self
+            let (history, transcript_cache, transcript_context) = self
                 .workspace
                 .focused()
                 .transcript
                 .as_ref()
                 .filter(|t| t.id == id)
-                .and_then(|t| t.items.as_ref())
-                .and_then(|r| r.as_ref().ok())
-                .map(|items| items.as_ref().clone())
+                .map(|t| {
+                    let items = t
+                        .items
+                        .as_ref()
+                        .and_then(|r| r.as_ref().ok())
+                        .map(|items| items.as_ref().clone())
+                        .unwrap_or_default();
+                    (items, t.cache, t.context)
+                })
                 .unwrap_or_default();
             let mut session = match thread.provider {
                 Provider::Claude => ChatSession::new_claude(
@@ -307,6 +325,8 @@ impl PrumoApp {
                 ),
             };
             self.apply_project_mcp(&mut session);
+            session.cache = transcript_cache;
+            session.context = transcript_context;
             // Pergunta ou plano que ficou pendente quando o processo morreu.
             if thread.provider == Provider::Claude
                 && let Some(card) = crate::chat::pending::load(id, thread.last_activity)

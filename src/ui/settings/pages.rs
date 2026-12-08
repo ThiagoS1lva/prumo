@@ -276,6 +276,37 @@ impl PrumoApp {
                         }
                     },
                 );
+                divider(ui);
+                let current_warn = self.config.cache_warn_tokens;
+                let mut warn_options: Vec<(u64, String)> = vec![
+                    (0, lang.t("Desligado", "Off").into()),
+                    (25_000, lang.t("25 mil tokens", "25k tokens").into()),
+                    (50_000, lang.t("50 mil tokens", "50k tokens").into()),
+                    (100_000, lang.t("100 mil tokens", "100k tokens").into()),
+                    (150_000, lang.t("150 mil tokens", "150k tokens").into()),
+                ];
+                if !warn_options.iter().any(|(v, _)| *v == current_warn) {
+                    let label = format!(
+                        "{} tokens",
+                        crate::ui::usage_panel::compact_tokens(current_warn)
+                    );
+                    warn_options.push((current_warn, label));
+                    warn_options.sort_by_key(|(v, _)| *v);
+                }
+                row(
+                    ui,
+                    lang.t("Aviso de cache expirado", "Expired cache warning"),
+                    Some(lang.t(
+                        "Avisa antes de enviar quando o cache expirou e o contexto passa deste tamanho.",
+                        "Warns before sending when the prompt cache expired and context exceeds this size.",
+                    )),
+                    |ui| {
+                        if let Some(v) = select(ui, "cache_warn_tokens", &current_warn, &warn_options)
+                        {
+                            self.actions.push(Action::SetCacheWarnTokens(v));
+                        }
+                    },
+                );
             },
         );
     }

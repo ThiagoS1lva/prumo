@@ -57,6 +57,10 @@ pub struct Config {
     /// Esforço padrão do Claude; vazio usa o padrão do Claude Code.
     #[serde(default)]
     pub effort: Option<String>,
+    /// Limite de contexto (em tokens) para avisar antes de enviar com o cache do Claude expirado.
+    /// `0` desliga o aviso.
+    #[serde(default = "default_cache_warn_tokens")]
+    pub cache_warn_tokens: u64,
     /// Modo de permissão de uma conversa nova do Antigravity (o último usado).
     #[serde(default = "default_permission_mode")]
     pub agy_permission_mode: String,
@@ -144,6 +148,10 @@ fn default_idle_minutes() -> u64 {
     15
 }
 
+fn default_cache_warn_tokens() -> u64 {
+    crate::chat::cache_ttl::DEFAULT_CACHE_WARN_TOKENS
+}
+
 fn default_permission_mode() -> String {
     "bypassPermissions".into()
 }
@@ -167,6 +175,7 @@ impl Default for Config {
             permission_mode: default_permission_mode(),
             model: None,
             effort: None,
+            cache_warn_tokens: default_cache_warn_tokens(),
             agy_permission_mode: default_permission_mode(),
             agy_model: None,
             agy_effort: None,

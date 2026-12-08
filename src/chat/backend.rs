@@ -143,6 +143,8 @@ pub enum BackendEvent {
     Approval(Approval),
     /// Tokens usados e tamanho da janela de contexto.
     Context(u64, u64),
+    /// Estado do cache de prompt (Claude: 5 min ou 1 h).
+    CacheState(super::cache_ttl::CacheState),
     /// Título atualizado pelo provider (ex.: `session_info_update` do ACP).
     #[allow(dead_code)]
     Title(String),

@@ -125,6 +125,7 @@ struct Payload {
 struct Info {
     total_token_usage: Option<RawUsage>,
     last_token_usage: Option<RawUsage>,
+    model_context_window: Option<u64>,
 }
 
 #[derive(Deserialize, Default, Clone, Copy)]
@@ -215,6 +216,54 @@ pub fn parse_rollout(file_id: &str, reader: impl BufRead) -> Vec<UsageEvent> {
         });
     }
     out
+}
+
+/// Lê o último `(tokens_usados, janela)` de um rollout do Codex pelo `thread_id` (só leitura).
+pub fn read_thread_context(codex_dir: &Path, thread_id: &str) -> Option<(u64, u64)> {
+    if thread_id.is_empty() {
+        return None;
+    }
+    for dir in ["sessions", "archived_sessions"] {
+        for file in rollout_files(&codex_dir.join(dir)) {
+            if file
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().contains(thread_id))
+                && let Ok(f) = File::open(&file)
+                && let Some(ctx) = parse_rollout_context(BufReader::new(f))
+            {
+                return Some(ctx);
+            }
+        }
+    }
+    None
+}
+
+pub fn parse_rollout_context(reader: impl BufRead) -> Option<(u64, u64)> {
+    let mut last_ctx = None;
+    for line in reader.lines().map_while(Result::ok) {
+        if !line.contains(r#""type":"token_count""#) {
+            continue;
+        }
+        let Ok(parsed) = serde_json::from_str::<Line>(&line) else {
+            continue;
+        };
+        let Some(payload) = parsed.payload else {
+            continue;
+        };
+        if payload.kind != "token_count" {
+            continue;
+        }
+        let Some(info) = payload.info else {
+            continue;
+        };
+        if let (Some(last), Some(window)) = (info.last_token_usage, info.model_context_window)
+            && window > 0
+            && last.total_tokens > 0
+        {
+            last_ctx = Some((last.total_tokens, window));
+        }
+    }
+    last_ctx
 }
 
 #[cfg(test)]

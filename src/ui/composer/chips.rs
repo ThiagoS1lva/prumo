@@ -104,7 +104,24 @@ impl PrumoApp {
             .as_ref()
             .and_then(|p| self.git.get(p))
             .and_then(crate::app::GitEntry::status);
-        let context = self.chats.get(id).and_then(|c| c.context);
+        let (provider, context, cache) = match self.chats.get(id) {
+            Some(c) => (c.provider, c.context, c.cache),
+            None => {
+                let prov = self
+                    .threads
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.provider)
+                    .unwrap_or(Provider::Claude);
+                let tr = self
+                    .workspace
+                    .focused()
+                    .transcript
+                    .as_ref()
+                    .filter(|t| t.id == id);
+                (prov, tr.and_then(|t| t.context), tr.and_then(|t| t.cache))
+            }
+        };
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -146,6 +163,28 @@ impl PrumoApp {
                         .clicked()
                 {
                     self.actions.push(Action::CompactChat(id.into()));
+                }
+            }
+            if provider == Provider::Claude
+                && let Some(st) = cache
+            {
+                let now = chrono::Utc::now();
+                let remaining = st.remaining(now);
+                let expired = remaining.is_zero();
+                let dot_color = if expired {
+                    style::TEXT_MUTED
+                } else if remaining.as_secs() < 5 * 60 {
+                    style::AMBER
+                } else {
+                    style::GREEN
+                };
+                let label = chat_i18n::cache_chip_label(lang, remaining);
+                let is_1h = st.ttl == crate::chat::cache_ttl::CacheTtl::OneHour;
+                let hover = chat_i18n::cache_chip_hover(lang, is_1h, expired);
+                cache_chip(ui, &label, dot_color).on_hover_text(hover);
+                if !expired {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_secs(15));
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -310,6 +349,30 @@ fn chip(ui: &mut egui::Ui, text: &str, extras: &[(&str, Color32)]) -> egui::Resp
             ui.painter().galley(egui::pos2(x, y), g, c);
             x += w + 5.0;
         }
+    }
+    resp
+}
+
+/// Chip discreto com ponto colorido para o tempo restante do cache do Claude.
+fn cache_chip(ui: &mut egui::Ui, text: &str, dot_color: Color32) -> egui::Response {
+    let font = FontId::proportional(11.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font, style::TEXT_SECONDARY);
+    let size = egui::vec2(galley.size().x + 24.0, 22.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    if ui.is_rect_visible(rect) {
+        if resp.hovered() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(6), style::BG_HOVER);
+        }
+        ui.painter()
+            .circle_filled(pos2(rect.left() + 10.0, rect.center().y), 3.0, dot_color);
+        ui.painter().galley(
+            pos2(rect.left() + 18.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            style::TEXT_SECONDARY,
+        );
     }
     resp
 }

@@ -154,7 +154,7 @@ Regras:
 ### 6.3 Transcrição
 
 - **Mensagem do usuário:** cartão `BG_SURFACE` alinhado à direita (até 88% da coluna). Citações ficam dentro dele, com um traço da assinatura à esquerda; imagens aparecem como miniaturas.
-- **Resposta do modelo:** texto direto sobre o painel, sem cartão.
+- **Resposta do modelo:** texto direto sobre o painel, sem cartão. No rodapé da última mensagem de texto de cada turno concluído, o ícone de duas folhas copia o Markdown de todos os trechos do agente naquele turno. O botão compacto tem o rótulo “Copiar resposta” e mostra um visto com “Resposta copiada” por dois segundos.
 - **Raciocínio e ferramentas:** linhas de 28 px com ícone, texto em `TEXT_SECONDARY`, caminhos e comandos em mono, e a duração à direita. Grupos se expandem com um fio vertical à esquerda.
 - **Edição:** cartão `BG_CODE` com cabeçalho (ícone, caminho, `+N` verde e `−N` vermelho) e o diff com números de linha.
 - **Menção a `.md`:** chip mono com borda, ícone de documento na assinatura e fundo `accent_soft` no hover; abre o leitor no painel lateral. Links da web: sublinhado em `accent_line`.
@@ -173,7 +173,8 @@ Regras:
   1. **Anexos:** miniaturas de imagem e chips de citação, todos com ×.
   2. **Texto.**
   3. **Barra:** anexar (ícone), **Planejar** (toggle; ligado fica na assinatura), espaço, botão do modelo (logo + nome + "· esforço" + seta), enviar (quadrado claro de 30 px com seta) e parar (quadrado `BG_ACTIVE`) enquanto o turno roda.
-- **Chips abaixo do cartão:** pasta do projeto, branch com `+N −N` e um anel com o contexto usado (abre Cotas). À direita, a dica "Enter envia · Shift+Enter quebra linha".
+- **Chips abaixo do cartão:** pasta do projeto, branch com `+N −N`, anel com o contexto usado (abre Cotas) e, no Claude quando há dado de cache, o chip de tempo restante (`Cache · 42 min` com ponto `GREEN`, `AMBER` nos últimos minutos, ou `Cache expirado` em `TEXT_MUTED`; some quando não há dado). À direita, a dica "Enter envia · Shift+Enter quebra linha".
+- **Aviso de cache expirado:** no Claude, quando o cache expirou e o contexto da conversa passa do limite configurado nas configurações do Claude (padrão 50 mil tokens), um banner `AMBER` acima do cartão avisa o tamanho em tokens que será reenviado, com **Compactar antes** (secundário) e **Ignorar** (ghost). Ao tentar enviar antes de ignorar, o banner pede confirmação com **Enviar mesmo assim** (secundário) e **Cancelar** (ghost).
 - **Seletor de modelo:** popover de 320 px **centralizado no botão do modelo e logo acima dele**, cobrindo parte do campo de mensagem. Se não couber, desliza horizontalmente para dentro da área da conversa (margem de 8 px), sem ser cortado. Conteúdo:
   - busca;
   - Favoritos, com atalho `Ctrl+1..9`;
@@ -259,6 +260,15 @@ Cartão compacto (`BG_PANEL`, borda `BORDER`, raio 10 px) logo acima do composit
 - **Cabeçalho:** `"Subagentes · N rodando"` (ou `"Tarefas em background · N rodando"` quando há comandos/hooks), clicável para recolher/expandir.
 - **Linhas ativas (em árvore indentada por `parent_id`):** ícone distinto por tipo (quadro de subagente com ponto de status no canto inferior direito para `Subagent`; `>_` para `Shell`; ponto simples para `Hook`), título em destaque, tempo decorrido compacto à direita (`53s`, `1m`, `2m`) e botão fantasma **Parar** quando o provider suporta parada individual.
 - **Concluídos recolhidos no pé:** linha `"Subagentes anteriores  N >"` (clicável para expandir o histórico já finalizado sem poluir os ativos).
+
+### 6.10 Cache do prompt e aviso de contexto longo
+
+Duas peças acima do compositor (src/ui/transcript/cache_strip.rs), referência #cacheLine e #cacheWarn em docs/design/maquete.html.
+
+- **Linha de cache:** texto pequeno em TEXT_MUTED com ponto de status: GREEN \"Cache ativo · 42 min\" (tempo que resta, em minutos; abaixo de 1 min mostra segundos), cinza \"Cache expirado há 12 min\". Só aparece quando há dado. O tooltip explica que a mensagem seguinte ao fim do cache reenvia o contexto inteiro.
+- **De onde vem o tempo:** *Claude* informa o TTL em cada resposta (ephemeral_1h ou ephemeral_5m), então a contagem é exata. *Codex* não informa: o cache é automático e some depois de ~5 a 10 min parado, então a linha diz \"estimado\". *Antigravity* (Gemini, cache implícito sem garantia) não traz dado pelo ACP: não há contagem, só o aviso quando a conversa ficou parada.
+- **Aviso (anner âmbar, o mesmo da conversa alterada fora):** aparece quando o cache acabou (ou, no Antigravity, ficou 30 min parada) e o contexto passa do limite configurado (padrão 50 mil tokens). Texto: \"O cache expirou. A próxima mensagem reenvia ~N mil tokens do contexto e consome mais cota.\" Ações: **Ignorar** (ghost, esconde até a próxima resposta) e **Compactar antes** (secundário, só Claude e Codex).
+- **Limite:** Configurações → Geral, \"Avisar contexto longo a partir de\" com 25 mil, 50 mil, 100 mil ou 200 mil tokens.
 
 ## 7. Interação
 

@@ -232,6 +232,9 @@ svg{display:block;flex:none}
 .prose li::marker{color:var(--text-3)}
 .prose code{font-family:var(--mono);font-size:12px;background:var(--bg-surface);border:1px solid var(--border);padding:1px 5px;border-radius:4px;color:#E8E3DD}
 .prose strong{color:var(--text);font-weight:600}
+.reply-copy{display:block;margin-top:4px}
+.reply-copy .iconbtn:focus-visible{outline:1px solid var(--text-2)}
+.reply-copy[data-copied] .copy-ico,.reply-copy:not([data-copied]) .copied-ico{display:none}
 .mdlink{display:inline-flex;align-items:center;gap:4px;font-family:var(--mono);font-size:12px;color:var(--text);background:var(--bg-surface);border:1px solid var(--border-strong);padding:0 6px;border-radius:4px;cursor:pointer;vertical-align:1px;line-height:19px}
 .mdlink .ico{width:12px;height:12px;color:var(--accent)}
 .mdlink:hover{border-color:var(--accent-line);background:var(--accent-soft)}
@@ -322,6 +325,7 @@ svg{display:block;flex:none}
 .ctxchip:hover{background:var(--bg-hover)}
 .ctxchip .ico{width:12px;height:12px}
 .ring{width:12px;height:12px;border-radius:50%;background:conic-gradient(var(--text-2) 0 42%,var(--bg-active) 42% 100%);-webkit-mask:radial-gradient(circle,transparent 3px,#000 3.5px);mask:radial-gradient(circle,transparent 3px,#000 3.5px)}
+.cache-line{display:flex;align-items:center;gap:6px;margin:0 2px 6px;font-size:11.5px;color:var(--text-muted)} .cache-line .sp{flex:1} .cache-line .est{opacity:.7}
 .banner{display:flex;align-items:center;gap:10px;padding:8px 10px 8px 12px;margin-bottom:8px;border:1px solid rgba(224,168,74,.3);background:rgba(224,168,74,.07);border-radius:var(--r-md);font-size:12.5px;color:var(--text-2)}
 .banner .sp{flex:1}
 
@@ -789,6 +793,12 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
 }</pre>
             </div>
             <p>Falta rodar o clippy antes de commitar. Referência visual em <a class="weblink">egui.rs/#demo</a>.</p>
+            <div class="reply-copy">
+              <button class="iconbtn sm" title="Copiar resposta" aria-label="Copiar resposta" onclick="previewCopy(this)">
+                <svg class="ico sm copy-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h1"/></svg>
+                <svg class="ico sm copied-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 12 4 4 8-8"/></svg>
+              </button>
+            </div>
           </div>
 
           <div class="perm">
@@ -861,6 +871,7 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
         <div class="col" id="compCol" style="gap:0;position:relative">
           <button class="jump-bottom" id="jumpBottom" title="Ir para a mensagem atual"><span class="dot"></span><svg class="ico" viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Ir para o fim</span></button>
           <div class="banner"><span class="dot amber"></span>Conversa alterada fora do Prumo.<span class="sp"></span><button class="btn ghost sm">Ignorar</button><button class="btn secondary sm">Recarregar</button></div>
+          <div class="banner" id="cacheWarn"><span class="dot amber"></span>O cache expirou. A próxima mensagem reenvia ~180 mil tokens do contexto.<span class="sp"></span><button class="btn ghost sm" onclick="this.parentElement.classList.add('hide')">Ignorar</button><button class="btn secondary sm">Compactar antes</button></div>
           <div class="tasks-strip open" id="tasksStrip">
             <div class="tasks-strip-head" onclick="this.parentElement.classList.toggle('open')">
               <span>Subagentes · 2 rodando</span><span class="sp"></span><span>···</span>
@@ -892,6 +903,7 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
             <span class="ctxchip"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2 2.2h7.4A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg></span>prumo</span>
             <span class="ctxchip"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-12 7"/></svg>main<span class="add">+42</span><span class="del">−17</span></span>
             <span class="ctxchip" data-panel-link="usage"><span class="ring"></span>Contexto 42%</span>
+            <span class="ctxchip" id="cacheChip" title="Claude informa o TTL do cache (1 h ou 5 min). Quando acaba, a próxima mensagem reenvia o contexto inteiro."><span class="dot green"></span>Cache · 42 min</span>
             <span class="sp"></span>
             <span class="shortcut-hint" title="Enter envia · Shift+Enter quebra linha · / comandos">Enter envia · Shift+Enter quebra linha · / comandos</span>
           </div>
@@ -1365,6 +1377,13 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
 
 <script>
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+function previewCopy(button){
+  const footer=button.parentElement;
+  clearTimeout(footer.copyTimer);
+  footer.dataset.copied='';
+  button.title='Resposta copiada';
+  footer.copyTimer=setTimeout(()=>{delete footer.dataset.copied;button.title='Copiar resposta'},2000);
+}
 const st={screen:'chat',panel:'md',set:'geral'};
 function render(){
   ['chat','empty','tokens','panes'].forEach(s=>$('#scr-'+s).classList.toggle('hide',st.screen!==s));

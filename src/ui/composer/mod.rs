@@ -118,6 +118,36 @@ impl PrumoApp {
         if outside {
             outside_change_banner(ui, id, &mut self.actions, lang);
         }
+        if provider == Provider::Claude && !running {
+            let (cache, context, dismissed, confirming) = match self.chats.get(id) {
+                Some(c) => (
+                    c.cache,
+                    c.context,
+                    c.cache_warn_dismissed,
+                    c.cache_warn_confirming,
+                ),
+                None => {
+                    let tr = self
+                        .workspace
+                        .focused()
+                        .transcript
+                        .as_ref()
+                        .filter(|t| t.id == id);
+                    (
+                        tr.and_then(|t| t.cache),
+                        tr.and_then(|t| t.context),
+                        false,
+                        false,
+                    )
+                }
+            };
+            if !dismissed
+                && let (Some(st), Some((used, _))) = (cache, context)
+                && st.should_warn(chrono::Utc::now(), used, self.config.cache_warn_tokens)
+            {
+                cache_expired_banner(ui, id, used, confirming, &mut self.actions, lang);
+            }
+        }
 
         let edit_id = ui.make_persistent_id(("compositor", id));
         crate::ui::transcript::request_keys::remember_composer(ui.ctx(), id, edit_id);
@@ -502,6 +532,73 @@ fn outside_change_banner(ui: &mut egui::Ui, id: &str, actions: &mut Vec<Action>,
                         .clicked()
                     {
                         actions.push(Action::ReloadChat(id.into()));
+                    }
+                });
+            });
+        });
+    ui.add_space(8.0);
+}
+
+fn cache_expired_banner(
+    ui: &mut egui::Ui,
+    id: &str,
+    used_tokens: u64,
+    confirming: bool,
+    actions: &mut Vec<Action>,
+    lang: Language,
+) {
+    let tokens_str = crate::ui::usage_panel::compact_tokens(used_tokens);
+    egui::Frame::new()
+        .fill(style::status_bg(style::AMBER))
+        .stroke(Stroke::new(1.0, style::status_line(style::AMBER)))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(chat_i18n::cache_expired_warning(lang, &tokens_str))
+                        .color(style::AMBER),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if confirming {
+                        if style::secondary_button(ui, lang.t("Enviar mesmo assim", "Send anyway"))
+                            .clicked()
+                        {
+                            actions.push(Action::ConfirmSendExpiredCache(id.into()));
+                        }
+                        if style::ghost_button(
+                            ui,
+                            RichText::new(lang.t("Compactar antes", "Compact first"))
+                                .color(style::TEXT_SECONDARY),
+                        )
+                        .clicked()
+                        {
+                            actions.push(Action::CompactChat(id.into()));
+                        }
+                        if style::ghost_button(
+                            ui,
+                            RichText::new(lang.t("Cancelar", "Cancel"))
+                                .color(style::TEXT_SECONDARY),
+                        )
+                        .clicked()
+                        {
+                            actions.push(Action::DismissCacheWarn(id.into()));
+                        }
+                    } else {
+                        if style::ghost_button(
+                            ui,
+                            RichText::new(lang.t("Ignorar", "Ignore")).color(style::TEXT_SECONDARY),
+                        )
+                        .clicked()
+                        {
+                            actions.push(Action::DismissCacheWarn(id.into()));
+                        }
+                        if style::secondary_button(ui, lang.t("Compactar antes", "Compact first"))
+                            .clicked()
+                        {
+                            actions.push(Action::CompactChat(id.into()));
+                        }
                     }
                 });
             });

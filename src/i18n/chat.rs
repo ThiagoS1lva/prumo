@@ -3,6 +3,14 @@
 
 use crate::i18n::Language;
 
+pub fn copy_reply(lang: Language, copied: bool) -> &'static str {
+    if copied {
+        lang.t("Resposta copiada", "Reply copied")
+    } else {
+        lang.t("Copiar resposta", "Copy reply")
+    }
+}
+
 /// Nome localizado de um modo de permissão (`"default"`, `"acceptEdits"`, `"auto"`, `"plan"`,
 /// `"bypassPermissions"`).
 pub fn mode_label(lang: Language, mode: &str) -> &str {
@@ -107,6 +115,49 @@ pub fn files_in_project(lang: Language, project: &str) -> String {
     match lang {
         Language::PtBr => format!("Arquivos em {project}"),
         Language::En => format!("Files in {project}"),
+    }
+}
+
+/// Rótulo do chip de cache no rodapé do Claude.
+pub fn cache_chip_label(lang: Language, remaining: std::time::Duration) -> String {
+    if remaining.is_zero() {
+        return lang.t("Cache expirado", "Cache expired").into();
+    }
+    let secs = remaining.as_secs();
+    if secs < 60 {
+        return lang.t("Cache · <1 min", "Cache · <1 min").into();
+    }
+    let mins = secs.div_ceil(60);
+    format!("Cache · {mins} min")
+}
+
+/// Tooltip do chip de cache no rodapé do Claude.
+pub fn cache_chip_hover(lang: Language, is_1h: bool, expired: bool) -> &'static str {
+    match (is_1h, expired) {
+        (true, false) => lang.t(
+            "Cache do Claude ativo (janela de 1 h). Quando acaba, a próxima mensagem reenvia o contexto inteiro.",
+            "Claude prompt cache active (1 h window). When it expires, the next message resends the full context.",
+        ),
+        (false, false) => lang.t(
+            "Cache do Claude ativo (janela de 5 min). Quando acaba, a próxima mensagem reenvia o contexto inteiro.",
+            "Claude prompt cache active (5 min window). When it expires, the next message resends the full context.",
+        ),
+        (_, true) => lang.t(
+            "O cache do Claude expirou. A próxima mensagem reenvia o contexto inteiro.",
+            "Claude prompt cache expired. The next message will resend the full context.",
+        ),
+    }
+}
+
+/// Texto do banner de aviso quando o cache expirou e o contexto é grande.
+pub fn cache_expired_warning(lang: Language, tokens: &str) -> String {
+    match lang {
+        Language::PtBr => {
+            format!("O cache expirou. A próxima mensagem reenvia ~{tokens} tokens do contexto.")
+        }
+        Language::En => {
+            format!("Cache expired. The next message will resend ~{tokens} context tokens.")
+        }
     }
 }
 

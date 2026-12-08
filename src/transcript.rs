@@ -8,11 +8,18 @@ use std::time::SystemTime;
 
 use eframe::egui;
 
+use crate::chat::cache_ttl::CacheState;
 use crate::model::Thread;
 use crate::sources::claude_sessions::claude_dir;
 use crate::sources::claude_transcript::{self, Item};
 
 type Stamp = (SystemTime, u64);
+type Loaded = (
+    Stamp,
+    anyhow::Result<Vec<Item>>,
+    Option<CacheState>,
+    Option<(u64, u64)>,
+);
 
 pub struct Transcript {
     /// ID da conversa mostrada.
@@ -21,10 +28,14 @@ pub struct Transcript {
     codex_binary: Option<PathBuf>,
     stamp: Option<Stamp>,
     pub items: Option<Result<Arc<Vec<Item>>, String>>,
+    /// Estado do cache de prompt (Claude) lido do JSONL.
+    pub cache: Option<CacheState>,
+    /// Último tamanho de contexto `(usado, janela)` lido do histórico (Claude/Codex).
+    pub context: Option<(u64, u64)>,
     pub loading: bool,
     /// Mostra todas as mensagens em vez das últimas.
     pub show_all: bool,
-    rx: Option<Receiver<(Stamp, anyhow::Result<Vec<Item>>)>>,
+    rx: Option<Receiver<Loaded>>,
 }
 
 impl Transcript {
@@ -41,6 +52,8 @@ impl Transcript {
             codex_binary,
             stamp: None,
             items: None,
+            cache: None,
+            context: None,
             loading: false,
             show_all: false,
             rx: None,
@@ -55,12 +68,18 @@ impl Transcript {
     /// outra. Chamado a cada quadro com a conversa visível.
     pub fn refresh(&mut self, thread: &Thread, ctx: &egui::Context) {
         if let Some(rx) = &self.rx
-            && let Ok((stamp, result)) = rx.try_recv()
+            && let Ok((stamp, result, cache, context)) = rx.try_recv()
         {
             self.rx = None;
             self.loading = false;
             self.stamp = Some(stamp);
             self.items = Some(result.map(Arc::new).map_err(|e| format!("{e:#}")));
+            if cache.is_some() {
+                self.cache = cache;
+            }
+            if context.is_some() {
+                self.context = context;
+            }
         }
         if self.rx.is_some() {
             return;
@@ -93,17 +112,29 @@ impl Transcript {
         let path = self.path.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = match provider {
-                crate::model::Provider::Claude => path
-                    .as_deref()
-                    .map(|p| claude_transcript::load(p, &cwd))
-                    .unwrap_or_else(|| Err(anyhow::anyhow!("Arquivo da conversa não encontrado"))),
+            let (result, cache, context) = match provider {
+                crate::model::Provider::Claude => match path.as_deref() {
+                    Some(p) => {
+                        let items = claude_transcript::load(p, &cwd);
+                        let (cache, context) = crate::chat::cache_ttl::read_claude_jsonl(p);
+                        (items, cache, context)
+                    }
+                    None => (
+                        Err(anyhow::anyhow!("Arquivo da conversa não encontrado")),
+                        None,
+                        None,
+                    ),
+                },
                 crate::model::Provider::Codex => {
-                    load_codex_transcript(binary.as_deref(), &cwd, &thread_id, &ctx)
+                    let items = load_codex_transcript(binary.as_deref(), &cwd, &thread_id, &ctx);
+                    let context = crate::sources::codex_tokens::codex_dir().and_then(|dir| {
+                        crate::sources::codex_tokens::read_thread_context(&dir, &thread_id)
+                    });
+                    (items, None, context)
                 }
-                crate::model::Provider::Antigravity => Ok(Vec::new()),
+                crate::model::Provider::Antigravity => (Ok(Vec::new()), None, None),
             };
-            let _ = tx.send((stamp, result));
+            let _ = tx.send((stamp, result, cache, context));
             ctx.request_repaint();
         });
         self.rx = Some(rx);

@@ -154,6 +154,7 @@ pub enum Action {
     SetDefaultModel(Option<String>),
     SetDefaultEffort(Option<String>),
     SetDefaultMode(String),
+    SetCacheWarnTokens(u64),
     SetAgyDefaultModel(Option<String>),
     SetAgyDefaultEffort(Option<String>),
     SetAgyDefaultMode(String),
@@ -166,6 +167,8 @@ pub enum Action {
     /// Descarta o chat e relê a conversa do arquivo (mudou fora do Prumo).
     ReloadChat(String),
     IgnoreOutsideChange(String),
+    DismissCacheWarn(String),
+    ConfirmSendExpiredCache(String),
     OpenFolder(PathBuf),
     OpenOrCreateFolder(PathBuf),
     /// Abre ou fecha o painel "Alterações" (`None`: projeto da conversa selecionada).
