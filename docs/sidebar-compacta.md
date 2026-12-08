@@ -120,8 +120,22 @@ Sem commit de código. Escreva no fim deste arquivo, em "Desvios", o que saiu di
 
 ## Desvios
 
-(preencher na etapa 5)
+- **`sidebar_width` entrou na etapa 3, não na 4.** O painel aberto precisava restaurar e gravar a largura para a volta da forma compacta funcionar; a etapa 4 ficou só com a animação e os testes da largura.
+- **Largura do painel ao voltar da compacta:** como as duas formas usam o id `"sidebar"`, o egui guarda a largura da compacta (56 px) e a reaplicaria à aberta. Depois da troca (e ao fim da animação) o `PanelState` do id é reescrito com a largura aberta (`ui_shell::sidebar_panel`). Sem isso o 56 era lido como arrasto e virava `sidebar_width`.
+- **A forma desenhada segue o valor animado, não só o `Config`:** em `t == 1` desenha a coluna compacta e em `t == 0` a aberta, mesmo no quadro em que o `Config` já mudou, para não piscar um cartão vazio na largura cheia.
+- **Gravação da largura:** só quando nenhum arrasto está em curso e a largura desenhada difere da esperada (a salva limitada pelo que a janela comporta); assim uma janela estreita não sobrescreve a largura escolhida.
+- `PanelState` (egui) é usado direto para ler e reescrever a largura; `SidebarMode` não é mais consultado para escolher o painel (só em `show_projects` e nos atalhos).
+- `RowStatus` ganhou `Debug` (os testes de `aggregate_status` comparam valores). As constantes de largura de `ui_shell.rs` viraram `pub(super)` para os testes.
+
+## Observações
+
+- `Ctrl+Shift+B` de compacta para aberta em janela estreita com painel direito aberto não recalcula o "cabe": a sidebar aberta pode não caber e sumir (a visibilidade continua ligada); apertar de novo volta à compacta.
 
 ## Não verificado
 
-(preencher na etapa 5)
+- Aparência real (cores, tamanho do ponto de estado, pulso, posição do traço de seleção, popover ao lado do bloco): nenhum teste olha pixels e o app não foi aberto.
+- A suavidade da animação de 150 ms e a ausência de piscada na troca.
+- Arrastar a borda da sidebar aberta e soltar (o teste só cobre a não gravação sem arrasto e a ida e volta pela compacta).
+- Clique direito no bloco (menu do projeto) e o "+" do popover.
+- Tooltip do bloco (nome e resumo) e do pé de cota; o percentual do pé com dados reais.
+- Comportamento com mais de uma tela/escala (DPI) e com muitos projetos (rolagem da coluna).
