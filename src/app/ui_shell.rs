@@ -238,18 +238,48 @@ impl PrumoApp {
     }
 
     /// Painel da esquerda, na forma compacta (coluna fixa) ou aberta (redimensionável). As duas
-    /// formas usam o mesmo id `"sidebar"`.
+    /// formas usam o mesmo id `"sidebar"`. A troca anima a largura (150 ms) com o cartão vazio;
+    /// o conteúdo da forma nova entra quando a animação termina.
     fn sidebar_panel(&mut self, ui: &mut egui::Ui) {
         use crate::ui::style::{BG_BASE, GAP, panel_frame};
         let gap = GAP as i8;
-        let compact = self.sidebar_mode() == SidebarMode::Compact;
         let outer = egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
             left: 0,
             right: gap,
             top: 0,
             bottom: gap,
         });
-        if compact {
+        let reserve_pane = if self.side_pane.is_some() {
+            MIN_SIDE_PANE
+        } else {
+            0.0
+        };
+        let sidebar_max =
+            (ui.available_width() - MIN_CENTER - reserve_pane).clamp(MIN_SIDEBAR, 480.0);
+        let width = self.config.sidebar_width.unwrap_or(DEFAULT_SIDEBAR);
+        let open_width = width.clamp(MIN_SIDEBAR, sidebar_max);
+        let panel_id = ui.scope_id().with("sidebar");
+        let t = ui.ctx().animate_bool_with_time(
+            egui::Id::unique("sidebar_compact_anim"),
+            self.config.sidebar_compact,
+            0.15,
+        );
+
+        if 0.0 < t && t < 1.0 {
+            let animated = open_width + (COMPACT_SIDEBAR - open_width) * t;
+            self.sidebar_anim = Some(animated);
+            egui::Panel::left("sidebar")
+                .exact_size(animated)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(outer)
+                .show(ui, |ui| {
+                    panel_frame().show(ui, |ui| ui.set_min_size(ui.available_size()));
+                });
+            return;
+        }
+        let finished_animation = self.sidebar_anim.take().is_some();
+        if t >= 1.0 {
             egui::Panel::left("sidebar")
                 .exact_size(COMPACT_SIDEBAR)
                 .resizable(false)
@@ -265,18 +295,11 @@ impl PrumoApp {
                 });
             return;
         }
-        let reserve_pane = if self.side_pane.is_some() {
-            MIN_SIDE_PANE
-        } else {
-            0.0
-        };
-        let sidebar_max =
-            (ui.available_width() - MIN_CENTER - reserve_pane).clamp(MIN_SIDEBAR, 480.0);
-        let width = self.config.sidebar_width.unwrap_or(DEFAULT_SIDEBAR);
-        // Vindo da forma compacta, o egui guardou 56 px para este id: devolve a largura aberta.
-        let panel_id = ui.scope_id().with("sidebar");
-        if egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
-            .is_some_and(|s| s.size().x < MIN_SIDEBAR - 1.0)
+        // Vindo da forma compacta ou da animação, o egui guardou outra largura para este id:
+        // devolve a largura aberta (senão ela seria lida como se o usuário tivesse arrastado).
+        if finished_animation
+            || egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
+                .is_some_and(|s| s.size().x < MIN_SIDEBAR - 1.0)
         {
             ui.ctx().data_mut(|d| {
                 d.insert_persisted(
@@ -284,7 +307,7 @@ impl PrumoApp {
                     egui::containers::panel::PanelState {
                         outer_rect: egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
-                            egui::vec2(width, 0.0),
+                            egui::vec2(open_width, 0.0),
                         ),
                     },
                 )
@@ -310,8 +333,7 @@ impl PrumoApp {
             && let Some(state) = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
         {
             let drawn = state.size().x;
-            let expected = width.clamp(MIN_SIDEBAR, sidebar_max);
-            if (drawn - expected).abs() > 0.5 {
+            if (drawn - open_width).abs() > 0.5 {
                 self.config.sidebar_width = Some(drawn);
                 self.save_config();
             }

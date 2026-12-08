@@ -307,6 +307,8 @@ pub struct PrumoApp {
     pub side_pane: Option<crate::ui::side_pane::SidePane>,
     /// `(changes.open, md_viewer.open)` no quadro anterior, para o painel seguir os dois.
     files_open_before: (bool, bool),
+    /// Largura animada da sidebar durante a troca aberta/compacta (`None` fora da animação).
+    pub(crate) sidebar_anim: Option<f32>,
     /// Texturas das imagens do chat (miniaturas e visualizador).
     pub images: crate::ui::images::ImageCache,
     /// Aviso do compositor sobre anexos (formato recusado, limite), some sozinho.
@@ -447,6 +449,7 @@ impl PrumoApp {
             settings_page: Default::default(),
             side_pane: None,
             files_open_before: (false, false),
+            sidebar_anim: None,
             images: Default::default(),
             attach_notice: None,
             attach_seq: 0,

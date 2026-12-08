@@ -31,9 +31,21 @@ fn render_sized(
     events: Vec<egui::Event>,
     size: egui::Vec2,
 ) {
+    render_at(ctx, app, eframe_frame, events, size, None);
+}
+
+fn render_at(
+    ctx: &egui::Context,
+    app: &mut PrumoApp,
+    eframe_frame: &mut eframe::Frame,
+    events: Vec<egui::Event>,
+    size: egui::Vec2,
+    time: Option<f64>,
+) {
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
         events,
+        time,
         ..Default::default()
     };
     let mut out = ctx.run_ui(input, |ui| app.ui(ui, eframe_frame));
@@ -287,4 +299,77 @@ fn janela_estreita_mostra_a_compacta_e_esconde_a_aberta() {
         ctx.read_response(egui::Id::unique("sidebar_collapse"))
             .is_none()
     );
+}
+
+fn quadro_no_tempo(
+    ctx: &egui::Context,
+    app: &mut PrumoApp,
+    eframe_frame: &mut eframe::Frame,
+    time: f64,
+) {
+    render_at(
+        ctx,
+        app,
+        eframe_frame,
+        vec![],
+        egui::vec2(1100.0, 700.0),
+        Some(time),
+    );
+}
+
+#[test]
+fn troca_aberta_para_compacta_anima_a_largura() {
+    let (ctx, mut app) = com_projeto();
+    let mut eframe_frame = eframe::Frame::_new_kittest();
+    quadro_no_tempo(&ctx, &mut app, &mut eframe_frame, 1.0);
+    assert_eq!(app.sidebar_anim, None);
+
+    app.config.sidebar_compact = true;
+    quadro_no_tempo(&ctx, &mut app, &mut eframe_frame, 1.0);
+    quadro_no_tempo(&ctx, &mut app, &mut eframe_frame, 1.05);
+    let largura = app.sidebar_anim.expect("a largura está animando");
+    assert!(
+        largura > COMPACT_SIDEBAR && largura < super::ui_shell::DEFAULT_SIDEBAR,
+        "largura {largura}"
+    );
+    assert!(
+        ctx.read_response(bloco_do_projeto()).is_none(),
+        "durante a animação só o cartão vazio é desenhado"
+    );
+
+    quadro_no_tempo(&ctx, &mut app, &mut eframe_frame, 2.0);
+    assert_eq!(app.sidebar_anim, None);
+    assert!(ctx.read_response(bloco_do_projeto()).is_some());
+}
+
+#[test]
+fn largura_salva_sobrevive_a_ida_e_volta_pela_compacta() {
+    let (ctx, mut app) = com_projeto();
+    app.config.sidebar_width = Some(300.0);
+    let mut eframe_frame = eframe::Frame::_new_kittest();
+    quadro_no_tempo(&ctx, &mut app, &mut eframe_frame, 1.0);
+    assert_eq!(app.config.sidebar_width, Some(300.0));
+
+    for (compact, inicio) in [(true, 2.0), (false, 4.0)] {
+        app.config.sidebar_compact = compact;
+        for passo in [0.0, 0.05, 1.0] {
+            quadro_no_tempo(&ctx, &mut app, &mut eframe_frame, inicio + passo);
+        }
+    }
+    assert_eq!(app.config.sidebar_width, Some(300.0));
+    assert!(ctx.read_response(bloco_do_projeto()).is_none());
+    assert!(
+        ctx.read_response(egui::Id::unique("sidebar_collapse"))
+            .is_some()
+    );
+}
+
+#[test]
+fn sem_largura_salva_a_padrao_nao_vira_configuracao() {
+    let (ctx, mut app) = com_projeto();
+    let mut eframe_frame = eframe::Frame::_new_kittest();
+    for time in [1.0, 1.1, 1.2] {
+        quadro_no_tempo(&ctx, &mut app, &mut eframe_frame, time);
+    }
+    assert_eq!(app.config.sidebar_width, None);
 }
