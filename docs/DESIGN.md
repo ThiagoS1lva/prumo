@@ -111,10 +111,12 @@ Regras:
 - **Terminal:** o nome do shell e do projeto ficam acima da grade monoespaçada sobre `BG_CODE`, ao lado de **Encerrar terminal**. O encerramento pede confirmação. A mesma posição oferece **Iniciar terminal** depois que a sessão acaba. Com a grade em foco, `Ctrl+C` vai para o PowerShell e `Ctrl+Tab` devolve o foco à interface. A roda percorre o histórico de saída.
   - **Seleção e cópia:** arrastar com o mouse marca as células com um realce azul translúcido sobre a grade. **Ctrl+C** copia a seleção (e a solta); sem seleção continua sendo o ^C que interrompe o programa. **Botão direito** copia a seleção ou, sem seleção, cola. **Ctrl+V** e **Ctrl+Shift+V** colam. Clicar, rolar ou digitar solta a seleção.
 - **Arquivos:** abrir Alterações ou seguir um link para um Markdown traz o conteúdo pedido para a frente, mesmo quando ele já estava aberto. O PowerShell continua rodando em segundo plano.
-- **Janela estreita:** a lista de projetos sai temporariamente de cena quando o painel direito toma seu espaço. O ícone Conversas, `Ctrl+B` e `Ctrl+F` podem trazê-la de volta, recolhendo o painel direito.
-- **Sidebar:**
-  - Busca, Fixadas, Projetos (com conversas) e Sugestões.
-  - No pé, o **bloco de cotas** e a linha de status dos agentes com a versão.
+- **Janela estreita:** a lista de projetos sai temporariamente de cena quando o painel direito toma seu espaço. O ícone Conversas, `Ctrl+B` e `Ctrl+F` podem trazê-la de volta, recolhendo o painel direito. A compacta só precisa de 56 px, então continua cabendo onde a aberta (mínimo de 220 px) não cabe.
+- **Sidebar, três estados:**
+  - **Aberta:** busca, Fixadas, Projetos (com conversas) e Sugestões. No pé, o **bloco de cotas** e a linha de status dos agentes com a versão.
+  - **Compacta:** coluna de 56 px com o botão de expandir, um bloco por projeto (monograma e ponto de estado das conversas) e, no pé, o indicador de cota do agente ativo. O clique esquerdo num projeto abre um popover com as conversas; o direito, o mesmo menu do cabeçalho do projeto. `Ctrl+Shift+B` alterna aberta e compacta; `Ctrl+B` continua mostrando ou escondendo a sidebar.
+  - **Escondida:** nada. O ícone Conversas da faixa ou `Ctrl+B` traz a sidebar de volta na última forma visível.
+  - O estado (visível, compacta) e a largura da aberta ficam no `config.toml` e voltam ao reabrir o app. A troca entre aberta e compacta é animada em 150 ms; esconder e mostrar não é animado.
 - **Conversa:**
   - Cabeçalho com o título e as ações de fixar e arquivar. O modelo fica no campo de mensagem.
   - A transcrição e o campo de mensagem ficam numa coluna centralizada de até 740 px.
@@ -150,6 +152,14 @@ Regras:
   - **Sem conversa aberta:** usar o provider padrão das configurações.
   - A terceira linha fica separada por um tracejado, e o tooltip dela mostra as duas janelas do outro agente.
   - A barra fica âmbar quando passa do ritmo, e vermelha a partir de 90%. "Não iniciada" aparece no lugar do percentual, sem barra (veja a armadilha do `reset_time` no `CLAUDE.md`).
+- **Coluna compacta** (56 px, mesmo cartão da sidebar aberta):
+  - **Expandir** no topo: botão de 28×28 com o ícone de painel e o tooltip "Expandir sidebar (Ctrl+Shift+B)".
+  - **Um bloco por projeto**, na mesma ordem da sidebar aberta, dentro de uma rolagem vertical fina. Cada bloco tem 36×36, o monograma de 24 px no centro e fundo `BG_SURFACE`; no hover, `BG_HOVER` em 120 ms. O projeto que contém a conversa selecionada ganha um traço de 2 px `PRUMO` na borda esquerda da coluna.
+  - **Ponto de estado** no canto superior direito do bloco (raio 3,5 com anel de 5 em `BG_PANEL`), agregado das conversas abertas do projeto: `Approval` e `Question` em `AMBER`; `Running` pulsante na assinatura do provider que está rodando; `Unseen` na assinatura do provider; `None` sem ponto. A prioridade é aprovação > pergunta > rodando > não visto > nada.
+  - **Tooltip:** nome do projeto e, quando houver, o resumo por estado ("2 respondendo · 1 aguardando você").
+  - **Clique esquerdo:** popover de 300 px à direita do bloco, com monograma e nome do projeto, botão "+" de conversa nova e até 10 conversas (fixadas primeiro, sem arquivadas). Clicar numa conversa seleciona e fecha o popover; sem conversas, "Nenhuma conversa ainda".
+  - **Clique direito:** o mesmo menu do cabeçalho do projeto na sidebar aberta.
+  - **Pé** (fixo, fora da rolagem): bloco de 36×40 com o ícone de Cotas (16 px) e, embaixo, o percentual usado da janela mais cheia do agente ativo em mono 10 `TEXT_SECONDARY` (sem dado, "--"). O tooltip diz "Cotas" e o clique abre o painel de Cotas.
 
 ### 6.3 Transcrição
 
@@ -277,9 +287,10 @@ Duas peças acima do compositor (src/ui/transcript/cache_strip.rs), referência 
 - **Foco por teclado:** anel `accent_soft` de 3 px com a borda `accent_line`.
 - **`Esc`, em ordem:** fecha a confirmação; depois o modal de configurações; depois o popover aberto; por fim, interrompe o turno.
 - **Atalhos:**
-  - `Ctrl+B` sidebar
+  - `Ctrl+B` sidebar (mostra ou esconde)
+  - `Ctrl+Shift+B` alterna a sidebar entre aberta e compacta (e mostra, se estiver escondida)
   - `Ctrl+N` nova conversa
-  - `Ctrl+F` busca
+  - `Ctrl+F` busca (com a sidebar compacta, abre a forma aberta, onde a busca existe)
   - `Ctrl+Shift+G` alterações
   - `Ctrl+,` configurações
   - `Ctrl+1..9` modelo favorito
