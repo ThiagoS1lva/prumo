@@ -41,6 +41,8 @@ pub enum Item {
         text: String,
     },
     Tool(Box<Tool>),
+    /// Início de um turno explícito do Codex, inclusive revisões sem mensagem do usuário.
+    TurnBoundary,
     /// Aviso de uma linha (interrupção, compactação, saída de comando local).
     Notice {
         text: String,

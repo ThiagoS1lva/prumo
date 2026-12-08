@@ -30,11 +30,11 @@ pub fn parse(value: Value) -> Result<Vec<Item>, SourceError> {
         let Some(entries) = turn.get("items").and_then(Value::as_array) else {
             continue;
         };
-        for entry in entries {
-            if let Some(item) = parse_item(entry) {
-                items.push(item);
-            }
+        let mut parsed = entries.iter().filter_map(parse_item).peekable();
+        if parsed.peek().is_some() {
+            items.push(Item::TurnBoundary);
         }
+        items.extend(parsed);
     }
     Ok(items)
 }
@@ -262,12 +262,14 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/fixtures/codex/thread-read.json"))
                 .unwrap();
         let items = parse(fixture["result"].clone()).unwrap();
-        assert_eq!(items.len(), 5);
-        assert!(matches!(&items[0], Item::User { text, .. } if text == "Olá!\nConfira os testes."));
-        assert!(matches!(&items[1], Item::Thinking { text } if text == "Vou verificar"));
-        assert!(matches!(&items[2], Item::Tool(tool) if tool.summary == "Rodou `cargo test`"));
-        assert!(matches!(&items[3], Item::Assistant { text } if text == "Pronto."));
-        assert!(matches!(&items[4], Item::Notice { text, .. } if text == "Conversa compactada"));
+        let [Item::TurnBoundary, user, thinking, tool, reply, notice] = items.as_slice() else {
+            panic!("itens inesperados: {items:?}");
+        };
+        assert!(matches!(user, Item::User { text, .. } if text == "Olá!\nConfira os testes."));
+        assert!(matches!(thinking, Item::Thinking { text } if text == "Vou verificar"));
+        assert!(matches!(tool, Item::Tool(tool) if tool.summary == "Rodou `cargo test`"));
+        assert!(matches!(reply, Item::Assistant { text } if text == "Pronto."));
+        assert!(matches!(notice, Item::Notice { text, .. } if text == "Conversa compactada"));
     }
 
     #[test]

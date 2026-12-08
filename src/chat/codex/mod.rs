@@ -288,6 +288,7 @@ impl ChatBackend for CodexBackend {
         &self.items
     }
     fn push_user_message(&mut self, text: String, images: Vec<Attachment>) {
+        self.items.push(Item::TurnBoundary);
         self.items.push(Item::User { text, images });
     }
 
@@ -422,6 +423,8 @@ impl ChatBackend for CodexBackend {
                     }
                     if sending_message {
                         out.push(BackendEvent::SendFinished(Ok(())));
+                    } else {
+                        self.items.push(Item::TurnBoundary);
                     }
                 }
                 Err(error) => {
@@ -542,6 +545,8 @@ impl ChatBackend for CodexBackend {
                     self.interrupt_pending = false;
                     self.turn_id = None;
                     self.temp_image_dirs = TempImageDirs::default();
+                    // Uma compactação sem itens não deixa um turno vazio na transcrição.
+                    self.items.pop_if(|item| matches!(item, Item::TurnBoundary));
                     out.push(BackendEvent::StreamingClear);
                     out.push(BackendEvent::TurnDone {
                         failed: status == "failed",

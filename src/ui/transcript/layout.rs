@@ -16,6 +16,7 @@ use crate::ui::md_viewer;
 
 use super::items::{actions_ui, item_ui};
 use super::markdown::preserve_chat_line_breaks;
+use super::reply_copy::{CopyFeedback, CopyReply};
 
 /// Folga acima e abaixo da área visível em que os itens ainda são desenhados de verdade.
 const OVERSCAN: f32 = 600.0;
@@ -35,6 +36,7 @@ pub struct TranscriptLayout {
     formatted: HashMap<u64, Arc<str>>,
     /// Largura em que os itens são desenhados enquanto um divisor é arrastado.
     frozen_width: Option<f32>,
+    copy_feedback: CopyFeedback,
 }
 
 impl TranscriptLayout {
@@ -68,6 +70,7 @@ impl TranscriptLayout {
         }
         if self.key.as_ref().is_none_or(|(k, _, _, _)| k != id) {
             self.formatted.clear();
+            self.copy_feedback = CopyFeedback::default();
         }
         self.key = Some((id.to_string(), show_thinking, tool_noise, width));
         self.heights.clear();
@@ -106,12 +109,13 @@ impl TranscriptLayout {
 
 /// Muda quando o conteúdo do item muda de um jeito que altera a altura (texto cresce, resultado
 /// da ferramenta chega). Barata de propósito: roda para todos os itens a cada quadro.
-fn fingerprint(item: &Item) -> u64 {
+fn fingerprint(item: &Item, has_reply: bool) -> u64 {
     let mut h = DefaultHasher::new();
     std::mem::discriminant(item).hash(&mut h);
     match item {
         Item::User { text, images } => (text.len(), images.len()).hash(&mut h),
-        Item::Assistant { text } | Item::Thinking { text } => text.len().hash(&mut h),
+        Item::Assistant { text } => (text.len(), has_reply).hash(&mut h),
+        Item::Thinking { text } => text.len().hash(&mut h),
         Item::Tool(tool) => (
             tool.summary.len(),
             tool.input.len(),
@@ -124,6 +128,7 @@ fn fingerprint(item: &Item) -> u64 {
         Item::Notice { text, detail } => {
             (text.len(), detail.as_ref().map(String::len)).hash(&mut h)
         }
+        Item::TurnBoundary => {}
     }
     h.finish()
 }
@@ -175,14 +180,14 @@ fn segments(visible: &[&Item], skip: usize) -> Vec<Segment> {
 /// Impressão digital do segmento. A de um grupo combina a dos itens (o grupo aberto cresce
 /// junto) e se ele está ao vivo (muda o cabeçalho). Abrir ou fechar o grupo não entra: isso só
 /// acontece com ele na tela, e a altura nova é medida de novo antes de valer para pular.
-fn segment_fingerprint(visible: &[&Item], segment: &Segment, live: bool) -> u64 {
+fn segment_fingerprint(visible: &[&Item], segment: &Segment, live: bool, has_reply: bool) -> u64 {
     match segment {
-        Segment::Single(i) => fingerprint(visible[*i]),
+        Segment::Single(i) => fingerprint(visible[*i], has_reply),
         Segment::Actions(range) => {
             let mut h = DefaultHasher::new();
             ("grupo", range.len(), live).hash(&mut h);
             for item in &visible[range.clone()] {
-                fingerprint(item).hash(&mut h);
+                fingerprint(item, false).hash(&mut h);
             }
             h.finish()
         }
@@ -196,6 +201,7 @@ fn segment_fingerprint(visible: &[&Item], segment: &Segment, live: bool) -> u64 
 pub(super) fn items_ui(
     ui: &mut egui::Ui,
     visible: &[&Item],
+    replies: &[CopyReply<'_>],
     skip: usize,
     layout: &mut TranscriptLayout,
     virtualize: bool,
@@ -210,12 +216,15 @@ pub(super) fn items_ui(
     // Escopo próprio: pular ou desenhar itens não muda os ids automáticos do que vem depois.
     ui.push_id("itens", |ui| {
         let view = ui.clip_rect().expand2(egui::vec2(0.0, OVERSCAN));
+        let first_reply = replies.partition_point(|reply| reply.visible_index < skip);
+        let mut replies = replies[first_reply..].iter().peekable();
         for segment in segments(visible, skip) {
             // Alturas e ids pelo índice do primeiro item: estáveis quando o grupo cresce.
             let i = segment.start();
             let trailing_live =
                 live && matches!(&segment, Segment::Actions(r) if r.end == visible.len());
-            let fp = segment_fingerprint(visible, &segment, trailing_live);
+            let reply = replies.next_if(|reply| reply.visible_index == i);
+            let fp = segment_fingerprint(visible, &segment, trailing_live, reply.is_some());
             let top = ui.cursor().top();
             if virtualize
                 && let Some(height) = layout.height(i, fp)
@@ -264,6 +273,9 @@ pub(super) fn items_ui(
                     id,
                     lang,
                 ),
+            }
+            if let Some(reply) = reply {
+                layout.copy_feedback.button(&mut child, reply, lang);
             }
             let mut used = child.min_rect();
             used.set_width(used.width().min(width));
@@ -388,6 +400,7 @@ mod tests {
                     items_ui(
                         ui,
                         &visible,
+                        &[],
                         0,
                         &mut layout,
                         false,
@@ -459,6 +472,7 @@ mod tests {
                             items_ui(
                                 ui,
                                 &visible,
+                                &[],
                                 0,
                                 &mut layout,
                                 virtualize,
@@ -587,6 +601,7 @@ mod bench {
                                 items_ui(
                                     ui,
                                     &visible,
+                                    &[],
                                     hidden,
                                     layout,
                                     virtualize,

@@ -247,9 +247,7 @@ impl AcpBackend {
                 ChunkKind::Thought => self.items.push(Item::Thinking {
                     text: trimmed.to_string(),
                 }),
-                ChunkKind::Agent => self.items.push(Item::Assistant {
-                    text: trimmed.to_string(),
-                }),
+                ChunkKind::Agent => self.items.push(Item::Assistant { text }),
             }
         }
         if kind == ChunkKind::Agent && self.phase == Phase::Ready {

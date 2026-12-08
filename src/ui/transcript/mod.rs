@@ -8,6 +8,9 @@ mod layout;
 mod live;
 mod markdown;
 mod quote;
+mod reply_copy;
+#[cfg(test)]
+mod reply_copy_tests;
 mod request_card;
 mod request_form;
 pub(crate) mod request_keys;
@@ -35,6 +38,7 @@ pub use layout::TranscriptLayout;
 use layout::items_ui;
 use live::live_ui;
 pub(crate) use markdown::preserve_chat_line_breaks;
+use reply_copy::CopyReply;
 
 /// Mensagens mostradas antes de "Mostrar anteriores", para conversas longas não pesarem.
 const RECENT_ITEMS: usize = 150;
@@ -212,15 +216,19 @@ impl PrumoApp {
                         .and_then(|c| c.streaming.as_deref())
                         .map_or(0, str::len);
                     content_marker = (items.len(), streaming_len);
-                    let visible = filter_visible_items(items, show_thinking, tool_noise);
+                    let reply_in_progress = chat
+                        .as_deref()
+                        .is_some_and(|c| c.running && c.pending_send.is_none());
+                    let visible =
+                        filter_visible_items(items, show_thinking, tool_noise, reply_in_progress);
                     let hidden = if show_all {
                         0
                     } else {
-                        visible.len().saturating_sub(RECENT_ITEMS)
+                        visible.items.len().saturating_sub(RECENT_ITEMS)
                     };
 
                     ui.add_space(8.0);
-                    if visible.is_empty()
+                    if visible.items.is_empty()
                         && chat
                             .as_ref()
                             .is_none_or(|c| !c.running && c.pending_send.is_none())
@@ -265,7 +273,8 @@ impl PrumoApp {
                         });
                     items_ui(
                         ui,
-                        &visible,
+                        &visible.items,
+                        &visible.replies,
                         hidden,
                         transcript_layout,
                         virtualize,
@@ -446,56 +455,58 @@ fn centered_loading(ui: &mut egui::Ui, lang: Language) {
     });
 }
 
-/// Filtra itens da transcrição segundo `show_thinking` e o nível de ruído `tool_noise`.
-pub(crate) fn filter_visible_items(
+#[derive(Default)]
+struct VisibleTranscript<'a> {
+    items: Vec<&'a Item>,
+    replies: Vec<CopyReply<'a>>,
+}
+
+/// Filtra a exibição e liga o último texto visível de cada turno ao trecho original.
+fn filter_visible_items(
     items: &[Item],
     show_thinking: bool,
     tool_noise: ToolNoise,
-) -> Vec<&Item> {
-    if tool_noise == ToolNoise::Zen {
-        // No modo Zen, mantém apenas mensagens do usuário, avisos e a última resposta do
-        // assistente de cada turno (antes do próximo `Item::User` ou do fim da lista).
-        let mut keep = vec![false; items.len()];
-        let mut last_assistant: Option<usize> = None;
-        for (idx, item) in items.iter().enumerate() {
-            match item {
-                Item::User { .. } => {
-                    if let Some(a) = last_assistant.take() {
-                        keep[a] = true;
-                    }
-                    keep[idx] = true;
-                }
-                Item::Assistant { .. } => {
-                    last_assistant = Some(idx);
-                }
-                Item::Notice { .. } => {
-                    keep[idx] = true;
-                }
-                Item::Thinking { .. } | Item::Tool(_) => {}
+    reply_in_progress: bool,
+) -> VisibleTranscript<'_> {
+    let mut visible = VisibleTranscript::default();
+    let mut turn_start = 0;
+    let explicit_turns = matches!(items.first(), Some(Item::TurnBoundary));
+    let starts_turn = |item: &Item| {
+        matches!(item, Item::TurnBoundary) || (!explicit_turns && matches!(item, Item::User { .. }))
+    };
+    // O separador fica no fim do trecho anterior e encerra o turno mesmo com outro em andamento.
+    for turn in items.split_inclusive(starts_turn) {
+        let last_text = turn
+            .iter()
+            .rposition(|item| matches!(item, Item::Assistant { text } if !text.trim().is_empty()));
+        let finished = !reply_in_progress || turn.last().is_some_and(starts_turn);
+        for (index, item) in turn.iter().enumerate() {
+            let last = Some(index) == last_text;
+            let show = match item {
+                Item::User { .. } | Item::Notice { .. } => true,
+                Item::Assistant { .. } => tool_noise != ToolNoise::Zen || last,
+                Item::Thinking { .. } => show_thinking && tool_noise != ToolNoise::Zen,
+                Item::Tool(tool) => match tool_noise {
+                    ToolNoise::ShowAll => true,
+                    ToolNoise::HideSuccessful => tool.result.as_ref().is_none_or(|r| r.is_error),
+                    ToolNoise::HideAll | ToolNoise::Zen => false,
+                },
+                Item::TurnBoundary => false,
+            };
+            if last && finished {
+                visible.replies.push(CopyReply {
+                    visible_index: visible.items.len(),
+                    turn_start,
+                    items: &turn[..=index],
+                });
+            }
+            if show {
+                visible.items.push(item);
             }
         }
-        if let Some(a) = last_assistant {
-            keep[a] = true;
-        }
-        return items
-            .iter()
-            .enumerate()
-            .filter_map(|(i, item)| keep[i].then_some(item))
-            .collect();
+        turn_start += turn.len();
     }
-
-    items
-        .iter()
-        .filter(|item| match item {
-            Item::Thinking { .. } => show_thinking,
-            Item::Tool(tool) => match tool_noise {
-                ToolNoise::ShowAll => true,
-                ToolNoise::HideSuccessful => tool.result.as_ref().is_none_or(|r| r.is_error),
-                ToolNoise::HideAll | ToolNoise::Zen => false,
-            },
-            Item::User { .. } | Item::Assistant { .. } | Item::Notice { .. } => true,
-        })
-        .collect()
+    visible
 }
 
 /// Coluna central de leitura, com no máximo `COLUMN_WIDTH`.
@@ -559,11 +570,13 @@ mod noise_tests {
         ];
 
         assert_eq!(
-            filter_visible_items(&items, true, ToolNoise::ShowAll).len(),
+            filter_visible_items(&items, true, ToolNoise::ShowAll, false)
+                .items
+                .len(),
             8
         );
 
-        let hide_ok = filter_visible_items(&items, true, ToolNoise::HideSuccessful);
+        let hide_ok = filter_visible_items(&items, true, ToolNoise::HideSuccessful, false).items;
         assert_eq!(hide_ok.len(), 7);
         assert!(
             !hide_ok
@@ -581,11 +594,11 @@ mod noise_tests {
                 .any(|i| matches!(i, Item::Tool(t) if t.name == "rodando"))
         );
 
-        let hide_all = filter_visible_items(&items, true, ToolNoise::HideAll);
+        let hide_all = filter_visible_items(&items, true, ToolNoise::HideAll, false).items;
         assert_eq!(hide_all.len(), 5);
         assert!(!hide_all.iter().any(|i| matches!(i, Item::Tool(_))));
 
-        let zen = filter_visible_items(&items, true, ToolNoise::Zen);
+        let zen = filter_visible_items(&items, true, ToolNoise::Zen, false).items;
         assert_eq!(zen.len(), 3);
         assert!(matches!(zen[0], Item::User { .. }));
         assert!(matches!(zen[1], Item::Assistant { text } if text == "pronto"));

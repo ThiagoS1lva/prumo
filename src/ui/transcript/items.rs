@@ -244,6 +244,7 @@ pub(super) fn item_ui(
             });
         }
         Item::Tool(tool) => tool_ui(ui, tool, image_cache, lang),
+        Item::TurnBoundary => {}
         Item::Notice { text, detail } => {
             let label = RichText::new(text).weak().small().italics();
             match detail {

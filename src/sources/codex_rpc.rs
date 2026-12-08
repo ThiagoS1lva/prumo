@@ -488,6 +488,7 @@ mod tests {
         assert!(!session.running);
         assert!(session.pending_send.is_none());
         assert!(matches!(session.items(), [
+            crate::sources::claude_transcript::Item::TurnBoundary,
             crate::sources::claude_transcript::Item::User { text: user, .. },
             crate::sources::claude_transcript::Item::Assistant { text: assistant },
         ] if user == "$revisar confira os testes" && assistant == "Resposta da skill"));
@@ -495,7 +496,11 @@ mod tests {
         assert!(session.run_codex_action(CodexAction::Review, &ctx));
         assert!(!wait_for_turn(&mut session));
         assert!(!session.running);
-        assert!(session.items().iter().any(|item| matches!(item, crate::sources::claude_transcript::Item::Assistant { text } if text == "Resultado da revisao")));
+        assert!(matches!(session.items(), [
+            ..,
+            crate::sources::claude_transcript::Item::TurnBoundary,
+            crate::sources::claude_transcript::Item::Assistant { text },
+        ] if text == "Resultado da revisao"));
         assert!(session.run_codex_action(CodexAction::Review, &ctx));
         assert!(wait_for_turn(&mut session));
         assert!(!session.running);

@@ -10,6 +10,16 @@ use super::*;
 use crate::chat::request::RequestKind;
 use crate::sources::claude_transcript::{Item, ToolResult};
 
+impl AcpBackend {
+    pub(crate) fn replay_for_test(&mut self, messages: &str) {
+        let mut events = Vec::new();
+        for line in messages.lines() {
+            self.handle_message(acp_protocol::parse(line).unwrap(), &mut events);
+        }
+        self.flush_chunk(&mut events);
+    }
+}
+
 #[test]
 fn processa_captura_real_do_acp_em_itens_e_eventos() {
     let mut backend = AcpBackend::new(
