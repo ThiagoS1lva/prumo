@@ -141,7 +141,7 @@ A geometria da janela (tamanho e posição) fica com a persistência do próprio
 - O bloco "What's contributing to your usage?" vai inteiro para o tooltip do painel do Claude.
 - Se a interpretação falhar, o painel mostra "Formato do /usage mudou" com o texto bruto no tooltip. Plano B na seção 9.
 
-### 3.4 Cota do Antigravity: `agy -p /usage --output-format json`
+### 3.4 Cota do Antigravity: `agy usage --json`
 - Custo: 0 turnos, 0 tokens, `conversation_id` vazio (não cria conversa).
 - JSON estruturado em `command.data.groups[]`. Cada grupo tem `name` e `buckets[]` com:
   - `id`.
@@ -283,7 +283,6 @@ Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atuali
 - **Skill no meio da mensagem (sondado em 06/12/2026):** o menu `/` abre em qualquer palavra e, ali, oferece só skills. Sondagem com uma skill descartável e o texto enviado sem reescrita: o `claude` (haiku, `-p`) invocou a skill via ferramenta `Skill` em `por favor use /skill agora` e em `Oi, tudo bem? /skill` (2 de 2), enquanto no começo da mensagem o CLI expande o comando direto; o `codex exec` carregou a skill com `por favor use $skill agora`. Nos dois a invocação no meio é decisão do modelo, não do CLI, então não é garantida. O `agy` não foi sondado (decisão de 06/12/2026: tratar como só no começo); no Antigravity o menu e o destaque de `/` ficam restritos ao começo da mensagem. Se um dia testar com `agy -p` numa pasta temporária com `.agent/skills/`, libere o meio do texto em `matches_for` (`slash_menu.rs`) e o `anywhere` de `SlashLinks` (`slash_links.rs`, que decide o destaque).
 - **Sondagem do `agy` sem MCP:** `agy -p /usage` (e o subcomando `agy usage --json`, que dá o mesmo JSON) sobe todos os servidores MCP do usuário a cada sondagem. Eles ganham consoles que piscavam a cada 5 min (em teste: a sondagem roda numa desktop invisível, `sources::hidden_desktop`), mas continuam gastando processos e tempo. O `--settings` não tem chave para desligar MCP (`mcpEnabled`, `allowMcpServers`, `allowedMcpServers` e `mcpServers` dão "unknown setting"; testado em 04/12/2026). Retomar se uma versão nova do `agy` trouxer algo como o `--strict-mcp-config` do Claude.
 - **Assinatura de código**, só se o teste de bloqueio da fase 0 falhar: SignPath Foundation (gratuito para open source, sujeito a aprovação), Azure Trusted Signing (pago, conferir se atende pessoa física no Brasil) ou pedir liberação à TI.
-- **Login do Antigravity pelo Prumo:** o `agy` não tem subcomando `auth` (só o login do app). Hoje a página do Antigravity só orienta a entrar pelo app; se uma versão nova do `agy` trouxer `auth login`/`status`, ligar como no Claude (`src/ui/account.rs`).
 - **Tema claro.**
 - **Codex:** `/plan` com modo de colaboração, `turn/steer`, outros escopos de `/review` e blocos de subagentes seguem na seção "Depois" de [`codex.md`](codex.md). A v0.9.0 adicionou comandos `/` e skills, incluindo `/compact` e `/review` das alterações locais.
 - **Botão "Conectar" nos MCPs:** o que ficou fora (SSE, "testar todos", login de MCP no Antigravity) está na seção "Depois" de [`mcp-conectar.md`](mcp-conectar.md).

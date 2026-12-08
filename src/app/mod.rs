@@ -357,6 +357,8 @@ pub struct PrumoApp {
     pub mcp: crate::ui::mcp_page::McpUiState,
     /// Conta do Claude na página de configurações (`claude auth`).
     pub account: crate::ui::account::AccountState,
+    /// Login do Antigravity na página de configurações (`agy acp --login`).
+    pub agy_account: crate::ui::agy_account::AgyAccountState,
     pub codex_account: crate::ui::codex_account::CodexAccountState,
     /// Painel lateral "Alterações" (arquivos alterados e diffs do Git).
     pub changes: crate::ui::changes_panel::ChangesState,
@@ -412,7 +414,8 @@ impl PrumoApp {
         ctx.add_plugin(QuoteSelectionPlugin::new(settled_selection.clone()));
 
         let ignored_dirs = vec![probe_dir.clone(), std::env::temp_dir()];
-        let account = crate::ui::account::AccountState::new(probe_dir);
+        let account = crate::ui::account::AccountState::new(probe_dir.clone());
+        let agy_account = crate::ui::agy_account::AgyAccountState::new(probe_dir);
         let (attach_tx, attach_rx) = crossbeam_channel::unbounded();
         let (picked_tx, picked_rx) = crossbeam_channel::unbounded();
         let (gh_log_tx, gh_log_rx) = crossbeam_channel::unbounded();
@@ -485,6 +488,7 @@ impl PrumoApp {
             md_viewer: Default::default(),
             mcp: Default::default(),
             account,
+            agy_account,
             codex_account: Default::default(),
             changes: Default::default(),
             terminal_panel: Default::default(),

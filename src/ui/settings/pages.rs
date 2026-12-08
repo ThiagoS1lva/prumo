@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use eframe::egui::{self, RichText, Ui};
 
 use crate::app::{Action, PrumoApp};
-use crate::chat::acp::{DEFAULT_AGY_EFFORTS, DEFAULT_AGY_MODELS};
 use crate::chat::{CLAUDE_MODES, EFFORTS, MODELS, MODES};
 use crate::i18n::{self, Language};
 use crate::model::Provider;
@@ -418,107 +417,6 @@ impl PrumoApp {
         if logout {
             self.account.logout(&ctx, lang);
         }
-    }
-
-    pub(super) fn page_agy(&mut self, ui: &mut Ui) {
-        let lang = self.config.language;
-        page_title(
-            ui,
-            "Antigravity",
-            lang.t(
-                "Conta e padrões das conversas novas do Antigravity.",
-                "Account and defaults for new Antigravity conversations.",
-            ),
-        );
-        ui.add_space(16.0);
-        let usage_needs_login = self
-            .usage
-            .get(&Provider::Antigravity)
-            .and_then(|s| s.result.as_ref())
-            .is_some_and(|r| r.as_ref().is_err_and(|e| e.needs_login));
-        group(ui, Some(i18n::settings::account_group(lang)), |ui| {
-            let title = if usage_needs_login {
-                lang.t("Sem login", "Not signed in")
-            } else {
-                lang.t("Login pelo Antigravity", "Signed in via Antigravity")
-            };
-            row(
-                ui,
-                title,
-                Some(lang.t(
-                    "O `agy` usa a conta do app Antigravity. Para entrar ou trocar de conta, abra o Antigravity e faça login por lá.",
-                    "`agy` uses the Antigravity app account. To sign in or switch accounts, open Antigravity and sign in there.",
-                )),
-                |_| {},
-            );
-        });
-        group(
-            ui,
-            Some(i18n::settings::new_conversations_group(lang)),
-            |ui| {
-                let model = self.config.agy_model.clone();
-                let mut models: Vec<(Option<String>, String)> =
-                    vec![(None, i18n::common::agy_default_model(lang).to_string())];
-                models.extend(
-                    DEFAULT_AGY_MODELS
-                        .iter()
-                        .map(|(v, l)| (Some(v.to_string()), l.to_string())),
-                );
-                if let Some(id) = &model
-                    && !models.iter().any(|(v, _)| v.as_ref() == Some(id))
-                {
-                    models.push((Some(id.clone()), id.clone()));
-                }
-                row(ui, i18n::common::model(lang), None, |ui| {
-                    if let Some(v) = select(ui, "agy_modelo_padrao", &model, &models) {
-                        self.actions.push(Action::SetAgyDefaultModel(v));
-                    }
-                });
-                divider(ui);
-                let effort = self.config.agy_effort.clone();
-                let mut efforts: Vec<(Option<String>, String)> =
-                    vec![(None, i18n::common::default_label(lang).to_string())];
-                efforts.extend(
-                    DEFAULT_AGY_EFFORTS
-                        .iter()
-                        .map(|(v, l)| (Some(v.to_string()), l.to_string())),
-                );
-                if let Some(id) = &effort
-                    && !efforts.iter().any(|(v, _)| v.as_ref() == Some(id))
-                {
-                    efforts.push((Some(id.clone()), id.clone()));
-                }
-                row(ui, i18n::common::effort(lang), None, |ui| {
-                    if let Some(v) = select(ui, "agy_esforco_padrao", &effort, &efforts) {
-                        self.actions.push(Action::SetAgyDefaultEffort(v));
-                    }
-                });
-                divider(ui);
-                let mode = self.config.agy_permission_mode.clone();
-                let modes: Vec<(String, String)> = MODES
-                    .iter()
-                    .map(|(v, _)| {
-                        (
-                            v.to_string(),
-                            i18n::common::permission_mode_label(lang, v).to_string(),
-                        )
-                    })
-                    .collect();
-                row(
-                    ui,
-                    i18n::common::permissions(lang),
-                    Some(lang.t(
-                        "O que o Antigravity pode fazer sem pedir.",
-                        "What Antigravity can do without asking.",
-                    )),
-                    |ui| {
-                        if let Some(v) = select(ui, "agy_modo_padrao", &mode, &modes) {
-                            self.actions.push(Action::SetAgyDefaultMode(v));
-                        }
-                    },
-                );
-            },
-        );
     }
 
     pub(super) fn page_codex(&mut self, ui: &mut Ui) {

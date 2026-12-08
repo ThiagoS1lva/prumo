@@ -1,6 +1,7 @@
 //! Painéis e widgets da UI. Strings em PT-BR direto no código.
 
 pub mod account;
+pub mod agy_account;
 pub mod changes_panel;
 pub mod codex_account;
 pub mod composer;

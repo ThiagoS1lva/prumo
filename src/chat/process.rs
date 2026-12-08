@@ -90,7 +90,7 @@ pub struct ClaudeProcess {
 
 impl ClaudeProcess {
     pub fn spawn(opts: &Options, ctx: &egui::Context) -> anyhow::Result<Self> {
-        let mut cmd = Command::new("claude");
+        let mut cmd = Command::new(crate::sources::probe::resolve_binary("claude"));
         cmd.args([
             "-p",
             "--input-format",

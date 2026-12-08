@@ -157,6 +157,31 @@ pub fn claude_login_incomplete(lang: Language) -> &'static str {
     )
 }
 
+pub fn agy_not_found_in_path(lang: Language) -> &'static str {
+    lang.t("`agy` não encontrado no PATH", "`agy` not found in PATH")
+}
+
+pub fn agy_login_spawn_failed(lang: Language, err: &dyn std::fmt::Display) -> String {
+    match lang {
+        Language::PtBr => format!("Falha ao abrir o login do Antigravity: {err}"),
+        Language::En => format!("Failed to open Antigravity login: {err}"),
+    }
+}
+
+pub fn agy_login_wait_failed(lang: Language, err: &dyn std::fmt::Display) -> String {
+    match lang {
+        Language::PtBr => format!("Falha ao aguardar o login do Antigravity: {err}"),
+        Language::En => format!("Failed to wait for Antigravity login: {err}"),
+    }
+}
+
+pub fn agy_login_incomplete(lang: Language) -> &'static str {
+    lang.t(
+        "O login do Antigravity não foi concluído",
+        "Antigravity login was not completed",
+    )
+}
+
 pub fn codex_not_found(lang: Language) -> &'static str {
     lang.t(
         "`codex` não encontrado; informe o caminho do executável nas configurações",

@@ -2,6 +2,7 @@
 //! seção 6.6). Tamanho fixo, proporcional à janela; cada mudança é salva na hora.
 
 mod about_page;
+mod agy_page;
 mod pages;
 
 use eframe::egui::{

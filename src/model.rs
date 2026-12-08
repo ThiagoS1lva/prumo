@@ -164,6 +164,43 @@ pub fn apply_rate_limit(
     }
 }
 
+/// Constrói um `ProviderUsage` do Claude direto do evento ao vivo de rate limit, usado quando o
+/// chat já respondeu mas a sondagem inicial de `/usage` havia falhado.
+pub fn usage_from_rate_limit(
+    five_hour: Option<(f64, i64)>,
+    seven_day: Option<(f64, i64)>,
+) -> Option<ProviderUsage> {
+    let mut windows = Vec::new();
+    if let Some((utilization, resets)) = five_hour {
+        windows.push(UsageWindow {
+            label: "Sessão".into(),
+            kind: WindowKind::Session,
+            used_percent: (utilization * 100.0).clamp(0.0, 100.0),
+            resets_at: DateTime::from_timestamp(resets, 0),
+            not_started: false,
+        });
+    }
+    if let Some((utilization, resets)) = seven_day {
+        windows.push(UsageWindow {
+            label: "Semanal".into(),
+            kind: WindowKind::Weekly,
+            used_percent: (utilization * 100.0).clamp(0.0, 100.0),
+            resets_at: DateTime::from_timestamp(resets, 0),
+            not_started: false,
+        });
+    }
+    if windows.is_empty() {
+        return None;
+    }
+    Some(ProviderUsage {
+        groups: vec![UsageGroup {
+            name: None,
+            windows,
+        }],
+        details: None,
+    })
+}
+
 /// Um grupo de janelas que compartilham cota (ex.: "Gemini" no Antigravity).
 #[derive(Debug, Clone, PartialEq)]
 pub struct UsageGroup {
@@ -215,5 +252,18 @@ mod tests {
         assert!(!w[0].not_started);
         assert_eq!(w[1].used_percent, 40.0);
         assert_eq!(w[2].used_percent, 10.0);
+    }
+
+    #[test]
+    fn rate_limit_cria_uso_quando_sondagem_inicial_falhou() {
+        assert!(usage_from_rate_limit(None, None).is_none());
+        let usage =
+            usage_from_rate_limit(Some((0.25, 1_796_184_600)), Some((0.6, 1_796_403_600))).unwrap();
+        let w = &usage.groups[0].windows;
+        assert_eq!(w.len(), 2);
+        assert_eq!(w[0].label, "Sessão");
+        assert_eq!(w[0].used_percent, 25.0);
+        assert_eq!(w[1].label, "Semanal");
+        assert_eq!(w[1].used_percent, 60.0);
     }
 }

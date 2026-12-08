@@ -18,10 +18,12 @@ const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
 /// O texto de um erro indica falta de login (sessão expirada, sem conta, token recusado)?
 pub fn looks_like_auth_error(text: &str) -> bool {
-    const PATTERNS: [&str; 14] = [
+    const PATTERNS: [&str; 16] = [
         "login",
         "log in",
         "logged in",
+        "sign in",
+        "signed in",
         "failed to authenticate",
         "authentication required",
         "authentication_error",
@@ -104,7 +106,7 @@ pub fn claude_login(cwd: &Path) -> Result<(), SourceError> {
 }
 
 pub fn claude_login_for(lang: Language, cwd: &Path) -> Result<(), SourceError> {
-    let mut cmd = Command::new("claude");
+    let mut cmd = Command::new(probe::resolve_binary("claude"));
     cmd.args(["auth", "login"]).current_dir(cwd);
     #[cfg(windows)]
     {
@@ -132,6 +134,33 @@ pub fn claude_login_for(lang: Language, cwd: &Path) -> Result<(), SourceError> {
 pub fn claude_logout(cwd: &Path) -> Result<(), SourceError> {
     probe::run("claude", &["auth", "logout"], cwd, Duration::from_secs(30))?;
     Ok(())
+}
+
+/// `agy acp --login` num console próprio: abre o login oficial do Google no navegador e encerra ao
+/// concluir. Bloqueia até o console fechar; chame numa thread.
+pub fn agy_login_for(lang: Language, cwd: &Path) -> Result<(), SourceError> {
+    let mut cmd = Command::new(probe::resolve_binary("agy"));
+    cmd.args(["acp", "--login"]).current_dir(cwd);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NEW_CONSOLE);
+    }
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            SourceError::new(i18n::agy_not_found_in_path(lang))
+        } else {
+            SourceError::new(i18n::agy_login_spawn_failed(lang, &e))
+        }
+    })?;
+    let status = child
+        .wait()
+        .map_err(|e| SourceError::new(i18n::agy_login_wait_failed(lang, &e)))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(SourceError::new(i18n::agy_login_incomplete(lang)))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -270,6 +299,7 @@ mod tests {
             "Authentication required",
             "Invalid API key · Please run /login",
             "API Error: 401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\"}}",
+            "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.",
         ] {
             assert!(looks_like_auth_error(text), "{text}");
         }

@@ -3,8 +3,9 @@
 //! Sempre via `std::process::Command` com argumentos literais, nunca por um shell: o Git Bash, por
 //! exemplo, converte `/usage` num caminho e o `agy` acaba rodando um turno de verdade.
 
+use std::ffi::OsString;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,88 @@ use super::SourceError;
 
 #[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Resolve um binário oficial (`claude`, `agy`) no `PATH` atual e, como fallback no Windows, nos
+/// diretórios padrão dos instaladores oficiais. Não faz cache negativo: instalar o CLI com o Prumo
+/// já aberto passa a funcionar na próxima chamada sem reiniciar o app.
+pub fn resolve_binary(binary: &str) -> PathBuf {
+    resolve_binary_with(
+        binary,
+        std::env::var_os("PATH"),
+        directories::BaseDirs::new()
+            .map(|b| (b.home_dir().to_path_buf(), b.data_local_dir().to_path_buf())),
+    )
+}
+
+fn resolve_binary_with(
+    binary: &str,
+    path: Option<OsString>,
+    dirs: Option<(PathBuf, PathBuf)>,
+) -> PathBuf {
+    let as_path = Path::new(binary);
+    if as_path.is_absolute() || binary.contains(['\\', '/']) {
+        return as_path.to_path_buf();
+    }
+    if let Some(found) = find_in_path(binary, path.as_deref()) {
+        return found;
+    }
+    if let Some((home, local_app_data)) = dirs {
+        for candidate in fallback_candidates(binary, &home, &local_app_data) {
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    PathBuf::from(binary)
+}
+
+fn find_in_path(binary: &str, path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let path = path?;
+    let has_ext = Path::new(binary).extension().is_some();
+    for dir in std::env::split_paths(path) {
+        if has_ext {
+            let direct = dir.join(binary);
+            if direct.is_file() {
+                return Some(direct);
+            }
+            continue;
+        }
+        #[cfg(windows)]
+        {
+            for ext in ["exe", "cmd", "bat"] {
+                let candidate = dir.join(format!("{binary}.{ext}"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let candidate = dir.join(binary);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn fallback_candidates(binary: &str, home: &Path, local_app_data: &Path) -> Vec<PathBuf> {
+    match binary {
+        "claude" => vec![
+            home.join(".local").join("bin").join("claude.exe"),
+            local_app_data
+                .join("Programs")
+                .join("claude")
+                .join("claude.exe"),
+        ],
+        "agy" => vec![
+            local_app_data.join("agy").join("bin").join("agy.exe"),
+            home.join(".local").join("bin").join("agy.exe"),
+        ],
+        _ => Vec::new(),
+    }
+}
 
 /// Saída completa de um processo executado via `run_raw`.
 #[derive(Debug, Clone)]
@@ -106,7 +189,8 @@ pub fn run_with(
     timeout: Duration,
     on_timeout: OnTimeout,
 ) -> Result<ProbeOutput, SpawnError> {
-    let mut cmd = Command::new(binary);
+    let resolved = resolve_binary(binary);
+    let mut cmd = Command::new(&resolved);
     cmd.args(args)
         .envs(envs.iter().copied())
         .current_dir(cwd)
@@ -214,9 +298,13 @@ pub fn run_hidden(
     timeout: Duration,
 ) -> Result<String, SourceError> {
     #[cfg(windows)]
-    if let Some(result) = super::hidden_desktop::run(binary, args, cwd, envs, timeout) {
-        let out = result.map_err(|e| e.into_source_error(binary))?;
-        return finish(binary, out);
+    {
+        let resolved = resolve_binary(binary);
+        let resolved_str = resolved.to_string_lossy();
+        if let Some(result) = super::hidden_desktop::run(&resolved_str, args, cwd, envs, timeout) {
+            let out = result.map_err(|e| e.into_source_error(binary))?;
+            return finish(binary, out);
+        }
     }
     run_env(binary, args, cwd, envs, timeout)
 }
@@ -224,6 +312,7 @@ pub fn run_hidden(
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn timeout_encerra_a_arvore_de_processos() {
@@ -240,5 +329,43 @@ mod tests {
             SpawnError::Timeout(Duration::from_millis(500))
         );
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn resolve_binarios_nos_caminhos_padrao_quando_fora_do_path() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("prumo-resolve-bin-{nonce}"));
+        let home = root.join("home");
+        let local = root.join("local");
+        let claude = home.join(".local").join("bin").join("claude.exe");
+        let agy = local.join("agy").join("bin").join("agy.exe");
+        std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(agy.parent().unwrap()).unwrap();
+        std::fs::write(&claude, b"").unwrap();
+        std::fs::write(&agy, b"").unwrap();
+
+        assert_eq!(
+            resolve_binary_with("claude", None, Some((home.clone(), local.clone()))),
+            claude
+        );
+        assert_eq!(
+            resolve_binary_with("agy", None, Some((home.clone(), local.clone()))),
+            agy
+        );
+
+        let path_dir = root.join("path");
+        let path_agy = path_dir.join("agy.exe");
+        std::fs::create_dir_all(&path_dir).unwrap();
+        std::fs::write(&path_agy, b"").unwrap();
+        let path_env = std::env::join_paths([&path_dir]).unwrap();
+        assert_eq!(
+            resolve_binary_with("agy", Some(path_env), Some((home, local))),
+            path_agy
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

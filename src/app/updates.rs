@@ -476,17 +476,28 @@ impl PrumoApp {
     }
 
     /// Atualiza as janelas de 5h e semanal do Claude com o evento de rate limit do chat.
+    /// Se a sondagem inicial falhou, cria a visão a partir do evento ao vivo.
     fn apply_rate_limit(&mut self, rl: crate::chat::protocol::RateLimit) {
-        let Some(state) = self.usage.get_mut(&Provider::Claude) else {
+        if rl.five_hour.is_none() && rl.seven_day.is_none() {
             return;
+        }
+        let state = self.usage.entry(Provider::Claude).or_default();
+        let usage = match &mut state.result {
+            Some(Ok(usage)) => {
+                crate::model::apply_rate_limit(usage, rl.five_hour, rl.seven_day);
+                usage.clone()
+            }
+            _ => {
+                let Some(usage) = crate::model::usage_from_rate_limit(rl.five_hour, rl.seven_day)
+                else {
+                    return;
+                };
+                state.result = Some(Ok(usage.clone()));
+                usage
+            }
         };
-        let Some(Ok(usage)) = &mut state.result else {
-            return;
-        };
-        crate::model::apply_rate_limit(usage, rl.five_hour, rl.seven_day);
         let now = Utc::now();
         state.at = Some(now);
-        let usage = usage.clone();
         for alert in self
             .alerts
             .observe_for(self.config.language, Provider::Claude, &usage, now)

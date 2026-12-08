@@ -14,7 +14,7 @@ use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Utc};
 use regex::Regex;
 use serde::Deserialize;
 
-use super::{SourceError, probe};
+use super::{SourceError, account, probe};
 use crate::model::{Provider, ProviderUsage, UsageGroup, UsageWindow, WindowKind};
 
 pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
@@ -35,7 +35,20 @@ pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
         Duration::from_secs(60),
     )
     .map_err(|e| e.check_login(Provider::Claude))?;
-    parse(&out, Local::now())
+    match parse(&out, Local::now()) {
+        Ok(usage) => Ok(usage),
+        Err(err) if err.raw.as_deref().is_some_and(looks_like_cost_fallback) => {
+            // Sem assinatura ativa (ou sem login), `claude -p /usage` devolve o texto de `/cost`
+            // com `is_error: false`. Consultamos `claude auth status --json` (0 tokens) para
+            // distinguir falta de login de conta Console/API.
+            let status = account::claude_status(probe_dir).ok();
+            Err(classify_cost_fallback(
+                err.raw.unwrap_or_default(),
+                status.as_ref(),
+            ))
+        }
+        Err(err) => Err(err),
+    }
 }
 
 #[derive(Deserialize)]
@@ -48,7 +61,7 @@ struct Output {
 
 static WINDOW_LINE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"^Current (session|week)(?: \(([^)]*)\))?: (\d+(?:\.\d+)?)% used(?:\s*·\s*resets (.+?)(?: \(([^)]+)\))?)?\s*$",
+        r"^Current (session|week)(?: \(([^)]*)\))?: (\d+(?:\.\d+)?)% used(?:\s*[·•|—–-]\s*resets (.+?)(?: \(([^)]+)\))?)?\s*$",
     )
     .unwrap()
 });
@@ -98,10 +111,25 @@ pub fn parse(json: &str, now: DateTime<Local>) -> Result<ProviderUsage, SourceEr
     }
 
     if windows.is_empty() {
-        return Err(
-            SourceError::with_raw("Formato do /usage do Claude mudou", text)
-                .check_login(Provider::Claude),
-        );
+        if account::looks_like_auth_error(&text) {
+            return Err(
+                SourceError::with_raw("Formato do /usage do Claude mudou", text)
+                    .check_login(Provider::Claude),
+            );
+        }
+        if looks_like_cost_fallback(&text) {
+            return Err(classify_cost_fallback(text, None));
+        }
+        if text.trim().is_empty() || looks_like_transient_usage_error(&text) {
+            return Err(SourceError::with_raw(
+                "Não foi possível consultar a cota do Claude agora (tente atualizar)",
+                text,
+            ));
+        }
+        return Err(SourceError::with_raw(
+            "Formato do /usage do Claude mudou",
+            text,
+        ));
     }
 
     let details = text
@@ -164,6 +192,56 @@ fn parse_reset(s: &str, now: DateTime<Local>) -> Option<DateTime<Utc>> {
     Some(local.with_timezone(&Utc))
 }
 
+fn looks_like_cost_fallback(text: &str) -> bool {
+    text.contains("Estimated cost:") && (text.contains("Total duration") || text.contains("Usage:"))
+}
+
+fn looks_like_transient_usage_error(text: &str) -> bool {
+    const PATTERNS: [&str; 15] = [
+        "failed to load usage",
+        "unable to fetch usage",
+        "unable to load usage",
+        "could not load usage",
+        "rate limit",
+        "429",
+        "timed out",
+        "timeout",
+        "econnrefused",
+        "enotfound",
+        "network error",
+        "fetch failed",
+        "temporarily unavailable",
+        "overloaded",
+        "503",
+    ];
+    let lower = text.to_lowercase();
+    PATTERNS.iter().any(|p| lower.contains(p))
+}
+
+fn classify_cost_fallback(raw: String, status: Option<&account::ClaudeAuthStatus>) -> SourceError {
+    match status {
+        Some(s) if !s.logged_in => SourceError {
+            message: "Sem login no Claude: a sessão expirou ou a conta foi desconectada".into(),
+            raw: Some(raw),
+            needs_login: true,
+        },
+        Some(s)
+            if matches!(s.auth_method.as_deref(), Some("console" | "api_key"))
+                || s.subscription_type.is_none() =>
+        {
+            SourceError::with_raw(
+                "Cotas de sessão e semana só existem em planos Claude Pro/Max (conta atual usa API/Console)",
+                raw,
+            )
+        }
+        _ => SourceError {
+            message: "Sem login no Claude ou conta sem assinatura Pro/Max".into(),
+            raw: Some(raw),
+            needs_login: true,
+        },
+    }
+}
+
 fn month_number(name: &str) -> Option<u32> {
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
@@ -181,6 +259,8 @@ mod tests {
     use chrono::Timelike;
 
     const FIXTURE: &str = include_str!("../../tests/fixtures/usage/claude-usage.json");
+    const COST_FALLBACK_FIXTURE: &str =
+        include_str!("../../tests/fixtures/usage/claude-usage-cost-fallback.json");
 
     fn now() -> DateTime<Local> {
         Local.with_ymd_and_hms(2026, 12, 1, 22, 0, 0).unwrap()
@@ -271,6 +351,54 @@ mod tests {
             let err = parse(&json, now()).unwrap_err();
             assert!(err.needs_login, "{err:?}");
             assert_eq!(err.raw.as_deref(), Some(expired));
+        }
+    }
+
+    #[test]
+    fn fallback_de_cost_nao_acusa_mudanca_de_formato_e_diferencia_login_de_api() {
+        let err = parse(COST_FALLBACK_FIXTURE, now()).unwrap_err();
+        assert!(err.needs_login, "{err:?}");
+        assert!(!err.message.contains("Formato"), "{err:?}");
+        assert!(err.raw.as_deref().is_some_and(looks_like_cost_fallback));
+
+        let raw = err.raw.unwrap();
+        let logged_out = account::ClaudeAuthStatus {
+            logged_in: false,
+            email: None,
+            subscription_type: None,
+            auth_method: Some("none".into()),
+            login_expires_at: None,
+        };
+        let err_out = classify_cost_fallback(raw.clone(), Some(&logged_out));
+        assert!(err_out.needs_login);
+        assert!(err_out.message.contains("Sem login no Claude"));
+
+        let api_key = account::ClaudeAuthStatus {
+            logged_in: true,
+            email: None,
+            subscription_type: None,
+            auth_method: Some("api_key".into()),
+            login_expires_at: None,
+        };
+        let err_api = classify_cost_fallback(raw, Some(&api_key));
+        assert!(!err_api.needs_login);
+        assert!(err_api.message.contains("Pro/Max"));
+    }
+
+    #[test]
+    fn erro_temporario_ou_vazio_nao_acusa_mudanca_de_formato() {
+        for result in [
+            "",
+            "Failed to load usage data: HTTP 429 rate limited",
+            "Network error: fetch failed",
+        ] {
+            let json = serde_json::json!({"is_error": false, "result": result}).to_string();
+            let err = parse(&json, now()).unwrap_err();
+            assert!(!err.needs_login, "{result} -> {err:?}");
+            assert!(
+                err.message.contains("Não foi possível consultar"),
+                "{result} -> {err:?}"
+            );
         }
     }
 }

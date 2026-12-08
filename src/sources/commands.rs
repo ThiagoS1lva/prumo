@@ -463,7 +463,7 @@ pub fn merge_project_skills(
 /// Probe leve do Claude Code: envia apenas `initialize` com `--no-session-persistence` (0 tokens)
 /// e lê a lista exata de comandos e skills que o harness expõe.
 pub fn probe_claude_commands(cwd: &Path) -> anyhow::Result<Vec<SlashCommand>> {
-    let mut cmd = Command::new("claude");
+    let mut cmd = Command::new(crate::sources::probe::resolve_binary("claude"));
     cmd.args([
         "-p",
         "--input-format",

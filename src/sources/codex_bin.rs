@@ -2,24 +2,34 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
-static DEFAULT_BINARY: OnceLock<Option<PathBuf>> = OnceLock::new();
+static DEFAULT_BINARY: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// Busca o binário na ordem configurada, PATH e instalação do app desktop.
+/// Só guarda em cache quando encontra um executável válido: instalar o Codex com o Prumo aberto
+/// passa a funcionar sem reiniciar o app.
 pub fn find(configured: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = configured.filter(|path| path.is_file()) {
         return Some(path.to_path_buf());
     }
-    DEFAULT_BINARY
-        .get_or_init(|| {
-            find_with(
-                None,
-                std::env::var_os("PATH"),
-                directories::UserDirs::new().map(|dirs| dirs.home_dir().to_path_buf()),
-            )
-        })
-        .clone()
+    if let Ok(guard) = DEFAULT_BINARY.lock()
+        && let Some(cached) = guard.as_ref()
+        && cached.is_file()
+    {
+        return Some(cached.clone());
+    }
+    let found = find_with(
+        None,
+        std::env::var_os("PATH"),
+        directories::UserDirs::new().map(|dirs| dirs.home_dir().to_path_buf()),
+    );
+    if let Some(path) = &found
+        && let Ok(mut guard) = DEFAULT_BINARY.lock()
+    {
+        *guard = Some(path.clone());
+    }
+    found
 }
 
 fn find_with(

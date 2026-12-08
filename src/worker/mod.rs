@@ -308,16 +308,9 @@ fn spawn_sessions(ctx: egui::Context, tx: Sender<Update>, codex_service: CodexSe
             let projects_dir = claude_sessions::claude_dir().map(|d| d.join("projects"));
             let (fs_tx, fs_rx) = unbounded::<notify::Result<notify::Event>>();
             let (codex_fs_tx, codex_fs_rx) = unbounded::<notify::Result<notify::Event>>();
-            // Sem o watcher (pasta inexistente, erro do SO), a releitura a cada 30 s cobre.
-            let _watcher = projects_dir.as_ref().and_then(|dir| {
-                let callback_tx = fs_tx.clone();
-                let mut w = notify::recommended_watcher(move |event| {
-                    let _ = callback_tx.send(event);
-                })
-                .ok()?;
-                w.watch(dir, notify::RecursiveMode::Recursive).ok()?;
-                Some(w)
-            });
+            // Sem o watcher (pasta ainda inexistente ou erro do SO), a releitura a cada 30 s cobre
+            // e o watcher tenta anexar novamente assim que a pasta for criada.
+            let mut claude_watcher: Option<notify::RecommendedWatcher> = None;
             let mut codex_watcher: Option<notify::RecommendedWatcher> = None;
             let mut codex_watch_path = None;
 
@@ -325,6 +318,18 @@ fn spawn_sessions(ctx: egui::Context, tx: Sender<Update>, codex_service: CodexSe
             let mut codex_cache = codex_tokens::CodexTokenCache::default();
             let mut agy_cache = agy_tokens::AgyTokenCache::default();
             loop {
+                if claude_watcher.is_none()
+                    && let Some(dir) = &projects_dir
+                    && dir.is_dir()
+                {
+                    let callback_tx = fs_tx.clone();
+                    if let Ok(mut w) = notify::recommended_watcher(move |event| {
+                        let _ = callback_tx.send(event);
+                    }) && w.watch(dir, notify::RecursiveMode::Recursive).is_ok()
+                    {
+                        claude_watcher = Some(w);
+                    }
+                }
                 let claude = projects_dir
                     .as_deref()
                     .map(|d| cache.scan(d))

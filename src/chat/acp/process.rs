@@ -33,7 +33,7 @@ impl AcpProcess {
         skip_permissions: bool,
         ctx: &egui::Context,
     ) -> anyhow::Result<Self> {
-        let mut cmd = Command::new("agy");
+        let mut cmd = Command::new(crate::sources::probe::resolve_binary("agy"));
         cmd.arg("acp");
         if skip_permissions {
             cmd.arg("--dangerously-skip-permissions");

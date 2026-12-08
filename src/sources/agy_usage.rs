@@ -1,7 +1,11 @@
-//! Cota do Antigravity via `agy -p /usage --output-format json`.
+//! Cota do Antigravity via `agy usage --json`.
 //!
 //! Resposta estruturada em `command.data.groups[].buckets[]`, com `window` ("5h" ou "weekly"),
 //! `remaining_fraction` e `reset_time`. Exemplo real em `tests/fixtures/usage/agy-usage.json`.
+//!
+//! Usa o subcomando `agy usage --json` em vez de `agy -p /usage`: sem login, o `-p` abre um fluxo
+//! OAuth interativo e trava por 60 s até o timeout, enquanto `agy usage --json` falha na hora com
+//! `Please sign in to view account usage`.
 
 use std::path::Path;
 use std::time::Duration;
@@ -18,7 +22,7 @@ pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
     // Roda na desktop invisível: os consoles dos MCPs do usuário nascem onde ninguém vê.
     let out = probe::run_hidden(
         "agy",
-        &["-p", "/usage", "--output-format", "json"],
+        &["usage", "--json"],
         probe_dir,
         &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true".as_ref())],
         Duration::from_secs(60),
@@ -157,5 +161,16 @@ mod tests {
     fn sem_command_e_erro_explicito() {
         let err = parse(r#"{"response":"texto do modelo"}"#).unwrap_err();
         assert!(err.message.contains("não reconheceu"));
+    }
+
+    #[test]
+    fn erro_sign_in_do_agy_usage_marca_needs_login() {
+        let err = SourceError::with_raw(
+            "`agy` terminou com erro (exit code: 1)",
+            "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.",
+        )
+        .check_login(Provider::Antigravity);
+        assert!(err.needs_login, "{err:?}");
+        assert!(err.message.contains("Sem login no Antigravity"));
     }
 }
