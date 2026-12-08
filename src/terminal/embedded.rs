@@ -188,6 +188,15 @@ impl Session {
         }
     }
 
+    /// Texto da tela visível entre duas células (fim inclusivo), para copiar a seleção.
+    pub fn text_between(&self, start: (u16, u16), end: (u16, u16)) -> String {
+        let state = self.state.lock().unwrap();
+        state
+            .parser
+            .screen()
+            .contents_between(start.0, start.1, end.0, end.1.saturating_add(1))
+    }
+
     pub fn snapshot(&self, scroll: i32) -> Snapshot {
         let mut state = self.state.lock().unwrap();
         let status = state.status.clone();

@@ -18,6 +18,7 @@ mod sidebar;
 mod sidebar_quota;
 pub mod style;
 pub(crate) mod terminal_panel;
+mod terminal_selection;
 mod titlebar;
 pub mod transcript;
 pub mod usage_modal;

@@ -9,6 +9,7 @@ use portable_pty::PtySize;
 use crate::i18n::{Language, git_github as i18n};
 use crate::terminal::embedded::{Session, Snapshot, Status};
 use crate::ui::style;
+use crate::ui::terminal_selection::{self, Selection};
 
 #[derive(Default)]
 pub(crate) struct TerminalPanel {
@@ -212,7 +213,7 @@ impl TerminalPanel {
                 session.resize(size);
 
                 let (rect, _) = ui.allocate_exact_size(area, egui::Sense::hover());
-                let response = ui.interact(rect, screen_id(), egui::Sense::click());
+                let response = ui.interact(rect, screen_id(), egui::Sense::click_and_drag());
                 let accepts_input = matches!(session.status(), Status::Starting | Status::Running);
                 if interactive && accepts_input && (response.clicked() || newly_visible || restart)
                 {
@@ -240,7 +241,45 @@ impl TerminalPanel {
                 } else {
                     0
                 };
+                // Seleção do mouse: arrastar marca, clicar solta; rolar ou digitar também solta.
+                let selection_id = response.id.with("selection");
+                let mut selection: Option<Selection> = ui
+                    .data(|data| data.get_temp::<Option<Selection>>(selection_id))
+                    .flatten();
+                if interactive && accepts_input && self.confirm_stop.is_none() {
+                    let cell =
+                        |pos| terminal_selection::cell_at(rect, pitch, pos, size.rows, size.cols);
+                    if response.drag_started()
+                        && let Some(pos) = response.interact_pointer_pos()
+                    {
+                        selection = Some(Selection::new(cell(pos)));
+                    } else if response.dragged()
+                        && let Some(pos) = response.interact_pointer_pos()
+                        && let Some(current) = selection.as_mut()
+                    {
+                        current.head = cell(pos);
+                    } else if response.clicked() || scroll != 0 {
+                        selection = None;
+                    }
+                } else if scroll != 0 {
+                    selection = None;
+                }
                 let view = session.snapshot(scroll);
+                let selected_text = selection.map(|s| {
+                    let (start, end) = s.ordered();
+                    session.text_between(start, end)
+                });
+                if interactive && accepts_input && response.secondary_clicked() {
+                    if let Some(text) = selected_text.clone() {
+                        ui.ctx().copy_text(text);
+                        selection = None;
+                    } else if let Some(text) = clipboard_text() {
+                        let mut bytes = Vec::new();
+                        paste(&mut bytes, &text, view.bracketed_paste);
+                        session.send(bytes);
+                    }
+                    response.request_focus();
+                }
                 if has_focus && !matches!(view.status, Status::Starting | Status::Running) {
                     has_focus = false;
                     response.surrender_focus();
@@ -257,17 +296,29 @@ impl TerminalPanel {
                             },
                         )
                     });
-                    let (bytes, leave) = input(ui, &view);
+                    let mut copied = None;
+                    let (bytes, leave) = input(ui, &view, selected_text.as_deref(), &mut copied);
                     if leave {
                         has_focus = false;
                         response.surrender_focus();
                     }
+                    if let Some(text) = copied {
+                        ui.ctx().copy_text(text);
+                        selection = None;
+                    }
                     if !bytes.is_empty() {
+                        if selection.take().is_some() {
+                            ui.ctx().request_repaint();
+                        }
                         session.send(bytes);
                         ui.ctx().request_repaint();
                     }
                 }
+                ui.data_mut(|data| data.insert_temp(selection_id, selection));
                 paint(ui, rect, pitch, &font, &view, has_focus);
+                if let Some(selection) = selection {
+                    terminal_selection::paint(ui, rect, pitch, selection, size.rows, size.cols);
+                }
                 match view.status {
                     Status::Starting => {
                         status_area(ui, rect, |ui| {
@@ -305,7 +356,22 @@ fn status_area(ui: &mut Ui, rect: Rect, contents: impl FnOnce(&mut Ui)) {
         .show(&mut area, contents);
 }
 
-fn input(ui: &Ui, view: &Snapshot) -> (Vec<u8>, bool) {
+/// Texto da área de transferência (colar pelo botão direito).
+fn clipboard_text() -> Option<String> {
+    arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.get_text())
+        .ok()
+        .filter(|text| !text.is_empty())
+}
+
+/// Teclas do terminal em bytes. selection é o texto marcado com o mouse: com ele, Ctrl+C
+/// copia (vai em copied) em vez de mandar o ^C que interrompe o programa.
+fn input(
+    ui: &Ui,
+    view: &Snapshot,
+    selection: Option<&str>,
+    copied: &mut Option<String>,
+) -> (Vec<u8>, bool) {
     let mut bytes = Vec::new();
     let mut leave = false;
     ui.input_mut(|input| {
@@ -333,7 +399,10 @@ fn input(ui: &Ui, view: &Snapshot) -> (Vec<u8>, bool) {
                 false
             }
             Event::Copy => {
-                bytes.push(3);
+                match selection {
+                    Some(text) => *copied = Some(text.to_string()),
+                    None => bytes.push(3),
+                }
                 false
             }
             Event::Cut => {
