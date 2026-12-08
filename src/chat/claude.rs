@@ -35,6 +35,8 @@ pub struct ClaudeBackend {
     context_request: Option<String>,
     /// Pedido `mcp_status` em andamento no `stream-json`.
     mcp_status_request: Option<String>,
+    /// Pedidos `mcp_reconnect` em andamento; a resposta de cada um refaz o `mcp_status`.
+    mcp_reconnect_requests: Vec<String>,
     /// Arquivo temporário `--mcp-config` criado para esta sessão (removido ao encerrar).
     temp_mcp_config: Option<PathBuf>,
     /// Comandos `/` e skills devolvidos no `control_response` do `initialize`.
@@ -75,6 +77,7 @@ impl ClaudeBackend {
             pending_elicitations: HashMap::new(),
             context_request: None,
             mcp_status_request: None,
+            mcp_reconnect_requests: Vec::new(),
             temp_mcp_config: None,
             commands: Vec::new(),
             projects_dir,
@@ -208,6 +211,14 @@ impl ClaudeBackend {
                     let list = mcp::parse_claude_mcp_status_response(&response);
                     out.push(BackendEvent::McpStatus(list));
                 }
+                if let Some(i) = self
+                    .mcp_reconnect_requests
+                    .iter()
+                    .position(|id| *id == request_id)
+                {
+                    self.mcp_reconnect_requests.remove(i);
+                    self.request_mcp_status();
+                }
                 if self.context_request.as_deref() == Some(request_id.as_str()) {
                     self.context_request = None;
                     if let (Some(total), Some(max)) = (
@@ -237,11 +248,21 @@ impl ClaudeBackend {
                     self.context_request =
                         p.control(json!({ "subtype": "get_context_usage" })).ok();
                 }
+                // No `initialize` o servidor ainda pode estar `pending`.
+                self.request_mcp_status();
                 out.push(BackendEvent::TurnDone {
                     failed: is_error,
                     error,
                 });
             }
+        }
+    }
+}
+
+impl ClaudeBackend {
+    fn request_mcp_status(&mut self) {
+        if let Some(p) = &mut self.process {
+            self.mcp_status_request = p.control(json!({ "subtype": "mcp_status" })).ok();
         }
     }
 }
@@ -412,11 +433,20 @@ impl ChatBackend for ClaudeBackend {
         }
     }
 
+    fn reconnect_mcp(&mut self, name: &str) {
+        if let Some(p) = &mut self.process
+            && let Ok(id) = p.control(json!({ "subtype": "mcp_reconnect", "serverName": name }))
+        {
+            self.mcp_reconnect_requests.push(id);
+        }
+    }
+
     fn shutdown(&mut self) {
         self.process = None;
         self.pending_approvals.clear();
         self.context_request = None;
         self.mcp_status_request = None;
+        self.mcp_reconnect_requests.clear();
         if let Some(old) = self.temp_mcp_config.take() {
             mcp::cleanup_claude_session_mcp_config(&old);
         }

@@ -111,6 +111,20 @@ pub fn waiting_claude_auth(lang: Language, name: &str) -> String {
     }
 }
 
+pub fn chat_needs_login(lang: Language, name: &str) -> String {
+    match lang {
+        Language::PtBr => format!("`{name}` pede login para as ferramentas funcionarem."),
+        Language::En => format!("`{name}` needs you to sign in before its tools work."),
+    }
+}
+
+pub fn chat_login_failed(lang: Language, name: &str, reason: &str) -> String {
+    match lang {
+        Language::PtBr => format!("Não foi possível autenticar `{name}`: {reason}"),
+        Language::En => format!("Could not authenticate `{name}`: {reason}"),
+    }
+}
+
 pub fn claude_auth_done(lang: Language, name: &str) -> String {
     match lang {
         Language::PtBr => format!("Autenticação concluída para `{name}`."),

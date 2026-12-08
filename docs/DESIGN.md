@@ -176,6 +176,7 @@ Regras:
 - **Trabalhando:** ponto pulsante na assinatura, o texto "Trabalhando…" com brilho e o tempo e os tokens em mono; `Esc` interrompe.
 - **Mensagem na fila:** borda tracejada, com a pílula "na fila".
 - **"Conversa alterada fora do Prumo":** faixa âmbar acima do campo de mensagem, com Ignorar (ghost) e Recarregar (secundário).
+- **MCP pedindo login (Claude):** a mesma faixa âmbar, com "`nome` pede login para as ferramentas funcionarem.", **Ignorar** (ghost, vale para esse servidor em todas as conversas, gravado na configuração) e **Autenticar** (secundário). Durante o login a faixa só diz que espera o navegador; se falhar, mostra o motivo e **Tentar de novo**. Um servidor por vez. Os conectores do claude.ai ficam de fora, porque se autorizam no site.
 
 ### 6.4 Campo de mensagem
 

@@ -2,6 +2,7 @@
 
 mod actions;
 mod chats;
+pub mod mcp_login;
 #[cfg(test)]
 mod pane_grid_tests;
 #[cfg(test)]
@@ -177,6 +178,10 @@ pub enum Action {
     /// Descarta o chat e relê a conversa do arquivo (mudou fora do Prumo).
     ReloadChat(String),
     IgnoreOutsideChange(String),
+    /// Faixa do chat: login do servidor MCP (conversa, servidor).
+    LoginChatMcp(String, String),
+    /// Não avisar mais que este servidor MCP pede login.
+    IgnoreMcpLogin(String),
     DismissCacheWarn(String),
     ConfirmSendExpiredCache(String),
     OpenFolder(PathBuf),
@@ -355,6 +360,7 @@ pub struct PrumoApp {
     pub md_viewer: crate::ui::md_viewer::MdViewerState,
     /// Estado do gerenciador de MCPs (seção em Cotas + modal completo).
     pub mcp: crate::ui::mcp_page::McpUiState,
+    pub mcp_logins: mcp_login::McpLogins,
     /// Conta do Claude na página de configurações (`claude auth`).
     pub account: crate::ui::account::AccountState,
     /// Login do Antigravity na página de configurações (`agy acp --login`).
@@ -487,6 +493,7 @@ impl PrumoApp {
             file_index_rx,
             md_viewer: Default::default(),
             mcp: Default::default(),
+            mcp_logins: Default::default(),
             account,
             agy_account,
             codex_account: Default::default(),

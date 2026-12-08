@@ -619,6 +619,17 @@ impl PrumoApp {
                         c.changed_outside = false;
                     }
                 }
+                Action::LoginChatMcp(id, name) => {
+                    if let Some(c) = self.chats.get(&id) {
+                        self.mcp_logins.start(c.cwd.clone(), name, ctx);
+                    }
+                }
+                Action::IgnoreMcpLogin(name) => {
+                    if !self.config.mcp_login_ignored.contains(&name) {
+                        self.config.mcp_login_ignored.push(name);
+                        self.save_config();
+                    }
+                }
                 Action::DismissCacheWarn(id) => {
                     self.ensure_chat(&id);
                     if let Some(c) = self.chats.get_mut(&id) {

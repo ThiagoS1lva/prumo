@@ -19,7 +19,7 @@ use super::protocol::RateLimit;
 use super::tasks::TaskTracker;
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
-use crate::sources::mcp::LiveMcpStatus;
+use crate::sources::mcp::{self, LiveMcpStatus};
 
 /// Trecho citado de uma mensagem anterior, anexado ao compositor com comentário opcional.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +123,8 @@ pub struct ChatSession {
     pub mcp_disabled: Vec<String>,
     /// Servidores MCP do Antigravity injetados só neste projeto.
     pub mcp_enabled: Vec<String>,
+    /// Servidores MCP que pediram login nesta sessão (faixa acima do compositor).
+    pub mcp_needs_auth: Vec<String>,
     /// Tarefas e subagentes em background desta sessão.
     pub tasks: TaskTracker,
 }
@@ -172,6 +174,7 @@ impl ChatSession {
             changed_outside: false,
             mcp_disabled: Vec::new(),
             mcp_enabled: Vec::new(),
+            mcp_needs_auth: Vec::new(),
             tasks: TaskTracker::default(),
         }
     }
@@ -437,6 +440,14 @@ impl ChatSession {
         self.backend.toggle_mcp(name, enabled, self.running);
     }
 
+    /// O login de `name` terminou: tira o aviso e reconecta o servidor.
+    pub fn mcp_logged_in(&mut self, name: &str) {
+        if let Some(i) = self.mcp_needs_auth.iter().position(|n| n == name) {
+            self.mcp_needs_auth.remove(i);
+            self.backend.reconnect_mcp(name);
+        }
+    }
+
     pub fn cancel_queued(&mut self, index: usize) {
         if index < self.queue.len() {
             self.queue.remove(index);
@@ -510,7 +521,10 @@ impl ChatSession {
             BackendEvent::RateLimit(rl) => notices.push(Notice::RateLimit(rl)),
             BackendEvent::Usage(usage) => notices.push(Notice::Usage(self.provider, usage)),
             BackendEvent::Commands(cmds) => notices.push(Notice::Commands(cmds)),
-            BackendEvent::McpStatus(list) => notices.push(Notice::McpStatus(list)),
+            BackendEvent::McpStatus(list) => {
+                self.mcp_needs_auth = mcp::needs_login(&list);
+                notices.push(Notice::McpStatus(list));
+            }
             BackendEvent::HistoryLoaded { error } => {
                 self.loading = false;
                 if let Some(err) = error {

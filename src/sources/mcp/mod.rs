@@ -226,6 +226,15 @@ pub struct McpServer {
     pub non_portable: Vec<&'static str>,
 }
 
+/// Servidores do `mcp_status` que pedem um login que o Prumo consegue disparar. Os conectores
+/// do claude.ai se autorizam no site, e avisar deles incomodaria em toda conversa.
+pub fn needs_login(list: &[LiveMcpStatus]) -> Vec<String> {
+    list.iter()
+        .filter(|s| s.status == McpStatus::NeedsAuth && !s.name.starts_with("claude.ai "))
+        .map(|s| s.name.clone())
+        .collect()
+}
+
 /// Status ao vivo devolvido pelo `control_response` de `mcp_status` do Claude (`stream-json`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveMcpStatus {

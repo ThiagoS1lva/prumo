@@ -121,6 +121,9 @@ pub struct Config {
     /// Largura da sidebar aberta, gravada quando o usuário arrasta a borda.
     #[serde(default)]
     pub sidebar_width: Option<f32>,
+    /// Servidores MCP que o chat não avisa mais que pedem login.
+    #[serde(default)]
+    pub mcp_login_ignored: Vec<String>,
     #[serde(default, rename = "projeto")]
     pub projects: Vec<ProjectConfig>,
     /// Painéis de conversa abertos (só com dois ou mais). Fica por último: o TOML pede os
@@ -205,6 +208,7 @@ impl Default for Config {
             sidebar_visible: true,
             sidebar_compact: false,
             sidebar_width: None,
+            mcp_login_ignored: Vec::new(),
             projects: Vec::new(),
             panes: Default::default(),
         }

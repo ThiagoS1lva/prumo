@@ -230,6 +230,9 @@ pub trait ChatBackend {
     /// Liga ou desliga um servidor MCP ao vivo na sessão (quando suportado pelo provider).
     fn toggle_mcp(&mut self, _name: &str, _enabled: bool, _running: bool) {}
 
+    /// Reconecta um servidor MCP depois do login e pede o status de novo.
+    fn reconnect_mcp(&mut self, _name: &str) {}
+
     /// Atualiza overrides de MCP do projeto (pode agendar reinício do processo se necessário).
     fn set_mcp_overrides(&mut self, _disabled: &[String], _enabled: &[String], _running: bool) {}
 

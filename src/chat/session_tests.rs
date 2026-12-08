@@ -246,3 +246,32 @@ fn quote_compoe_bloco_citado_com_comentario_e_rascunho() {
         "> linha 1\n> linha 2\n\nexplica isso\n\n> outro trecho\n\nminha pergunta"
     );
 }
+
+#[test]
+fn servidor_pedindo_login_entra_e_sai_da_conversa() {
+    let mut chat = ChatSession::new(
+        "s1".into(),
+        PathBuf::from("."),
+        true,
+        Box::new(FakeBackend::new()),
+        None,
+        None,
+        "default".into(),
+    );
+    let ctx = egui::Context::default();
+    let mut notices = Vec::new();
+    let status = vec![LiveMcpStatus {
+        name: "supabase-app".into(),
+        status: mcp::McpStatus::NeedsAuth,
+        transport: None,
+        scope: None,
+        url_host: None,
+    }];
+    chat.handle(BackendEvent::McpStatus(status), &ctx, &mut notices);
+    assert_eq!(chat.mcp_needs_auth, ["supabase-app"]);
+
+    chat.mcp_logged_in("outro");
+    assert_eq!(chat.mcp_needs_auth, ["supabase-app"]);
+    chat.mcp_logged_in("supabase-app");
+    assert!(chat.mcp_needs_auth.is_empty());
+}

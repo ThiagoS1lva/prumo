@@ -911,6 +911,7 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
         <div class="col" id="compCol" style="gap:0;position:relative">
           <button class="jump-bottom" id="jumpBottom" title="Ir para a mensagem atual"><span class="dot"></span><svg class="ico" viewBox="0 0 12 12"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Ir para o fim</span></button>
           <div class="banner"><span class="dot amber"></span>Conversa alterada fora do Prumo.<span class="sp"></span><button class="btn ghost sm">Ignorar</button><button class="btn secondary sm">Recarregar</button></div>
+          <div class="banner" id="mcpLogin"><span class="dot amber"></span><span><code>supabase-app</code> pede login para as ferramentas funcionarem.</span><span class="sp"></span><button class="btn ghost sm" onclick="this.parentElement.classList.add('hide')">Ignorar</button><button class="btn secondary sm">Autenticar</button></div>
           <div class="banner" id="cacheWarn"><span class="dot amber"></span>O cache expirou. A próxima mensagem reenvia ~180 mil tokens do contexto.<span class="sp"></span><button class="btn ghost sm" onclick="this.parentElement.classList.add('hide')">Ignorar</button><button class="btn secondary sm">Compactar antes</button></div>
           <div class="tasks-strip open" id="tasksStrip">
             <div class="tasks-strip-head" onclick="this.parentElement.classList.toggle('open')">

@@ -6,6 +6,7 @@
 mod chips;
 mod clipboard_files;
 mod markdown;
+mod mcp_login_banner;
 mod mention_menu;
 mod slash_links;
 mod slash_menu;
@@ -118,6 +119,7 @@ impl PrumoApp {
         if outside {
             outside_change_banner(ui, id, &mut self.actions, lang);
         }
+        self.mcp_login_banner(ui, id);
         if provider == Provider::Claude && !running {
             let (cache, context, dismissed, confirming) = match self.chats.get(id) {
                 Some(c) => (

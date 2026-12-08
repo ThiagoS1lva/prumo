@@ -298,13 +298,26 @@ pub fn check_claude_health(cwd: &Path) -> Result<Vec<(String, McpStatus)>, Sourc
     Ok(parse_claude_mcp_list(&out))
 }
 
+/// `claude mcp login`, que abre o navegador. No prazo encerra só o `claude`, não o navegador.
 pub fn claude_login(name: &str, cwd: &Path) -> Result<String, SourceError> {
-    probe::run(
+    let out = probe::run_with(
         "claude",
         &["mcp", "login", name],
         cwd,
+        &[],
         Duration::from_secs(120),
+        probe::OnTimeout::KillProcess,
     )
+    .map_err(|e| e.into_source_error("claude"))?;
+    if !out.success {
+        let detail = if out.stderr.trim().is_empty() {
+            out.stdout
+        } else {
+            out.stderr
+        };
+        return Err(SourceError::with_raw("`claude mcp login` falhou", detail));
+    }
+    Ok(out.stdout)
 }
 
 pub fn claude_logout(name: &str, cwd: &Path) -> Result<(), SourceError> {

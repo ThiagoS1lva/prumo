@@ -468,6 +468,11 @@ impl PrumoApp {
         for list in live_mcp_status {
             self.mcp.apply_live_claude_status(list);
         }
+        for name in self.mcp_logins.poll() {
+            for chat in self.chats.values_mut() {
+                chat.mcp_logged_in(&name);
+            }
+        }
         // Com chat aberto, um quadro por segundo mantém a checagem de "alterada fora" e a
         // inatividade em dia sem depender do watcher de arquivos.
         if !self.chats.is_empty() {

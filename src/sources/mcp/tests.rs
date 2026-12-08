@@ -650,3 +650,20 @@ fn valida_nome_e_incompatibilidades_de_transporte() {
     assert!(unsupported_reason(&http_headers, Provider::Antigravity).is_none());
     assert!(unsupported_reason(&http_headers, Provider::Codex).is_some());
 }
+
+#[test]
+fn so_pede_login_quem_o_prumo_consegue_autenticar() {
+    let live = |name: &str, status: McpStatus| LiveMcpStatus {
+        name: name.into(),
+        status,
+        transport: None,
+        scope: None,
+        url_host: None,
+    };
+    let list = [
+        live("supabase-app", McpStatus::NeedsAuth),
+        live("claude.ai Gmail", McpStatus::NeedsAuth),
+        live("local", McpStatus::Connected),
+    ];
+    assert_eq!(needs_login(&list), ["supabase-app"]);
+}
