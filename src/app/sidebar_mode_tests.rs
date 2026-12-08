@@ -364,6 +364,166 @@ fn largura_salva_sobrevive_a_ida_e_volta_pela_compacta() {
     );
 }
 
+/// Borda direita da sidebar aberta, pelo botão de recolher (fica a uma distância fixa dela).
+fn x_do_recolher(ctx: &egui::Context) -> f32 {
+    ctx.read_response(egui::Id::unique("sidebar_collapse"))
+        .expect("sidebar aberta")
+        .rect
+        .right()
+}
+
+#[test]
+fn estreitar_e_alargar_a_janela_nao_muda_a_largura_salva() {
+    let (ctx, mut app) = com_projeto();
+    app.config.sidebar_width = Some(300.0);
+    let mut eframe_frame = eframe::Frame::_new_kittest();
+    let larga = egui::vec2(1100.0, 700.0);
+    // Sobra 250 px para a sidebar: menos que os 300 salvos.
+    let estreita = egui::vec2(crate::ui::rail::RAIL_WIDTH + MIN_CENTER + 250.0, 700.0);
+    for _ in 0..2 {
+        render_sized(&ctx, &mut app, &mut eframe_frame, vec![], larga);
+    }
+    let antes = x_do_recolher(&ctx);
+    for _ in 0..2 {
+        render_sized(&ctx, &mut app, &mut eframe_frame, vec![], estreita);
+    }
+    for _ in 0..2 {
+        render_sized(&ctx, &mut app, &mut eframe_frame, vec![], larga);
+    }
+    assert_eq!(app.config.sidebar_width, Some(300.0));
+    assert!(
+        (x_do_recolher(&ctx) - antes).abs() < 0.5,
+        "a sidebar volta à largura salva"
+    );
+}
+
+#[test]
+fn arrastar_a_borda_grava_a_largura_ao_soltar() {
+    let (ctx, mut app) = com_projeto();
+    let mut eframe_frame = eframe::Frame::_new_kittest();
+    for _ in 0..2 {
+        render(&ctx, &mut app, &mut eframe_frame, vec![]);
+    }
+    let borda = crate::ui::rail::RAIL_WIDTH + super::ui_shell::DEFAULT_SIDEBAR;
+    let (de, ate) = (
+        egui::pos2(borda - 1.0, 300.0),
+        egui::pos2(borda + 39.0, 300.0),
+    );
+    let botao = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for eventos in [
+        vec![egui::Event::PointerMoved(de)],
+        vec![botao(de, true)],
+        vec![egui::Event::PointerMoved(ate)],
+    ] {
+        render(&ctx, &mut app, &mut eframe_frame, eventos);
+    }
+    assert_eq!(
+        app.config.sidebar_width, None,
+        "nada é gravado durante o arrasto"
+    );
+    for eventos in [vec![botao(ate, false)], vec![]] {
+        render(&ctx, &mut app, &mut eframe_frame, eventos);
+    }
+    let gravada = app.config.sidebar_width.expect("largura gravada ao soltar");
+    assert!(
+        (gravada - (super::ui_shell::DEFAULT_SIDEBAR + 40.0)).abs() < 2.0,
+        "largura {gravada}"
+    );
+}
+
+/// Janela em que a compacta cabe ao lado do painel direito, mas a aberta não.
+fn estreita_com_painel() -> (egui::Context, PrumoApp, eframe::Frame, egui::Vec2) {
+    let largura = crate::ui::rail::RAIL_WIDTH + COMPACT_SIDEBAR + MIN_CENTER + MIN_SIDE_PANE + 10.0;
+    let (ctx, mut app) = com_projeto();
+    app.config.sidebar_compact = true;
+    app.side_pane = Some(crate::ui::side_pane::SidePane::Usage);
+    let mut eframe_frame = eframe::Frame::_new_kittest();
+    let tamanho = egui::vec2(largura, 700.0);
+    render_sized(&ctx, &mut app, &mut eframe_frame, vec![], tamanho);
+    assert!(ctx.read_response(bloco_do_projeto()).is_some());
+    (ctx, app, eframe_frame, tamanho)
+}
+
+/// Depois de pedir a forma aberta numa janela estreita, o painel direito fecha e ela aparece.
+fn confere_aberta_visivel(
+    ctx: &egui::Context,
+    app: &mut PrumoApp,
+    f: &mut eframe::Frame,
+    t: egui::Vec2,
+) {
+    assert!(!app.config.sidebar_compact);
+    assert_eq!(
+        app.side_pane, None,
+        "o painel direito fecha para a sidebar aberta caber"
+    );
+    for time in [10.0, 11.0] {
+        render_at(ctx, app, f, vec![], t, Some(time));
+    }
+    assert!(
+        ctx.read_response(egui::Id::unique("sidebar_collapse"))
+            .is_some(),
+        "a sidebar aberta aparece"
+    );
+}
+
+#[test]
+fn expandir_por_atalho_em_janela_estreita_fecha_o_painel_direito() {
+    for modificadores in [
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Modifiers::COMMAND,
+    ] {
+        let (ctx, mut app, mut f, t) = estreita_com_painel();
+        let tecla_b = if modificadores.shift {
+            egui::Key::B
+        } else {
+            egui::Key::F
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, t)),
+            events: vec![
+                egui::Event::ModifiersChanged(modificadores),
+                tecla(tecla_b, modificadores),
+            ],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.ui(ui, &mut f));
+        out.textures_delta.clear();
+        confere_aberta_visivel(&ctx, &mut app, &mut f, t);
+    }
+}
+
+#[test]
+fn expandir_pelo_botao_em_janela_estreita_fecha_o_painel_direito() {
+    let (ctx, mut app, mut f, t) = estreita_com_painel();
+    let pos = ctx
+        .read_response(egui::Id::unique("sidebar_expand"))
+        .expect("botão de expandir")
+        .rect
+        .center();
+    render_sized(
+        &ctx,
+        &mut app,
+        &mut f,
+        vec![egui::Event::PointerMoved(pos)],
+        t,
+    );
+    for pressed in [true, false] {
+        let evento = egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        render_sized(&ctx, &mut app, &mut f, vec![evento], t);
+    }
+    confere_aberta_visivel(&ctx, &mut app, &mut f, t);
+}
+
 #[test]
 fn sem_largura_salva_a_padrao_nao_vira_configuracao() {
     let (ctx, mut app) = com_projeto();

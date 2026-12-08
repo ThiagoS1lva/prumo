@@ -309,6 +309,10 @@ pub struct PrumoApp {
     files_open_before: (bool, bool),
     /// Largura animada da sidebar durante a troca aberta/compacta (`None` fora da animação).
     pub(crate) sidebar_anim: Option<f32>,
+    /// A borda da sidebar aberta estava sendo arrastada no quadro anterior (grava ao soltar).
+    sidebar_resizing: bool,
+    /// Largura da área de trabalho no quadro atual (decide se a sidebar cabe com o painel direito).
+    workspace_width: f32,
     /// Texturas das imagens do chat (miniaturas e visualizador).
     pub images: crate::ui::images::ImageCache,
     /// Aviso do compositor sobre anexos (formato recusado, limite), some sozinho.
@@ -450,6 +454,8 @@ impl PrumoApp {
             side_pane: None,
             files_open_before: (false, false),
             sidebar_anim: None,
+            sidebar_resizing: false,
+            workspace_width: 0.0,
             images: Default::default(),
             attach_notice: None,
             attach_seq: 0,

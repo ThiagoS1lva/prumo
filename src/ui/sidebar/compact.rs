@@ -119,8 +119,7 @@ impl PrumoApp {
                 style::TEXT_SECONDARY,
             );
             if resp.clicked() {
-                self.config.sidebar_compact = false;
-                self.save_config();
+                self.show_sidebar_form(false);
             }
         });
         ui.add_space(8.0);

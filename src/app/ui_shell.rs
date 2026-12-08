@@ -88,7 +88,8 @@ impl eframe::App for PrumoApp {
         if self.side_pane != Some(crate::ui::side_pane::SidePane::Terminal) {
             self.terminal_panel.hide(&ctx);
         }
-        self.global_shortcuts(&ctx, self.projects_sidebar_fits(ui.available_width()));
+        self.workspace_width = ui.available_width();
+        self.global_shortcuts(&ctx, self.projects_sidebar_fits(self.workspace_width));
 
         self.titlebar(ui);
 
@@ -227,7 +228,12 @@ pub(super) const DEFAULT_SIDEBAR: f32 = 264.0;
 
 impl PrumoApp {
     fn projects_sidebar_fits(&self, workspace_width: f32) -> bool {
-        let min_sidebar = if self.config.sidebar_compact {
+        self.sidebar_fits(workspace_width, self.config.sidebar_compact)
+    }
+
+    /// A sidebar na forma pedida cabe ao lado do painel direito (se ele estiver aberto).
+    fn sidebar_fits(&self, workspace_width: f32, compact: bool) -> bool {
+        let min_sidebar = if compact {
             COMPACT_SIDEBAR
         } else {
             MIN_SIDEBAR
@@ -235,6 +241,21 @@ impl PrumoApp {
         self.side_pane.is_none()
             || workspace_width
                 >= crate::ui::rail::RAIL_WIDTH + min_sidebar + MIN_CENTER + MIN_SIDE_PANE
+    }
+
+    /// Mostra a sidebar na forma pedida (aberta ou compacta). Se ela não cabe ao lado do painel
+    /// direito, fecha o painel: a conta usa a forma nova, não a atual (a aberta precisa de mais
+    /// espaço que a compacta).
+    pub(crate) fn show_sidebar_form(&mut self, compact: bool) {
+        let changed = !self.config.sidebar_visible || self.config.sidebar_compact != compact;
+        self.config.sidebar_visible = true;
+        self.config.sidebar_compact = compact;
+        if !self.sidebar_fits(self.workspace_width, compact) {
+            self.side_pane = None;
+        }
+        if changed {
+            self.save_config();
+        }
     }
 
     /// Painel da esquerda, na forma compacta (coluna fixa) ou aberta (redimensionável). As duas
@@ -278,7 +299,7 @@ impl PrumoApp {
                 });
             return;
         }
-        let finished_animation = self.sidebar_anim.take().is_some();
+        self.sidebar_anim = None;
         if t >= 1.0 {
             egui::Panel::left("sidebar")
                 .exact_size(COMPACT_SIDEBAR)
@@ -295,11 +316,15 @@ impl PrumoApp {
                 });
             return;
         }
-        // Vindo da forma compacta ou da animação, o egui guardou outra largura para este id:
-        // devolve a largura aberta (senão ela seria lida como se o usuário tivesse arrastado).
-        if finished_animation
-            || egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
-                .is_some_and(|s| s.size().x < MIN_SIDEBAR - 1.0)
+        // Fora do arrasto da borda, o painel fica na largura salva. O egui guarda a última largura
+        // desenhada, que pode ter vindo da forma compacta, da animação ou de uma janela mais
+        // estreita; sem isso, essa largura seria lida como um arrasto e gravada no lugar da salva.
+        let resize_id = panel_id.with("__resize");
+        let resizing = ui.ctx().dragged_id() == Some(resize_id);
+        if !resizing
+            && !self.sidebar_resizing
+            && egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
+                .is_none_or(|s| (s.size().x - open_width).abs() > 0.5)
         {
             ui.ctx().data_mut(|d| {
                 d.insert_persisted(
@@ -327,9 +352,10 @@ impl PrumoApp {
                         self.sidebar(ui);
                     });
             });
-        // A largura só é gravada depois de soltar a borda, nunca a cada quadro do arrasto. Quando
-        // a janela estreita já limita o painel, a largura salva fica como está.
-        if ui.ctx().dragged_id().is_none()
+        // A largura só é gravada ao soltar a borda, nunca a cada quadro do arrasto.
+        if resizing {
+            self.sidebar_resizing = true;
+        } else if std::mem::take(&mut self.sidebar_resizing)
             && let Some(state) = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
         {
             let drawn = state.size().x;
@@ -351,14 +377,9 @@ impl PrumoApp {
     }
 
     /// Alterna entre a sidebar aberta e a compacta (`Ctrl+Shift+B`), mostrando-a se estiver
-    /// escondida. Em janela estreita, fecha o painel direito para caber.
-    pub(crate) fn toggle_sidebar_compact(&mut self, projects_fit: bool) {
-        self.config.sidebar_compact = !self.config.sidebar_compact;
-        self.config.sidebar_visible = true;
-        if !projects_fit {
-            self.side_pane = None;
-        }
-        self.save_config();
+    /// escondida.
+    pub(crate) fn toggle_sidebar_compact(&mut self) {
+        self.show_sidebar_form(!self.config.sidebar_compact);
     }
 
     /// Desenha a conversa do painel em foco (ou a tela inicial, sem conversa).
@@ -449,22 +470,14 @@ impl PrumoApp {
             )
         });
         if ctrl_shift_b {
-            self.toggle_sidebar_compact(projects_fit);
+            self.toggle_sidebar_compact();
         }
         if ctrl_b {
             self.toggle_projects_sidebar(projects_fit);
         }
         // A busca fica na sidebar aberta: Ctrl+F mostra, expande e foca (no `search_box`).
         if ctrl_f {
-            let changed = !self.config.sidebar_visible || self.config.sidebar_compact;
-            self.config.sidebar_visible = true;
-            self.config.sidebar_compact = false;
-            if !projects_fit {
-                self.side_pane = None;
-            }
-            if changed {
-                self.save_config();
-            }
+            self.show_sidebar_form(false);
         }
         self.pane_shortcuts(ctx);
         if ctrl_n && let Some(cwd) = self.new_chat_cwd() {

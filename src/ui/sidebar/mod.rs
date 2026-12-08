@@ -40,8 +40,7 @@ impl PrumoApp {
                     self.actions.push(Action::PickProjectFolder);
                 }
                 if collapse_sidebar_button(ui, lang).clicked() {
-                    self.config.sidebar_compact = true;
-                    self.save_config();
+                    self.show_sidebar_form(true);
                 }
             });
         });
