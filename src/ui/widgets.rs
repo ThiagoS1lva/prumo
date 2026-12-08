@@ -347,9 +347,14 @@ pub fn collapse_arrow(ui: &mut Ui, collapsed: bool) {
 
 pub fn monogram(ui: &mut Ui, name: &str, size: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    paint_monogram(ui.painter(), rect, name);
+    response
+}
+
+/// Desenha o monograma do projeto num retângulo já alocado (a fonte acompanha o lado menor).
+pub fn paint_monogram(painter: &egui::Painter, rect: Rect, name: &str) {
     let [r, g, b] = identity::PROJECT_COLORS[identity::color_index(name)];
     let color = Color32::from_rgb(r, g, b);
-    let painter = ui.painter();
     painter.rect_filled(
         rect,
         CornerRadius::same(4),
@@ -359,10 +364,9 @@ pub fn monogram(ui: &mut Ui, name: &str, size: f32) -> Response {
         rect.center(),
         Align2::CENTER_CENTER,
         identity::monogram(name),
-        FontId::monospace(size * 0.5),
+        FontId::monospace(rect.width().min(rect.height()) * 0.5),
         color,
     );
-    response
 }
 
 #[derive(Clone, Copy, Default)]
@@ -376,7 +380,7 @@ pub struct RowStyle {
 }
 
 /// Estado do chat da conversa, mostrado na linha da sidebar.
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum RowStatus {
     #[default]
     None,

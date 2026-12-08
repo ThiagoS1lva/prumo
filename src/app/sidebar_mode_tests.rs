@@ -1,6 +1,9 @@
 //! Testes dos três estados da sidebar: campos salvos, atalhos e botão de recolher.
 
+use super::ui_shell::{COMPACT_SIDEBAR, MIN_CENTER, MIN_SIDE_PANE, MIN_SIDEBAR};
 use super::{Config, PrumoApp, Workers};
+use crate::model::{Provider, Thread};
+use crate::projects::ProjectView;
 use eframe::App as _;
 use eframe::egui;
 
@@ -18,11 +21,18 @@ fn render(
     eframe_frame: &mut eframe::Frame,
     events: Vec<egui::Event>,
 ) {
+    render_sized(ctx, app, eframe_frame, events, egui::vec2(1100.0, 700.0));
+}
+
+fn render_sized(
+    ctx: &egui::Context,
+    app: &mut PrumoApp,
+    eframe_frame: &mut eframe::Frame,
+    events: Vec<egui::Event>,
+    size: egui::Vec2,
+) {
     let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(
-            egui::Pos2::ZERO,
-            egui::vec2(1100.0, 700.0),
-        )),
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
         events,
         ..Default::default()
     };
@@ -155,4 +165,126 @@ fn busca_expande_a_sidebar_compacta() {
         "Ctrl+F abre a forma com a busca"
     );
     assert!(app.config.sidebar_visible);
+}
+
+fn com_projeto() -> (egui::Context, PrumoApp) {
+    let (ctx, mut app) = app();
+    let pasta = std::env::temp_dir();
+    app.views = vec![ProjectView {
+        config_index: 0,
+        name: "projeto-exemplo".to_string(),
+        path: pasta.clone(),
+        collapsed: false,
+        threads: vec![Thread {
+            provider: Provider::Claude,
+            id: "conversa-exemplo".to_string(),
+            title: "Conversa de exemplo".to_string(),
+            cwd: pasta,
+            created_at: None,
+            last_activity: chrono::Utc::now(),
+            model: None,
+            cost_usd: None,
+        }],
+        last_activity: None,
+    }];
+    (ctx, app)
+}
+
+/// Move o ponteiro sobre o widget, aperta e solta (o clique só chega com o ponteiro já sobre ele).
+fn clicar(
+    ctx: &egui::Context,
+    app: &mut PrumoApp,
+    eframe_frame: &mut eframe::Frame,
+    pos: egui::Pos2,
+) {
+    render(ctx, app, eframe_frame, vec![egui::Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        render(
+            ctx,
+            app,
+            eframe_frame,
+            vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+    }
+}
+
+fn bloco_do_projeto() -> egui::Id {
+    egui::Id::unique(("compact_project", 0usize))
+}
+
+#[test]
+fn coluna_compacta_desenha_blocos_e_botao_de_expandir() {
+    let (ctx, mut app) = com_projeto();
+    app.config.sidebar_compact = true;
+    let mut eframe_frame = eframe::Frame::_new_kittest();
+    render(&ctx, &mut app, &mut eframe_frame, vec![]);
+
+    let bloco = ctx
+        .read_response(bloco_do_projeto())
+        .expect("o bloco do projeto foi desenhado");
+    assert!(bloco.rect.width() <= 40.0, "largura {}", bloco.rect.width());
+    assert!(bloco.rect.left() < crate::ui::rail::RAIL_WIDTH + COMPACT_SIDEBAR);
+    assert!(
+        ctx.read_response(egui::Id::unique("sidebar_expand"))
+            .is_some()
+    );
+    assert!(
+        ctx.read_response(egui::Id::unique("sidebar_collapse"))
+            .is_none()
+    );
+}
+
+#[test]
+fn sidebar_aberta_nao_desenha_a_coluna_compacta() {
+    let (ctx, mut app) = com_projeto();
+    let mut eframe_frame = eframe::Frame::_new_kittest();
+    render(&ctx, &mut app, &mut eframe_frame, vec![]);
+
+    assert!(ctx.read_response(bloco_do_projeto()).is_none());
+    assert!(
+        ctx.read_response(egui::Id::unique("sidebar_collapse"))
+            .is_some()
+    );
+}
+
+#[test]
+fn clicar_no_bloco_abre_o_popover_do_projeto() {
+    let (ctx, mut app) = com_projeto();
+    app.config.sidebar_compact = true;
+    let mut eframe_frame = eframe::Frame::_new_kittest();
+    render(&ctx, &mut app, &mut eframe_frame, vec![]);
+    let pos = ctx.read_response(bloco_do_projeto()).unwrap().rect.center();
+
+    clicar(&ctx, &mut app, &mut eframe_frame, pos);
+    let popup = egui::Id::unique(("compact_project_popup", 0usize));
+    assert!(egui::Popup::is_id_open(&ctx, popup));
+}
+
+#[test]
+fn janela_estreita_mostra_a_compacta_e_esconde_a_aberta() {
+    // Larga o bastante para a coluna compacta caber com o painel direito, mas não a aberta.
+    let largura = crate::ui::rail::RAIL_WIDTH + COMPACT_SIDEBAR + MIN_CENTER + MIN_SIDE_PANE + 10.0;
+    assert!(largura < crate::ui::rail::RAIL_WIDTH + MIN_SIDEBAR + MIN_CENTER + MIN_SIDE_PANE);
+    let tamanho = egui::vec2(largura, 700.0);
+
+    let (ctx, mut app) = com_projeto();
+    app.config.sidebar_compact = true;
+    app.side_pane = Some(crate::ui::side_pane::SidePane::Usage);
+    let mut eframe_frame = eframe::Frame::_new_kittest();
+    render_sized(&ctx, &mut app, &mut eframe_frame, vec![], tamanho);
+    assert!(ctx.read_response(bloco_do_projeto()).is_some());
+
+    let (ctx, mut app) = com_projeto();
+    app.side_pane = Some(crate::ui::side_pane::SidePane::Usage);
+    let mut eframe_frame = eframe::Frame::_new_kittest();
+    render_sized(&ctx, &mut app, &mut eframe_frame, vec![], tamanho);
+    assert!(
+        ctx.read_response(egui::Id::unique("sidebar_collapse"))
+            .is_none()
+    );
 }

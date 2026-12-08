@@ -10,7 +10,8 @@ use crate::i18n::{self, Language};
 use crate::model::Thread;
 use crate::projects::{self, project_name};
 use crate::ui::style;
-use crate::ui::widgets::{self, RowStatus};
+use crate::ui::widgets;
+mod compact;
 mod entry;
 use entry::{Entry, thread_entry};
 
@@ -251,26 +252,7 @@ impl PrumoApp {
         let query = self.search.trim().to_string();
         let searching = !query.is_empty();
         let selected = self.selected().cloned();
-        let status: std::collections::HashMap<String, RowStatus> = self
-            .chats
-            .iter()
-            .map(|(id, c)| {
-                let s = if let Some(first) = c.approvals.first() {
-                    if first.kind.is_permission() {
-                        RowStatus::Approval
-                    } else {
-                        RowStatus::Question
-                    }
-                } else if c.running {
-                    RowStatus::Running
-                } else if c.unseen {
-                    RowStatus::Unseen
-                } else {
-                    RowStatus::None
-                };
-                (id.clone(), s)
-            })
-            .collect();
+        let status = self.chat_statuses();
         let mut any_match = false;
         let listings: Vec<_> = self
             .views

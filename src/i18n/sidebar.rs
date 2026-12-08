@@ -33,3 +33,21 @@ pub fn conversation_count(lang: Language, count: usize) -> String {
         (Language::En, n) => format!("{n} conversations"),
     }
 }
+
+/// Resumo da coluna compacta: "2 respondendo · 1 aguardando você" (vazio sem nenhum dos dois).
+pub fn compact_summary(lang: Language, running: usize, waiting: usize) -> Option<String> {
+    let mut parts = Vec::new();
+    if running > 0 {
+        parts.push(match lang {
+            Language::PtBr => format!("{running} respondendo"),
+            Language::En => format!("{running} responding"),
+        });
+    }
+    if waiting > 0 {
+        parts.push(match lang {
+            Language::PtBr => format!("{waiting} aguardando você"),
+            Language::En => format!("{waiting} waiting for you"),
+        });
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}

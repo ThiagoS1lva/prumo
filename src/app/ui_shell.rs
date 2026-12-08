@@ -111,32 +111,7 @@ impl eframe::App for PrumoApp {
             SidebarMode::Expanded | SidebarMode::Compact
         ) && self.projects_sidebar_fits(workspace_width);
         if show_projects {
-            let reserve_pane = if self.side_pane.is_some() {
-                MIN_SIDE_PANE
-            } else {
-                0.0
-            };
-            let sidebar_max =
-                (ui.available_width() - MIN_CENTER - reserve_pane).clamp(MIN_SIDEBAR, 480.0);
-            egui::Panel::left("sidebar")
-                .resizable(true)
-                .default_size(264.0)
-                .size_range(MIN_SIDEBAR..=sidebar_max)
-                .show_separator_line(false)
-                .frame(egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
-                    left: 0,
-                    right: gap,
-                    top: 0,
-                    bottom: gap,
-                }))
-                .show(ui, |ui| {
-                    panel_frame()
-                        .inner_margin(egui::Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.set_min_size(ui.available_size());
-                            self.sidebar(ui);
-                        });
-                });
+            self.sidebar_panel(ui);
         }
 
         // Um só painel lateral, declarado antes da conversa para ficar na extrema direita.
@@ -244,15 +219,103 @@ impl eframe::App for PrumoApp {
     }
 }
 
-const MIN_CENTER: f32 = 380.0;
-const MIN_SIDE_PANE: f32 = 320.0;
-const MIN_SIDEBAR: f32 = 220.0;
+pub(super) const MIN_CENTER: f32 = 380.0;
+pub(super) const MIN_SIDE_PANE: f32 = 320.0;
+pub(super) const MIN_SIDEBAR: f32 = 220.0;
+pub(super) const COMPACT_SIDEBAR: f32 = 56.0;
+pub(super) const DEFAULT_SIDEBAR: f32 = 264.0;
 
 impl PrumoApp {
     fn projects_sidebar_fits(&self, workspace_width: f32) -> bool {
+        let min_sidebar = if self.config.sidebar_compact {
+            COMPACT_SIDEBAR
+        } else {
+            MIN_SIDEBAR
+        };
         self.side_pane.is_none()
             || workspace_width
-                >= crate::ui::rail::RAIL_WIDTH + MIN_SIDEBAR + MIN_CENTER + MIN_SIDE_PANE
+                >= crate::ui::rail::RAIL_WIDTH + min_sidebar + MIN_CENTER + MIN_SIDE_PANE
+    }
+
+    /// Painel da esquerda, na forma compacta (coluna fixa) ou aberta (redimensionável). As duas
+    /// formas usam o mesmo id `"sidebar"`.
+    fn sidebar_panel(&mut self, ui: &mut egui::Ui) {
+        use crate::ui::style::{BG_BASE, GAP, panel_frame};
+        let gap = GAP as i8;
+        let compact = self.sidebar_mode() == SidebarMode::Compact;
+        let outer = egui::Frame::new().fill(BG_BASE).inner_margin(egui::Margin {
+            left: 0,
+            right: gap,
+            top: 0,
+            bottom: gap,
+        });
+        if compact {
+            egui::Panel::left("sidebar")
+                .exact_size(COMPACT_SIDEBAR)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(outer)
+                .show(ui, |ui| {
+                    panel_frame()
+                        .inner_margin(egui::Margin::same(6))
+                        .show(ui, |ui| {
+                            ui.set_min_size(ui.available_size());
+                            self.sidebar_compact(ui);
+                        });
+                });
+            return;
+        }
+        let reserve_pane = if self.side_pane.is_some() {
+            MIN_SIDE_PANE
+        } else {
+            0.0
+        };
+        let sidebar_max =
+            (ui.available_width() - MIN_CENTER - reserve_pane).clamp(MIN_SIDEBAR, 480.0);
+        let width = self.config.sidebar_width.unwrap_or(DEFAULT_SIDEBAR);
+        // Vindo da forma compacta, o egui guardou 56 px para este id: devolve a largura aberta.
+        let panel_id = ui.scope_id().with("sidebar");
+        if egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
+            .is_some_and(|s| s.size().x < MIN_SIDEBAR - 1.0)
+        {
+            ui.ctx().data_mut(|d| {
+                d.insert_persisted(
+                    panel_id,
+                    egui::containers::panel::PanelState {
+                        outer_rect: egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 0.0),
+                        ),
+                    },
+                )
+            });
+        }
+        egui::Panel::left("sidebar")
+            .resizable(true)
+            .default_size(width)
+            .size_range(MIN_SIDEBAR..=sidebar_max)
+            .show_separator_line(false)
+            .frame(outer)
+            .show(ui, |ui| {
+                panel_frame()
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        self.sidebar(ui);
+                    });
+            });
+        // A largura só é gravada depois de soltar a borda, nunca a cada quadro do arrasto. Quando
+        // a janela estreita já limita o painel, a largura salva fica como está.
+        if ui.ctx().dragged_id().is_none()
+            && let Some(state) = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
+        {
+            let drawn = state.size().x;
+            let expected = width.clamp(MIN_SIDEBAR, sidebar_max);
+            if (drawn - expected).abs() > 0.5 {
+                self.config.sidebar_width = Some(drawn);
+                self.save_config();
+            }
+        }
     }
 
     pub(crate) fn toggle_projects_sidebar(&mut self, projects_fit: bool) {
