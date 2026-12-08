@@ -2,7 +2,7 @@
 
 ADE minimalista em Rust (`eframe`/`egui`) para Windows. Reúne as conversas do **Claude Code**, **Antigravity** e **Codex** por projeto, com chat integrado e acompanhamento do ritmo (*pace*) das cotas de 5h e semanais.
 
-Versão atual: **v0.21.1**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura e decisões.
+Versão atual: **v0.22.0**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura e decisões.
 
 ## Recursos
 
