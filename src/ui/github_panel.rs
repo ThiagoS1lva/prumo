@@ -282,11 +282,36 @@ fn show_snapshot(
         ui.ctx().open_url(egui::OpenUrl::new_tab(snap.repo.url()));
     }
 
+    if let Some(git) = git
+        && let (Some(branch), Some(oid), Some(short)) =
+            (&git.branch, &git.head_oid, &git.head_short)
+    {
+        let ci = snap.ci_state(branch, oid);
+        let (label, color) = match ci {
+            Some(CiState::Success) => (lang.t("CI passou", "CI passed"), style::GREEN),
+            Some(CiState::Pending) => (lang.t("CI em andamento", "CI in progress"), style::AMBER),
+            Some(CiState::Failure) => (lang.t("CI falhou", "CI failed"), style::RED),
+            None => (
+                lang.t("Sem resultado de CI", "No CI result"),
+                style::TEXT_SECONDARY,
+            ),
+        };
+        ui.add_space(8.0);
+        ui.label(RichText::new(format!("{label} · {short}")).color(color));
+        if ci == Some(CiState::Failure)
+            && let Some(run) = snap.commit_runs(branch, oid).find(|run| run.is_failed())
+        {
+            run_row(ui, lang, project, run, false, log_loading, now, actions);
+        }
+    }
+
     // Seção PR da branch.
     ui.add_space(8.0);
     section_label(ui, "Pull request");
     ui.add_space(4.0);
-    if let Some(pr) = &snap.pr {
+    if git.is_some_and(|git| git.branch != snap.branch) {
+        ui.label(lang.t("Consultando PR da branch…", "Checking branch pull request…"));
+    } else if let Some(pr) = &snap.pr {
         pr_card(ui, lang, pr);
     } else if !git
         .is_some_and(|git| git.default_branch.is_some() && git.default_branch == snap.branch)
@@ -325,12 +350,7 @@ fn show_snapshot(
 
     // Seção CI (Actions).
     ui.add_space(10.0);
-    let branch_runs = snap.branch_runs();
-    let (runs, showing_all) = if !branch_runs.is_empty() {
-        (branch_runs, false)
-    } else {
-        (snap.runs.iter().collect(), true)
-    };
+    let runs = &snap.runs;
     egui::CollapsingHeader::new(lang.t("Histórico de execuções", "Workflow history"))
         .id_salt("github_history")
         .show(ui, |ui| {
@@ -341,17 +361,8 @@ fn show_snapshot(
                         .color(style::TEXT_MUTED),
                 );
             } else {
-                for run in runs.into_iter().take(MAX_RUNS_SHOWN) {
-                    run_row(
-                        ui,
-                        lang,
-                        project,
-                        run,
-                        showing_all,
-                        log_loading,
-                        now,
-                        actions,
-                    );
+                for run in runs.iter().take(MAX_RUNS_SHOWN) {
+                    run_row(ui, lang, project, run, true, log_loading, now, actions);
                 }
             }
         });

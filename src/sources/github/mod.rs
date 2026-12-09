@@ -262,27 +262,27 @@ impl GithubSnapshot {
         }
     }
 
-    /// Estado agregado do CI da branch atual (considera o último run de cada workflow da branch,
-    /// ou o último run do repositório se a branch ainda não tem runs).
-    pub fn ci_state(&self) -> Option<CiState> {
-        let mut branch_runs = self.branch_runs();
-        if branch_runs.is_empty() {
-            // Sem runs na branch: usa o estado dos checks do PR, se houver, ou último run do repo.
-            if let Some(pr_state) = self.pr.as_ref().and_then(|pr| pr.checks.state()) {
-                return Some(pr_state);
-            }
-            branch_runs = self.runs.iter().take(3).collect();
-        }
+    pub fn commit_runs<'a>(
+        &'a self,
+        branch: &'a str,
+        oid: &'a str,
+    ) -> impl Iterator<Item = &'a WorkflowRun> {
+        let mut seen = HashSet::new();
+        self.runs.iter().filter(move |run| {
+            run.head_branch == branch
+                && run.head_sha == oid
+                && seen.insert(run.workflow_name.as_str())
+        })
+    }
+
+    /// Considera a execução mais recente de cada workflow para o mesmo commit e branch.
+    pub fn ci_state(&self, branch: &str, oid: &str) -> Option<CiState> {
         // Pega o run mais recente de cada workflow para não deixar uma falha antiga esconder um
         // sucesso novo do mesmo workflow, nem esconder falha de um workflow enquanto outro passou.
-        let mut seen = HashSet::new();
         let mut any_pending = false;
         let mut any_failed = false;
         let mut any_success = false;
-        for run in branch_runs {
-            if !seen.insert(run.workflow_name.as_str()) {
-                continue;
-            }
+        for run in self.commit_runs(branch, oid) {
             match run.ci_state() {
                 Some(CiState::Pending) => any_pending = true,
                 Some(CiState::Failure) => any_failed = true,

@@ -598,13 +598,14 @@ impl PrumoApp {
         if !self.config.is_github_enabled_for(&project) {
             return None;
         }
+        let git = self.git.get(&project)?.status()?;
         self.github
             .get(&project)?
             .result
             .as_ref()?
             .as_ref()
             .ok()?
-            .ci_state()
+            .ci_state(git.branch.as_deref()?, git.head_oid.as_deref()?)
     }
 
     /// Mantém o worker do GitHub sincronizado com o projeto ativo, branch e foco da janela.

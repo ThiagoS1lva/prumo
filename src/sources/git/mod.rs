@@ -23,6 +23,7 @@ pub struct GitStatus {
     pub branch: Option<String>,
     /// Commit do HEAD encurtado (7 caracteres); `None` num repositório sem commits.
     pub head_short: Option<String>,
+    pub head_oid: Option<String>,
     /// Upstream configurado (ex.: `origin/main`).
     pub upstream: Option<String>,
     pub default_branch: Option<String>,
@@ -131,6 +132,7 @@ pub fn parse_status(out: &str) -> GitStatus {
             match key {
                 "branch.oid" if value != "(initial)" => {
                     s.head_short = Some(value.chars().take(7).collect());
+                    s.head_oid = Some(value.to_owned());
                 }
                 "branch.head" if value != "(detached)" => s.branch = Some(value.to_string()),
                 "branch.upstream" => s.upstream = Some(value.to_string()),

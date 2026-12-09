@@ -280,7 +280,10 @@ mod tests {
             issues: Vec::new(),
         };
         assert!(snap.has_in_progress());
-        assert_eq!(snap.ci_state(), Some(CiState::Failure));
+        let failed_oid = &snap.runs[0].head_sha;
+        assert_eq!(snap.ci_state("main", failed_oid), Some(CiState::Failure));
+        assert_eq!(snap.ci_state("outra-branch", failed_oid), None);
+        assert_eq!(snap.ci_state("main", "commit-novo"), None);
 
         // Se o run em andamento vier primeiro (como a API devolve por ordem decrescente de data),
         // o estado da branch fica Pending.
@@ -296,7 +299,10 @@ mod tests {
             runs: reordered,
             issues: Vec::new(),
         };
-        assert_eq!(snap2.ci_state(), Some(CiState::Pending));
+        assert_eq!(
+            snap2.ci_state("main", &snap2.runs[0].head_sha),
+            Some(CiState::Pending)
+        );
     }
 
     #[test]
