@@ -13,6 +13,7 @@
 mod cli;
 mod codex;
 mod discover;
+mod node_direct;
 #[cfg(test)]
 mod tests;
 
