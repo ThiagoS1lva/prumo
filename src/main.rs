@@ -10,6 +10,7 @@ mod identity;
 mod keep_awake;
 mod model;
 mod pace;
+mod process_job;
 mod projects;
 mod sources;
 mod terminal;

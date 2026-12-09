@@ -143,7 +143,10 @@ pub fn probe_stdio(
         cmd.creation_flags(probe::CREATE_NO_WINDOW);
     }
     let mut server = match cmd.spawn() {
-        Ok(child) => Server(child),
+        Ok(child) => {
+            crate::process_job::attach(&child);
+            Server(child)
+        }
         Err(e) => return failed(Reason::Spawn(e.to_string()), Vec::new()),
     };
 

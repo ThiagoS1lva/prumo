@@ -211,6 +211,9 @@ pub fn run_with(
             SpawnError::Other(format!("Falha ao executar `{binary}`: {e}"))
         }
     })?;
+    if on_timeout == OnTimeout::KillTree {
+        crate::process_job::attach(&child);
+    }
 
     // Lê as saídas em threads para o processo não travar com o pipe cheio.
     let mut stdout = child.stdout.take().expect("stdout piped");

@@ -61,6 +61,7 @@ impl AcpProcess {
                 anyhow::Error::new(e).context("abrir o agy acp")
             }
         })?;
+        crate::process_job::attach(&child);
         let stdin = child.stdin.take().context("stdin do agy")?;
         let stdout = child.stdout.take().context("stdout do agy")?;
         let stderr = child.stderr.take().context("stderr do agy")?;

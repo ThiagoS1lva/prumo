@@ -483,6 +483,7 @@ pub fn probe_claude_commands(cwd: &Path) -> anyhow::Result<Vec<SlashCommand>> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = cmd.spawn()?;
+    crate::process_job::attach(&child);
     if let Some(mut stdin) = child.stdin.take() {
         let req = json!({
             "type": "control_request",

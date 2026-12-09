@@ -141,6 +141,7 @@ impl ClaudeProcess {
                 anyhow::Error::new(e).context("abrir o claude")
             }
         })?;
+        crate::process_job::attach(&child);
         let stdin = child.stdin.take().context("stdin do claude")?;
         let stdout = child.stdout.take().context("stdout do claude")?;
         let stderr = child.stderr.take().context("stderr do claude")?;

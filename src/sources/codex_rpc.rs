@@ -102,6 +102,7 @@ impl CodexRpc {
                 Path::new(command.get_program()).display()
             )
         })?;
+        crate::process_job::attach(&child);
         let stdin = child.stdin.take().context("stdin do app-server do Codex")?;
         let stdout = child
             .stdout

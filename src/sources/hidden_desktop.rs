@@ -300,6 +300,7 @@ pub fn run(
         close(err_r);
         return None;
     }
+    crate::process_job::attach_handle(info.process);
     close(info.thread);
 
     // SAFETY: handles de leitura próprios; o `File` passa a ser o dono e os fecha.

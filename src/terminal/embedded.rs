@@ -277,6 +277,10 @@ fn run(
         "Não foi possível abrir o PowerShell",
         "Could not open PowerShell",
     ))?;
+    #[cfg(windows)]
+    if let Some(pid) = child.process_id() {
+        crate::process_job::attach_pid(pid);
+    }
     drop(pty.slave);
 
     let state_reader = state.clone();
