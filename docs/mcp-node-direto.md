@@ -33,6 +33,30 @@ regravada. A opção vale para conversas que sobem o processo depois de ligada.
 
 Medida do ganho: modal de processos, métrica `node.exe` (`ProcessSnapshot::node_count`).
 
+## Medição (09/12/2026)
+
+`scripts/mcp_node_direto_medida.py`: pacote falso `pkg-exemplo` (MCP stdio em Node) instalado num
+projeto temporário, `claude -p` com o haiku e `--strict-mcp-config`, contando os descendentes do
+`claude` pelo nome do processo (3 rodadas por cenário, servidor `connected` nos dois):
+
+| Cenário | `node.exe` | Outros processos |
+|---|---|---|
+| `npx.cmd -y pkg-exemplo` | 2 | `cmd.exe`, `conhost.exe` |
+| `node <entrypoint>` | 1 | `conhost.exe` |
+
+Cada MCP trocado economiza um `node.exe` **e** o `cmd.exe` do `npx.cmd`. A medição usa a config
+montada à mão; a conversão em si (`resolve_node_direct`/`session_servers`) é coberta por testes
+unitários, e a rodada pelo app (modal de processos) ainda é manual.
+
+## Depois
+
+- **Versão HTTP/remota:** sugerir, na página de MCPs, a versão remota de um MCP que tem uma (tabela
+  curada, ex.: o endpoint HTTP do Supabase), com "Adicionar versão HTTP" e `claude mcp login` para
+  o OAuth. MCP por URL não sobe processo local nenhum. Nunca substituir sozinho.
+- Botão "Otimizar" que regrava a configuração (escopo A): descartado a favor da troca por sessão.
+- Antigravity e Codex: o `agy acp` recebe `mcpServers` no `session/new`, mas não validamos a
+  sobreposição por nome lá; o Codex lê o `config.toml`.
+
 ## Experimento: `--mcp-config` com nome repetido, sem `--strict-mcp-config` (09/12/2026)
 
 Pergunta: dá para injetar a versão `node` de um servidor sem `--strict-mcp-config` (que derrubaria
