@@ -5,11 +5,24 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushTarget {
+    Upstream(String),
+    Publish(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushOutcome {
+    Sent,
+    Published,
+    PublishedWithoutUpstream,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushRequest {
     pub branch: String,
     pub oid: String,
-    pub upstream: String,
+    pub target: PushTarget,
 }
 
 impl PushRequest {
@@ -20,27 +33,69 @@ impl PushRequest {
         Some(Self {
             branch: status.branch.clone()?,
             oid: status.head_oid.clone()?,
-            upstream: status.upstream.clone()?,
+            target: PushTarget::Upstream(status.upstream.clone()?),
         })
+    }
+
+    pub fn publish(status: &GitStatus, remote: &str) -> Option<Self> {
+        if !status.publish_remotes.iter().any(|name| name == remote) {
+            return None;
+        }
+        Some(Self {
+            branch: status.branch.clone()?,
+            oid: status.head_oid.clone()?,
+            target: PushTarget::Publish(remote.to_owned()),
+        })
+    }
+
+    pub fn destination(&self) -> String {
+        match &self.target {
+            PushTarget::Upstream(upstream) => upstream.clone(),
+            PushTarget::Publish(remote) => format!("{remote}/{}", self.branch),
+        }
     }
 }
 
-pub fn push(project: &Path, request: &PushRequest) -> Result<(), SourceError> {
-    let current = status(project)?.and_then(|status| PushRequest::from_status(&status));
-    if !current.is_some_and(|current| {
-        current.branch == request.branch
-            && current.oid == request.oid
-            && current.upstream == request.upstream
-    }) {
+pub fn push(project: &Path, request: &PushRequest) -> Result<PushOutcome, SourceError> {
+    let current = status(project)?.and_then(|status| match &request.target {
+        PushTarget::Upstream(_) => PushRequest::from_status(&status),
+        PushTarget::Publish(remote) => PushRequest::publish(&status, remote),
+    });
+    if current.as_ref() != Some(request) {
         return Err(SourceError::new("A branch, o commit ou o destino mudou."));
     }
+
     let branch_ref = format!("refs/heads/{}", request.branch);
+    match &request.target {
+        PushTarget::Upstream(_) => {
+            let (remote, destination) = upstream_target(project, &branch_ref)?;
+            send(project, request, &remote, &destination, false)?;
+            Ok(PushOutcome::Sent)
+        }
+        PushTarget::Publish(remote) => {
+            send(project, request, remote, &branch_ref, true)?;
+            let upstream = format!("--set-upstream-to={remote}/{}", request.branch);
+            let tracked = checked_git(
+                project,
+                &["branch", &upstream, "--", &request.branch],
+                Duration::from_secs(20),
+            );
+            Ok(if tracked.is_ok_and(|out| out.success) {
+                PushOutcome::Published
+            } else {
+                PushOutcome::PublishedWithoutUpstream
+            })
+        }
+    }
+}
+
+fn upstream_target(project: &Path, branch_ref: &str) -> Result<(String, String), SourceError> {
     let target = git(
         project,
         &[
             "for-each-ref",
             "--format=%(refname)%09%(upstream:remotename)%09%(upstream:remoteref)",
-            &branch_ref,
+            branch_ref,
         ],
     )?;
     let target = target.lines().find_map(|line| {
@@ -57,6 +112,16 @@ pub fn push(project: &Path, request: &PushRequest) -> Result<(), SourceError> {
             "O destino não aponta para uma branch remota.",
         ));
     }
+    Ok((remote.to_owned(), destination.to_owned()))
+}
+
+fn send(
+    project: &Path,
+    request: &PushRequest,
+    remote: &str,
+    destination: &str,
+    create: bool,
+) -> Result<(), SourceError> {
     let urls = git(
         project,
         &["remote", "get-url", "--push", "--all", "--", remote],
@@ -66,24 +131,20 @@ pub fn push(project: &Path, request: &PushRequest) -> Result<(), SourceError> {
             "O remoto precisa ter exatamente um destino de push.",
         ));
     }
+    let mut args = vec![
+        "push",
+        "--porcelain",
+        "--no-follow-tags",
+        "--recurse-submodules=no",
+    ];
+    // A primeira publicação só pode criar a referência se ela ainda não existir.
+    let absent = format!("--force-with-lease={destination}:");
+    if create {
+        args.push(&absent);
+    }
     let refspec = format!("{}:{destination}", request.oid);
-    let out = probe::run_with(
-        "git",
-        &[
-            "push",
-            "--porcelain",
-            "--no-follow-tags",
-            "--recurse-submodules=no",
-            "--",
-            remote,
-            &refspec,
-        ],
-        project,
-        &[("GIT_TERMINAL_PROMPT", OsStr::new("0"))],
-        Duration::from_secs(90),
-        probe::OnTimeout::KillTree,
-    )
-    .map_err(|error| error.into_source_error("git"))?;
+    args.extend(["--", remote, &refspec]);
+    let out = checked_git(project, &args, Duration::from_secs(90))?;
     if out.success {
         Ok(())
     } else {
@@ -96,6 +157,22 @@ pub fn push(project: &Path, request: &PushRequest) -> Result<(), SourceError> {
             .join("\n");
         Err(SourceError::with_raw("O Git recusou o envio.", details))
     }
+}
+
+fn checked_git(
+    project: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<probe::ProbeOutput, SourceError> {
+    probe::run_with(
+        "git",
+        args,
+        project,
+        &[("GIT_TERMINAL_PROMPT", OsStr::new("0"))],
+        timeout,
+        probe::OnTimeout::KillTree,
+    )
+    .map_err(|error| error.into_source_error("git"))
 }
 
 #[cfg(test)]
@@ -143,6 +220,45 @@ mod tests {
         );
         command(local.path(), &["commit", "--allow-empty", "-m", "initial"]);
         (local, remote)
+    }
+
+    #[test]
+    fn publica_no_remoto_escolhido_e_configura_upstream() {
+        let (local, remote) = repository();
+        let dir = local.path();
+        let other = TestDir::new();
+        command(other.path(), &["init", "--bare"]);
+        command(
+            dir,
+            &["remote", "add", "outro", other.path().to_str().unwrap()],
+        );
+        let state = status(dir).unwrap().unwrap();
+        assert_eq!(state.publish_remotes.len(), 2);
+        let request = PushRequest::publish(&state, "outro").unwrap();
+        assert_eq!(push(dir, &request), Ok(PushOutcome::Published));
+        let state = status(dir).unwrap().unwrap();
+        assert_eq!(state.upstream.as_deref(), Some("outro/main"));
+        assert!(command(remote.path(), &["for-each-ref", "refs/heads"]).is_empty());
+        assert_eq!(
+            command(other.path(), &["rev-parse", "refs/heads/main"]).trim(),
+            request.oid
+        );
+    }
+
+    #[test]
+    fn publicar_nao_atualiza_branch_remota_que_ja_existe() {
+        let (local, remote) = repository();
+        let dir = local.path();
+        command(dir, &["push", "origin", "main"]);
+        let before = command(remote.path(), &["rev-parse", "refs/heads/main"]);
+        command(dir, &["commit", "--allow-empty", "-m", "local"]);
+        let request = PushRequest::publish(&status(dir).unwrap().unwrap(), "origin").unwrap();
+        assert!(push(dir, &request).is_err());
+        assert_eq!(
+            command(remote.path(), &["rev-parse", "refs/heads/main"]),
+            before
+        );
+        assert!(status(dir).unwrap().unwrap().upstream.is_none());
     }
 
     #[test]

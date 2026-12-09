@@ -204,6 +204,8 @@ Regras:
   - "Pedir commit" é secundário.
 - **Leitor de Markdown:** abas com Alterações quando os dois estão abertos; segmentado Puro/Estilizado; ícones para copiar e fechar. Uma trilha com voltar, o caminho e "atualizado há N".
 - **GitHub:**
+  - O topo mostra a branch e o destino. **Enviar commits** é a ação primária quando há commits locais prontos para o upstream, com **Ver commits** para revisar. Para a primeira publicação, **Publicar branch** identifica o remoto. Uma branch divergente mostra as duas contagens.
+  - Após o envio, aparece o estado do CI do commit atual. Histórico de execuções e issues começam recolhidos.
   - Cartão do PR (pílula de estado, número, branches, título, checks; ações Ver no GitHub e Corrigir no chat).
   - Execuções do CI com ponto de status, nome, branch, tempo e duração; Corrigir no chat nas que falharam.
   - Issues atribuídas, cada uma com "Começar conversa".

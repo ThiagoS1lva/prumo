@@ -6,7 +6,7 @@
 
 mod diff;
 mod push;
-pub use push::{PushRequest, push};
+pub use push::{PushOutcome, PushRequest, PushTarget, push};
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -30,6 +30,7 @@ pub struct GitStatus {
     pub upstream: Option<String>,
     pub default_branch: Option<String>,
     pub outgoing_commits: Vec<String>,
+    pub publish_remotes: Vec<String>,
     /// Commits a enviar e a puxar. Só existem se o upstream existe no remoto.
     pub ahead: u32,
     pub behind: u32,
@@ -222,6 +223,27 @@ pub fn status(dir: &Path) -> Result<Option<GitStatus>, SourceError> {
         )
     {
         st.outgoing_commits = log.lines().map(str::to_owned).collect();
+    }
+    if st.upstream.is_none() && st.branch.is_some() && st.head_oid.is_some() && st.conflicts == 0 {
+        if let Ok(remotes) = git(dir, &["remote"]) {
+            st.publish_remotes = remotes.lines().map(str::to_owned).collect();
+        }
+        if !st.publish_remotes.is_empty()
+            && let Ok(log) = git(
+                dir,
+                &[
+                    "log",
+                    "-20",
+                    "--format=%h %s",
+                    "HEAD",
+                    "--not",
+                    "--remotes",
+                    "--",
+                ],
+            )
+        {
+            st.outgoing_commits = log.lines().map(str::to_owned).collect();
+        }
     }
     // Só com mudança em arquivo rastreado e com `HEAD` (repositório sem commits não tem base).
     if st.staged + st.unstaged > 0 && st.head_short.is_some() {

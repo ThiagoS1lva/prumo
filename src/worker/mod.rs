@@ -67,7 +67,7 @@ pub enum Update {
     },
     GitPushed {
         path: PathBuf,
-        result: Result<(), SourceError>,
+        result: Result<crate::sources::git::PushOutcome, SourceError>,
     },
     /// Sondagem do GitHub iniciada para este projeto.
     GithubStarted(PathBuf),

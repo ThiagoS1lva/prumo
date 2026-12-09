@@ -193,6 +193,15 @@ impl PrumoApp {
                 }
                 Update::GitPushed { path, result } => {
                     if let Some(push) = self.git_push.get_mut(&path) {
+                        if matches!(
+                            result,
+                            Ok(crate::sources::git::PushOutcome::Published
+                                | crate::sources::git::PushOutcome::PublishedWithoutUpstream)
+                        ) && self.config.is_github_enabled_for(&path)
+                        {
+                            self.workers
+                                .notify_git_push(path, Some(push.request.branch.clone()));
+                        }
                         push.result = Some(result);
                     }
                 }

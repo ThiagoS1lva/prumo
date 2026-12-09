@@ -6,7 +6,7 @@ Plano para mostrar **o estado do repositório e do GitHub de cada projeto** (bra
 
 | Tema | Decisão |
 | --- | --- |
-| Papel do Prumo | **Painel de estado + ponte para o chat.** Commit, push, criar PR e responder review ficam com o agente (Claude/Antigravity) ou com o terminal. O Prumo mostra, avisa e monta o prompt; não reimplementa o `git`. |
+| Papel do Prumo | **Painel de estado, envio de commits e ponte para o chat.** O painel executa o Git para enviar commits ou publicar a branch escolhida. Commit, criação de PR e respostas a reviews ficam com o agente ou com o terminal. |
 | Fonte dos dados | Só os binários oficiais: `git` para o estado local e `gh` para o GitHub, sempre via `std::process::Command` com argumentos literais, `CREATE_NO_WINDOW` e tempo limite (o mesmo `sources/probe.rs`). Nada de HTTP direto nem de crate de API (`octocrab`, `git2`). |
 | **Credenciais** | **O Prumo nunca lê o token do `gh`** (keyring do Windows, `hosts.yml`) nem chama `gh auth token`. Sem `gh` instalado ou logado, a parte do GitHub mostra "Instale o GitHub CLI" / "Faça login no GitHub CLI (`gh auth login`)" e a parte do Git segue funcionando. |
 | Escopo de projeto | Um projeto do Prumo é uma pasta. O repositório é detectado com `git rev-parse --show-toplevel`; o GitHub, pelo remote `origin` (`git remote get-url origin`, formatos `https://github.com/dono/repo(.git)` e `git@github.com:dono/repo.git`). Outro host (GitLab, Azure DevOps) fica só com a parte do Git. |
@@ -102,15 +102,18 @@ v COMMITADO NA BRANCH  2              Ver tudo
 - **Só leitura.** Sem stage (`+`) nem descartar (↶): descartar apaga trabalho do agente sem volta. No lugar, um botão **Pedir ao agente para commitar**, que coloca no compositor um pedido com a lista dos arquivos.
 
 ### 3. Card do GitHub (`ui/github_panel.rs`)
-Aberto por um ícone na barra de título, ao lado do de Cotas, com um ponto colorido do último CI da branch (verde, âmbar rodando, vermelho falhou). Mesmo visual do card de Cotas. Mostra o projeto selecionado:
-- **Branch e PR:** número, título, rascunho, estado de review (`APPROVED`, `CHANGES_REQUESTED`, pendente) e resumo dos checks (`8/9 ok · 1 falhou`). Sem PR: "Sem PR para `feat/x`" e botão **Pedir ao agente para abrir o PR**.
-- **CI:** últimas execuções da branch (workflow, estado, há quanto tempo). Em falha: botões **Ver no GitHub** e **Corrigir no chat**.
-- **Issues (Fase 4):** abertas atribuídas a mim, com **Começar conversa**.
+O painel abre com o estado da branch. Havendo commits a enviar, mostra o destino e permite revisar os commits antes do push. Uma branch local pode ser publicada no remoto escolhido. O envio usa o SHA exibido e a referência de destino explícita. A publicação só cria uma referência nova e configura o upstream local após o envio. Em caso de divergência, o painel mostra quantos commits há de cada lado.
+
+O resumo do CI e o ponto na barra superior acompanham a branch e o SHA atual. Execuções anteriores ou de outras branches aparecem no histórico recolhível. Depois do envio, o painel busca o resultado do novo commit em segundo plano.
+
+- **Pull request.** Mostra número, título, rascunho, revisão e resumo dos checks. Uma branch secundária publicada sem PR oferece **Preparar PR no chat**.
+- **CI.** Mostra o estado do commit atual e oferece **Corrigir no chat** quando há uma execução correspondente que falhou.
+- **Minhas issues.** Lista recolhível de issues abertas atribuídas a você, com **Começar conversa**.
 - Rodapé: "atualizado há X", Atualizar, e o erro específico quando houver (sem `gh`, sem login, sem rede, remote fora do GitHub).
 
 ### 4. Ponte para o chat
 - **Corrigir no chat:** busca `gh run view <id> --log-failed` em thread, corta para as últimas ~200 linhas (limite a calibrar na Fase 0) e **insere no compositor** da conversa selecionada daquele projeto (ou de uma nova) como bloco citado, com um texto inicial editável ("O CI falhou em `<workflow>`. Investigue e corrija:"). Nunca envia sozinho.
-- **Pedir ao agente para abrir o PR / Começar conversa a partir da issue:** mesmo mecanismo, com o título e o corpo da issue ou o resumo da branch. Quem roda `git`/`gh` de escrita é o agente, com as aprovações normais do chat.
+- **Preparar PR no chat / Começar conversa a partir da issue.** Preenche o compositor com o contexto da branch ou da issue. A abertura do PR pelo agente segue as aprovações normais do chat.
 - **Avisos do Windows:** "CI falhou em `<projeto>`" e "PR aprovado / pediu mudanças", com a mesma chave `notifications`, só para runs disparadas depois que o app abriu (a primeira leitura serve de referência, como nas cotas).
 
 ### 5. Configurações
@@ -127,7 +130,7 @@ Aberto por um ícone na barra de título, ao lado do de Cotas, com um ponto colo
 
 ## Fora do escopo (decisão)
 
-- Fazer commit, push, merge, rebase, stage ou descartar alterações pela UI: o agente e o terminal fazem isso. O painel de alterações é só leitura. Revisitar só se o uso diário pedir.
+- Fazer commit, pull, merge, rebase, stage ou descartar alterações pela UI. O fluxo de envio aceita apenas atualizações fast-forward de branches existentes e a criação de uma branch remota.
 - Webhooks, GitHub App, OAuth próprio ou qualquer token guardado pelo Prumo.
 - Worktrees.
 

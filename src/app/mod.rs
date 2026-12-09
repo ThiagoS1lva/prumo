@@ -248,17 +248,25 @@ pub enum Action {
 
 pub(crate) struct GitPushEntry {
     pub(crate) request: crate::sources::git::PushRequest,
-    pub(crate) result: Option<Result<(), crate::sources::SourceError>>,
+    pub(crate) result: Option<Result<crate::sources::git::PushOutcome, SourceError>>,
 }
 
 impl GitPushEntry {
     pub(crate) fn result_for(
         &self,
         git: &crate::sources::git::GitStatus,
-    ) -> Option<&Result<(), SourceError>> {
+    ) -> Option<&Result<crate::sources::git::PushOutcome, SourceError>> {
+        use crate::sources::git::PushTarget;
+        let destination_matches = match &self.request.target {
+            PushTarget::Upstream(upstream) => git.upstream.as_ref() == Some(upstream),
+            PushTarget::Publish(_) => git
+                .upstream
+                .as_ref()
+                .is_none_or(|upstream| upstream == &self.request.destination()),
+        };
         if git.branch.as_ref() == Some(&self.request.branch)
             && git.head_oid.as_ref() == Some(&self.request.oid)
-            && git.upstream.as_ref() == Some(&self.request.upstream)
+            && destination_matches
         {
             self.result.as_ref()
         } else {
