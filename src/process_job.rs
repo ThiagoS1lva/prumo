@@ -34,6 +34,21 @@ pub struct ProcessSnapshot {
     pub child_count: usize,
 }
 
+impl ProcessSnapshot {
+    /// Quantidade de `node.exe` vivos. Cada MCP por `npx` abre dois (o `npx-cli.js` e o
+    /// servidor); com `node <entrypoint>` direto sobra um. É a medida do ganho de trocar um
+    /// pelo outro. O nome vem do caminho da imagem, sem ler linha de comando (que pode trazer
+    /// chaves de API dos MCPs).
+    pub fn node_count(&self) -> usize {
+        self.processes
+            .iter()
+            .filter(|p| {
+                p.name.eq_ignore_ascii_case("node.exe") || p.name.eq_ignore_ascii_case("node")
+            })
+            .count()
+    }
+}
+
 /// Amostrador com estado mínimo para calcular delta de CPU entre leituras.
 #[derive(Default)]
 pub struct ProcessSampler {

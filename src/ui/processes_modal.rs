@@ -194,6 +194,8 @@ fn summary_strip(ui: &mut Ui, snap: &ProcessSnapshot, kill_all: &mut bool, lang:
                     ),
                 );
                 ui.add_space(20.0);
+                metric(ui, "node.exe", &snap.node_count().to_string());
+                ui.add_space(20.0);
                 metric(
                     ui,
                     lang.t("Memória total", "Total memory"),
@@ -356,6 +358,34 @@ fn process_row(ui: &mut Ui, proc_info: &ProcessInfo, kill_pid: &mut Option<u32>,
 #[cfg(test)]
 mod tests {
     use super::format_memory;
+    use crate::process_job::{ProcessInfo, ProcessSnapshot};
+
+    fn proc(pid: u32, name: &str) -> ProcessInfo {
+        ProcessInfo {
+            pid,
+            name: name.into(),
+            memory_bytes: 0,
+            cpu_percent: 0.0,
+            is_self: false,
+        }
+    }
+
+    #[test]
+    fn conta_so_os_node_exe() {
+        let snap = ProcessSnapshot {
+            processes: vec![
+                proc(1, "prumo.exe"),
+                proc(2, "claude.exe"),
+                proc(3, "node.exe"),
+                proc(4, "Node.EXE"),
+                proc(5, "cmd.exe"),
+                proc(6, "nodemon.exe"),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(snap.node_count(), 2);
+        assert_eq!(ProcessSnapshot::default().node_count(), 0);
+    }
 
     #[test]
     fn formata_memoria_em_unidades_legiveis() {
