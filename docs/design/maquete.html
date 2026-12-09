@@ -395,10 +395,39 @@ svg{display:block;flex:none}
 .ubar i{position:absolute;inset:0 auto 0 0;border-radius:3px}
 .ubar .pace{position:absolute;top:-3px;bottom:-3px;width:2px;border-radius:1px;background:var(--text);box-shadow:0 0 0 2px var(--bg-surface)}
 .urow .f{display:flex;justify-content:space-between;font-size:11px;color:var(--text-3);margin-top:6px}
-.prcard{border:1px solid var(--border);border-radius:var(--r-lg);padding:12px;background:var(--bg-surface)}
-.prcard .t{font-weight:600;font-size:13px;margin:6px 0 4px;line-height:1.35}
-.prcard .m{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--text-3);flex-wrap:wrap}
-.prcard .acts{display:flex;gap:6px;margin-top:10px}
+.demo .gh-scenario{flex-wrap:wrap}
+.gh-scenario select{min-height:26px;border:1px solid var(--border-strong);border-radius:var(--r-sm);background:var(--bg-panel);padding:2px 6px}
+.gh-pane{display:flex;flex-direction:column;flex:1;min-height:0}
+.gh-pane .side-body{min-height:0;padding:14px 14px 18px}
+.gh-updated{font-size:11px;color:var(--text-2)}
+.gh-context{display:flex;align-items:center;gap:7px;min-width:0;padding-bottom:13px;font-size:12px}
+.gh-context strong{flex:none;font-weight:600}
+.gh-context code{min-width:0;overflow-wrap:anywhere;font-size:11.5px;color:var(--text-2)}
+.gh-focus{padding:12px;background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--r-lg);margin-bottom:14px}
+.gh-focus h2{font-size:14px;line-height:1.35;margin:0 0 4px;font-weight:600}
+.gh-focus p{font-size:12px;color:var(--text-2);margin:4px 0 0;overflow-wrap:anywhere}
+.gh-focus .gh-alert{color:var(--red)}
+.gh-actions{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:10px}
+.gh-actions .btn{height:30px}
+.gh-actions button:disabled{opacity:.65;cursor:default}
+.gh-commits{list-style:none;margin:9px 0 0;padding:7px 0 0;border-top:1px solid var(--border)}
+.gh-commits li{display:grid;grid-template-columns:auto 1fr;gap:8px;padding:4px 0;font-size:11.5px;overflow-wrap:anywhere}
+.gh-commits code{color:var(--text-2)}
+.gh-section{border-top:1px solid var(--border);padding:0 2px}
+.gh-section summary{display:flex;align-items:center;gap:8px;min-height:38px;cursor:pointer;list-style:none;font-size:12px;color:var(--text-2)}
+.gh-section summary::-webkit-details-marker{display:none}
+.gh-section summary::before{content:"";border:solid currentColor;border-width:0 1px 1px 0;width:5px;height:5px;transform:rotate(-45deg);margin:0 3px 0 2px}
+.gh-section[open] summary::before{transform:rotate(45deg)}
+.gh-section summary:hover{color:var(--text)}
+.gh-section summary small{margin-left:auto;font-variant-numeric:tabular-nums;font-size:11px}
+.gh-section .run:last-child,.gh-section .gh-pr{margin-bottom:8px}
+.gh-pr p{margin:2px 0 6px;font-size:12px;color:var(--text-2)}
+.gh-ci-status{display:flex;align-items:center;gap:7px}
+.gh-pane :is(button,summary):focus-visible,.gh-scenario select:focus-visible{outline:2px solid #F59E0B;outline-offset:2px}
+@media(max-width:560px){
+  .body:has(.gh-pane:not(.hide)) .main{display:none}
+  .body:has(.gh-pane:not(.hide)) .side{flex:1;min-width:0;width:auto}
+}
 .run{display:flex;align-items:center;gap:9px;padding:7px 6px;border-radius:var(--r-sm);font-size:12.5px}
 .run:hover{background:var(--bg-hover)}
 .run .n{flex:1;min-width:0}
@@ -659,6 +688,17 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
     <button data-panel="github">GitHub</button>
     <button data-panel="usage">Cotas</button>
     <button data-panel="terminal">Terminal</button>
+  </div>
+  <div class="grp gh-scenario hide" id="gh-scenario">
+    <label for="gh-example"><b>Simular GitHub</b></label>
+    <select id="gh-example">
+      <option value="push">Commits a enviar</option>
+      <option value="publish">Primeira publicação</option>
+      <option value="diverged">Branch divergente</option>
+      <option value="reject">Push rejeitado</option>
+      <option value="main">Main atualizada</option>
+      <option value="failed-ci">PR com falha no CI</option>
+    </select>
   </div>
   <div class="grp"><b>Sobreposições</b>
     <button data-pop="model">Seletor de modelo</button>
@@ -1150,24 +1190,49 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
       </div>
 
       <!-- GitHub -->
-      <div class="pane hide" data-pane="github" style="display:flex;flex-direction:column;height:100%">
-        <div class="side-head"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></g></svg>
-</span><span class="t">GitHub</span><span class="muted" style="font-size:12px">thiago/prumo</span><span class="sp"></span><button class="iconbtn" title="Consultar PR e CI agora"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5"/><path d="M20 3.5v5h-5"/></g></svg></span></button><button class="iconbtn"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M14.5 9.50002L12 12M12 12L9.5 14.5M12 12L9.49998 9.5M12 12L14.5 14.5"/></g></svg></span></button></div>
+      <div class="pane gh-pane hide" data-pane="github">
+        <div class="side-head">
+          <span class="t">GitHub</span><span class="sp"></span>
+          <span class="gh-updated" id="gh-updated" role="status"></span>
+          <button type="button" class="iconbtn" id="gh-refresh" aria-label="Atualizar GitHub" title="Atualizar GitHub"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.5M20 3.5v5h-5"/></svg></button>
+          <button type="button" class="iconbtn" id="gh-close" aria-label="Fechar GitHub" title="Fechar GitHub"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 9 6 6m0-6-6 6"/></svg></button>
+        </div>
         <div class="side-body scroll">
-          <div class="side-sec" style="padding-top:2px"><span class="label">Pull request</span></div>
-          <div class="prcard">
-            <div class="m"><span class="pill accent">Rascunho</span><span class="mono">#42</span><span>visual-v05 → main</span></div>
-            <div class="t">Paleta neutra, faixa de ícones e página de configurações</div>
-            <div class="m"><span class="dot red"></span>1 check falhou<span>·</span>2 comentários<span>·</span>há 8 min</div>
-            <div class="acts"><button class="btn secondary sm">Ver no GitHub</button><button class="btn ghost sm">Corrigir no chat</button></div>
-          </div>
-          <div class="side-sec"><span class="label">CI · Actions</span></div>
-          <div class="run"><span class="dot red"></span><div class="n"><div>clippy</div><div>visual-v05 · há 8 min · 1m 42s</div></div><button class="btn ghost sm">Corrigir no chat</button></div>
-          <div class="run"><span class="dot amber pulse" style="background:var(--amber)"></span><div class="n"><div>test (windows-latest)</div><div>visual-v05 · rodando há 3 min</div></div></div>
-          <div class="run"><span class="dot green"></span><div class="n"><div>release</div><div>v0.4.0 · ontem · 6m 10s</div></div></div>
-          <div class="side-sec"><span class="label">Issues atribuídas</span></div>
-          <div class="issue"><div class="t">#18 Heatmap de uso por dia</div><div class="m"><span class="pill">enhancement</span><span>há 3 dias</span><span class="sp"></span><button class="btn ghost sm">Começar conversa</button></div></div>
-          <div class="issue"><div class="t">#21 Atalho para citar diff</div><div class="m"><span>há 1 semana</span><span class="sp"></span><button class="btn ghost sm">Começar conversa</button></div></div>
+          <div class="gh-context"><strong>projeto-exemplo</strong><span class="muted" aria-hidden="true">/</span><code class="mono" id="gh-branch">feat/sincronizar-skills</code></div>
+          <section class="gh-focus" aria-labelledby="gh-title">
+            <div role="status">
+              <h2 id="gh-title">3 commits para enviar</h2>
+              <p id="gh-destination">Destino <code class="mono">origin/feat/sincronizar-skills</code></p>
+              <p class="gh-ci-status hide" id="gh-ci"><span class="dot" aria-hidden="true"></span><span id="gh-ci-label"></span></p>
+              <p class="gh-alert hide" id="gh-error">O remoto recusou o envio. Seus 3 commits continuam disponíveis localmente.</p>
+            </div>
+            <p class="hide" id="gh-divergence">O remoto tem 2 commits a trazer. Sincronize a branch antes de enviar os 3 commits locais.</p>
+            <div class="gh-actions" id="gh-actions">
+              <button type="button" class="btn primary" id="gh-push"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 11V2M4.5 5.5 8 2l3.5 3.5M3 10v3a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3"/></svg><span>Enviar 3 commits</span></button>
+              <button type="button" class="btn ghost" id="gh-review" aria-expanded="false" aria-controls="gh-commits">Ver commits</button>
+              <button type="button" class="btn secondary hide" id="gh-prepare-pr">Preparar PR no chat</button>
+              <button type="button" class="btn primary hide" id="gh-fix-ci">Corrigir no chat</button>
+            </div>
+            <ul class="gh-commits hide" id="gh-commits" aria-label="Commits locais">
+              <li><code class="mono">b8f14e2</code><span>Adiciona sincronização de skills</span></li>
+              <li><code class="mono">2c7d8a1</code><span>Exibe divergências na lista</span></li>
+              <li><code class="mono">65d02b9</code><span>Cobre sincronização nos testes</span></li>
+            </ul>
+          </section>
+          <details class="gh-section" id="gh-pr">
+            <summary>Pull request <small id="gh-pr-badge">Sem PR</small></summary>
+            <div class="gh-pr"><p id="gh-pr-description">Esta branch ainda está sem PR.</p></div>
+          </details>
+          <details class="gh-section" id="gh-history">
+            <summary>Histórico de execuções</summary>
+            <div class="run hide" id="gh-latest-run"><span class="dot green" aria-hidden="true"></span><div class="n"><div>CI passou</div><div class="mono">feat/sincronizar-skills · b8f14e2 · agora</div></div></div>
+            <div class="run" id="gh-previous-run"><span class="dot green" aria-hidden="true"></span><div class="n"><div>CI passou</div><div class="mono">feat/sincronizar-skills · a1c942f · há 2 h</div></div></div>
+            <div class="run"><span class="dot green" aria-hidden="true"></span><div class="n"><div>CI passou</div><div class="mono">main · 9e3a6b2 · há 10 h</div></div></div>
+          </details>
+          <details class="gh-section" id="gh-issues">
+            <summary>Minhas issues <small>1</small></summary>
+            <div class="issue"><div class="t">#21 Atalho para citar diff</div><div class="m"><span>há 1 semana</span><span class="sp"></span><button type="button" class="btn ghost sm" id="gh-start-issue">Começar conversa</button></div></div>
+          </details>
         </div>
       </div>
 
@@ -1456,7 +1521,7 @@ function previewCopy(button){
   button.title='Resposta copiada';
   footer.copyTimer=setTimeout(()=>{delete footer.dataset.copied;button.title='Copiar resposta'},2000);
 }
-const st={screen:'chat',panel:'md',set:'geral'};
+const st={screen:'chat',panel:location.hash==='#github'?'github':'md',set:'geral'};
 function render(){
   ['chat','empty','tokens','panes'].forEach(s=>$('#scr-'+s).classList.toggle('hide',st.screen!==s));
   $('#scrim-settings').classList.toggle('show',!!st.settings);
@@ -1469,6 +1534,7 @@ function render(){
     b.setAttribute('aria-pressed',active);
   });
   $$('.pane').forEach(p=>p.classList.toggle('hide',p.dataset.pane!==st.panel));
+  $('#gh-scenario').classList.toggle('hide',!showTools||st.panel!=='github');
   $$('[data-screen]').forEach(b=>b.classList.toggle('on',b.dataset.screen==='settings'?!!st.settings:b.dataset.screen===st.screen));
   $$('[data-panel]').forEach(b=>b.classList.toggle('on',b.dataset.panel===st.panel));
   $$('.rail .r').forEach(r=>{
@@ -1491,6 +1557,127 @@ $$('[data-side-tab]').forEach(b=>b.onclick=()=>{
   render();
 });
 $$('[data-panel-link]').forEach(b=>b.onclick=()=>{st.panel=b.dataset.panelLink;if(st.screen!=='chat'&&st.screen!=='empty')st.screen='chat';render()});
+
+/* ---- painel GitHub (dados e ações simulados) ---- */
+const ghBranch='feat/sincronizar-skills';
+const ghExample=$('#gh-example');
+const ghPush=$('#gh-push');
+const ghReview=$('#gh-review');
+const ghCiStates={
+  waiting:['Aguardando CI · b8f14e2','gray'],
+  running:['CI em andamento · b8f14e2','amber'],
+  passed:['CI passou · b8f14e2','green'],
+  main:['CI passou · 9e3a6b2 · há 10 h','green'],
+  'failed-ci':['Testes no Windows falharam · b8f14e2','red']
+};
+let ghPhase='ready';
+let ghTimer;
+
+function showGh(selector,visible){
+  $(selector).classList.toggle('hide',!visible);
+}
+function reviewGhCommits(open){
+  showGh('#gh-commits',open);
+  ghReview.setAttribute('aria-expanded',String(open));
+  ghReview.textContent=open?'Ocultar commits':'Ver commits';
+}
+function renderGh(){
+  const example=ghExample.value;
+  const isMain=example==='main';
+  const hasPr=example==='failed-ci';
+  const diverged=example==='diverged';
+  const publishing=example==='publish';
+  const working=ghPhase==='sending';
+  const sent=['waiting','running','passed'].includes(ghPhase);
+  const rejected=ghPhase==='rejected';
+  const showPush=!isMain&&!hasPr&&!diverged&&!sent;
+  const ci=ghCiStates[isMain||hasPr?example:ghPhase];
+  $('#gh-branch').textContent=isMain?'main':ghBranch;
+  $('#gh-title').textContent=isMain?'Main atualizada'
+    :hasPr?'#184 Sincronizar skills entre projetos'
+    :diverged?'Branch divergente'
+    :sent?(publishing?'Branch publicada':'3 commits enviados')
+    :publishing?'Branch local · 3 commits'
+    :'3 commits para enviar';
+  showGh('#gh-destination',showPush||diverged||sent);
+  showGh('#gh-divergence',diverged);
+  showGh('#gh-error',rejected);
+  showGh('#gh-ci',Boolean(ci));
+  if(ci){
+    $('#gh-ci-label').textContent=ci[0];
+    $('#gh-ci .dot').className='dot '+ci[1];
+  }
+  showGh('#gh-actions',!isMain);
+  showGh('#gh-push',showPush);
+  showGh('#gh-review',showPush||diverged);
+  ghPush.disabled=working;
+  ghPush.querySelector('span').textContent=working?(publishing?'Publicando…':'Enviando…')
+    :rejected?'Tentar novamente'
+    :publishing?'Publicar branch'
+    :'Enviar 3 commits';
+  showGh('#gh-prepare-pr',sent);
+  showGh('#gh-fix-ci',hasPr);
+  showGh('#gh-pr',!isMain);
+  $('#gh-pr-badge').textContent=hasPr?'#184':'Sem PR';
+  $('#gh-pr-description').textContent=hasPr?'Mudanças solicitadas · 1 check falhou':'Esta branch ainda está sem PR.';
+  showGh('#gh-latest-run',ghPhase==='passed');
+  showGh('#gh-previous-run',!isMain&&!publishing);
+  const dot=$('[data-side-tab="github"] .badge');
+  dot.style.background=ci?'var(--'+(ci[1]==='gray'?'text-3':ci[1])+')':'var(--text-3)';
+  $('[data-side-tab="github"]').title=ci?'GitHub · '+ci[0]:'GitHub';
+}
+function advanceGhCi(){
+  clearTimeout(ghTimer);
+  if(ghPhase==='waiting'){
+    ghPhase='running';
+    ghTimer=setTimeout(advanceGhCi,2200);
+  }else if(ghPhase==='running'){
+    ghPhase='passed';
+  }
+  renderGh();
+}
+ghReview.onclick=()=>reviewGhCommits(ghReview.getAttribute('aria-expanded')==='false');
+ghExample.onchange=()=>{
+  clearTimeout(ghTimer);
+  ghPhase='ready';
+  $('#gh-updated').textContent='';
+  reviewGhCommits(false);
+  $$('.gh-section').forEach(section=>{section.open=false});
+  renderGh();
+};
+ghPush.onclick=()=>{
+  const willReject=ghExample.value==='reject'&&ghPhase==='ready';
+  ghPhase='sending';
+  reviewGhCommits(false);
+  renderGh();
+  ghTimer=setTimeout(()=>{
+    ghPhase=willReject?'rejected':'waiting';
+    renderGh();
+    if(!willReject)ghTimer=setTimeout(advanceGhCi,1800);
+  },750);
+};
+$('#gh-refresh').onclick=()=>{
+  $('#gh-updated').textContent='Atualizado agora';
+  if(ghPhase==='waiting'||ghPhase==='running')advanceGhCi();
+};
+$('#gh-close').onclick=()=>{
+  st.panel='none';
+  render();
+  $('[data-side-tab="github"]').focus();
+};
+function draftGhMessage(message){
+  st.screen='chat';
+  if(matchMedia('(max-width: 560px)').matches)st.panel='none';
+  render();
+  const composer=$('#mainComposer .comp-text');
+  composer.contentEditable='plaintext-only';
+  composer.textContent=message;
+  composer.focus();
+}
+$('#gh-prepare-pr').onclick=()=>draftGhMessage('Prepare um pull request de '+ghBranch+' para main com os três commits enviados.');
+$('#gh-fix-ci').onclick=()=>draftGhMessage('Investigue os testes do Windows que falharam no PR #184, commit b8f14e2.');
+$('#gh-start-issue').onclick=()=>draftGhMessage('Vamos trabalhar na issue #21, Atalho para citar diff.');
+renderGh();
 
 function selectTab(id){
   $$('#pn-a .pn-tab').forEach(t=>t.classList.toggle('on',t.dataset.tab===id));
