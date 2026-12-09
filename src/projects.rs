@@ -198,6 +198,7 @@ mod tests {
             collapsed: false,
             mcp_disabled: Vec::new(),
             mcp_enabled: Vec::new(),
+            skills_disabled: Vec::new(),
             github: None,
             agy_account: None,
         }

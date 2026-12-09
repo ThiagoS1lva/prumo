@@ -34,6 +34,9 @@ pub mod mcp_probe;
 pub mod mcp_sync;
 pub mod probe;
 mod protobuf;
+pub mod skills;
+pub mod skills_apply;
+pub mod skills_sync;
 
 use std::fmt;
 

@@ -127,6 +127,7 @@ fn terminal_preserva_sessoes_ao_alternar_projetos_e_arquivos() {
                 collapsed: false,
                 mcp_disabled: vec![],
                 mcp_enabled: vec![],
+                skills_disabled: vec![],
                 github: None,
                 agy_account: None,
             })

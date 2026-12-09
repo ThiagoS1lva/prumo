@@ -17,6 +17,7 @@ pub mod settings;
 pub mod side_pane;
 mod sidebar;
 mod sidebar_quota;
+pub mod skills_page;
 pub mod style;
 pub(crate) mod terminal_panel;
 mod terminal_selection;

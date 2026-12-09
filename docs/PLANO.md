@@ -294,6 +294,7 @@ Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atuali
   - **Elicitação de MCP no Claude e no Antigravity:** só o Codex manda o pedido hoje pelo protocolo que o Prumo fala. Se o `stream-json` ou o ACP trouxerem um pedido equivalente, reaproveitar `chat/form.rs` e o cartão de formulário.
 - **Extras de configuração vistos na maquete da v0.5** ([`DESIGN.md`](DESIGN.md), seção 10): ligar o GitHub em todos os projetos, excluir conversas arquivadas em lote e busca dentro das configurações.
 - **Sidebar compacta (v0.22.0), o que ficou fora:** animação ao esconder e mostrar a sidebar (só a troca aberta/compacta é animada); arrastar conversas a partir do popover compacto para os painéis; conversas fixadas como blocos próprios na coluna compacta; e busca na coluna compacta. O plano está em [`sidebar-compacta.md`](sidebar-compacta.md).
+- **Gerenciador de skills ([`skills.md`](skills.md)):** implementado com CRUD, sincronização entre providers, watcher `notify` em tempo real, edição de `.claude/commands/*.md` legado, importação via URL Git, overrides por projeto (`skills_disabled`) e maquete em `docs/design/maquete.html`. Fica de fora apenas o teste de disparo ao vivo nos 3 CLIs (Escopo C).
 
 ## 10. v0.2: chat do Claude
 

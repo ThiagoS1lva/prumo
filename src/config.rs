@@ -158,6 +158,9 @@ pub struct ProjectConfig {
     /// Servidores MCP do Antigravity (desabilitados globalmente) injetados só neste projeto (ACP `mcpServers`).
     #[serde(default)]
     pub mcp_enabled: Vec<String>,
+    /// Skills globais desabilitadas só neste projeto.
+    #[serde(default)]
+    pub skills_disabled: Vec<String>,
     /// Liga ou desliga a sondagem do GitHub só neste projeto (`None` herda `github_enabled`).
     #[serde(default)]
     pub github: Option<bool>,
@@ -334,6 +337,7 @@ impl Config {
             collapsed: false,
             mcp_disabled: Vec::new(),
             mcp_enabled: Vec::new(),
+            skills_disabled: Vec::new(),
             github: None,
             agy_account: None,
         });
@@ -568,6 +572,7 @@ mod paineis_tests {
             collapsed: false,
             mcp_disabled: Vec::new(),
             mcp_enabled: Vec::new(),
+            skills_disabled: Vec::new(),
             github: None,
             agy_account: None,
         });

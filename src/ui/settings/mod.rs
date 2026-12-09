@@ -29,6 +29,7 @@ pub enum SettingsPage {
     Antigravity,
     Codex,
     Mcp,
+    Skills,
     Github,
     Sobre,
 }
@@ -58,6 +59,7 @@ impl SettingsPage {
             SettingsPage::Antigravity => "Antigravity",
             SettingsPage::Codex => "Codex",
             SettingsPage::Mcp => lang.t("Servidores MCP", "MCP Servers"),
+            SettingsPage::Skills => lang.t("Skills", "Skills"),
             SettingsPage::Github => "GitHub",
             SettingsPage::Sobre => lang.t("Sobre o Prumo", "About Prumo"),
         }
@@ -72,6 +74,7 @@ impl SettingsPage {
             SettingsPage::Antigravity => NavIcon::Logo(Provider::Antigravity),
             SettingsPage::Codex => NavIcon::Logo(Provider::Codex),
             SettingsPage::Mcp => NavIcon::Solar(SolarIcon::Plug),
+            SettingsPage::Skills => NavIcon::Solar(SolarIcon::Read),
             SettingsPage::Github => NavIcon::Solar(SolarIcon::Github),
             SettingsPage::Sobre => NavIcon::Solar(SolarIcon::Info),
         }
@@ -97,6 +100,7 @@ const NAV: [(&str, &str, &[SettingsPage]); 4] = [
             SettingsPage::Antigravity,
             SettingsPage::Codex,
             SettingsPage::Mcp,
+            SettingsPage::Skills,
         ],
     ),
     ("Integrações", "Integrations", &[SettingsPage::Github]),
@@ -273,6 +277,8 @@ impl PrumoApp {
                     ui.set_clip_rect(body.expand(4.0));
                     if page == SettingsPage::Mcp {
                         self.mcp_page(ui, ctx);
+                    } else if page == SettingsPage::Skills {
+                        self.skills_page(ui, ctx);
                     } else {
                         egui::ScrollArea::vertical()
                             .id_salt(("pagina_config", page as u8))
@@ -329,7 +335,7 @@ impl PrumoApp {
             SettingsPage::Github => self.page_github(ui),
             SettingsPage::Sobre => self.page_about(ui),
             // A página de MCP tem rolagem própria (veja `settings`).
-            SettingsPage::Mcp => {}
+            SettingsPage::Mcp | SettingsPage::Skills => {}
         }
     }
 }

@@ -8,6 +8,7 @@ pub mod git_github;
 pub mod mcp;
 pub mod settings;
 pub mod sidebar;
+pub mod skills;
 pub mod sources;
 pub mod usage;
 

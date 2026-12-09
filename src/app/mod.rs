@@ -370,6 +370,7 @@ pub struct PrumoApp {
     pub md_viewer: crate::ui::md_viewer::MdViewerState,
     /// Estado do gerenciador de MCPs (seção em Cotas + modal completo).
     pub mcp: crate::ui::mcp_page::McpUiState,
+    pub skills: crate::ui::skills_page::SkillsUiState,
     pub mcp_logins: mcp_login::McpLogins,
     /// Conta do Claude na página de configurações (`claude auth`).
     pub account: crate::ui::account::AccountState,
@@ -505,6 +506,7 @@ impl PrumoApp {
             file_index_rx,
             md_viewer: Default::default(),
             mcp: Default::default(),
+            skills: Default::default(),
             mcp_logins: Default::default(),
             account,
             agy_account,
