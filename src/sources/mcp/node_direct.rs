@@ -10,10 +10,15 @@
 //! `None` e o servidor continua com o `npx`.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde_json::Value;
 
-use super::McpTransport;
+use super::super::probe;
+use super::{McpScope, McpServer, McpTransport};
+use crate::model::Provider;
 
 /// Pacote pedido no `npx`, separado da versão (`@org/pkg@1.2.3` → `@org/pkg` e `1.2.3`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +140,99 @@ pub fn resolve_node_direct(transport: &McpTransport, global_root: &Path) -> Opti
         args: new_args,
         env: env.clone(),
     })
+}
+
+// ---------------------------------------------------------------------------
+// Uso por sessão
+// ---------------------------------------------------------------------------
+
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static GLOBAL_ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// Liga ou desliga a troca por sessão (opção das configurações). Ao ligar, já procura a pasta
+/// global do npm em segundo plano.
+pub fn set_enabled(on: bool) {
+    ENABLED.store(on, Ordering::Relaxed);
+    if on {
+        warm_global_root();
+    }
+}
+
+pub fn is_enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
+/// Roda `npm root -g` numa thread (leva centenas de ms) e guarda o resultado.
+pub fn warm_global_root() {
+    if GLOBAL_ROOT.get().is_none() {
+        std::thread::spawn(|| {
+            GLOBAL_ROOT.get_or_init(npm_global_root);
+        });
+    }
+}
+
+/// Pasta global do npm, se já foi descoberta. Sem bloquear: enquanto a busca não termina (ou se
+/// o `npm` não existe) devolve `None` e as sessões seguem com o `npx`.
+pub fn ready_global_root() -> Option<PathBuf> {
+    GLOBAL_ROOT.get().cloned().flatten()
+}
+
+fn npm_global_root() -> Option<PathBuf> {
+    let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    let out = probe::run(
+        npm,
+        &["root", "-g"],
+        &std::env::temp_dir(),
+        Duration::from_secs(30),
+    )
+    .ok()?;
+    let line = out.lines().map(str::trim).rfind(|l| !l.is_empty())?;
+    let dir = PathBuf::from(line);
+    dir.is_dir().then_some(dir)
+}
+
+/// Servidores do Claude que vão no `--mcp-config` da sessão, com `true` quando precisa de
+/// `--strict-mcp-config` (há MCP desligado no projeto). `root` é a pasta global do npm.
+///
+/// - Com `disabled`, é a lista completa (como antes), já com a troca por `node` onde der.
+/// - Sem `disabled`, só os servidores trocados: o `--mcp-config` com o mesmo nome substitui o
+///   original e as demais fontes (conectores, plugins) continuam valendo, sem `strict` (veja
+///   `docs/mcp-node-direto.md`).
+///
+/// Servidores do escopo `Project` não são trocados: o `.mcp.json` exige aprovação do usuário e
+/// um `--mcp-config` pularia essa etapa. `None` quando não há nada a gravar.
+pub fn session_servers(
+    servers: &[McpServer],
+    disabled: &[String],
+    root: Option<&Path>,
+) -> Option<(Vec<McpServer>, bool)> {
+    let strict = !disabled.is_empty();
+    // Um servidor por nome; o escopo mais específico vem depois e vence, como no `claude`.
+    let mut unique: Vec<McpServer> = Vec::new();
+    for s in servers.iter().filter(|s| s.provider == Provider::Claude) {
+        match unique.iter().position(|u| u.name == s.name) {
+            Some(i) => unique[i] = s.clone(),
+            None => unique.push(s.clone()),
+        }
+    }
+    let mut changed = Vec::new();
+    for s in &mut unique {
+        if s.enabled
+            && s.scope != McpScope::Project
+            && !disabled.contains(&s.name)
+            && let Some(direct) = root.and_then(|r| resolve_node_direct(&s.transport, r))
+        {
+            s.transport = direct;
+            changed.push(s.clone());
+        }
+    }
+    if strict {
+        Some((unique, true))
+    } else if changed.is_empty() {
+        None
+    } else {
+        Some((changed, false))
+    }
 }
 
 #[cfg(test)]
@@ -298,6 +396,94 @@ mod tests {
             };
             assert!(resolve_node_direct(&t, &fake.root).is_some(), "{cmd}");
         }
+    }
+
+    fn server(name: &str, scope: McpScope, transport: McpTransport) -> McpServer {
+        McpServer {
+            name: name.into(),
+            provider: Provider::Claude,
+            scope,
+            transport,
+            enabled: true,
+            status: super::super::McpStatus::Unknown,
+            tools: Vec::new(),
+            non_portable: Vec::new(),
+        }
+    }
+
+    fn names(list: &[McpServer]) -> Vec<&str> {
+        list.iter().map(|s| s.name.as_str()).collect()
+    }
+
+    #[test]
+    fn sessao_sem_desligados_injeta_so_os_trocados_sem_strict() {
+        let fake = Fake::new("sessao");
+        fake.install("pkg-a", r#"{"version":"1.0.0","bin":"a.js"}"#, &["a.js"]);
+        let servers = vec![
+            server("a", McpScope::User, npx(&["-y", "pkg-a"])),
+            server("ausente", McpScope::User, npx(&["-y", "pkg-ausente"])),
+            server(
+                "local-py",
+                McpScope::User,
+                McpTransport::Stdio {
+                    command: "python".into(),
+                    args: vec![],
+                    env: BTreeMap::new(),
+                },
+            ),
+        ];
+        let (list, strict) = session_servers(&servers, &[], Some(&fake.root)).expect("troca a");
+        assert!(!strict);
+        assert_eq!(names(&list), ["a"]);
+        assert_eq!(stdio(&list[0].transport).0, "node");
+        // Sem pasta global (ainda não descoberta) ou sem nada trocável: nada a gravar.
+        assert!(session_servers(&servers, &[], None).is_none());
+        assert!(session_servers(&servers[1..], &[], Some(&fake.root)).is_none());
+    }
+
+    #[test]
+    fn sessao_com_desligados_mantem_a_lista_completa_e_strict() {
+        let fake = Fake::new("sessao-strict");
+        fake.install("pkg-a", r#"{"version":"1.0.0","bin":"a.js"}"#, &["a.js"]);
+        let servers = vec![
+            server("a", McpScope::User, npx(&["-y", "pkg-a"])),
+            server("b", McpScope::User, npx(&["-y", "pkg-ausente"])),
+            server("off", McpScope::User, npx(&["-y", "pkg-a"])),
+        ];
+        let disabled = vec!["off".to_string()];
+        let (list, strict) = session_servers(&servers, &disabled, Some(&fake.root)).unwrap();
+        assert!(strict);
+        assert_eq!(names(&list), ["a", "b", "off"]);
+        assert_eq!(stdio(&list[0].transport).0, "node");
+        assert_eq!(stdio(&list[1].transport).0, "npx.cmd");
+        // O desligado não é trocado (e o `build_claude_strict_config` o omite).
+        assert_eq!(stdio(&list[2].transport).0, "npx.cmd");
+        // Sem pasta global, o comportamento antigo: lista completa, nada trocado.
+        let (sem_raiz, strict) = session_servers(&servers, &disabled, None).unwrap();
+        assert!(strict);
+        assert_eq!(stdio(&sem_raiz[0].transport).0, "npx.cmd");
+    }
+
+    #[test]
+    fn escopo_mais_especifico_vence_e_projeto_nao_e_trocado() {
+        let fake = Fake::new("escopos");
+        fake.install("pkg-a", r#"{"version":"1.0.0","bin":"a.js"}"#, &["a.js"]);
+        let outro = McpTransport::Stdio {
+            command: "python".into(),
+            args: vec!["s.py".into()],
+            env: BTreeMap::new(),
+        };
+        // `user` é npx, mas `local` (vence) é outro comando: não pode virar `node`.
+        let servers = vec![
+            server("a", McpScope::User, npx(&["-y", "pkg-a"])),
+            server("a", McpScope::Local, outro),
+            server("p", McpScope::Project, npx(&["-y", "pkg-a"])),
+        ];
+        assert!(session_servers(&servers, &[], Some(&fake.root)).is_none());
+        // Desligado no config do Claude (`enabled: false`) também fica de fora.
+        let mut off = server("a", McpScope::User, npx(&["-y", "pkg-a"]));
+        off.enabled = false;
+        assert!(session_servers(&[off], &[], Some(&fake.root)).is_none());
     }
 
     #[test]

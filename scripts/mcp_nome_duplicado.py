@@ -9,6 +9,9 @@ e mostra o `mcp_servers` do evento `init`.
 Uso: python scripts/mcp_nome_duplicado.py          (roda o experimento)
      python scripts/mcp_nome_duplicado.py --controle   (sem --mcp-config: o A precisa subir 1x,
                                                        senão o .mcp.json nem era carregado)
+     python scripts/mcp_nome_duplicado.py --escopo user|local   (o servidor A vem de
+                                                       `claude mcp add` num CLAUDE_CONFIG_DIR
+                                                       temporário, sem login nem cota)
      python scripts/mcp_nome_duplicado.py --servidor <log>   (modo servidor, usado pelo claude)
 
 Não lê credenciais; usa o login normal do `claude`. Os MCPs do usuário (em ~/.claude.json) também
@@ -66,18 +69,30 @@ def linhas(log):
         return len(f.readlines())
 
 
-def rodar(controle=False):
+def rodar(controle=False, escopo="project"):
     claude = shutil.which("claude")
     if not claude:
         sys.exit("claude não encontrado no PATH")
     pasta = tempfile.mkdtemp(prefix="prumo-exp-dup-")
     log_a = os.path.join(pasta, "A.log")
     log_b = os.path.join(pasta, "B.log")
-    with open(os.path.join(pasta, ".mcp.json"), "w", encoding="utf-8") as f:
-        json.dump({"mcpServers": {NOME: entrada(log_a)}}, f)
-    os.makedirs(os.path.join(pasta, ".claude"))
-    with open(os.path.join(pasta, ".claude", "settings.local.json"), "w", encoding="utf-8") as f:
-        json.dump({"enableAllProjectMcpServers": True}, f)
+    env = None
+    if escopo == "project":
+        with open(os.path.join(pasta, ".mcp.json"), "w", encoding="utf-8") as f:
+            json.dump({"mcpServers": {NOME: entrada(log_a)}}, f)
+        os.makedirs(os.path.join(pasta, ".claude"))
+        with open(os.path.join(pasta, ".claude", "settings.local.json"), "w", encoding="utf-8") as f:
+            json.dump({"enableAllProjectMcpServers": True}, f)
+    else:
+        # user/local: config do claude numa pasta temporária (sem login, sem tocar na real).
+        # A chamada ao modelo falha por falta de login; o que importa é o `init` e o marcador.
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=os.path.join(pasta, "cfg"))
+        e = entrada(log_a)
+        add = subprocess.run(
+            [claude, "mcp", "add", "--scope", escopo, NOME, "--", e["command"], *e["args"]],
+            cwd=pasta, env=env, capture_output=True, text=True, timeout=60,
+            encoding="utf-8", errors="replace")
+        print("mcp add:", add.returncode, (add.stdout + add.stderr).strip()[:200])
     cfg = os.path.join(pasta, "extra.json")
     with open(cfg, "w", encoding="utf-8") as f:
         json.dump({"mcpServers": {NOME: entrada(log_b)}}, f)
@@ -89,7 +104,7 @@ def rodar(controle=False):
     if not controle:
         cmd += ["--mcp-config", cfg]
     ini = time.time()
-    proc = subprocess.run(cmd, cwd=pasta, capture_output=True, text=True, timeout=180,
+    proc = subprocess.run(cmd, cwd=pasta, env=env, capture_output=True, text=True, timeout=180,
                           encoding="utf-8", errors="replace")
     print(f"claude saiu com {proc.returncode} em {time.time() - ini:.1f}s")
     for linha in proc.stdout.splitlines():
@@ -112,4 +127,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--servidor":
         servidor(sys.argv[2])
     else:
-        rodar(controle="--controle" in sys.argv)
+        escopo = "project"
+        if "--escopo" in sys.argv:
+            escopo = sys.argv[sys.argv.index("--escopo") + 1]
+        rodar(controle="--controle" in sys.argv, escopo=escopo)

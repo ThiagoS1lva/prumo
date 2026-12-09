@@ -13,6 +13,26 @@ Antigravity/Codex.
 4. Injeção por sessão no `ClaudeBackend::send_turn`.
 5. Doc final, versão `0.X.0` e a sugestão de versão HTTP/remota.
 
+## Como funciona (etapa 4)
+
+Opção **Configurações › Claude › "MCPs com menos processos"** (`Config::mcp_node_direct`,
+desligada por padrão). Ligada, ao subir o processo do Claude de uma conversa o Prumo:
+
+1. descobre a pasta global do npm (`npm root -g`) numa thread em segundo plano (na primeira vez
+   leva centenas de ms; enquanto não termina, a sessão segue com o `npx`);
+2. lê os MCPs do Claude (`discover_claude_local`) e, para cada stdio `npx -y <pacote>` já instalado
+   com `npm i -g`, troca por `node <entrypoint>` (`node_direct::resolve_node_direct`);
+3. grava só os trocados em `--mcp-config` (sem `--strict-mcp-config`): o nome repetido substitui o
+   original e conectores/plugins seguem valendo. Com MCPs desligados no projeto vale o fluxo
+   antigo (lista completa com `--strict-mcp-config`), já com a troca aplicada.
+
+Não troca: servidores do escopo `.mcp.json` (precisam de aprovação do usuário), desligados, ou
+cuja versão pedida (`pkg@2`) não bate com a instalada. O que o `npx` buscaria como "última versão"
+vira a versão global instalada: atualize com `npm update -g`. A configuração do usuário nunca é
+regravada. A opção vale para conversas que sobem o processo depois de ligada.
+
+Medida do ganho: modal de processos, métrica `node.exe` (`ProcessSnapshot::node_count`).
+
 ## Experimento: `--mcp-config` com nome repetido, sem `--strict-mcp-config` (09/12/2026)
 
 Pergunta: dá para injetar a versão `node` de um servidor sem `--strict-mcp-config` (que derrubaria
@@ -30,10 +50,16 @@ servidor falso grava uma linha ao subir.
 Conclusão: com nome repetido o `--mcp-config` **substitui** a definição das outras fontes e sobe
 uma vez só; as demais fontes continuam valendo (o total de servidores não muda).
 
-Não verificado: a mesma sobreposição contra um servidor de escopo **user** (`~/.claude.json`) ou
-**local**; o teste não mexeu na config real. A etapa 4 precisa repetir o experimento nesses
-escopos antes de depender disso (em pasta temporária e com `CLAUDE_CONFIG_DIR`, sem credenciais
-copiadas: use um servidor `claude mcp add` de nome descartável e remova ao fim).
+Mesmo teste nos escopos **user** e **local** (`--escopo user|local`): o servidor A vem de
+`claude mcp add` num `CLAUDE_CONFIG_DIR` temporário (sem login e sem tocar na config real; a
+chamada ao modelo falha por falta de login, mas o `init` e o marcador saem antes).
 
-Se a sobreposição falhar nesses escopos, a alternativa é desligar o original por sessão e injetar
-a cópia com outro nome, ou voltar ao botão "Otimizar" que regrava a config (escopo A).
+| Escopo do original | Sem `--mcp-config` (controle) | Com `--mcp-config` |
+|---|---|---|
+| `user` | A 1x, `source: user` | A 0x, B 1x, `source: dynamic` |
+| `local` | A 1x, `source: local` | A 0x, B 1x, `source: dynamic` |
+
+Os três escopos se comportam igual: o `--mcp-config` substitui o original e sobe uma vez só.
+
+Não verificado: servidores de plugins e conectores do claude.ai com nome repetido (não há motivo
+para repetir nome com eles); e versões futuras do `claude`, por isso o teste fica no script.

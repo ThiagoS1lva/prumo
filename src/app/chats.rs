@@ -1,6 +1,6 @@
 //! Envio de mensagens, gerenciamento de anexos e ciclo de vida das sessões de chat.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -265,6 +265,14 @@ impl PrumoApp {
         } else if !refused.is_empty() {
             self.notice(i18n::files_only_notice(lang, &refused.join(", ")));
         }
+    }
+
+    /// MCPs desligados e injetados do projeto (vazios se o projeto não está na lista).
+    pub(super) fn project_mcp_overrides(&self, cwd: &Path) -> (Vec<String>, Vec<String>) {
+        self.config
+            .find_project(cwd)
+            .map(|p| (p.mcp_disabled.clone(), p.mcp_enabled.clone()))
+            .unwrap_or_default()
     }
 
     pub(super) fn apply_project_mcp(&self, session: &mut ChatSession) {

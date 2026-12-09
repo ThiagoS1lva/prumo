@@ -342,21 +342,29 @@ impl ChatBackend for ClaudeBackend {
             if let Some(old) = self.temp_mcp_config.take() {
                 mcp::cleanup_claude_session_mcp_config(&old);
             }
-            let (mcp_config, strict_mcp_config) = if !cfg.mcp_disabled.is_empty() {
+            // Pasta global do npm: só com a opção ligada e já descoberta (sem bloquear a UI).
+            let npm_root = mcp::node_direct_enabled()
+                .then(mcp::node_global_root)
+                .flatten();
+            let plan = if cfg.mcp_disabled.is_empty() && npm_root.is_none() {
+                None
+            } else {
                 let servers = mcp::discover_claude_local(Some(&cfg.cwd));
-                match mcp::write_claude_session_mcp_config(
+                mcp::session_mcp_servers(&servers, &cfg.mcp_disabled, npm_root.as_deref())
+            };
+            let (mcp_config, strict_mcp_config) = match plan {
+                Some((list, strict)) => match mcp::write_claude_session_mcp_config(
                     &cfg.session_id,
-                    &servers,
+                    &list,
                     &cfg.mcp_disabled,
                 ) {
                     Ok(path) => {
                         self.temp_mcp_config = Some(path.clone());
-                        (Some(path), true)
+                        (Some(path), strict)
                     }
                     Err(_) => (None, false),
-                }
-            } else {
-                (None, false)
+                },
+                None => (None, false),
             };
             let opts = Options {
                 cwd: cfg.cwd.clone(),

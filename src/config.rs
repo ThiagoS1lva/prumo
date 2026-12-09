@@ -115,6 +115,10 @@ pub struct Config {
     /// Intervalo entre sondagens do GitHub com a janela em foco, em minutos.
     #[serde(default = "default_github_refresh_minutes")]
     pub github_refresh_minutes: u64,
+    /// Claude: nas conversas, troca MCPs `npx` já instalados globalmente por `node <entrypoint>`
+    /// (um `node.exe` a menos por MCP). Só vale na sessão; a config do usuário não muda.
+    #[serde(default)]
+    pub mcp_node_direct: bool,
     /// Sidebar visível (aberta ou compacta).
     #[serde(default = "default_true")]
     pub sidebar_visible: bool,
@@ -227,6 +231,7 @@ impl Default for Config {
             favorite_models: Vec::new(),
             github_enabled: true,
             github_refresh_minutes: default_github_refresh_minutes(),
+            mcp_node_direct: false,
             sidebar_visible: true,
             sidebar_compact: false,
             sidebar_width: None,

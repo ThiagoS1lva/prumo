@@ -674,6 +674,11 @@ impl PrumoApp {
                     self.config.show_thinking = !self.config.show_thinking;
                     self.save_config();
                 }
+                Action::ToggleMcpNodeDirect => {
+                    self.config.mcp_node_direct = !self.config.mcp_node_direct;
+                    crate::sources::mcp::set_node_direct_enabled(self.config.mcp_node_direct);
+                    self.save_config();
+                }
                 Action::SetToolNoise(noise) => {
                     self.config.tool_noise = noise;
                     self.save_config();
@@ -710,11 +715,7 @@ impl PrumoApp {
                     let now_enabled = self.config.toggle_project_claude_mcp(&cwd, &name);
                     self.save_config();
                     let target = projects::norm(&cwd);
-                    let (disabled, enabled) = self
-                        .config
-                        .find_project(&cwd)
-                        .map(|p| (p.mcp_disabled.clone(), p.mcp_enabled.clone()))
-                        .unwrap_or_default();
+                    let (disabled, enabled) = self.project_mcp_overrides(&cwd);
                     for chat in self.chats.values_mut() {
                         if chat.provider == Provider::Claude && projects::norm(&chat.cwd) == target
                         {
@@ -728,11 +729,7 @@ impl PrumoApp {
                     self.config.toggle_project_agy_mcp(&cwd, &name);
                     self.save_config();
                     let target = projects::norm(&cwd);
-                    let (disabled, enabled) = self
-                        .config
-                        .find_project(&cwd)
-                        .map(|p| (p.mcp_disabled.clone(), p.mcp_enabled.clone()))
-                        .unwrap_or_default();
+                    let (disabled, enabled) = self.project_mcp_overrides(&cwd);
                     for chat in self.chats.values_mut() {
                         if chat.provider == Provider::Antigravity
                             && projects::norm(&chat.cwd) == target

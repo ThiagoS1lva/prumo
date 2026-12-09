@@ -306,6 +306,21 @@ impl PrumoApp {
                         }
                     },
                 );
+                divider(ui);
+                let mut node_direct = self.config.mcp_node_direct;
+                row(
+                    ui,
+                    lang.t("MCPs com menos processos", "MCPs with fewer processes"),
+                    Some(lang.t(
+                        "Nas conversas, roda `node` direto nos MCPs `npx` já instalados com `npm i -g`, em vez de `npx` (um node.exe a menos por MCP). Usa a versão global instalada; a configuração do MCP não muda.",
+                        "In conversations, runs `node` directly for `npx` MCPs already installed with `npm i -g`, instead of `npx` (one less node.exe per MCP). Uses the installed global version; the MCP config is not changed.",
+                    )),
+                    |ui| {
+                        if style::toggle(ui, &mut node_direct).changed() {
+                            self.actions.push(Action::ToggleMcpNodeDirect);
+                        }
+                    },
+                );
             },
         );
     }

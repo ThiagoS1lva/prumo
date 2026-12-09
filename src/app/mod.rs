@@ -222,6 +222,7 @@ pub enum Action {
     RefreshUsage,
     ToggleNotifications,
     ToggleShowThinking,
+    ToggleMcpNodeDirect,
     SetToolNoise(crate::config::ToolNoise),
     StopTask(String, String),
     SetRefreshMinutes(u64),
@@ -444,6 +445,7 @@ impl PrumoApp {
             probe_dir.clone(),
             config.agy_account_ids(),
         );
+        crate::sources::mcp::set_node_direct_enabled(config.mcp_node_direct);
         Self::with_workers(&cc.egui_ctx, config, probe_dir, workers)
     }
 

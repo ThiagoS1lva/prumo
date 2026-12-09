@@ -38,6 +38,10 @@ pub use discover::{
     parse_claude_mcp_list, parse_claude_mcp_status_response, parse_import_json,
     read_codex_mcp_config,
 };
+pub use node_direct::{
+    is_enabled as node_direct_enabled, ready_global_root as node_global_root,
+    session_servers as session_mcp_servers, set_enabled as set_node_direct_enabled,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McpTransport {
