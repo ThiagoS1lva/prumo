@@ -14,7 +14,6 @@ use std::process::Child;
 use std::time::Instant;
 
 /// Informações de um processo pertencente ao Prumo (o próprio app ou um filho no Job Object).
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProcessInfo {
     pub pid: u32,
@@ -26,7 +25,6 @@ pub struct ProcessInfo {
 }
 
 /// Fotografia consolidada do Prumo e dos processos filhos ativos no Job Object.
-#[allow(dead_code)]
 #[derive(Clone, Debug, Default)]
 pub struct ProcessSnapshot {
     pub processes: Vec<ProcessInfo>,
@@ -37,14 +35,12 @@ pub struct ProcessSnapshot {
 }
 
 /// Amostrador com estado mínimo para calcular delta de CPU entre leituras.
-#[allow(dead_code)]
 #[derive(Default)]
 pub struct ProcessSampler {
     prev_cpu_ticks: HashMap<u32, u64>,
     prev_at: Option<Instant>,
 }
 
-#[allow(dead_code)]
 impl ProcessSampler {
     /// Lê o estado atual do próprio processo e de todos os processos vivos no Job Object global.
     pub fn sample(&mut self) -> ProcessSnapshot {
@@ -484,7 +480,6 @@ mod imp {
         ok
     }
 
-    #[allow(dead_code)]
     pub fn terminate_all_children() -> usize {
         let mut count = 0;
         for pid in global_pids() {
@@ -522,7 +517,6 @@ pub fn attach_pid(pid: u32) -> bool {
 }
 
 /// Encerra um processo filho pertencente ao Job Object global do Prumo.
-#[allow(dead_code)]
 pub fn terminate_child(pid: u32) -> bool {
     #[cfg(windows)]
     {
@@ -536,7 +530,6 @@ pub fn terminate_child(pid: u32) -> bool {
 }
 
 /// Encerra todos os processos filhos ativos no Job Object global do Prumo.
-#[allow(dead_code)]
 pub fn terminate_all_children() -> usize {
     #[cfg(windows)]
     {

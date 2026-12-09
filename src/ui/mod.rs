@@ -12,6 +12,7 @@ pub mod mcp_page;
 pub mod mcp_sync_card;
 pub mod md_viewer;
 pub mod model_picker;
+pub mod processes_modal;
 pub mod rail;
 pub mod settings;
 pub mod side_pane;

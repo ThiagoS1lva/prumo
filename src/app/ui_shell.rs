@@ -149,6 +149,7 @@ impl eframe::App for PrumoApp {
                                     let project = self.current_project();
                                     let interactive = !self.settings_open
                                         && !self.usage_modal.open
+                                        && !self.processes_modal.open
                                         && !self.confirm_close
                                         && self.confirm_delete.is_none()
                                         && !self.allow_close;
@@ -171,6 +172,9 @@ impl eframe::App for PrumoApp {
         }
         if self.usage_modal.open {
             self.usage_modal(ui.ctx());
+        }
+        if self.processes_modal.open {
+            self.processes_modal(ui.ctx());
         }
         if !self.confirm_close && self.confirm_delete.is_none() {
             self.terminal_panel
@@ -452,7 +456,10 @@ impl PrumoApp {
     fn global_shortcuts(&mut self, ctx: &egui::Context, projects_fit: bool) {
         if self.confirm_close
             || self.terminal_panel.confirming_stop()
-            || (!self.settings_open && !self.usage_modal.open && self.terminal_panel.has_focus(ctx))
+            || (!self.settings_open
+                && !self.usage_modal.open
+                && !self.processes_modal.open
+                && self.terminal_panel.has_focus(ctx))
         {
             return;
         }
@@ -496,6 +503,7 @@ impl PrumoApp {
         }
         if !self.settings_open
             && !self.usage_modal.open
+            && !self.processes_modal.open
             && let Some((_, id)) = self.selected().cloned()
             && let Some(chat) = self.chats.get_mut(&id)
             && let Some(answer) = crate::ui::transcript::request_keys::request_shortcuts(ctx, chat)
