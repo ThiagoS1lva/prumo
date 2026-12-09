@@ -48,6 +48,8 @@ impl Provider {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Thread {
     pub provider: Provider,
+    /// Conta isolada do Antigravity (`None` = conta padrão ou outro provider).
+    pub account_id: Option<String>,
     pub id: String,
     pub title: String,
     /// Pasta de trabalho onde a conversa rodou.
@@ -207,6 +209,29 @@ pub struct UsageGroup {
     /// `None` quando o provider tem um grupo só (Claude).
     pub name: Option<String>,
     pub windows: Vec<UsageWindow>,
+}
+
+/// Chave de cota: um provider (conta padrão) ou uma conta isolada do Antigravity.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UsageKey {
+    pub provider: Provider,
+    pub account_id: Option<String>,
+}
+
+impl UsageKey {
+    pub const fn provider(provider: Provider) -> Self {
+        Self {
+            provider,
+            account_id: None,
+        }
+    }
+
+    pub fn agy_account(id: impl Into<String>) -> Self {
+        Self {
+            provider: Provider::Antigravity,
+            account_id: Some(id.into()),
+        }
+    }
 }
 
 /// Resultado de uma sondagem de cota bem-sucedida.

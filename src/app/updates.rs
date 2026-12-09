@@ -135,27 +135,29 @@ impl PrumoApp {
                     self.mcp.on_watched(view);
                 }
                 Update::AppUpdateState(state) => self.app_update = state,
-                Update::UsageStarted(provider) => {
-                    self.usage.entry(provider).or_default().loading = true;
-                }
-                Update::Usage {
-                    provider,
-                    result,
-                    at,
-                } => {
-                    if let Ok(usage) = &result {
+                Update::UsageStarted(key) => match key.account_id {
+                    Some(id) => self.agy_account_usage.entry(id).or_default().loading = true,
+                    None => self.usage.entry(key.provider).or_default().loading = true,
+                },
+                Update::Usage { key, result, at } => {
+                    if let Ok(usage) = &result
+                        && key.account_id.is_none()
+                    {
                         // O rastreador observa sempre (para não acumular avisos velhos), mas só
                         // notifica com a opção ligada.
                         for alert in
                             self.alerts
-                                .observe_for(self.config.language, provider, usage, at)
+                                .observe_for(self.config.language, key.provider, usage, at)
                         {
                             if self.config.notifications {
                                 crate::alerts::show(&self.toast_app_id, alert);
                             }
                         }
                     }
-                    let state = self.usage.entry(provider).or_default();
+                    let state = match key.account_id {
+                        Some(id) => self.agy_account_usage.entry(id).or_default(),
+                        None => self.usage.entry(key.provider).or_default(),
+                    };
                     state.loading = false;
                     state.result = Some(result);
                     state.at = Some(at);
@@ -385,7 +387,7 @@ impl PrumoApp {
         let mut live_usage = Vec::new();
         let mut live_commands: Vec<(Provider, PathBuf, Vec<SlashCommand>)> = Vec::new();
         let mut live_mcp_status = Vec::new();
-        let mut agy_turn_done = false;
+        let mut agy_turns: Vec<Option<String>> = Vec::new();
         // O agente provavelmente mexeu nos arquivos: relê o Git das pastas destes chats.
         let mut git_turns: Vec<PathBuf> = Vec::new();
         let mut rekey: Vec<(String, String, Provider)> = Vec::new();
@@ -403,7 +405,7 @@ impl PrumoApp {
                     Notice::TurnDone { .. } => {
                         git_turns.push(chat.cwd.clone());
                         if chat.provider == Provider::Antigravity {
-                            agy_turn_done = true;
+                            agy_turns.push(chat.agy_account.clone());
                         }
                         if !visible {
                             chat.unseen = true;
@@ -434,8 +436,8 @@ impl PrumoApp {
             self.workspace
                 .rename_conversation(&(provider, old_id), (provider, new_id));
         }
-        if agy_turn_done {
-            self.workers.notify_agy_turn_done();
+        for account_id in agy_turns {
+            self.workers.notify_agy_turn_done(account_id);
         }
         for cwd in git_turns {
             self.workers.refresh_git(cwd);

@@ -16,15 +16,29 @@ use serde::Deserialize;
 use super::{SourceError, probe};
 use crate::model::{Provider, ProviderUsage, UsageGroup, UsageWindow, WindowKind};
 
+#[allow(dead_code)]
 pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
+    fetch_for_account(probe_dir, None)
+}
+
+/// Sonda a cota do Antigravity para a conta padrão (`None`) ou para uma conta extra (`Some(id)`).
+pub fn fetch_for_account(
+    probe_dir: &Path,
+    account_id: Option<&str>,
+) -> Result<ProviderUsage, SourceError> {
     // O atualizador em segundo plano do `agy` (`--bg-updater` → `agy --version`) cria um console
     // novo, que o Windows abre como Windows Terminal e pisca. Desligá-lo evita o filho.
     // Roda na desktop invisível: os consoles dos MCPs do usuário nascem onde ninguém vê.
+    let owned_envs = super::agy_accounts::usage_envs(account_id);
+    let env_refs: Vec<(&str, &std::ffi::OsStr)> = owned_envs
+        .iter()
+        .map(|(k, v)| (*k, v.as_os_str()))
+        .collect();
     let out = probe::run_hidden(
         "agy",
         &["usage", "--json"],
         probe_dir,
-        &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true".as_ref())],
+        &env_refs,
         Duration::from_secs(60),
     )
     .map_err(|e| e.check_login(Provider::Antigravity))?;

@@ -128,6 +128,7 @@ fn terminal_preserva_sessoes_ao_alternar_projetos_e_arquivos() {
                 mcp_disabled: vec![],
                 mcp_enabled: vec![],
                 github: None,
+                agy_account: None,
             })
             .collect(),
         ..Default::default()

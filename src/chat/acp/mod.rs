@@ -113,6 +113,8 @@ pub struct AcpBackend {
     commands: Vec<SlashCommand>,
     /// Servidores MCP do Antigravity (desabilitados globalmente) a injetar via ACP `mcpServers`.
     mcp_enabled: Vec<String>,
+    /// Conta isolada do Antigravity (`None` = conta padrão).
+    account_id: Option<String>,
     /// Bancos `conversation_summaries.db` consultados para detectar alteração fora do Prumo.
     db_paths: Vec<PathBuf>,
     known_modified: Option<String>,
@@ -127,16 +129,12 @@ impl AcpBackend {
         model: Option<String>,
         effort: Option<String>,
         mode: String,
+        account_id: Option<String>,
     ) -> Self {
-        Self::with_db_paths(
-            id,
-            cwd,
-            is_new,
-            model,
-            effort,
-            mode,
-            agy_sessions::db_paths(),
-        )
+        let db_paths = agy_sessions::db_paths_for_account(account_id.as_deref());
+        let mut backend = Self::with_db_paths(id, cwd, is_new, model, effort, mode, db_paths);
+        backend.account_id = account_id;
+        backend
     }
 
     pub(crate) fn with_db_paths(
@@ -180,6 +178,7 @@ impl AcpBackend {
                 .collect(),
             commands: Vec::new(),
             mcp_enabled: Vec::new(),
+            account_id: None,
             db_paths,
             known_modified: None,
             last_check: Instant::now(),
@@ -188,7 +187,7 @@ impl AcpBackend {
 
     pub(super) fn spawn_and_init(&mut self, ctx: &egui::Context) -> anyhow::Result<()> {
         let skip = self.mode == "bypassPermissions";
-        let mut proc = AcpProcess::spawn(&self.cwd, skip, ctx)?;
+        let mut proc = AcpProcess::spawn(&self.cwd, skip, self.account_id.as_deref(), ctx)?;
         let init_id = proc
             .request("initialize", acp_protocol::initialize_params())
             .context("enviar initialize ao agy acp")?;

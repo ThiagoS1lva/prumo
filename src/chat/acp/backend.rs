@@ -42,6 +42,8 @@ impl ChatBackend for AcpBackend {
         self.effort = cfg.effort.clone();
         self.mode = cfg.mode.clone();
         self.mcp_enabled = cfg.mcp_enabled.clone();
+        self.account_id = cfg.agy_account.clone();
+        self.db_paths = agy_sessions::db_paths_for_account(self.account_id.as_deref());
         if self.process.is_none() {
             self.spawn_and_init(ctx)?;
         }
@@ -60,6 +62,10 @@ impl ChatBackend for AcpBackend {
         self.effort = cfg.effort.clone();
         self.mode = cfg.mode.clone();
         self.mcp_enabled = cfg.mcp_enabled.clone();
+        if self.account_id != cfg.agy_account {
+            self.account_id = cfg.agy_account.clone();
+            self.db_paths = agy_sessions::db_paths_for_account(self.account_id.as_deref());
+        }
         if self.restart_pending {
             self.shutdown();
             self.restart_pending = false;

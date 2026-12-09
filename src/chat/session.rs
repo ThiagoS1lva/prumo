@@ -77,6 +77,8 @@ pub enum Notice {
 
 pub struct ChatSession {
     pub provider: Provider,
+    /// Conta isolada do Antigravity (`None` = conta padrão ou outro provider).
+    pub agy_account: Option<String>,
     pub id: String,
     pub cwd: PathBuf,
     /// Ainda não existe conversa persistida pelo provider.
@@ -144,6 +146,7 @@ impl ChatSession {
     ) -> Self {
         Self {
             provider: backend.provider(),
+            agy_account: None,
             id,
             cwd,
             is_new,
@@ -199,6 +202,7 @@ impl ChatSession {
         model: Option<String>,
         effort: Option<String>,
         mode: String,
+        account_id: Option<String>,
     ) -> Self {
         let backend = Box::new(AcpBackend::new(
             id.clone(),
@@ -207,8 +211,11 @@ impl ChatSession {
             model.clone(),
             effort.clone(),
             mode.clone(),
+            account_id.clone(),
         ));
-        Self::new(id, cwd, is_new, backend, model, effort, mode)
+        let mut session = Self::new(id, cwd, is_new, backend, model, effort, mode);
+        session.agy_account = account_id;
+        session
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -300,6 +307,7 @@ impl ChatSession {
             mode: self.mode.clone(),
             mcp_disabled: self.mcp_disabled.clone(),
             mcp_enabled: self.mcp_enabled.clone(),
+            agy_account: self.agy_account.clone(),
             skill: None,
         }
     }

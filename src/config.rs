@@ -70,6 +70,9 @@ pub struct Config {
     /// Esforço (`thought_level`) padrão do Antigravity; vazio usa o padrão do `agy`.
     #[serde(default)]
     pub agy_effort: Option<String>,
+    /// Conta padrão do Antigravity para conversas novas (`None` = conta padrão do Windows).
+    #[serde(default)]
+    pub agy_default_account: Option<String>,
     /// Caminho opcional do executável Codex; vazio usa a busca padrão.
     #[serde(default)]
     pub codex_binary: Option<PathBuf>,
@@ -126,10 +129,22 @@ pub struct Config {
     pub mcp_login_ignored: Vec<String>,
     #[serde(default, rename = "projeto")]
     pub projects: Vec<ProjectConfig>,
+    /// Contas extras isoladas do Antigravity (a conta padrão do Windows é implícita).
+    #[serde(default, rename = "agy_conta")]
+    pub agy_accounts: Vec<AgyAccountConfig>,
     /// Painéis de conversa abertos (só com dois ou mais). Fica por último: o TOML pede os
     /// valores simples antes das tabelas.
     #[serde(default, rename = "paineis")]
     pub panes: crate::app::panes::SavedPanes,
+}
+
+/// Conta extra isolada do Antigravity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgyAccountConfig {
+    /// Identificador estável (slug de pasta em `%LOCALAPPDATA%\prumo\agy-accounts\<id>`).
+    pub id: String,
+    /// Rótulo exibido na interface (ex.: "Trabalho").
+    pub label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -146,6 +161,9 @@ pub struct ProjectConfig {
     /// Liga ou desliga a sondagem do GitHub só neste projeto (`None` herda `github_enabled`).
     #[serde(default)]
     pub github: Option<bool>,
+    /// Conta padrão do Antigravity só neste projeto (`None` herda `agy_default_account`).
+    #[serde(default)]
+    pub agy_account: Option<String>,
 }
 
 fn default_refresh_minutes() -> u64 {
@@ -191,6 +209,7 @@ impl Default for Config {
             agy_permission_mode: default_permission_mode(),
             agy_model: None,
             agy_effort: None,
+            agy_default_account: None,
             codex_binary: None,
             codex_permission_mode: default_permission_mode(),
             codex_model: None,
@@ -210,6 +229,7 @@ impl Default for Config {
             sidebar_width: None,
             mcp_login_ignored: Vec::new(),
             projects: Vec::new(),
+            agy_accounts: Vec::new(),
             panes: Default::default(),
         }
     }
@@ -315,6 +335,7 @@ impl Config {
             mcp_disabled: Vec::new(),
             mcp_enabled: Vec::new(),
             github: None,
+            agy_account: None,
         });
         true
     }
@@ -331,6 +352,35 @@ impl Config {
         self.projects
             .iter_mut()
             .find(|p| crate::projects::norm(&p.path) == key)
+    }
+
+    /// IDs das contas extras do Antigravity cadastradas.
+    pub fn agy_account_ids(&self) -> Vec<String> {
+        self.agy_accounts.iter().map(|a| a.id.clone()).collect()
+    }
+
+    /// Rótulo exibido para uma conta do Antigravity (`None` = conta padrão).
+    pub fn agy_account_label(&self, account_id: Option<&str>) -> String {
+        let Some(id) = account_id else {
+            return self.language.t("Padrão", "Default").to_string();
+        };
+        self.agy_accounts
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| a.label.clone())
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    /// Conta do Antigravity efetiva para uma nova conversa em `cwd` (projeto → global → padrão).
+    pub fn effective_agy_account(&self, cwd: &Path) -> Option<String> {
+        let candidate = self
+            .find_project(cwd)
+            .and_then(|p| p.agy_account.as_deref())
+            .or(self.agy_default_account.as_deref())?;
+        self.agy_accounts
+            .iter()
+            .any(|a| a.id == candidate)
+            .then(|| candidate.to_string())
     }
 
     pub fn is_claude_mcp_disabled(&self, cwd: &Path, name: &str) -> bool {
@@ -519,6 +569,7 @@ mod paineis_tests {
             mcp_disabled: Vec::new(),
             mcp_enabled: Vec::new(),
             github: None,
+            agy_account: None,
         });
         config.panes = SavedPanes {
             focus: 1,

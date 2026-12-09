@@ -419,6 +419,7 @@ impl PrumoApp {
                         self.config.agy_model.clone(),
                         self.config.agy_effort.clone(),
                         self.config.agy_permission_mode.clone(),
+                        thread.account_id.clone(),
                     );
                     self.apply_project_mcp(&mut session);
                     session.start_load(ctx);

@@ -168,6 +168,7 @@ fn resposta_do_antigravity_preserva_chunks_e_recuo_do_markdown() {
         None,
         None,
         "default".into(),
+        None,
     );
     chat.replay_for_test(
         r#"{"method":"session/update","params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Leia o arquivo"}}}}

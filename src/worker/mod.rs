@@ -14,7 +14,7 @@ use eframe::egui;
 use notify::Watcher;
 
 use crate::chat::codex_protocol::{ModelInfo, SkillInfo};
-use crate::model::{Provider, ProviderUsage, Thread, UsageEvent};
+use crate::model::{Provider, ProviderUsage, Thread, UsageEvent, UsageKey};
 use crate::sources::commands::{self, SlashCommand};
 use crate::sources::git::{GitChanges, GitStatus};
 use crate::sources::github::{GithubError, GithubSnapshot};
@@ -46,10 +46,10 @@ pub enum Update {
         result: Result<Vec<SkillInfo>, String>,
     },
     CodexSkillsChanged,
-    UsageStarted(Provider),
+    UsageStarted(UsageKey),
     AppUpdateState(crate::updater::State),
     Usage {
-        provider: Provider,
+        key: UsageKey,
         result: Result<ProviderUsage, SourceError>,
         at: DateTime<Utc>,
     },
@@ -87,10 +87,12 @@ pub enum Update {
 pub(super) enum UsageCmd {
     /// Sondar agora (botão "Atualizar").
     Now,
-    /// Sondar só o Antigravity após um turno (no máximo uma vez por minuto).
-    AntigravityTurnDone,
+    /// Sondar só uma conta do Antigravity após um turno (no máximo uma vez por minuto).
+    AntigravityTurnDone(Option<String>),
     /// Novo intervalo entre sondagens, em minutos.
     Interval(u64),
+    /// Atualiza a lista de contas extras do Antigravity e sonda imediatamente.
+    SetAgyAccounts(Vec<String>),
 }
 
 pub(super) enum CodexCatalogCmd {
@@ -144,6 +146,8 @@ pub struct Workers {
     /// Caminho configurado do `codex`, para o observador dos MCPs.
     mcp_cmds: Sender<Option<PathBuf>>,
     update_cmds: Sender<crate::updater::Command>,
+    /// Lista compartilhada de IDs de contas extras do Antigravity (lida pelo worker de sessões).
+    agy_accounts: Arc<Mutex<Vec<String>>>,
 }
 
 impl Workers {
@@ -158,6 +162,7 @@ impl Workers {
             github_cmds: unbounded().0,
             mcp_cmds: unbounded().0,
             update_cmds: unbounded().0,
+            agy_accounts: Arc::new(Mutex::new(Vec::new())),
         };
         (workers, tx)
     }
@@ -169,6 +174,7 @@ impl Workers {
         github_enabled: bool,
         github_refresh_minutes: u64,
         probe_dir: PathBuf,
+        agy_account_ids: Vec<String>,
     ) -> Self {
         let (tx, updates) = unbounded();
         let (usage_cmds, refresh_rx) = unbounded();
@@ -176,12 +182,18 @@ impl Workers {
         let (git_cmds, git_rx) = unbounded();
         let (github_cmds, github_rx) = unbounded();
         let (mcp_cmds, mcp_rx) = unbounded();
+        let agy_accounts = Arc::new(Mutex::new(agy_account_ids.clone()));
         spawn_mcp(ctx.clone(), tx.clone(), mcp_rx, codex_binary.clone());
         let codex_service = Arc::new(Mutex::new(CodexService {
             binary: codex_binary,
             ..Default::default()
         }));
-        spawn_sessions(ctx.clone(), tx.clone(), codex_service.clone());
+        spawn_sessions(
+            ctx.clone(),
+            tx.clone(),
+            codex_service.clone(),
+            agy_accounts.clone(),
+        );
         spawn_codex_catalog(
             ctx.clone(),
             tx.clone(),
@@ -206,6 +218,7 @@ impl Workers {
             refresh_minutes,
             probe_dir,
             codex_service,
+            agy_account_ids,
         );
         Self {
             updates,
@@ -215,6 +228,7 @@ impl Workers {
             github_cmds,
             mcp_cmds,
             update_cmds,
+            agy_accounts,
         }
     }
 
@@ -256,8 +270,18 @@ impl Workers {
     }
 
     /// Avisa que um turno do Antigravity terminou: dispara `/usage` no máximo uma vez por minuto.
-    pub fn notify_agy_turn_done(&self) {
-        let _ = self.usage_cmds.send(UsageCmd::AntigravityTurnDone);
+    pub fn notify_agy_turn_done(&self, account_id: Option<String>) {
+        let _ = self
+            .usage_cmds
+            .send(UsageCmd::AntigravityTurnDone(account_id));
+    }
+
+    /// Atualiza as contas extras do Antigravity nos workers de sessões e de cotas.
+    pub fn set_agy_accounts(&self, ids: Vec<String>) {
+        if let Ok(mut guard) = self.agy_accounts.lock() {
+            *guard = ids.clone();
+        }
+        let _ = self.usage_cmds.send(UsageCmd::SetAgyAccounts(ids));
     }
 
     /// Muda o intervalo das sondagens automáticas (vale a partir da próxima espera).
@@ -301,7 +325,12 @@ impl Workers {
 const SESSIONS_POLL: Duration = Duration::from_secs(30);
 const DEBOUNCE: Duration = Duration::from_millis(800);
 
-fn spawn_sessions(ctx: egui::Context, tx: Sender<Update>, codex_service: CodexServiceHandle) {
+fn spawn_sessions(
+    ctx: egui::Context,
+    tx: Sender<Update>,
+    codex_service: CodexServiceHandle,
+    agy_accounts: Arc<Mutex<Vec<String>>>,
+) {
     std::thread::Builder::new()
         .name("sessoes".into())
         .spawn(move || {
@@ -338,9 +367,11 @@ fn spawn_sessions(ctx: egui::Context, tx: Sender<Update>, codex_service: CodexSe
                     .or_else(codex_tokens::codex_dir)
                     .map(|dir| codex_cache.scan(&dir))
                     .unwrap_or_default();
-                let agy_paths = agy_sessions::db_paths();
-                let antigravity = agy_sessions::read_all(&agy_paths);
+                let agy_ids = agy_accounts.lock().map(|g| g.clone()).unwrap_or_default();
+                let agy_entries = agy_sessions::db_paths_all(&agy_ids);
+                let antigravity = agy_sessions::read_all_with_accounts(&agy_entries);
                 if let Ok(threads) = &antigravity {
+                    let agy_paths: Vec<PathBuf> = agy_entries.into_iter().map(|(_, p)| p).collect();
                     other_tokens.extend(agy_cache.scan(&agy_paths, threads));
                 }
                 let codex = list_codex_threads(
@@ -441,7 +472,8 @@ mod tests {
         workers.refresh_usage();
         workers.set_codex_binary(None);
         workers.load_codex_skills(PathBuf::from("C:/proj"), 1);
-        workers.notify_agy_turn_done();
+        workers.notify_agy_turn_done(None);
+        workers.set_agy_accounts(vec!["trabalho".into()]);
         workers.set_usage_interval(10);
         workers.set_github_active(Some(PathBuf::from("C:/proj")), Some("main".into()), true);
         workers.set_github_focused(true);

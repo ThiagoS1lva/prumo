@@ -29,6 +29,7 @@ fn processa_captura_real_do_acp_em_itens_e_eventos() {
         None,
         None,
         "default".into(),
+        None,
     );
     backend.phase = Phase::Ready;
 
@@ -92,6 +93,7 @@ fn entrar_e_sair_de_acesso_total_marca_reinicio() {
         None,
         None,
         "bypassPermissions".into(),
+        None,
     );
     assert!(backend.skip_permissions);
     // Com processo desligado, mudar o modo apenas atualiza o modo.
@@ -253,6 +255,7 @@ fn choice_backend() -> AcpBackend {
         None,
         None,
         "default".into(),
+        None,
     );
     backend.phase = Phase::Ready;
     backend

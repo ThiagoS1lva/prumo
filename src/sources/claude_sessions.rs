@@ -305,6 +305,7 @@ pub fn parse_file(id: &str, mut reader: impl BufRead, modified: DateTime<Utc>) -
 
     let thread = Thread {
         provider: Provider::Claude,
+        account_id: None,
         id: id.to_string(),
         title: title
             .or(first_prompt)

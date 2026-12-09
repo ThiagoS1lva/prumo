@@ -1,6 +1,7 @@
 //! Estado do app e o loop de desenho. Os painéis ficam em `ui/`.
 
 mod actions;
+mod agy_actions;
 mod chats;
 pub mod mcp_login;
 #[cfg(test)]
@@ -235,6 +236,13 @@ pub enum Action {
     CheckAppUpdate,
     DownloadAppUpdate,
     ApplyUpdate,
+    AddAgyAccount(String),
+    RemoveAgyAccount(String),
+    SetAgyDefaultAccount(Option<String>),
+    #[allow(dead_code)]
+    SetProjectAgyAccount(PathBuf, Option<String>),
+    SetChatAgyAccount(String, Option<String>),
+    AgyAccountLogin(Option<String>),
 }
 
 /// Última leitura do Git de um projeto.
@@ -281,6 +289,8 @@ pub struct PrumoApp {
     pub views: Vec<ProjectView>,
     pub suggestions: Vec<Suggestion>,
     pub usage: HashMap<Provider, UsageState>,
+    /// Cotas das contas extras do Antigravity (indexadas pelo `id` da conta).
+    pub agy_account_usage: HashMap<String, UsageState>,
     /// Estado do Git local por pasta de projeto (`config.projects[].path`).
     pub git: HashMap<PathBuf, GitEntry>,
     /// Estado do GitHub (PR e CI) por pasta de projeto.
@@ -399,6 +409,7 @@ impl PrumoApp {
             config.github_enabled,
             config.github_refresh_minutes,
             probe_dir.clone(),
+            config.agy_account_ids(),
         );
         Self::with_workers(&cc.egui_ctx, config, probe_dir, workers)
     }
@@ -442,6 +453,7 @@ impl PrumoApp {
             views: Vec::new(),
             suggestions: Vec::new(),
             usage: HashMap::new(),
+            agy_account_usage: HashMap::new(),
             git: HashMap::new(),
             github: HashMap::new(),
             workspace: Default::default(),

@@ -322,6 +322,7 @@ impl PrumoApp {
                     self.config.agy_model.clone(),
                     self.config.agy_effort.clone(),
                     self.config.agy_permission_mode.clone(),
+                    thread.account_id.clone(),
                 ),
             };
             self.apply_project_mcp(&mut session);
@@ -361,14 +362,18 @@ impl PrumoApp {
                 self.config.effort.clone(),
                 self.config.permission_mode.clone(),
             ),
-            Provider::Antigravity => ChatSession::new_antigravity(
-                id.clone(),
-                cwd,
-                true,
-                self.config.agy_model.clone(),
-                self.config.agy_effort.clone(),
-                self.config.agy_permission_mode.clone(),
-            ),
+            Provider::Antigravity => {
+                let account = self.config.effective_agy_account(&cwd);
+                ChatSession::new_antigravity(
+                    id.clone(),
+                    cwd,
+                    true,
+                    self.config.agy_model.clone(),
+                    self.config.agy_effort.clone(),
+                    self.config.agy_permission_mode.clone(),
+                    account,
+                )
+            }
             Provider::Codex => ChatSession::new_codex(
                 id.clone(),
                 cwd,

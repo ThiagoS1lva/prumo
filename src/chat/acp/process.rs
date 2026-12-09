@@ -31,21 +31,16 @@ impl AcpProcess {
     pub(super) fn spawn(
         cwd: &Path,
         skip_permissions: bool,
+        account_id: Option<&str>,
         ctx: &egui::Context,
     ) -> anyhow::Result<Self> {
         let mut cmd = Command::new(crate::sources::probe::resolve_binary("agy"));
-        cmd.arg("acp");
-        if skip_permissions {
-            cmd.arg("--dangerously-skip-permissions");
-        }
-        // Evita que o auto-updater do `agy` rode em paralelo durante a sessão ACP.
-        for (k, _) in std::env::vars_os() {
-            if k.eq_ignore_ascii_case("AGY_CLI_DISABLE_AUTO_UPDATE") {
-                cmd.env_remove(&k);
-            }
-        }
-        cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "1")
-            .current_dir(cwd)
+        cmd.args(crate::sources::agy_accounts::acp_args(
+            account_id,
+            skip_permissions,
+        ));
+        crate::sources::agy_accounts::configure_acp_env(&mut cmd, account_id);
+        cmd.current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

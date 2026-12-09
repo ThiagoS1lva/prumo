@@ -459,6 +459,58 @@ impl PrumoApp {
                                 can_switch_provider,
                             },
                         );
+                        if provider == Provider::Antigravity && !self.config.agy_accounts.is_empty()
+                        {
+                            let chat_acc = self
+                                .chats
+                                .get(id)
+                                .and_then(|c| c.agy_account.clone())
+                                .or_else(|| {
+                                    self.threads
+                                        .iter()
+                                        .find(|t| {
+                                            t.provider == Provider::Antigravity && t.id == id
+                                        })
+                                        .and_then(|t| t.account_id.clone())
+                                });
+                            let acc_label = self.config.agy_account_label(chat_acc.as_deref());
+                            if can_switch_provider {
+                                let mut chosen = None;
+                                egui::ComboBox::from_id_salt(("agy_acc_picker", id))
+                                    .selected_text(&acc_label)
+                                    .width(110.0)
+                                    .show_ui(ui, |ui| {
+                                        let def = lang.t("Padrão", "Default");
+                                        if ui
+                                            .selectable_label(chat_acc.is_none(), def)
+                                            .clicked()
+                                        {
+                                            chosen = Some(None);
+                                        }
+                                        for a in &self.config.agy_accounts {
+                                            if ui
+                                                .selectable_label(
+                                                    chat_acc.as_deref() == Some(a.id.as_str()),
+                                                    &a.label,
+                                                )
+                                                .clicked()
+                                            {
+                                                chosen = Some(Some(a.id.clone()));
+                                            }
+                                        }
+                                    });
+                                if let Some(new_acc) = chosen {
+                                    self.actions
+                                        .push(Action::SetChatAgyAccount(id.into(), new_acc));
+                                }
+                            } else {
+                                ui.label(
+                                    RichText::new(acc_label)
+                                        .size(11.5)
+                                        .color(style::TEXT_MUTED),
+                                );
+                            }
+                        }
                     });
                 });
             });

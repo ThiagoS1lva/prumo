@@ -10,6 +10,7 @@ use crate::model::Provider;
 fn conversa() -> Thread {
     Thread {
         provider: Provider::Codex,
+        account_id: None,
         id: "conversa-1".into(),
         title: "Conversa de exemplo".into(),
         cwd: "C:/projeto-exemplo".into(),

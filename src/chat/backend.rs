@@ -110,6 +110,8 @@ pub struct SessionConfig {
     pub mcp_disabled: Vec<String>,
     /// Servidores MCP do Antigravity (desabilitados globalmente) injetados neste projeto (ACP `mcpServers`).
     pub mcp_enabled: Vec<String>,
+    /// Conta isolada do Antigravity (`None` = conta padrão).
+    pub agy_account: Option<String>,
     pub skill: Option<super::codex_protocol::SkillInvocation>,
 }
 

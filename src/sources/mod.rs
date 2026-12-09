@@ -3,6 +3,7 @@
 //! Regra do repo: nada aqui lê ou usa tokens OAuth. Veja `CLAUDE.md`.
 
 pub mod account;
+pub mod agy_accounts;
 mod agy_cost;
 pub mod agy_images;
 pub mod agy_sessions;

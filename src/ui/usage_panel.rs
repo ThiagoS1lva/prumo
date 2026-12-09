@@ -43,7 +43,12 @@ impl PrumoApp {
                         {
                             self.actions.push(Action::RefreshUsage);
                         }
-                        let latest = self.usage.values().filter_map(|s| s.at).max();
+                        let latest = self
+                            .usage
+                            .values()
+                            .chain(self.agy_account_usage.values())
+                            .filter_map(|s| s.at)
+                            .max();
                         if let Some(at) = latest {
                             let ago = time_fmt::compact_since_for(lang, at, now);
                             let text = i18n::usage::short_ago(lang, &ago);
@@ -55,15 +60,39 @@ impl PrumoApp {
                     }
                 });
 
+                let has_extra_agy = !self.config.agy_accounts.is_empty();
+                let mut entries: Vec<(Provider, String, Option<&crate::app::UsageState>)> =
+                    Vec::new();
                 for provider in Provider::ALL {
+                    let title = if provider == Provider::Antigravity && has_extra_agy {
+                        format!(
+                            "{} · {}",
+                            provider.label(),
+                            lang.t("Padrão", "Default")
+                        )
+                    } else {
+                        provider.label().to_string()
+                    };
+                    entries.push((provider, title, self.usage.get(&provider)));
+                    if provider == Provider::Antigravity {
+                        for acc in &self.config.agy_accounts {
+                            entries.push((
+                                Provider::Antigravity,
+                                format!("{} · {}", provider.label(), acc.label),
+                                self.agy_account_usage.get(&acc.id),
+                            ));
+                        }
+                    }
+                }
+
+                for (provider, title, state) in entries {
                     ui.add_space(6.0);
-                    let state = self.usage.get(&provider);
                     let header = ui.horizontal(|ui| {
                         let (rect, _) =
                             ui.allocate_exact_size(egui::Vec2::splat(13.0), Sense::hover());
                         widgets::paint_logo(ui, provider, rect);
                         ui.label(
-                            RichText::new(provider.label())
+                            RichText::new(&title)
                                 .size(12.5)
                                 .color(style::TEXT_SECONDARY),
                         );

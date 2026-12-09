@@ -65,6 +65,7 @@ pub fn parse_page(value: Value) -> Result<(Vec<Thread>, Option<String>), SourceE
                 .unwrap_or_else(|| thread.preview.trim());
             Some(Thread {
                 provider: Provider::Codex,
+                account_id: None,
                 id: thread.id,
                 title: if title.is_empty() {
                     "Conversa Codex"

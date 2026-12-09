@@ -138,17 +138,36 @@ impl PrumoApp {
     fn sidebar_footer(&mut self, ui: &mut egui::Ui) {
         use crate::model::Provider;
         use crate::ui::sidebar_quota::{self, UsageView};
-        let view = |p: Provider| match self.usage.get(&p).and_then(|s| s.result.as_ref()) {
-            Some(Ok(u)) => UsageView::Ready(u),
-            Some(Err(_)) => UsageView::Failed,
-            None => UsageView::Loading,
+        fn view_state(state: Option<&crate::app::UsageState>) -> UsageView<'_> {
+            match state.and_then(|s| s.result.as_ref()) {
+                Some(Ok(u)) => UsageView::Ready(u),
+                Some(Err(_)) => UsageView::Failed,
+                None => UsageView::Loading,
+            }
+        }
+        let selected = self.selected();
+        let active_agy_account = match selected {
+            Some((Provider::Antigravity, id)) => self
+                .chats
+                .get(id)
+                .and_then(|c| c.agy_account.as_deref())
+                .or_else(|| {
+                    self.threads
+                        .iter()
+                        .find(|t| t.provider == Provider::Antigravity && t.id == *id)
+                        .and_then(|t| t.account_id.as_deref())
+                }),
+            _ => self.config.agy_default_account.as_deref(),
+        };
+        let agy_state = match active_agy_account {
+            Some(acc_id) => self.agy_account_usage.get(acc_id),
+            None => self.usage.get(&Provider::Antigravity),
         };
         let (claude, agy, codex) = (
-            view(Provider::Claude),
-            view(Provider::Antigravity),
-            view(Provider::Codex),
+            view_state(self.usage.get(&Provider::Claude)),
+            view_state(agy_state),
+            view_state(self.usage.get(&Provider::Codex)),
         );
-        let selected = self.selected();
         let active = style::active_provider(selected.map(|(p, _)| *p), self.config.last_provider);
         let agy_model = match selected {
             Some((Provider::Antigravity, id)) => self.chats.get(id).and_then(|c| c.model.clone()),

@@ -138,6 +138,7 @@ pub fn claude_logout(cwd: &Path) -> Result<(), SourceError> {
 
 /// `agy acp --login` num console próprio: abre o login oficial do Google no navegador e encerra ao
 /// concluir. Bloqueia até o console fechar; chame numa thread.
+#[allow(dead_code)]
 pub fn agy_login_for(lang: Language, cwd: &Path) -> Result<(), SourceError> {
     let mut cmd = Command::new(probe::resolve_binary("agy"));
     cmd.args(["acp", "--login"]).current_dir(cwd);

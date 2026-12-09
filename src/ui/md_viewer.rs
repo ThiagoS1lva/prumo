@@ -313,20 +313,30 @@ fn mode_chip(ui: &mut egui::Ui, label: &str, active: bool, on_click: impl FnOnce
 
 /// Lista os artefatos `.md` de uma conversa do Antigravity (ordenados do mais recente ao mais antigo).
 pub fn conversation_artifacts(conversation_id: &str) -> Vec<PathBuf> {
-    let Some(home) = directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf()) else {
-        return Vec::new();
-    };
+    conversation_artifacts_for(conversation_id, None)
+}
+
+/// Lista os artefatos `.md` de uma conversa do Antigravity na conta informada (`None` = padrão).
+pub fn conversation_artifacts_for(conversation_id: &str, account_id: Option<&str>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(id) = account_id {
+        dirs.push(crate::sources::agy_accounts::account_brain_dir(id).join(conversation_id));
+    } else if let Some(home) = directories::BaseDirs::new().map(|d| d.home_dir().to_path_buf()) {
+        dirs.push(
+            home.join(".gemini")
+                .join("antigravity-cli")
+                .join("brain")
+                .join(conversation_id),
+        );
+        dirs.push(
+            home.join(".gemini")
+                .join("antigravity")
+                .join("brain")
+                .join(conversation_id),
+        );
+    }
     let mut found: Vec<(SystemTime, PathBuf)> = Vec::new();
-    for base in [
-        home.join(".gemini")
-            .join("antigravity-cli")
-            .join("brain")
-            .join(conversation_id),
-        home.join(".gemini")
-            .join("antigravity")
-            .join("brain")
-            .join(conversation_id),
-    ] {
+    for base in dirs {
         let Ok(entries) = std::fs::read_dir(&base) else {
             continue;
         };

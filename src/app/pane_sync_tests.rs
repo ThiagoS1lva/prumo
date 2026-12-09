@@ -9,6 +9,7 @@ use crate::model::{Provider, Thread};
 fn conversa(provider: Provider, id: &str) -> Thread {
     Thread {
         provider,
+        account_id: None,
         id: id.into(),
         title: format!("Conversa {id}"),
         cwd: "C:/projeto-exemplo".into(),

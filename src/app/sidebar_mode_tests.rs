@@ -189,6 +189,7 @@ fn com_projeto() -> (egui::Context, PrumoApp) {
         collapsed: false,
         threads: vec![Thread {
             provider: Provider::Claude,
+            account_id: None,
             id: "conversa-exemplo".to_string(),
             title: "Conversa de exemplo".to_string(),
             cwd: pasta,

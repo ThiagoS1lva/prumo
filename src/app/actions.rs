@@ -334,14 +334,18 @@ impl PrumoApp {
                             self.config.effort.clone(),
                             self.config.permission_mode.clone(),
                         ),
-                        Provider::Antigravity => ChatSession::new_antigravity(
-                            id.clone(),
-                            old.cwd,
-                            true,
-                            self.config.agy_model.clone(),
-                            self.config.agy_effort.clone(),
-                            self.config.agy_permission_mode.clone(),
-                        ),
+                        Provider::Antigravity => {
+                            let account = self.config.effective_agy_account(&old.cwd);
+                            ChatSession::new_antigravity(
+                                id.clone(),
+                                old.cwd,
+                                true,
+                                self.config.agy_model.clone(),
+                                self.config.agy_effort.clone(),
+                                self.config.agy_permission_mode.clone(),
+                                account,
+                            )
+                        }
                         Provider::Codex => ChatSession::new_codex(
                             id.clone(),
                             old.cwd,
@@ -392,14 +396,18 @@ impl PrumoApp {
                                     self.config.effort.clone(),
                                     self.config.permission_mode.clone(),
                                 ),
-                                Provider::Antigravity => ChatSession::new_antigravity(
-                                    id.clone(),
-                                    old.cwd,
-                                    true,
-                                    model.clone(),
-                                    self.config.agy_effort.clone(),
-                                    self.config.agy_permission_mode.clone(),
-                                ),
+                                Provider::Antigravity => {
+                                    let account = self.config.effective_agy_account(&old.cwd);
+                                    ChatSession::new_antigravity(
+                                        id.clone(),
+                                        old.cwd,
+                                        true,
+                                        model.clone(),
+                                        self.config.agy_effort.clone(),
+                                        self.config.agy_permission_mode.clone(),
+                                        account,
+                                    )
+                                }
                                 Provider::Codex => ChatSession::new_codex(
                                     id.clone(),
                                     old.cwd,
@@ -775,6 +783,12 @@ impl PrumoApp {
                                 .err();
                     }
                 }
+                Action::AddAgyAccount(label) => self.add_agy_account(label),
+                Action::RemoveAgyAccount(id) => self.remove_agy_account(&id),
+                Action::SetAgyDefaultAccount(acc) => self.set_agy_default_account(acc),
+                Action::SetProjectAgyAccount(p, acc) => self.set_project_agy_account(p, acc),
+                Action::SetChatAgyAccount(id, acc) => self.set_chat_agy_account(id, acc),
+                Action::AgyAccountLogin(acc) => self.start_agy_account_login(acc, ctx),
             }
         }
     }

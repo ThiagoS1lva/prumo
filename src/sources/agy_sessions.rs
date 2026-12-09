@@ -32,12 +32,46 @@ pub fn db_paths() -> Vec<PathBuf> {
     paths
 }
 
+/// Bancos da conta padrão (`None`) ou de uma conta isolada (`Some(id)`).
+pub fn db_paths_for_account(account_id: Option<&str>) -> Vec<PathBuf> {
+    match account_id {
+        None => db_paths(),
+        Some(id) => {
+            let p = super::agy_accounts::account_db_path(id);
+            if p.is_file() { vec![p] } else { Vec::new() }
+        }
+    }
+}
+
+/// Todos os bancos do Antigravity: conta padrão (`None`) + contas extras (`Some(id)`).
+pub fn db_paths_all(account_ids: &[String]) -> Vec<(Option<String>, PathBuf)> {
+    let mut out: Vec<(Option<String>, PathBuf)> =
+        db_paths().into_iter().map(|p| (None, p)).collect();
+    for id in account_ids {
+        let p = super::agy_accounts::account_db_path(id);
+        if p.is_file() {
+            out.push((Some(id.clone()), p));
+        }
+    }
+    out
+}
+
 /// Lê todos os bancos e junta as conversas, ficando com a versão mais recente de cada ID.
+#[allow(dead_code)]
 pub fn read_all(paths: &[PathBuf]) -> Result<Vec<Thread>, SourceError> {
+    let entries: Vec<(Option<String>, PathBuf)> =
+        paths.iter().cloned().map(|p| (None, p)).collect();
+    read_all_with_accounts(&entries)
+}
+
+/// Lê todos os bancos (padrão + contas extras), marcando `Thread::account_id` pela origem.
+pub fn read_all_with_accounts(
+    entries: &[(Option<String>, PathBuf)],
+) -> Result<Vec<Thread>, SourceError> {
     let mut by_id: HashMap<String, Thread> = HashMap::new();
     let mut errors = Vec::new();
-    for path in paths {
-        match read_db(path) {
+    for (account_id, path) in entries {
+        match read_db_with_account(path, account_id.clone()) {
             Ok(threads) => {
                 for t in threads {
                     match by_id.get(&t.id) {
@@ -90,16 +124,24 @@ pub fn last_modified_time(paths: &[PathBuf], conversation_id: &str) -> Option<St
     latest.map(|(_, raw)| raw)
 }
 
+#[allow(dead_code)]
 pub fn read_db(path: &Path) -> rusqlite::Result<Vec<Thread>> {
+    read_db_with_account(path, None)
+}
+
+pub fn read_db_with_account(
+    path: &Path,
+    account_id: Option<String>,
+) -> rusqlite::Result<Vec<Thread>> {
     let conn = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     conn.busy_timeout(std::time::Duration::from_secs(2))?;
-    read_conn(&conn)
+    read_conn(&conn, account_id)
 }
 
-fn read_conn(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
+fn read_conn(conn: &Connection, account_id: Option<String>) -> rusqlite::Result<Vec<Thread>> {
     // nesting_depth > 0 são subagentes; step_count = 0 são conversas vazias criadas por session/new.
     let mut stmt = conn.prepare(
         "SELECT conversation_id, title, preview, last_modified_time, workspace_uris
@@ -127,6 +169,7 @@ fn read_conn(conn: &Connection) -> rusqlite::Result<Vec<Thread>> {
         };
         threads.push(Thread {
             provider: Provider::Antigravity,
+            account_id: account_id.clone(),
             id,
             title: pick_title(&title, &preview),
             cwd,
@@ -226,9 +269,10 @@ mod tests {
 
     #[test]
     fn le_conversas_ignorando_subagentes_e_sem_pasta() {
-        let mut threads = read_conn(&db_de_teste()).unwrap();
+        let mut threads = read_conn(&db_de_teste(), Some("trabalho".into())).unwrap();
         threads.sort_by(|a, b| a.id.cmp(&b.id));
         assert_eq!(threads.len(), 2);
+        assert_eq!(threads[0].account_id.as_deref(), Some("trabalho"));
 
         assert_eq!(threads[0].title, "Gerenciamento de Favelas");
         assert_eq!(

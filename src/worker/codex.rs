@@ -1,5 +1,6 @@
 //! Workers de cotas, catálogo e sessões do Codex via app-server.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -8,7 +9,7 @@ use chrono::Utc;
 use crossbeam_channel::{Receiver, Sender};
 use eframe::egui;
 
-use crate::model::{Provider, ProviderUsage, Thread};
+use crate::model::{Provider, ProviderUsage, Thread, UsageKey};
 use crate::sources::{SourceError, agy_usage, claude_usage};
 
 use super::{CodexCatalogCmd, Update, UsageCmd};
@@ -29,23 +30,26 @@ pub(super) fn spawn_usage(
     refresh_minutes: u64,
     probe_dir: PathBuf,
     codex_service: CodexServiceHandle,
+    mut agy_accounts: Vec<String>,
 ) {
     let minutes = |m: u64| Duration::from_secs(m.max(1) * 60);
     let mut interval = minutes(refresh_minutes);
     let agy_cooldown = Duration::from_secs(60);
-    let probe_one = |provider: Provider, tx: Sender<Update>, ctx: egui::Context, dir: PathBuf| {
+    let probe_one = |key: UsageKey, tx: Sender<Update>, ctx: egui::Context, dir: PathBuf| {
         std::thread::spawn(move || {
-            let _ = tx.send(Update::UsageStarted(provider));
+            let _ = tx.send(Update::UsageStarted(key.clone()));
             ctx.request_repaint();
-            let result = match provider {
+            let result = match key.provider {
                 Provider::Claude => claude_usage::fetch(&dir),
-                Provider::Antigravity => agy_usage::fetch(&dir),
+                Provider::Antigravity => {
+                    agy_usage::fetch_for_account(&dir, key.account_id.as_deref())
+                }
                 Provider::Codex => Err(crate::sources::SourceError::new(
                     "Falha interna ao sondar a cota do Codex",
                 )),
             };
             let _ = tx.send(Update::Usage {
-                provider,
+                key,
                 result,
                 at: Utc::now(),
             });
@@ -55,13 +59,23 @@ pub(super) fn spawn_usage(
     std::thread::Builder::new()
         .name("cotas".into())
         .spawn(move || {
+            let mut last_agy: HashMap<Option<String>, Instant> = HashMap::new();
             loop {
-                let mut last_agy = std::time::Instant::now();
-                let handles: Vec<_> = [Provider::Claude, Provider::Antigravity]
+                let now = Instant::now();
+                last_agy.insert(None, now);
+                for id in &agy_accounts {
+                    last_agy.insert(Some(id.clone()), now);
+                }
+                let mut keys = vec![
+                    UsageKey::provider(Provider::Claude),
+                    UsageKey::provider(Provider::Antigravity),
+                ];
+                keys.extend(agy_accounts.iter().cloned().map(UsageKey::agy_account));
+                let handles: Vec<_> = keys
                     .into_iter()
-                    .map(|provider| probe_one(provider, tx.clone(), ctx.clone(), probe_dir.clone()))
+                    .map(|key| probe_one(key, tx.clone(), ctx.clone(), probe_dir.clone()))
                     .collect();
-                let _ = tx.send(Update::UsageStarted(Provider::Codex));
+                let _ = tx.send(Update::UsageStarted(UsageKey::provider(Provider::Codex)));
                 ctx.request_repaint();
                 if let Some(update) = read_codex_models(&codex_service, &probe_dir, &ctx) {
                     let _ = tx.send(update);
@@ -69,7 +83,7 @@ pub(super) fn spawn_usage(
                 }
                 let codex_result = poll_codex_usage(&codex_service, &probe_dir, &ctx);
                 let _ = tx.send(Update::Usage {
-                    provider: Provider::Codex,
+                    key: UsageKey::provider(Provider::Codex),
                     result: codex_result,
                     at: Utc::now(),
                 });
@@ -89,20 +103,26 @@ pub(super) fn spawn_usage(
                     };
                     match refresh_rx.recv_timeout(wait) {
                         Ok(UsageCmd::Now) => refresh_now = true,
-                        Ok(UsageCmd::AntigravityTurnDone) => {
-                            if last_agy.elapsed() >= agy_cooldown {
-                                last_agy = std::time::Instant::now();
-                                let _ = probe_one(
-                                    Provider::Antigravity,
-                                    tx.clone(),
-                                    ctx.clone(),
-                                    probe_dir.clone(),
-                                );
+                        Ok(UsageCmd::SetAgyAccounts(ids)) => {
+                            agy_accounts = ids;
+                            refresh_now = true;
+                        }
+                        Ok(UsageCmd::AntigravityTurnDone(account_id)) => {
+                            let ready = last_agy
+                                .get(&account_id)
+                                .is_none_or(|t| t.elapsed() >= agy_cooldown);
+                            if ready {
+                                last_agy.insert(account_id.clone(), Instant::now());
+                                let key = match account_id {
+                                    Some(id) => UsageKey::agy_account(id),
+                                    None => UsageKey::provider(Provider::Antigravity),
+                                };
+                                let _ = probe_one(key, tx.clone(), ctx.clone(), probe_dir.clone());
                             }
                         }
                         Ok(UsageCmd::Interval(m)) => {
                             interval = minutes(m);
-                            deadline = std::time::Instant::now() + interval;
+                            deadline = Instant::now() + interval;
                         }
                         Err(crossbeam_channel::RecvTimeoutError::Timeout) => break,
                         Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,

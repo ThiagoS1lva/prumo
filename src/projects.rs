@@ -181,6 +181,7 @@ mod tests {
         let base = Utc.with_ymd_and_hms(2026, 12, 1, 12, 0, 0).unwrap();
         Thread {
             provider: Provider::Claude,
+            account_id: None,
             id: id.into(),
             title: id.into(),
             cwd: PathBuf::from(cwd),
@@ -198,6 +199,7 @@ mod tests {
             mcp_disabled: Vec::new(),
             mcp_enabled: Vec::new(),
             github: None,
+            agy_account: None,
         }
     }
 
