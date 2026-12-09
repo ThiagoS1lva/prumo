@@ -61,8 +61,12 @@ impl PrumoApp {
                 });
 
                 let has_extra_agy = !self.config.agy_accounts.is_empty();
-                let mut entries: Vec<(Provider, String, Option<&crate::app::UsageState>)> =
-                    Vec::new();
+                let mut entries: Vec<(
+                    Provider,
+                    Option<&str>,
+                    String,
+                    Option<&crate::app::UsageState>,
+                )> = Vec::new();
                 for provider in Provider::ALL {
                     let title = if provider == Provider::Antigravity && has_extra_agy {
                         format!(
@@ -73,11 +77,12 @@ impl PrumoApp {
                     } else {
                         provider.label().to_string()
                     };
-                    entries.push((provider, title, self.usage.get(&provider)));
+                    entries.push((provider, None, title, self.usage.get(&provider)));
                     if provider == Provider::Antigravity {
                         for acc in &self.config.agy_accounts {
                             entries.push((
                                 Provider::Antigravity,
+                                Some(acc.id.as_str()),
                                 format!("{} · {}", provider.label(), acc.label),
                                 self.agy_account_usage.get(&acc.id),
                             ));
@@ -85,7 +90,7 @@ impl PrumoApp {
                     }
                 }
 
-                for (provider, title, state) in entries {
+                for (provider, account_id, title, state) in entries {
                     ui.add_space(6.0);
                     let header = ui.horizontal(|ui| {
                         let (rect, _) =
@@ -136,7 +141,15 @@ impl PrumoApp {
                                                 ),
                                             }
                                         });
-                                    widgets::usage_bar(ui, provider, group.name.as_deref(), window, now, extra.as_deref());
+                                    widgets::usage_bar(
+                                        ui,
+                                        provider,
+                                        account_id,
+                                        group.name.as_deref(),
+                                        window,
+                                        now,
+                                        extra.as_deref(),
+                                    );
                                 }
                             }
                         }

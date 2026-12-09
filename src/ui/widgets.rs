@@ -527,6 +527,7 @@ Aguardando sua resposta",
 pub fn usage_bar(
     ui: &mut Ui,
     provider: Provider,
+    account: Option<&str>,
     group: Option<&str>,
     window: &UsageWindow,
     now: DateTime<Utc>,
@@ -544,7 +545,7 @@ pub fn usage_bar(
     let pace = pace::compute(window, now);
     let remaining = (100.0 - window.used_percent).clamp(0.0, 100.0);
     let anim_frac = ui.ctx().animate_value_with_time(
-        ui.make_persistent_id(("usage_bar", provider, group, &window.label)),
+        ui.make_persistent_id(("usage_bar", provider, account, group, &window.label)),
         remaining as f32 / 100.0,
         0.22,
     );
@@ -724,5 +725,72 @@ mod anchor_tests {
                 assert!(p.y + h <= b.bottom(), "{p:?}");
             }
         }
+    }
+
+    #[test]
+    fn barras_de_contas_diferentes_nao_compartilham_animacao() {
+        let ctx = eframe::egui::Context::default();
+        let now = chrono::Utc::now();
+        let w_default = crate::model::UsageWindow {
+            label: "Semanal".into(),
+            kind: crate::model::WindowKind::Weekly,
+            used_percent: 76.0,
+            resets_at: None,
+            not_started: false,
+        };
+        let w_other = crate::model::UsageWindow {
+            label: "Semanal".into(),
+            kind: crate::model::WindowKind::Weekly,
+            used_percent: 0.0,
+            resets_at: None,
+            not_started: false,
+        };
+        let mut id_default = None;
+        let mut id_other = None;
+        for step in 0..4 {
+            let input = eframe::egui::RawInput {
+                time: Some(step as f64 * 0.5),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                super::usage_bar(
+                    ui,
+                    crate::model::Provider::Antigravity,
+                    None,
+                    Some("Gemini"),
+                    &w_default,
+                    now,
+                    None,
+                );
+                super::usage_bar(
+                    ui,
+                    crate::model::Provider::Antigravity,
+                    Some("conta-b"),
+                    Some("Gemini"),
+                    &w_other,
+                    now,
+                    None,
+                );
+                id_default = Some(ui.make_persistent_id((
+                    "usage_bar",
+                    crate::model::Provider::Antigravity,
+                    Option::<&str>::None,
+                    Some("Gemini"),
+                    "Semanal",
+                )));
+                id_other = Some(ui.make_persistent_id((
+                    "usage_bar",
+                    crate::model::Provider::Antigravity,
+                    Some("conta-b"),
+                    Some("Gemini"),
+                    "Semanal",
+                )));
+            });
+            out.textures_delta.clear();
+        }
+        let v_default = ctx.animate_value_with_time(id_default.unwrap(), 0.24, 0.22);
+        let v_other = ctx.animate_value_with_time(id_other.unwrap(), 1.0, 0.22);
+        assert!((v_default - 0.24).abs() < 0.01, "default={v_default}");
+        assert!((v_other - 1.0).abs() < 0.01, "other={v_other}");
     }
 }
