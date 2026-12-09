@@ -194,6 +194,7 @@ pub enum Action {
     CloseChanges,
     /// Relê o Git do projeto agora.
     RefreshGit(PathBuf),
+    PushGit(PathBuf, crate::sources::git::PushRequest),
     /// Relê PR e CI do projeto agora (botão "Atualizar" no card do GitHub).
     RefreshGithub(PathBuf),
     ToggleGithubEnabled,
@@ -245,6 +246,27 @@ pub enum Action {
     AgyAccountLogin(Option<String>),
 }
 
+pub(crate) struct GitPushEntry {
+    pub(crate) request: crate::sources::git::PushRequest,
+    pub(crate) result: Option<Result<(), crate::sources::SourceError>>,
+}
+
+impl GitPushEntry {
+    pub(crate) fn result_for(
+        &self,
+        git: &crate::sources::git::GitStatus,
+    ) -> Option<&Result<(), SourceError>> {
+        if git.branch.as_ref() == Some(&self.request.branch)
+            && git.head_oid.as_ref() == Some(&self.request.oid)
+            && git.upstream.as_ref() == Some(&self.request.upstream)
+        {
+            self.result.as_ref()
+        } else {
+            None
+        }
+    }
+}
+
 /// Última leitura do Git de um projeto.
 pub struct GitEntry {
     /// `Ok(None)`: a pasta não é um repositório Git.
@@ -293,6 +315,7 @@ pub struct PrumoApp {
     pub agy_account_usage: HashMap<String, UsageState>,
     /// Estado do Git local por pasta de projeto (`config.projects[].path`).
     pub git: HashMap<PathBuf, GitEntry>,
+    pub(crate) git_push: HashMap<PathBuf, GitPushEntry>,
     /// Estado do GitHub (PR e CI) por pasta de projeto.
     pub github: HashMap<PathBuf, GithubState>,
     /// Painéis de conversa; a conversa selecionada é a do painel em foco (`selected()`).
@@ -456,6 +479,7 @@ impl PrumoApp {
             usage: HashMap::new(),
             agy_account_usage: HashMap::new(),
             git: HashMap::new(),
+            git_push: HashMap::new(),
             github: HashMap::new(),
             workspace: Default::default(),
             panes_restored: false,
@@ -590,6 +614,26 @@ impl PrumoApp {
                 .find(|t| t.id == id)
                 .map(|t| t.cwd.clone())
         })
+    }
+
+    fn start_git_push(&mut self, project: PathBuf, request: crate::sources::git::PushRequest) {
+        if !self.config.is_github_enabled_for(&project)
+            || self
+                .git_push
+                .get(&project)
+                .is_some_and(|push| push.result.is_none())
+        {
+            return;
+        }
+        if self.workers.push_git(project.clone(), request.clone()) {
+            self.git_push.insert(
+                project,
+                GitPushEntry {
+                    request,
+                    result: None,
+                },
+            );
+        }
     }
 
     /// Estado agregado do CI do projeto ativo, para o ponto colorido na barra de título.

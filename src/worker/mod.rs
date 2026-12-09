@@ -65,6 +65,10 @@ pub enum Update {
         result: Result<GitChanges, SourceError>,
         at: DateTime<Utc>,
     },
+    GitPushed {
+        path: PathBuf,
+        result: Result<(), SourceError>,
+    },
     /// Sondagem do GitHub iniciada para este projeto.
     GithubStarted(PathBuf),
     /// Estado do GitHub (PR da branch e execuções do Actions) de um projeto.
@@ -102,6 +106,7 @@ pub(super) enum CodexCatalogCmd {
 
 /// Pedidos para a thread do Git.
 pub(super) enum GitCmd {
+    Push(PathBuf, crate::sources::git::PushRequest),
     /// Pastas dos projetos; uma lista nova reconfigura o watcher e lê os projetos novos.
     SetProjects(Vec<PathBuf>),
     /// Reler o projeto que contém esta pasta (ex.: fim de turno de um chat nela).
@@ -319,6 +324,10 @@ impl Workers {
         let _ = self
             .github_cmds
             .send(GithubCmd::PushDetected { path, branch });
+    }
+
+    pub fn push_git(&self, path: PathBuf, request: crate::sources::git::PushRequest) -> bool {
+        self.git_cmds.send(GitCmd::Push(path, request)).is_ok()
     }
 }
 

@@ -214,6 +214,9 @@ impl PrumoApp {
                     self.workers.watch_git_changes(None);
                 }
                 Action::RefreshGit(project) => self.workers.refresh_git(project),
+                Action::PushGit(project, request) => {
+                    self.start_git_push(project, request);
+                }
                 Action::RefreshGithub(project) => {
                     let branch = self
                         .git

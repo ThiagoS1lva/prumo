@@ -1,7 +1,10 @@
 //! Card do GitHub no canto superior direito (mesmo visual do card de Cotas):
 //! mostra PR da branch, checks, review e últimas execuções do Actions do projeto selecionado.
 
+mod delivery;
+
 use chrono::Utc;
+use delivery::show_delivery;
 use eframe::egui::{
     self, Color32, CornerRadius, CursorIcon, Margin, RichText, Sense, Stroke, Vec2,
 };
@@ -158,7 +161,14 @@ impl PrumoApp {
 
             let Some(result) = state.and_then(|s| s.result.as_ref()) else {
                 if let Some(git) = git {
-                    show_delivery(ui, lang, git);
+                    show_delivery(
+                        ui,
+                        lang,
+                        git,
+                        self.git_push.get(&project),
+                        &project,
+                        &mut self.actions,
+                    );
                 }
                 ui.add_space(10.0);
                 ui.label(
@@ -174,11 +184,24 @@ impl PrumoApp {
             };
 
             let log_loading = self.gh_log_loading;
+            let pushed = git.is_some_and(|git| {
+                self.git_push
+                    .get(&project)
+                    .and_then(|entry| entry.result_for(git))
+                    .is_some_and(Result::is_ok)
+            });
             egui::ScrollArea::vertical()
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     if let Some(git) = git {
-                        show_delivery(ui, lang, git);
+                        show_delivery(
+                            ui,
+                            lang,
+                            git,
+                            self.git_push.get(&project),
+                            &project,
+                            &mut self.actions,
+                        );
                     }
                     match result {
                         Ok(snap) => {
@@ -188,6 +211,7 @@ impl PrumoApp {
                                 &project,
                                 snap,
                                 git,
+                                pushed,
                                 log_loading,
                                 now,
                                 &mut self.actions,
@@ -204,42 +228,6 @@ impl PrumoApp {
                 });
         });
     }
-}
-
-fn show_delivery(ui: &mut egui::Ui, lang: Language, git: &GitStatus) {
-    if git.upstream.is_none() || git.ahead + git.behind == 0 {
-        return;
-    }
-    ui.add_space(8.0);
-    style::card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let title = match (git.ahead, git.behind) {
-            (0, _) => lang
-                .t("Branch atrás do remoto", "Branch behind remote")
-                .to_owned(),
-            (_, 0) => i18n::commits_to_push(lang, git.ahead),
-            _ => lang.t("Branch divergente", "Branch diverged").to_owned(),
-        };
-        ui.label(RichText::new(title).strong());
-        if let Some(upstream) = &git.upstream {
-            ui.label(format!("{} {upstream}", lang.t("Destino", "Destination")));
-        }
-        if git.behind > 0 {
-            ui.label(match lang {
-                Language::PtBr => format!("{} a enviar · {} a trazer", git.ahead, git.behind),
-                Language::En => format!("{} to push · {} to pull", git.ahead, git.behind),
-            });
-        }
-        if !git.outgoing_commits.is_empty() {
-            egui::CollapsingHeader::new(lang.t("Ver commits", "View commits"))
-                .id_salt("outgoing_commits")
-                .show(ui, |ui| {
-                    for commit in &git.outgoing_commits {
-                        ui.label(commit);
-                    }
-                });
-        }
-    });
 }
 
 fn show_error(ui: &mut egui::Ui, lang: Language, err: &GithubError) {
@@ -261,6 +249,7 @@ fn show_snapshot(
     project: &std::path::Path,
     snap: &GithubSnapshot,
     git: Option<&GitStatus>,
+    pushed: bool,
     log_loading: Option<u64>,
     now: chrono::DateTime<Utc>,
     actions: &mut Vec<Action>,
@@ -291,6 +280,10 @@ fn show_snapshot(
             Some(CiState::Success) => (lang.t("CI passou", "CI passed"), style::GREEN),
             Some(CiState::Pending) => (lang.t("CI em andamento", "CI in progress"), style::AMBER),
             Some(CiState::Failure) => (lang.t("CI falhou", "CI failed"), style::RED),
+            None if pushed => (
+                lang.t("Aguardando CI", "Waiting for CI"),
+                style::TEXT_SECONDARY,
+            ),
             None => (
                 lang.t("Sem resultado de CI", "No CI result"),
                 style::TEXT_SECONDARY,
@@ -329,7 +322,7 @@ fn show_snapshot(
             ui.add_space(4.0);
             if style::ghost_button(
                 ui,
-                RichText::new(lang.t("Pedir ao agente para abrir o PR", "Ask agent to open PR"))
+                RichText::new(lang.t("Preparar PR no chat", "Draft PR in chat"))
                     .size(11.5)
                     .color(style::TEXT_SECONDARY),
             )

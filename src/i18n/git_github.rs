@@ -2,6 +2,15 @@
 
 use super::Language;
 
+pub fn push_button(lang: Language, commits: u32) -> String {
+    match (lang, commits) {
+        (Language::PtBr, 1) => "Enviar 1 commit".into(),
+        (Language::PtBr, n) => format!("Enviar {n} commits"),
+        (Language::En, 1) => "Push 1 commit".into(),
+        (Language::En, n) => format!("Push {n} commits"),
+    }
+}
+
 pub fn commits_to_push(lang: Language, commits: u32) -> String {
     match (lang, commits) {
         (Language::PtBr, 1) => "1 commit para enviar".into(),

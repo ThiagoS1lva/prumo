@@ -5,6 +5,8 @@
 //! O formato porcelain v2 é estável e não é traduzido, ao contrário das mensagens de erro do `git`.
 
 mod diff;
+mod push;
+pub use push::{PushRequest, push};
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

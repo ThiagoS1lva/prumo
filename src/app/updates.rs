@@ -191,6 +191,11 @@ impl PrumoApp {
                 Update::GithubStarted(path) => {
                     self.github.entry(path).or_default().loading = true;
                 }
+                Update::GitPushed { path, result } => {
+                    if let Some(push) = self.git_push.get_mut(&path) {
+                        push.result = Some(result);
+                    }
+                }
                 Update::Github { path, result, at } => {
                     if let Ok(snap) = &result {
                         let name = projects::project_name(&path);

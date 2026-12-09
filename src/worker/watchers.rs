@@ -153,6 +153,16 @@ pub(super) fn spawn_git(ctx: egui::Context, tx: Sender<Update>, cmd_rx: Receiver
                 let timeout = deadline.saturating_duration_since(Instant::now());
                 crossbeam_channel::select! {
                     recv(cmd_rx) -> msg => match msg {
+                        Ok(GitCmd::Push(path, request)) => {
+                            let result = git::push(&path, &request);
+                            let status = git::status(&path);
+                            if tx.send(Update::Git { path: path.clone(), result: status, at: Utc::now() }).is_err()
+                                || tx.send(Update::GitPushed { path, result }).is_err()
+                            {
+                                return;
+                            }
+                            ctx.request_repaint();
+                        }
                         Ok(GitCmd::SetProjects(list)) => {
                             if list != projects {
                                 if let Some(w) = watcher.as_mut() {
