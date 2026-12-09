@@ -490,17 +490,20 @@ fn paint_row(
     );
 }
 
-/// Linha de status no pé: ponto, quais agentes responderam à última sondagem e a versão.
+/// Linha de status no pé: indicador clicável de processos + memória (com ponto de status dos
+/// providers no tooltip) à esquerda e versão à direita. Devolve `true` quando o usuário clica
+/// para abrir o modal de processos.
 pub fn status_line(
     ui: &mut Ui,
     claude: UsageView<'_>,
     agy: UsageView<'_>,
     codex: UsageView<'_>,
+    processes: &crate::process_job::ProcessSnapshot,
     lang: Language,
-) {
+) -> bool {
     let ok = |v: UsageView<'_>| matches!(v, UsageView::Ready(_));
     let loading = |v: UsageView<'_>| matches!(v, UsageView::Loading);
-    let (color, text) = match (ok(claude), ok(agy), ok(codex)) {
+    let (color, provider_tip) = match (ok(claude), ok(agy), ok(codex)) {
         (true, true, true) => (
             style::GREEN,
             lang.t(
@@ -531,15 +534,46 @@ pub fn status_line(
             ),
         ),
     };
+    let count = processes.processes.len();
+    let mem = crate::ui::processes_modal::format_memory(processes.total_memory_bytes);
+    let label = if count == 0 {
+        lang.t("Processos", "Processes").to_string()
+    } else {
+        format!("{count} proc · {mem}")
+    };
+    let tooltip = format!(
+        "{}\n{provider_tip}",
+        lang.t(
+            "Ver processos ativos do Prumo",
+            "View active Prumo processes",
+        )
+    );
+    let mut open_processes = false;
     egui::containers::Sides::new()
         .shrink_left()
         .truncate()
         .show(
             ui,
             |ui| {
-                let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-                ui.painter().circle_filled(dot.center(), 3.0, color);
-                ui.label(RichText::new(text).size(11.5).color(style::TEXT_MUTED));
+                let resp = ui
+                    .horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 3.0, color);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&label).size(11.5).color(style::TEXT_MUTED),
+                            )
+                            .selectable(false),
+                        );
+                    })
+                    .response
+                    .interact(Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(tooltip);
+                if resp.clicked() {
+                    open_processes = true;
+                }
             },
             |ui| {
                 ui.label(
@@ -549,6 +583,7 @@ pub fn status_line(
                 );
             },
         );
+    open_processes
 }
 
 #[cfg(test)]

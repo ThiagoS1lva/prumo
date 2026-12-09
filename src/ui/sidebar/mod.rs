@@ -190,7 +190,11 @@ impl PrumoApp {
         ];
         let updated = self.usage.values().filter_map(|s| s.at).max();
         let now = Utc::now();
+        self.processes_modal
+            .refresh_if_due(std::time::Duration::from_secs(3));
+        let proc_snap = self.processes_modal.snapshot().clone();
         let mut click = sidebar_quota::QuotaClick::None;
+        let mut open_processes = false;
         egui::Panel::bottom("pe_sidebar")
             .resizable(false)
             .show_separator_line(false)
@@ -203,8 +207,13 @@ impl PrumoApp {
             .show(ui, |ui| {
                 click = sidebar_quota::quota_block(ui, &rows, &other_views, updated, now, lang);
                 ui.add_space(6.0);
-                sidebar_quota::status_line(ui, claude, agy, codex, lang);
+                open_processes =
+                    sidebar_quota::status_line(ui, claude, agy, codex, &proc_snap, lang);
             });
+        if open_processes {
+            self.processes_modal.force_refresh();
+            self.processes_modal.open = true;
+        }
         if click == sidebar_quota::QuotaClick::Usage {
             self.actions.push(crate::app::Action::OpenUsage);
         }
