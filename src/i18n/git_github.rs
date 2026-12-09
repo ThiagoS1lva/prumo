@@ -2,6 +2,15 @@
 
 use super::Language;
 
+pub fn commits_to_push(lang: Language, commits: u32) -> String {
+    match (lang, commits) {
+        (Language::PtBr, 1) => "1 commit para enviar".into(),
+        (Language::PtBr, n) => format!("{n} commits para enviar"),
+        (Language::En, 1) => "1 commit to push".into(),
+        (Language::En, n) => format!("{n} commits to push"),
+    }
+}
+
 pub fn updated_ago(lang: Language, ago: &str) -> String {
     match lang {
         Language::PtBr => {

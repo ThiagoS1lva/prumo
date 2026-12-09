@@ -25,6 +25,8 @@ pub struct GitStatus {
     pub head_short: Option<String>,
     /// Upstream configurado (ex.: `origin/main`).
     pub upstream: Option<String>,
+    pub default_branch: Option<String>,
+    pub outgoing_commits: Vec<String>,
     /// Commits a enviar e a puxar. Só existem se o upstream existe no remoto.
     pub ahead: u32,
     pub behind: u32,
@@ -207,6 +209,16 @@ pub fn status(dir: &Path) -> Result<Option<GitStatus>, SourceError> {
         STATUS_TIMEOUT,
     )?;
     let mut st = parse_status(&out);
+    st.default_branch =
+        default_remote_branch(dir).and_then(|name| name.strip_prefix("origin/").map(str::to_owned));
+    if st.ahead > 0
+        && let Ok(log) = git(
+            dir,
+            &["log", "-20", "--format=%h %s", "@{upstream}..HEAD", "--"],
+        )
+    {
+        st.outgoing_commits = log.lines().map(str::to_owned).collect();
+    }
     // Só com mudança em arquivo rastreado e com `HEAD` (repositório sem commits não tem base).
     if st.staged + st.unstaged > 0 && st.head_short.is_some() {
         let out = probe::run(

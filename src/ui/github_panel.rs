@@ -10,6 +10,7 @@ use crate::app::{Action, PrumoApp};
 use crate::chat::session::Quote;
 use crate::i18n::{Language, git_github as i18n};
 use crate::projects::project_name;
+use crate::sources::git::GitStatus;
 use crate::sources::github::{
     CiState, GithubError, GithubIssue, GithubSnapshot, ReviewDecision, WorkflowRun,
 };
@@ -83,11 +84,7 @@ impl PrumoApp {
             };
 
             let proj_name = project_name(&project);
-            let branch = self
-                .git
-                .get(&project)
-                .and_then(|g| g.status())
-                .and_then(|s| s.branch.clone());
+            let git = self.git.get(&project).and_then(|g| g.status());
 
             // Linha do projeto e branch.
             ui.add_space(4.0);
@@ -99,7 +96,7 @@ impl PrumoApp {
                         .strong()
                         .color(style::TEXT_PRIMARY),
                 );
-                if let Some(b) = &branch {
+                if let Some(b) = git.and_then(|s| s.branch.as_ref()) {
                     ui.label(RichText::new("·").size(12.0).color(style::TEXT_MUTED));
                     ui.add(
                         egui::Label::new(RichText::new(b).size(11.5).color(style::TEXT_SECONDARY))
@@ -160,6 +157,9 @@ impl PrumoApp {
             }
 
             let Some(result) = state.and_then(|s| s.result.as_ref()) else {
+                if let Some(git) = git {
+                    show_delivery(ui, lang, git);
+                }
                 ui.add_space(10.0);
                 ui.label(
                     RichText::new(if loading {
@@ -176,28 +176,70 @@ impl PrumoApp {
             let log_loading = self.gh_log_loading;
             egui::ScrollArea::vertical()
                 .auto_shrink([false, true])
-                .show(ui, |ui| match result {
-                    Ok(snap) => {
-                        show_snapshot(
-                            ui,
-                            lang,
-                            &project,
-                            snap,
-                            log_loading,
-                            now,
-                            &mut self.actions,
-                        );
-                        ui.add_space(10.0);
-                        project_footer(ui, lang, &project, &mut self.actions);
+                .show(ui, |ui| {
+                    if let Some(git) = git {
+                        show_delivery(ui, lang, git);
                     }
-                    Err(err) => {
-                        show_error(ui, lang, err);
-                        ui.add_space(8.0);
-                        project_footer(ui, lang, &project, &mut self.actions);
+                    match result {
+                        Ok(snap) => {
+                            show_snapshot(
+                                ui,
+                                lang,
+                                &project,
+                                snap,
+                                git,
+                                log_loading,
+                                now,
+                                &mut self.actions,
+                            );
+                            ui.add_space(10.0);
+                            project_footer(ui, lang, &project, &mut self.actions);
+                        }
+                        Err(err) => {
+                            show_error(ui, lang, err);
+                            ui.add_space(8.0);
+                            project_footer(ui, lang, &project, &mut self.actions);
+                        }
                     }
                 });
         });
     }
+}
+
+fn show_delivery(ui: &mut egui::Ui, lang: Language, git: &GitStatus) {
+    if git.upstream.is_none() || git.ahead + git.behind == 0 {
+        return;
+    }
+    ui.add_space(8.0);
+    style::card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let title = match (git.ahead, git.behind) {
+            (0, _) => lang
+                .t("Branch atrás do remoto", "Branch behind remote")
+                .to_owned(),
+            (_, 0) => i18n::commits_to_push(lang, git.ahead),
+            _ => lang.t("Branch divergente", "Branch diverged").to_owned(),
+        };
+        ui.label(RichText::new(title).strong());
+        if let Some(upstream) = &git.upstream {
+            ui.label(format!("{} {upstream}", lang.t("Destino", "Destination")));
+        }
+        if git.behind > 0 {
+            ui.label(match lang {
+                Language::PtBr => format!("{} a enviar · {} a trazer", git.ahead, git.behind),
+                Language::En => format!("{} to push · {} to pull", git.ahead, git.behind),
+            });
+        }
+        if !git.outgoing_commits.is_empty() {
+            egui::CollapsingHeader::new(lang.t("Ver commits", "View commits"))
+                .id_salt("outgoing_commits")
+                .show(ui, |ui| {
+                    for commit in &git.outgoing_commits {
+                        ui.label(commit);
+                    }
+                });
+        }
+    });
 }
 
 fn show_error(ui: &mut egui::Ui, lang: Language, err: &GithubError) {
@@ -212,11 +254,13 @@ fn show_error(ui: &mut egui::Ui, lang: Language, err: &GithubError) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show_snapshot(
     ui: &mut egui::Ui,
     lang: Language,
     project: &std::path::Path,
     snap: &GithubSnapshot,
+    git: Option<&GitStatus>,
     log_loading: Option<u64>,
     now: chrono::DateTime<Utc>,
     actions: &mut Vec<Action>,
@@ -244,7 +288,9 @@ fn show_snapshot(
     ui.add_space(4.0);
     if let Some(pr) = &snap.pr {
         pr_card(ui, lang, pr);
-    } else {
+    } else if !git
+        .is_some_and(|git| git.default_branch.is_some() && git.default_branch == snap.branch)
+    {
         let msg = match &snap.branch {
             Some(b) => i18n::no_pr_for_branch(lang, b),
             None => lang
@@ -252,7 +298,9 @@ fn show_snapshot(
                 .into(),
         };
         ui.label(RichText::new(msg).size(12.0).color(style::TEXT_MUTED));
-        if let Some(branch) = &snap.branch {
+        if let Some(branch) = &snap.branch
+            && git.is_some_and(|git| git.upstream.is_some() && git.ahead == 0)
+        {
             ui.add_space(4.0);
             if style::ghost_button(
                 ui,
@@ -283,56 +331,56 @@ fn show_snapshot(
     } else {
         (snap.runs.iter().collect(), true)
     };
-    section_label(
-        ui,
-        if showing_all {
-            lang.t("CI · Recentes no repositório", "CI · Recent in repository")
-        } else {
-            "CI · Actions"
-        },
-    );
-    ui.add_space(4.0);
-
-    if runs.is_empty() {
-        ui.label(
-            RichText::new(lang.t("Nenhuma execução recente.", "No recent runs."))
-                .size(12.0)
-                .color(style::TEXT_MUTED),
-        );
-    } else {
-        for run in runs.into_iter().take(MAX_RUNS_SHOWN) {
-            run_row(
-                ui,
-                lang,
-                project,
-                run,
-                showing_all,
-                log_loading,
-                now,
-                actions,
-            );
-        }
-    }
+    egui::CollapsingHeader::new(lang.t("Histórico de execuções", "Workflow history"))
+        .id_salt("github_history")
+        .show(ui, |ui| {
+            if runs.is_empty() {
+                ui.label(
+                    RichText::new(lang.t("Nenhuma execução recente.", "No recent runs."))
+                        .size(12.0)
+                        .color(style::TEXT_MUTED),
+                );
+            } else {
+                for run in runs.into_iter().take(MAX_RUNS_SHOWN) {
+                    run_row(
+                        ui,
+                        lang,
+                        project,
+                        run,
+                        showing_all,
+                        log_loading,
+                        now,
+                        actions,
+                    );
+                }
+            }
+        });
 
     // Seção Issues atribuídas ao usuário.
     ui.add_space(10.0);
-    section_label(ui, lang.t("Issues atribuídas", "Assigned issues"));
-    ui.add_space(4.0);
-    if snap.issues.is_empty() {
-        ui.label(
-            RichText::new(lang.t(
-                "Nenhuma issue aberta atribuída a você.",
-                "No open issues assigned to you.",
-            ))
-            .size(12.0)
-            .color(style::TEXT_MUTED),
-        );
-    } else {
-        for issue in snap.issues.iter().take(MAX_ISSUES_SHOWN) {
-            issue_card(ui, lang, project, issue, now, actions);
-            ui.add_space(4.0);
+    egui::CollapsingHeader::new(format!(
+        "{} · {}",
+        lang.t("Minhas issues", "My issues"),
+        snap.issues.len()
+    ))
+    .id_salt("github_issues")
+    .show(ui, |ui| {
+        if snap.issues.is_empty() {
+            ui.label(
+                RichText::new(lang.t(
+                    "Nenhuma issue aberta atribuída a você.",
+                    "No open issues assigned to you.",
+                ))
+                .size(12.0)
+                .color(style::TEXT_MUTED),
+            );
+        } else {
+            for issue in snap.issues.iter().take(MAX_ISSUES_SHOWN) {
+                issue_card(ui, lang, project, issue, now, actions);
+                ui.add_space(4.0);
+            }
         }
-    }
+    });
 }
 
 /// Estado do PR e a cor da pílula (o `gh` manda `OPEN`, `MERGED`, `CLOSED`).
