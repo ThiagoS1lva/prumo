@@ -10,7 +10,7 @@ Plano para mostrar **o estado do repositório e do GitHub de cada projeto** (bra
 | Fonte dos dados | Só os binários oficiais: `git` para o estado local e `gh` para o GitHub, sempre via `std::process::Command` com argumentos literais, `CREATE_NO_WINDOW` e tempo limite (o mesmo `sources/probe.rs`). Nada de HTTP direto nem de crate de API (`octocrab`, `git2`). |
 | **Credenciais** | **O Prumo nunca lê o token do `gh`** (keyring do Windows, `hosts.yml`) nem chama `gh auth token`. Sem `gh` instalado ou logado, a parte do GitHub mostra "Instale o GitHub CLI" / "Faça login no GitHub CLI (`gh auth login`)" e a parte do Git segue funcionando. |
 | Escopo de projeto | Um projeto do Prumo é uma pasta. O repositório é detectado com `git rev-parse --show-toplevel`; o GitHub, pelo remote `origin` (`git remote get-url origin`, formatos `https://github.com/dono/repo(.git)` e `git@github.com:dono/repo.git`). Outro host (GitLab, Azure DevOps) fica só com a parte do Git. |
-| Worktrees | Continuam fora do Prumo (decisão do `PLANO.md`). Branch é a que está em checkout na pasta do projeto. |
+| Worktrees | Chat, Terminal e Alterações usam a pasta da conversa. PR e CI continuam vinculados à pasta do projeto. Veja [`worktrees.md`](worktrees.md). |
 | Concorrência | Sem `tokio`. Um worker novo (`worker.rs`) com cache por projeto e canal `crossbeam-channel`; a UI nunca espera o `gh` (medido: `gh pr list` 4,4 s, `gh run list` 1,6 s). |
 | Cota da API | O `gh` usa a cota REST do usuário (5000/h). Sondagem só dos projetos visíveis, com intervalo mínimo e sem repetir enquanto uma chamada estiver em andamento. Meta: < 200 chamadas/h no uso normal. |
 | Versão | Feature nova relevante: entra como **v0.4.0** (Fase 1 e 2); as fases seguintes podem sair em `0.4.Y` se forem polimento, ou `0.5.0` se crescerem. |
@@ -134,7 +134,7 @@ O resumo do CI e o ponto na barra superior acompanham a branch e o SHA atual. Ex
 
 - Fazer commit, reconciliar branches divergentes por merge ou rebase, stage ou descartar alterações pela UI. Push e Pull de branches existentes aceitam apenas fast-forward.
 - Webhooks, GitHub App, OAuth próprio ou qualquer token guardado pelo Prumo.
-- Worktrees.
+- PR e CI por worktree.
 
 ## Perguntas abertas (para o grill)
 

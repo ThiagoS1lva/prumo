@@ -22,7 +22,7 @@
 | Escopo v0.4 | Integração com Git e GitHub via `git` e `gh`, em [`docs/github.md`](github.md): estado da branch na sidebar (feito), **aba "Alterações"** no painel lateral direito com os arquivos alterados (+/-, letra de estado) e o diff de cada um sem abrir o arquivo (só leitura), card de PR/CI, issues e ponte para o chat. |
 | Testar MCPs | Desde a v0.12.0, a página de MCPs tem o botão "Conectar" por linha, com clique e prazo de 120 s ([`mcp-conectar.md`](mcp-conectar.md)). |
 | MCPs compartilhados | Desde a v0.11.0, os MCPs globais são sincronizados entre Claude, Antigravity e Codex pelos CLIs oficiais ([`mcp-sync.md`](mcp-sync.md)). |
-| Worktrees | Não existem no Prumo (decisão, não pendência). |
+| Worktrees | O menu do projeto gerencia worktrees locais e cada conversa pode usar uma pasta própria. Veja [`worktrees.md`](worktrees.md). |
 | **Credenciais** | **O Prumo nunca lê nem usa tokens OAuth.** Toda informação de cota vem dos binários oficiais (`claude`, `agy`). Os dois fornecedores proíbem usar o token da assinatura em ferramentas de terceiros, sob risco de suspensão da conta. |
 
 ## 2. Arquitetura
@@ -274,6 +274,8 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 ## 9. Depois
 
 Itens conscientemente deixados de fora até a v0.3.8. Mantenha esta lista atualizada.
+
+- **Worktrees:** PR e CI por worktree, arquivamento após merge, recuperação assistida de pastas movidas e ações em lote. [Plano](worktrees.md)
 
 - **Imagens antigas do Antigravity, o que ficou fora (feito em 06/12/2026):** só as imagens das mensagens do usuário (PNG/JPEG) são recuperadas, casando por ordem com os passos `step_type = 14`; se as contagens divergirem, nada é anexado. As imagens de ferramentas (`step_type = 132`) e o conteúdo WebP não entram. O formato do banco é privado: se uma versão do `agy` mudar, o histórico volta só com o texto.
 - **Edição de imagem antes de enviar** (recortar). Outros arquivos (PDF, texto, planilhas etc.) já anexam por caminho; o que ficou fora é enviar o conteúdo nativamente (bloco `document` do Claude, `resource` do ACP, `localFile` do Codex) e pastas inteiras. Colar arquivo copiado no Explorer (`CF_HDROP`) já funciona para imagens (`composer/clipboard_files.rs`: o egui descarta o Ctrl+V sem texto nem imagem, então o atalho é detectado por `GetAsyncKeyState` e a lista vem do `arboard`); falta o teste manual.

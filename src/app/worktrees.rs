@@ -1,6 +1,8 @@
 //! Catálogo assíncrono e vínculo entre o projeto e a pasta de cada conversa.
 
 mod dialog;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

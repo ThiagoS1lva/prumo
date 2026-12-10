@@ -12,7 +12,8 @@ Versão atual: **v0.25.1**. Veja [docs/PLANO.md](docs/PLANO.md) para arquitetura
 - **Comandos `/` e skills:** autocomplete dinâmico por provider, combinando comandos nativos, skills locais e a lista ao vivo do processo (incluindo `/artifact`).
 - **Menções `@arquivo`:** autocomplete de arquivos do projeto (`git ls-files` com fallback recursivo), com busca fuzzy, destaque no compositor e suporte a caminhos com espaços.
 - **Leitor lateral de Markdown (`.md`):** clique em caminhos `.md` citados no chat ou use `/artifact` para abrir no painel lateral com recarga automática e alternância entre visualização estilizada e texto puro.
-- **Terminal integrado:** abre uma sessão de PowerShell na raiz de cada projeto. A sessão continua rodando ao trocar de projeto, abrir outra aba ou recolher o painel direito.
+- **Worktrees por conversa:** o menu do projeto lista, cria e remove worktrees Git locais. Em Nova conversa, escolha a pasta de trabalho para usar a mesma branch e pasta no Chat, no Terminal e em Alterações. [Detalhes](docs/worktrees.md)
+- **Terminal integrado:** abre uma sessão de PowerShell na pasta de trabalho da conversa ou na pasta do projeto. A sessão continua rodando ao trocar de pasta, abrir outra aba ou recolher o painel direito.
 - **Citar trechos:** arraste o mouse sobre qualquer texto da conversa para citar no compositor com comentário opcional.
 - **Seletor unificado de modelo e esforço:** troca rápida de provider (em conversas novas), modelo, nível de esforço e favoritos com atalhos `Ctrl+1..9`.
 - **Painel de cotas, ritmo (*pace*) e MCPs:** acessível pelo ícone Cotas e contexto no topo direito, mostra janelas de 5h e semanais com o tracinho do ritmo, gasto estimado do Claude, barra de contexto, toggles de servidores MCP por projeto e gerenciador completo de Claude, Antigravity e Codex (adicionar, editar, colar JSON, copiar entre providers, testar conexões e autenticar OAuth).
