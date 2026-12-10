@@ -60,175 +60,181 @@ impl PrumoApp {
                     }
                 });
 
-                let has_extra_agy = !self.config.agy_accounts.is_empty();
-                let mut entries: Vec<(
-                    Provider,
-                    Option<&str>,
-                    String,
-                    Option<&crate::app::UsageState>,
-                )> = Vec::new();
-                for provider in Provider::ALL {
-                    let title = if provider == Provider::Antigravity && has_extra_agy {
-                        format!(
-                            "{} · {}",
-                            provider.label(),
-                            lang.t("Padrão", "Default")
-                        )
-                    } else {
-                        provider.label().to_string()
-                    };
-                    entries.push((provider, None, title, self.usage.get(&provider)));
-                    if provider == Provider::Antigravity {
-                        for acc in &self.config.agy_accounts {
-                            entries.push((
-                                Provider::Antigravity,
-                                Some(acc.id.as_str()),
-                                format!("{} · {}", provider.label(), acc.label),
-                                self.agy_account_usage.get(&acc.id),
-                            ));
+                // Cabeçalho fixo; o resto rola quando passa da altura do painel.
+                egui::ScrollArea::vertical()
+                    .id_salt("painel_cotas")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let has_extra_agy = !self.config.agy_accounts.is_empty();
+                        let mut entries: Vec<(
+                            Provider,
+                            Option<&str>,
+                            String,
+                            Option<&crate::app::UsageState>,
+                        )> = Vec::new();
+                        for provider in Provider::ALL {
+                            let title = if provider == Provider::Antigravity && has_extra_agy {
+                                format!(
+                                    "{} · {}",
+                                    provider.label(),
+                                    lang.t("Padrão", "Default")
+                                )
+                            } else {
+                                provider.label().to_string()
+                            };
+                            entries.push((provider, None, title, self.usage.get(&provider)));
+                            if provider == Provider::Antigravity {
+                                for acc in &self.config.agy_accounts {
+                                    entries.push((
+                                        Provider::Antigravity,
+                                        Some(acc.id.as_str()),
+                                        format!("{} · {}", provider.label(), acc.label),
+                                        self.agy_account_usage.get(&acc.id),
+                                    ));
+                                }
+                            }
                         }
-                    }
-                }
 
-                for (provider, account_id, title, state) in entries {
-                    ui.add_space(6.0);
-                    let header = ui.horizontal(|ui| {
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::Vec2::splat(13.0), Sense::hover());
-                        widgets::paint_logo(ui, provider, rect);
-                        ui.label(
-                            RichText::new(&title)
-                                .size(12.5)
-                                .color(style::TEXT_SECONDARY),
+                        for (provider, account_id, title, state) in entries {
+                            ui.add_space(6.0);
+                            let header = ui.horizontal(|ui| {
+                                let (rect, _) =
+                                    ui.allocate_exact_size(egui::Vec2::splat(13.0), Sense::hover());
+                                widgets::paint_logo(ui, provider, rect);
+                                ui.label(
+                                    RichText::new(&title)
+                                        .size(12.5)
+                                        .color(style::TEXT_SECONDARY),
+                                );
+                                if state.is_none_or(|s| s.loading) {
+                                    ui.add(egui::Spinner::new().size(10.0));
+                                }
+                            });
+
+                            let Some(result) = state.and_then(|s| s.result.as_ref()) else {
+                                continue;
+                            };
+                            match result {
+                                Ok(usage) => {
+                                    if let Some(details) = &usage.details {
+                                        header.response.on_hover_text(details);
+                                    }
+                                    for group in &usage.groups {
+                                        if let Some(name) = &group.name {
+                                            ui.add_space(2.0);
+                                            ui.label(
+                                                RichText::new(name)
+                                                    .size(11.0)
+                                                    .color(style::TEXT_MUTED),
+                                            );
+                                        }
+                                        for window in &group.windows {
+                                            let extra = (provider == Provider::Claude)
+                                                .then_some(window.resets_at)
+                                                .flatten()
+                                                .map(|reset| {
+                                                    let since = reset - window.kind.duration();
+                                                    let usd = cost_since(&self.claude_costs, since);
+                                                    match lang {
+                                                        Language::PtBr => format!(
+                                                            "Gasto nesta janela: {} (equivalente em API, sessões desta máquina)",
+                                                            widgets::usd(usd)
+                                                        ),
+                                                        Language::En => format!(
+                                                            "Spent in this window: {} (API equivalent, sessions on this machine)",
+                                                            widgets::usd(usd)
+                                                        ),
+                                                    }
+                                                });
+                                            widgets::usage_bar(
+                                                ui,
+                                                provider,
+                                                account_id,
+                                                group.name.as_deref(),
+                                                window,
+                                                now,
+                                                extra.as_deref(),
+                                            );
+                                        }
+                                    }
+                                }
+                                Err(err) => {
+                                    let resp = ui.add(
+                                        egui::Label::new(RichText::new(&err.message).color(style::RED))
+                                            .wrap(),
+                                    );
+                                    if let Some(raw) = &err.raw {
+                                        resp.on_hover_text(raw);
+                                    }
+                                    if err.needs_login {
+                                        ui.add_space(4.0);
+                                        let label = match lang {
+                                            Language::PtBr => format!("Entrar no {}", provider.label()),
+                                            Language::En => format!("Sign in to {}", provider.label()),
+                                        };
+                                        if style::secondary_button(ui, label.as_str()).clicked() {
+                                            self.actions.push(Action::OpenSettings(Some(
+                                                crate::ui::settings::SettingsPage::for_provider(provider),
+                                            )));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Divisória + barra de contexto logo abaixo, no mesmo card.
+                        ui.add_space(8.0);
+                        let line_rect = ui.available_rect_before_wrap();
+                        ui.painter().hline(
+                            line_rect.x_range(),
+                            line_rect.top(),
+                            Stroke::new(1.0, style::BORDER),
                         );
-                        if state.is_none_or(|s| s.loading) {
-                            ui.add(egui::Spinner::new().size(10.0));
-                        }
-                    });
-
-                    let Some(result) = state.and_then(|s| s.result.as_ref()) else {
-                        continue;
-                    };
-                    match result {
-                        Ok(usage) => {
-                            if let Some(details) = &usage.details {
-                                header.response.on_hover_text(details);
-                            }
-                            for group in &usage.groups {
-                                if let Some(name) = &group.name {
-                                    ui.add_space(2.0);
+                        ui.add_space(8.0);
+                        // Contexto num cartão, com o gasto estimado da conversa aberta.
+                        let cost = self
+                            .selected()
+                            .and_then(|(_, id)| self.threads.iter().find(|t| &t.id == id))
+                            .and_then(|t| t.cost_usd);
+                        style::card_frame().show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            context_row(ui, selected_context, selected_breakdown.as_ref(), lang);
+                            if let Some(cost) = cost {
+                                ui.add_space(2.0);
+                                ui.horizontal(|ui| {
                                     ui.label(
-                                        RichText::new(name)
-                                            .size(11.0)
-                                            .color(style::TEXT_MUTED),
+                                        RichText::new(lang.t(
+                                            "Gasto estimado da conversa",
+                                            "Estimated conversation cost",
+                                        ))
+                                        .size(12.0)
+                                        .color(style::TEXT_SECONDARY),
                                     );
-                                }
-                                for window in &group.windows {
-                                    let extra = (provider == Provider::Claude)
-                                        .then_some(window.resets_at)
-                                        .flatten()
-                                        .map(|reset| {
-                                            let since = reset - window.kind.duration();
-                                            let usd = cost_since(&self.claude_costs, since);
-                                            match lang {
-                                                Language::PtBr => format!(
-                                                    "Gasto nesta janela: {} (equivalente em API, sessões desta máquina)",
-                                                    widgets::usd(usd)
-                                                ),
-                                                Language::En => format!(
-                                                    "Spent in this window: {} (API equivalent, sessions on this machine)",
-                                                    widgets::usd(usd)
-                                                ),
-                                            }
-                                        });
-                                    widgets::usage_bar(
-                                        ui,
-                                        provider,
-                                        account_id,
-                                        group.name.as_deref(),
-                                        window,
-                                        now,
-                                        extra.as_deref(),
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new(widgets::usd(cost))
+                                                    .size(12.0)
+                                                    .color(style::TEXT_PRIMARY),
+                                            );
+                                        },
                                     );
-                                }
+                                });
                             }
-                        }
-                        Err(err) => {
-                            let resp = ui.add(
-                                egui::Label::new(RichText::new(&err.message).color(style::RED))
-                                    .wrap(),
-                            );
-                            if let Some(raw) = &err.raw {
-                                resp.on_hover_text(raw);
-                            }
-                            if err.needs_login {
-                                ui.add_space(4.0);
-                                let label = match lang {
-                                    Language::PtBr => format!("Entrar no {}", provider.label()),
-                                    Language::En => format!("Sign in to {}", provider.label()),
-                                };
-                                if style::secondary_button(ui, label.as_str()).clicked() {
-                                    self.actions.push(Action::OpenSettings(Some(
-                                        crate::ui::settings::SettingsPage::for_provider(provider),
-                                    )));
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Divisória + barra de contexto logo abaixo, no mesmo card.
-                ui.add_space(8.0);
-                let line_rect = ui.available_rect_before_wrap();
-                ui.painter().hline(
-                    line_rect.x_range(),
-                    line_rect.top(),
-                    Stroke::new(1.0, style::BORDER),
-                );
-                ui.add_space(8.0);
-                // Contexto num cartão, com o gasto estimado da conversa aberta.
-                let cost = self
-                    .selected()
-                    .and_then(|(_, id)| self.threads.iter().find(|t| &t.id == id))
-                    .and_then(|t| t.cost_usd);
-                style::card_frame().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    context_row(ui, selected_context, selected_breakdown.as_ref(), lang);
-                    if let Some(cost) = cost {
-                        ui.add_space(2.0);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(lang.t(
-                                    "Gasto estimado da conversa",
-                                    "Estimated conversation cost",
-                                ))
-                                .size(12.0)
-                                .color(style::TEXT_SECONDARY),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        RichText::new(widgets::usd(cost))
-                                            .size(12.0)
-                                            .color(style::TEXT_PRIMARY),
-                                    );
-                                },
-                            );
                         });
-                    }
-                });
 
-                // Divisória + seção compacta de MCPs logo abaixo de Contexto.
-                ui.add_space(8.0);
-                let mcp_line = ui.available_rect_before_wrap();
-                ui.painter().hline(
-                    mcp_line.x_range(),
-                    mcp_line.top(),
-                    Stroke::new(1.0, style::BORDER),
-                );
-                ui.add_space(8.0);
-                self.mcp_panel_section(ui);
+                        // Divisória + seção compacta de MCPs logo abaixo de Contexto.
+                        ui.add_space(8.0);
+                        let mcp_line = ui.available_rect_before_wrap();
+                        ui.painter().hline(
+                            mcp_line.x_range(),
+                            mcp_line.top(),
+                            Stroke::new(1.0, style::BORDER),
+                        );
+                        ui.add_space(8.0);
+                        self.mcp_panel_section(ui);
+                    });
             });
     }
 

@@ -534,3 +534,28 @@ fn sem_largura_salva_a_padrao_nao_vira_configuracao() {
     }
     assert_eq!(app.config.sidebar_width, None);
 }
+
+#[test]
+fn cotas_rolam_em_vez_de_passar_da_altura_do_painel() {
+    let (ctx, mut app) = com_projeto();
+    // Contas extras do Antigravity alongam as Cotas bem além dos 160 px da área.
+    app.config.agy_accounts = (0..12)
+        .map(|i| crate::config::AgyAccountConfig {
+            id: format!("conta-{i}"),
+            label: format!("Conta {i}"),
+        })
+        .collect();
+    let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 160.0));
+    let mut fundo = 0.0;
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut filho = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        app.usage_panel(&mut filho);
+        fundo = filho.min_rect().bottom();
+    });
+    out.textures_delta.clear();
+    assert!(
+        fundo <= area.bottom() + 0.5,
+        "conteúdo até {fundo}, área até {}",
+        area.bottom()
+    );
+}

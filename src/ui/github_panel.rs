@@ -73,160 +73,172 @@ impl PrumoApp {
                 });
             });
 
-            let Some(project) = project else {
-                ui.add_space(10.0);
-                ui.label(
-                    RichText::new(lang.t(
-                        "Selecione uma conversa ou adicione um projeto.",
-                        "Select a conversation or add a project.",
-                    ))
-                    .size(12.0)
-                    .color(style::TEXT_MUTED),
-                );
-                return;
-            };
-
-            let proj_name = project_name(&project);
-            let git = self.git.get(&project).and_then(|g| g.status());
-
-            // Linha do projeto e branch.
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                widgets::monogram(ui, &proj_name, 16.0);
-                ui.label(
-                    RichText::new(&proj_name)
-                        .size(12.0)
-                        .strong()
-                        .color(style::TEXT_PRIMARY),
-                );
-                if let Some(b) = git.and_then(|s| s.branch.as_ref()) {
-                    ui.label(RichText::new("·").size(12.0).color(style::TEXT_MUTED));
-                    ui.add(
-                        egui::Label::new(RichText::new(b).size(11.5).color(style::TEXT_SECONDARY))
-                            .truncate(),
-                    );
-                }
-            });
-
-            if !self.config.github_enabled {
-                ui.add_space(10.0);
-                ui.label(
-                    RichText::new(lang.t(
-                        "Integração com o GitHub está desligada nas configurações.",
-                        "GitHub integration is turned off in settings.",
-                    ))
-                    .size(12.0)
-                    .color(style::TEXT_MUTED),
-                );
-                ui.add_space(6.0);
-                if style::ghost_button(
-                    ui,
-                    RichText::new(lang.t("Ligar nas configurações", "Enable in settings"))
-                        .size(11.5)
-                        .color(style::TEXT_SECONDARY),
-                )
-                .clicked()
-                {
-                    self.actions.push(Action::OpenSettings(Some(
-                        crate::ui::settings::SettingsPage::Github,
-                    )));
-                }
-                return;
-            }
-
-            if !self.config.is_github_enabled_for(&project) {
-                ui.add_space(10.0);
-                ui.label(
-                    RichText::new(lang.t(
-                        "GitHub desligado para este projeto.",
-                        "GitHub is disabled for this project.",
-                    ))
-                    .size(12.0)
-                    .color(style::TEXT_MUTED),
-                );
-                ui.add_space(6.0);
-                if style::ghost_button(
-                    ui,
-                    RichText::new(lang.t("Ligar neste projeto", "Enable for this project"))
-                        .size(11.5)
-                        .color(style::TEXT_SECONDARY),
-                )
-                .clicked()
-                {
-                    self.actions
-                        .push(Action::ToggleProjectGithub(project.clone()));
-                }
-                return;
-            }
-
-            let Some(result) = state.and_then(|s| s.result.as_ref()) else {
-                if let Some(git) = git {
-                    show_delivery(
-                        ui,
-                        lang,
-                        git,
-                        self.git_push.get(&project),
-                        &project,
-                        &mut self.actions,
-                    );
-                }
-                ui.add_space(10.0);
-                ui.label(
-                    RichText::new(if loading {
-                        lang.t("Consultando GitHub…", "Querying GitHub…")
-                    } else {
-                        lang.t("Aguardando primeira leitura…", "Waiting for first check…")
-                    })
-                    .size(12.0)
-                    .color(style::TEXT_MUTED),
-                );
-                return;
-            };
-
-            let log_loading = self.gh_log_loading;
-            let pushed = git.is_some_and(|git| {
-                self.git_push
-                    .get(&project)
-                    .and_then(|entry| entry.result_for(git))
-                    .is_some_and(Result::is_ok)
-            });
+            // Cabeçalho fixo; o resto rola quando passa da altura do painel.
             egui::ScrollArea::vertical()
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    if let Some(git) = git {
-                        show_delivery(
-                            ui,
-                            lang,
-                            git,
-                            self.git_push.get(&project),
-                            &project,
-                            &mut self.actions,
-                        );
-                    }
-                    match result {
-                        Ok(snap) => {
-                            show_snapshot(
-                                ui,
-                                lang,
-                                &project,
-                                snap,
-                                git,
-                                pushed,
-                                log_loading,
-                                now,
-                                &mut self.actions,
-                            );
-                            ui.add_space(10.0);
-                            project_footer(ui, lang, &project, &mut self.actions);
-                        }
-                        Err(err) => {
-                            show_error(ui, lang, err);
-                            ui.add_space(8.0);
-                            project_footer(ui, lang, &project, &mut self.actions);
-                        }
-                    }
-                });
+                .id_salt("painel_github")
+                .auto_shrink([false, false])
+                .show(ui, |ui| self.github_panel_body(ui, project, loading, now));
         });
+    }
+
+    fn github_panel_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: Option<std::path::PathBuf>,
+        loading: bool,
+        now: chrono::DateTime<Utc>,
+    ) {
+        let lang = self.config.language;
+        let state = project.as_ref().and_then(|p| self.github.get(p));
+        let Some(project) = project else {
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(lang.t(
+                    "Selecione uma conversa ou adicione um projeto.",
+                    "Select a conversation or add a project.",
+                ))
+                .size(12.0)
+                .color(style::TEXT_MUTED),
+            );
+            return;
+        };
+
+        let proj_name = project_name(&project);
+        let git = self.git.get(&project).and_then(|g| g.status());
+
+        // Linha do projeto e branch.
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            widgets::monogram(ui, &proj_name, 16.0);
+            ui.label(
+                RichText::new(&proj_name)
+                    .size(12.0)
+                    .strong()
+                    .color(style::TEXT_PRIMARY),
+            );
+            if let Some(b) = git.and_then(|s| s.branch.as_ref()) {
+                ui.label(RichText::new("·").size(12.0).color(style::TEXT_MUTED));
+                ui.add(
+                    egui::Label::new(RichText::new(b).size(11.5).color(style::TEXT_SECONDARY))
+                        .truncate(),
+                );
+            }
+        });
+
+        if !self.config.github_enabled {
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(lang.t(
+                    "Integração com o GitHub está desligada nas configurações.",
+                    "GitHub integration is turned off in settings.",
+                ))
+                .size(12.0)
+                .color(style::TEXT_MUTED),
+            );
+            ui.add_space(6.0);
+            if style::ghost_button(
+                ui,
+                RichText::new(lang.t("Ligar nas configurações", "Enable in settings"))
+                    .size(11.5)
+                    .color(style::TEXT_SECONDARY),
+            )
+            .clicked()
+            {
+                self.actions.push(Action::OpenSettings(Some(
+                    crate::ui::settings::SettingsPage::Github,
+                )));
+            }
+            return;
+        }
+
+        if !self.config.is_github_enabled_for(&project) {
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(lang.t(
+                    "GitHub desligado para este projeto.",
+                    "GitHub is disabled for this project.",
+                ))
+                .size(12.0)
+                .color(style::TEXT_MUTED),
+            );
+            ui.add_space(6.0);
+            if style::ghost_button(
+                ui,
+                RichText::new(lang.t("Ligar neste projeto", "Enable for this project"))
+                    .size(11.5)
+                    .color(style::TEXT_SECONDARY),
+            )
+            .clicked()
+            {
+                self.actions
+                    .push(Action::ToggleProjectGithub(project.clone()));
+            }
+            return;
+        }
+
+        let Some(result) = state.and_then(|s| s.result.as_ref()) else {
+            if let Some(git) = git {
+                show_delivery(
+                    ui,
+                    lang,
+                    git,
+                    self.git_push.get(&project),
+                    &project,
+                    &mut self.actions,
+                );
+            }
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(if loading {
+                    lang.t("Consultando GitHub…", "Querying GitHub…")
+                } else {
+                    lang.t("Aguardando primeira leitura…", "Waiting for first check…")
+                })
+                .size(12.0)
+                .color(style::TEXT_MUTED),
+            );
+            return;
+        };
+
+        let log_loading = self.gh_log_loading;
+        let pushed = git.is_some_and(|git| {
+            self.git_push
+                .get(&project)
+                .and_then(|entry| entry.result_for(git))
+                .is_some_and(Result::is_ok)
+        });
+        if let Some(git) = git {
+            show_delivery(
+                ui,
+                lang,
+                git,
+                self.git_push.get(&project),
+                &project,
+                &mut self.actions,
+            );
+        }
+        match result {
+            Ok(snap) => {
+                show_snapshot(
+                    ui,
+                    lang,
+                    &project,
+                    snap,
+                    git,
+                    pushed,
+                    log_loading,
+                    now,
+                    &mut self.actions,
+                );
+                ui.add_space(10.0);
+                project_footer(ui, lang, &project, &mut self.actions);
+            }
+            Err(err) => {
+                show_error(ui, lang, err);
+                ui.add_space(8.0);
+                project_footer(ui, lang, &project, &mut self.actions);
+            }
+        }
     }
 }
 
