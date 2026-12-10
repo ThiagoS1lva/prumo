@@ -8,9 +8,9 @@ instância. A config do usuário nunca é regravada: a troca vale só na sessão
 
 ## Como funciona
 
-Opção **Configurações › Claude › "Compartilhar MCPs entre conversas"** (`Config::mcp_shared`,
-desligada por padrão; vale também para o Codex). Vale para conversas que sobem o processo
-depois de ligada.
+Opção **Configurações › Claude › "Compartilhar MCPs entre conversas"** (`Config::mcp_shared`).
+Vem ligada para Claude e Codex quando não há uma preferência salva. Vale para conversas que
+sobem o processo depois de ligada.
 
 1. O hub (`src/mcp_hub/`) escuta em `127.0.0.1:<porta aleatória>`, com um token aleatório no
    caminho: `http://127.0.0.1:<porta>/<token>/<chave>`. Pedido com `Origin` de página (DNS
