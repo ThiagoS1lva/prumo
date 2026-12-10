@@ -217,13 +217,15 @@ impl PrumoApp {
                 Action::PushGit(project, request) => {
                     self.start_git_push(project, request);
                 }
+                Action::PullGit(project, review) => self.start_git_pull(project, review),
                 Action::RefreshGithub(project) => {
                     let branch = self
                         .git
                         .get(&project)
                         .and_then(GitEntry::status)
                         .and_then(|s| s.branch.clone());
-                    self.workers.refresh_github(project, branch);
+                    self.workers.refresh_github(project.clone(), branch);
+                    self.refresh_git_remote(project);
                 }
                 Action::ToggleGithubEnabled => {
                     self.config.github_enabled = !self.config.github_enabled;

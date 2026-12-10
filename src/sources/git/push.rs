@@ -68,12 +68,12 @@ pub fn push(project: &Path, request: &PushRequest) -> Result<PushOutcome, Source
     let branch_ref = format!("refs/heads/{}", request.branch);
     match &request.target {
         PushTarget::Upstream(_) => {
-            let (remote, destination) = upstream_target(project, &branch_ref)?;
-            send(project, request, &remote, &destination, false)?;
+            let (remote, destination, _) = upstream_target(project, &branch_ref)?;
+            send(project, request, &remote, &destination, None)?;
             Ok(PushOutcome::Sent)
         }
         PushTarget::Publish(remote) => {
-            send(project, request, remote, &branch_ref, true)?;
+            send(project, request, remote, &branch_ref, Some(""))?;
             let upstream = format!("--set-upstream-to={remote}/{}", request.branch);
             let tracked = checked_git(
                 project,
@@ -89,12 +89,15 @@ pub fn push(project: &Path, request: &PushRequest) -> Result<PushOutcome, Source
     }
 }
 
-fn upstream_target(project: &Path, branch_ref: &str) -> Result<(String, String), SourceError> {
+pub(super) fn upstream_target(
+    project: &Path,
+    branch_ref: &str,
+) -> Result<(String, String, String), SourceError> {
     let target = git(
         project,
         &[
             "for-each-ref",
-            "--format=%(refname)%09%(upstream:remotename)%09%(upstream:remoteref)",
+            "--format=%(refname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream)",
             branch_ref,
         ],
     )?;
@@ -102,25 +105,30 @@ fn upstream_target(project: &Path, branch_ref: &str) -> Result<(String, String),
         let (reference, target) = line.split_once('\t')?;
         (reference == branch_ref).then_some(target)
     });
-    let Some((remote, destination)) = target.and_then(|target| target.split_once('\t')) else {
+    let Some((remote, refs)) = target.and_then(|target| target.split_once('\t')) else {
         return Err(SourceError::new(
             "O destino configurado não está disponível.",
         ));
     };
+    let (destination, tracking) = refs.split_once('\t').unwrap_or_default();
     if remote.is_empty() || remote == "." || !destination.starts_with("refs/heads/") {
         return Err(SourceError::new(
             "O destino não aponta para uma branch remota.",
         ));
     }
-    Ok((remote.to_owned(), destination.to_owned()))
+    Ok((
+        remote.to_owned(),
+        destination.to_owned(),
+        tracking.to_owned(),
+    ))
 }
 
-fn send(
+pub(super) fn send(
     project: &Path,
     request: &PushRequest,
     remote: &str,
     destination: &str,
-    create: bool,
+    expected: Option<&str>,
 ) -> Result<(), SourceError> {
     let urls = git(
         project,
@@ -137,10 +145,11 @@ fn send(
         "--no-follow-tags",
         "--recurse-submodules=no",
     ];
-    // A primeira publicação só pode criar a referência se ela ainda não existir.
-    let absent = format!("--force-with-lease={destination}:");
-    if create {
-        args.push(&absent);
+    // O chamador fornece uma referência ausente ou um ancestral já verificado.
+    let lease;
+    if let Some(oid) = expected {
+        lease = format!("--force-with-lease={destination}:{oid}");
+        args.push(&lease);
     }
     let refspec = format!("{}:{destination}", request.oid);
     args.extend(["--", remote, &refspec]);
@@ -159,7 +168,7 @@ fn send(
     }
 }
 
-fn checked_git(
+pub(super) fn checked_git(
     project: &Path,
     args: &[&str],
     timeout: Duration,
@@ -220,6 +229,143 @@ mod tests {
         );
         command(local.path(), &["commit", "--allow-empty", "-m", "initial"]);
         (local, remote)
+    }
+
+    #[test]
+    fn consulta_e_traz_o_commit_revisado() {
+        use crate::sources::git::{pull_reviewed, refresh_remote};
+
+        let (local, remote) = repository();
+        let dir = local.path();
+        let other = clone_upstream(dir, remote.path());
+        commit_and_push(other.path(), "incoming");
+        assert_eq!(status(dir).unwrap().unwrap().behind, 0);
+        let review = refresh_remote(dir).unwrap().unwrap();
+        assert_eq!((review.ahead, review.behind), (0, 1));
+        assert!(review.incoming[0].ends_with(" incoming"));
+        pull_reviewed(dir, &review).unwrap();
+        let review = refresh_remote(dir).unwrap().unwrap();
+        assert_eq!((review.ahead, review.behind), (0, 0));
+        assert_eq!(
+            command(dir, &["rev-parse", "HEAD"]),
+            command(other.path(), &["rev-parse", "HEAD"])
+        );
+    }
+
+    fn clone_upstream(local: &Path, remote: &Path) -> TestDir {
+        command(local, &["push", "-u", "origin", "main"]);
+        let other = TestDir::new();
+        let dir = other.path();
+        command(dir, &["clone", "-b", "main", remote.to_str().unwrap(), "."]);
+        command(dir, &["config", "user.name", "Prumo Test"]);
+        command(dir, &["config", "user.email", "prumo@example.test"]);
+        command(dir, &["config", "commit.gpgsign", "false"]);
+        other
+    }
+
+    fn commit_and_push(dir: &Path, title: &str) {
+        command(dir, &["commit", "--allow-empty", "-m", title]);
+        command(dir, &["push", "origin", "main"]);
+    }
+
+    #[test]
+    fn pull_recusa_revisao_antiga_e_branch_trocada() {
+        use crate::sources::git::{pull_reviewed, refresh_remote};
+
+        let (local, remote) = repository();
+        let dir = local.path();
+        let other = clone_upstream(dir, remote.path());
+        let initial = command(dir, &["rev-parse", "HEAD"]);
+        commit_and_push(other.path(), "first");
+        let review = refresh_remote(dir).unwrap().unwrap();
+        commit_and_push(other.path(), "second");
+        assert!(pull_reviewed(dir, &review).is_err());
+        assert_eq!(command(dir, &["rev-parse", "HEAD"]), initial);
+
+        let review = refresh_remote(dir).unwrap().unwrap();
+        assert_eq!(review.behind, 2);
+        command(dir, &["switch", "-c", "other", "--track", "origin/main"]);
+        assert!(pull_reviewed(dir, &review).is_err());
+        assert_eq!(command(dir, &["rev-parse", "refs/heads/main"]), initial);
+    }
+
+    #[test]
+    fn divergencia_mostra_os_dois_lados_e_bloqueia_operacoes() {
+        use crate::sources::git::{pull_reviewed, push_reviewed, refresh_remote};
+
+        let (local, remote) = repository();
+        let dir = local.path();
+        let other = clone_upstream(dir, remote.path());
+        command(dir, &["commit", "--allow-empty", "-m", "outgoing"]);
+        let review = refresh_remote(dir).unwrap().unwrap();
+        let request = PushRequest::from_status(&status(dir).unwrap().unwrap()).unwrap();
+        commit_and_push(other.path(), "incoming");
+        assert!(push_reviewed(dir, &request, &review).is_err());
+
+        let review = refresh_remote(dir).unwrap().unwrap();
+        assert_eq!((review.ahead, review.behind), (1, 1));
+        assert!(review.outgoing[0].ends_with(" outgoing"));
+        assert!(review.incoming[0].ends_with(" incoming"));
+        assert!(pull_reviewed(dir, &review).is_err());
+        assert_eq!(command(dir, &["rev-parse", "HEAD"]).trim(), request.oid);
+    }
+
+    #[test]
+    fn push_revisado_envia_o_sha_e_zera_a_contagem() {
+        use crate::sources::git::{push_reviewed, refresh_remote};
+
+        let (local, remote) = repository();
+        let dir = local.path();
+        command(dir, &["push", "-u", "origin", "main"]);
+        command(dir, &["commit", "--allow-empty", "-m", "outgoing"]);
+        let review = refresh_remote(dir).unwrap().unwrap();
+        let request = PushRequest::from_status(&status(dir).unwrap().unwrap()).unwrap();
+        assert_eq!(push_reviewed(dir, &request, &review), Ok(PushOutcome::Sent));
+        assert_eq!(
+            command(remote.path(), &["rev-parse", "refs/heads/main"]).trim(),
+            request.oid
+        );
+        assert_eq!(refresh_remote(dir).unwrap().unwrap().ahead, 0);
+    }
+
+    #[test]
+    fn pull_preserva_alteracao_local_que_conflita() {
+        use crate::sources::git::{pull_reviewed, refresh_remote};
+
+        let (local, remote) = repository();
+        let dir = local.path();
+        let file = dir.join("example.txt");
+        std::fs::write(&file, "initial\n").unwrap();
+        command(dir, &["add", "--", "example.txt"]);
+        command(dir, &["commit", "-m", "tracked"]);
+        let initial = command(dir, &["rev-parse", "HEAD"]);
+        let other = clone_upstream(dir, remote.path());
+        std::fs::write(other.path().join("example.txt"), "remote\n").unwrap();
+        command(other.path(), &["add", "--", "example.txt"]);
+        commit_and_push(other.path(), "incoming");
+        std::fs::write(&file, "local work\n").unwrap();
+        let review = refresh_remote(dir).unwrap().unwrap();
+        assert!(pull_reviewed(dir, &review).is_err());
+        assert_eq!(command(dir, &["rev-parse", "HEAD"]), initial);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "local work\n");
+    }
+
+    #[test]
+    fn consulta_diferencia_sem_upstream_de_remoto_indisponivel() {
+        use crate::sources::git::refresh_remote;
+
+        let (local, remote) = repository();
+        let dir = local.path();
+        assert!(refresh_remote(dir).unwrap().is_none());
+        command(dir, &["push", "-u", "origin", "main"]);
+        command(
+            remote.path(),
+            &["symbolic-ref", "HEAD", "refs/heads/elsewhere"],
+        );
+        command(dir, &["push", "origin", "--delete", "main"]);
+        assert!(refresh_remote(dir).is_err());
+        command(dir, &["remote", "set-url", "origin", "missing-repository"]);
+        assert!(refresh_remote(dir).is_err());
     }
 
     #[test]

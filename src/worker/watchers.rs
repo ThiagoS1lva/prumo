@@ -10,10 +10,10 @@ use eframe::egui;
 use notify::Watcher;
 
 use crate::sources::github::{self, GithubSnapshot};
-use crate::sources::{git, mcp};
+use crate::sources::{SourceError, git, mcp};
 use crate::ui::mcp_sync_card;
 
-use super::{GitCmd, GithubCmd, Update};
+use super::{GitCmd, GitRemoteCmd, GithubCmd, Update};
 
 /// Releitura dos MCPs, caso um evento se perca ou a pasta ainda não exista.
 const MCP_POLL: Duration = Duration::from_secs(60);
@@ -153,16 +153,6 @@ pub(super) fn spawn_git(ctx: egui::Context, tx: Sender<Update>, cmd_rx: Receiver
                 let timeout = deadline.saturating_duration_since(Instant::now());
                 crossbeam_channel::select! {
                     recv(cmd_rx) -> msg => match msg {
-                        Ok(GitCmd::Push(path, request)) => {
-                            let result = git::push(&path, &request);
-                            let status = git::status(&path);
-                            if tx.send(Update::Git { path: path.clone(), result: status, at: Utc::now() }).is_err()
-                                || tx.send(Update::GitPushed { path, result }).is_err()
-                            {
-                                return;
-                            }
-                            ctx.request_repaint();
-                        }
                         Ok(GitCmd::SetProjects(list)) => {
                             if list != projects {
                                 if let Some(w) = watcher.as_mut() {
@@ -266,6 +256,63 @@ pub(super) fn spawn_git(ctx: egui::Context, tx: Sender<Update>, cmd_rx: Receiver
             }
         })
         .expect("thread do git");
+}
+
+/// Separa a rede das leituras locais e serializa operações, inclusive para caminhos
+/// diferentes que apontam para o mesmo repositório.
+pub(super) fn spawn_git_remote(
+    ctx: egui::Context,
+    tx: Sender<Update>,
+    commands: Receiver<GitRemoteCmd>,
+) {
+    std::thread::Builder::new()
+        .name("git-remoto".into())
+        .spawn(move || {
+            while let Ok(command) = commands.recv() {
+                let (path, update) = match command {
+                    GitRemoteCmd::Push(path, request, review) => {
+                        let result = match review {
+                            Some(review) => git::push_reviewed(&path, &request, &review),
+                            None => git::push(&path, &request),
+                        };
+                        let update = Update::GitPushed {
+                            path: path.clone(),
+                            result,
+                        };
+                        (path, update)
+                    }
+                    GitRemoteCmd::Refresh(path) => remote_update(path, None),
+                    GitRemoteCmd::Pull(path, review) => {
+                        let result = git::pull_reviewed(&path, &review);
+                        remote_update(path, Some(result))
+                    }
+                };
+                let result = git::status(&path);
+                if tx
+                    .send(Update::Git {
+                        path,
+                        result,
+                        at: Utc::now(),
+                    })
+                    .is_err()
+                    || tx.send(update).is_err()
+                {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+        })
+        .expect("thread do git remoto");
+}
+
+fn remote_update(path: PathBuf, pull: Option<Result<(), SourceError>>) -> (PathBuf, Update) {
+    let review = git::refresh_remote(&path).map(|review| review.map(Box::new));
+    let update = Update::GitRemote {
+        path: path.clone(),
+        review,
+        pull,
+    };
+    (path, update)
 }
 
 /// Intervalo de sondagem do GitHub quando a janela está fora de foco (economiza cota).

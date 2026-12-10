@@ -200,9 +200,28 @@ impl PrumoApp {
                         ) && self.config.is_github_enabled_for(&path)
                         {
                             self.workers
-                                .notify_git_push(path, Some(push.request.branch.clone()));
+                                .notify_git_push(path.clone(), Some(push.request.branch.clone()));
                         }
                         push.result = Some(result);
+                    }
+                    self.refresh_git_remote(path);
+                }
+                Update::GitRemote { path, review, pull } => {
+                    if pull.is_some() {
+                        self.workers.refresh_git(path.clone());
+                    }
+                    let state = self.git_remote.entry(path).or_default();
+                    state.loading = false;
+                    state.pulling = false;
+                    match review {
+                        Ok(review) => {
+                            state.review = review;
+                            state.error = None;
+                        }
+                        Err(error) => state.error = Some(error),
+                    }
+                    if let Some(pull) = pull {
+                        state.pull_result = Some(pull);
                     }
                 }
                 Update::Github { path, result, at } => {

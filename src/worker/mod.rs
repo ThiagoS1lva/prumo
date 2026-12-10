@@ -17,6 +17,7 @@ use crate::chat::codex_protocol::{ModelInfo, SkillInfo};
 use crate::model::{Provider, ProviderUsage, Thread, UsageEvent, UsageKey};
 use crate::sources::commands::{self, SlashCommand};
 use crate::sources::git::{GitChanges, GitStatus};
+use crate::sources::git::{PushRequest, RemoteReview};
 use crate::sources::github::{GithubError, GithubSnapshot};
 use crate::sources::{SourceError, agy_sessions, agy_tokens, claude_sessions, codex_tokens};
 use crate::ui::mcp_sync_card::SyncView;
@@ -24,7 +25,7 @@ use codex::{
     CodexService, CodexServiceHandle, codex_home, list_codex_threads, spawn_codex_catalog,
     spawn_usage,
 };
-use watchers::{spawn_git, spawn_github, spawn_mcp};
+use watchers::{spawn_git, spawn_git_remote, spawn_github, spawn_mcp};
 
 pub enum Update {
     Threads {
@@ -69,6 +70,11 @@ pub enum Update {
         path: PathBuf,
         result: Result<crate::sources::git::PushOutcome, SourceError>,
     },
+    GitRemote {
+        path: PathBuf,
+        review: Result<Option<Box<RemoteReview>>, SourceError>,
+        pull: Option<Result<(), SourceError>>,
+    },
     /// Sondagem do GitHub iniciada para este projeto.
     GithubStarted(PathBuf),
     /// Estado do GitHub (PR da branch e execuções do Actions) de um projeto.
@@ -106,13 +112,18 @@ pub(super) enum CodexCatalogCmd {
 
 /// Pedidos para a thread do Git.
 pub(super) enum GitCmd {
-    Push(PathBuf, crate::sources::git::PushRequest),
     /// Pastas dos projetos; uma lista nova reconfigura o watcher e lê os projetos novos.
     SetProjects(Vec<PathBuf>),
     /// Reler o projeto que contém esta pasta (ex.: fim de turno de um chat nela).
     Refresh(PathBuf),
     /// Projeto cujo painel "Alterações" está aberto (lista os arquivos a cada leitura).
     WatchChanges(Option<PathBuf>),
+}
+
+pub(crate) enum GitRemoteCmd {
+    Refresh(PathBuf),
+    Pull(PathBuf, Box<RemoteReview>),
+    Push(PathBuf, PushRequest, Option<Box<RemoteReview>>),
 }
 
 /// Pedidos para a thread do GitHub (`gh`).
@@ -147,6 +158,7 @@ pub struct Workers {
     usage_cmds: Sender<UsageCmd>,
     codex_catalog_cmds: Sender<CodexCatalogCmd>,
     git_cmds: Sender<GitCmd>,
+    git_remote_cmds: Sender<GitRemoteCmd>,
     github_cmds: Sender<GithubCmd>,
     /// Caminho configurado do `codex`, para o observador dos MCPs.
     mcp_cmds: Sender<Option<PathBuf>>,
@@ -164,6 +176,7 @@ impl Workers {
             usage_cmds: unbounded().0,
             codex_catalog_cmds: unbounded().0,
             git_cmds: unbounded().0,
+            git_remote_cmds: unbounded().0,
             github_cmds: unbounded().0,
             mcp_cmds: unbounded().0,
             update_cmds: unbounded().0,
@@ -185,6 +198,7 @@ impl Workers {
         let (usage_cmds, refresh_rx) = unbounded();
         let (codex_catalog_cmds, codex_catalog_rx) = unbounded();
         let (git_cmds, git_rx) = unbounded();
+        let (git_remote_cmds, git_remote_rx) = unbounded();
         let (github_cmds, github_rx) = unbounded();
         let (mcp_cmds, mcp_rx) = unbounded();
         let agy_accounts = Arc::new(Mutex::new(agy_account_ids.clone()));
@@ -207,6 +221,7 @@ impl Workers {
             usage_cmds.clone(),
         );
         spawn_git(ctx.clone(), tx.clone(), git_rx);
+        spawn_git_remote(ctx.clone(), tx.clone(), git_remote_rx);
         spawn_github(
             ctx.clone(),
             tx.clone(),
@@ -230,6 +245,7 @@ impl Workers {
             usage_cmds,
             codex_catalog_cmds,
             git_cmds,
+            git_remote_cmds,
             github_cmds,
             mcp_cmds,
             update_cmds,
@@ -326,8 +342,8 @@ impl Workers {
             .send(GithubCmd::PushDetected { path, branch });
     }
 
-    pub fn push_git(&self, path: PathBuf, request: crate::sources::git::PushRequest) -> bool {
-        self.git_cmds.send(GitCmd::Push(path, request)).is_ok()
+    pub(crate) fn git_remote(&self, command: GitRemoteCmd) -> bool {
+        self.git_remote_cmds.send(command).is_ok()
     }
 }
 

@@ -6,7 +6,9 @@
 
 mod diff;
 mod push;
+mod sync;
 pub use push::{PushOutcome, PushRequest, PushTarget, push};
+pub use sync::{RemoteReview, pull_reviewed, push_reviewed, refresh_remote};
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

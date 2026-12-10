@@ -54,7 +54,7 @@ impl PrumoApp {
                     && style::icon_button_small(
                         ui,
                         widgets::SolarIcon::Refresh,
-                        lang.t("Consultar PR e CI agora", "Check PR and CI now"),
+                        lang.t("Atualizar remoto, PR e CI", "Refresh remote, PR and CI"),
                     )
                     .clicked()
                 {
@@ -176,17 +176,18 @@ impl PrumoApp {
             return;
         }
 
+        if let Some(git) = git {
+            show_delivery(
+                ui,
+                lang,
+                git,
+                self.git_push.get(&project),
+                self.git_remote.get(&project),
+                &project,
+                &mut self.actions,
+            );
+        }
         let Some(result) = state.and_then(|s| s.result.as_ref()) else {
-            if let Some(git) = git {
-                show_delivery(
-                    ui,
-                    lang,
-                    git,
-                    self.git_push.get(&project),
-                    &project,
-                    &mut self.actions,
-                );
-            }
             ui.add_space(10.0);
             ui.label(
                 RichText::new(if loading {
@@ -207,16 +208,6 @@ impl PrumoApp {
                 .and_then(|entry| entry.result_for(git))
                 .is_some_and(Result::is_ok)
         });
-        if let Some(git) = git {
-            show_delivery(
-                ui,
-                lang,
-                git,
-                self.git_push.get(&project),
-                &project,
-                &mut self.actions,
-            );
-        }
         match result {
             Ok(snap) => {
                 show_snapshot(

@@ -3,6 +3,7 @@
 mod actions;
 mod agy_actions;
 mod chats;
+mod git_sync;
 pub mod mcp_login;
 #[cfg(test)]
 mod pane_grid_tests;
@@ -31,6 +32,7 @@ mod sidebar_mode_tests;
 mod tests;
 mod ui_shell;
 mod updates;
+pub(crate) use git_sync::GitRemoteEntry;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -195,6 +197,7 @@ pub enum Action {
     /// Relê o Git do projeto agora.
     RefreshGit(PathBuf),
     PushGit(PathBuf, crate::sources::git::PushRequest),
+    PullGit(PathBuf, Box<crate::sources::git::RemoteReview>),
     /// Relê PR e CI do projeto agora (botão "Atualizar" no card do GitHub).
     RefreshGithub(PathBuf),
     ToggleGithubEnabled,
@@ -326,6 +329,8 @@ pub struct PrumoApp {
     /// Estado do Git local por pasta de projeto (`config.projects[].path`).
     pub git: HashMap<PathBuf, GitEntry>,
     pub(crate) git_push: HashMap<PathBuf, GitPushEntry>,
+    pub(crate) git_remote: HashMap<PathBuf, GitRemoteEntry>,
+    git_panel_branch: Option<git_sync::PanelBranch>,
     /// Estado do GitHub (PR e CI) por pasta de projeto.
     pub github: HashMap<PathBuf, GithubState>,
     /// Painéis de conversa; a conversa selecionada é a do painel em foco (`selected()`).
@@ -492,6 +497,8 @@ impl PrumoApp {
             agy_account_usage: HashMap::new(),
             git: HashMap::new(),
             git_push: HashMap::new(),
+            git_remote: HashMap::new(),
+            git_panel_branch: None,
             github: HashMap::new(),
             workspace: Default::default(),
             panes_restored: false,
@@ -626,26 +633,6 @@ impl PrumoApp {
                 .find(|t| t.id == id)
                 .map(|t| t.cwd.clone())
         })
-    }
-
-    fn start_git_push(&mut self, project: PathBuf, request: crate::sources::git::PushRequest) {
-        if !self.config.is_github_enabled_for(&project)
-            || self
-                .git_push
-                .get(&project)
-                .is_some_and(|push| push.result.is_none())
-        {
-            return;
-        }
-        if self.workers.push_git(project.clone(), request.clone()) {
-            self.git_push.insert(
-                project,
-                GitPushEntry {
-                    request,
-                    result: None,
-                },
-            );
-        }
     }
 
     /// Estado agregado do CI do projeto ativo, para o ponto colorido na barra de título.
