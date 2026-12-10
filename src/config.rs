@@ -265,6 +265,21 @@ impl Default for Config {
     }
 }
 
+/// Pasta isolada para o build de debug (`PRUMO_DEV_DIR`): o `cargo run` com o Prumo instalado
+/// aberto lia e regravava o mesmo `config.toml`. Com a variável, config e dados ficam em
+/// `<PRUMO_DEV_DIR>\config` e `<PRUMO_DEV_DIR>\dados`. O release ignora a variável.
+#[cfg(all(debug_assertions, not(test)))]
+fn dev_dir(sub: &str) -> Option<PathBuf> {
+    std::env::var_os("PRUMO_DEV_DIR")
+        .filter(|v| !v.is_empty())
+        .map(|v| PathBuf::from(v).join(sub))
+}
+
+#[cfg(all(not(debug_assertions), not(test)))]
+fn dev_dir(_sub: &str) -> Option<PathBuf> {
+    None
+}
+
 /// `%APPDATA%\prumo`.
 pub fn config_dir() -> Option<PathBuf> {
     // Nos testes, nunca a pasta real: testes de UI que mexem na config a regravavam, e a lista
@@ -272,7 +287,7 @@ pub fn config_dir() -> Option<PathBuf> {
     #[cfg(test)]
     return Some(std::env::temp_dir().join("prumo-teste-config"));
     #[cfg(not(test))]
-    directories::BaseDirs::new().map(|b| b.config_dir().join("prumo"))
+    dev_dir("config").or_else(|| directories::BaseDirs::new().map(|b| b.config_dir().join("prumo")))
 }
 
 /// `%LOCALAPPDATA%\prumo`.
@@ -280,7 +295,8 @@ pub fn data_dir() -> Option<PathBuf> {
     #[cfg(test)]
     return Some(std::env::temp_dir().join("prumo-teste-dados"));
     #[cfg(not(test))]
-    directories::BaseDirs::new().map(|b| b.data_local_dir().join("prumo"))
+    dev_dir("dados")
+        .or_else(|| directories::BaseDirs::new().map(|b| b.data_local_dir().join("prumo")))
 }
 
 /// `%LOCALAPPDATA%\prumo\sonda`: pasta onde rodam as sondagens de `/usage`. A sondagem do Claude
