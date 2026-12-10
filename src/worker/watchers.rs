@@ -206,6 +206,7 @@ pub(super) fn spawn_git(ctx: egui::Context, tx: Sender<Update>, cmd_rx: Receiver
                                         && relevant_git_event(rel)
                                     {
                                         pending.extend(ps.iter().cloned());
+                                        pending.extend(changes_of.iter().cloned());
                                         // Agenda sem adiar uma leitura já marcada: com eventos
                                         // contínuos, adiar a cada um nunca deixava ler.
                                         let at = (Instant::now() + GIT_DEBOUNCE)
@@ -222,6 +223,7 @@ pub(super) fn spawn_git(ctx: egui::Context, tx: Sender<Update>, cmd_rx: Receiver
                 let now = Instant::now();
                 if now >= next_poll {
                     pending.extend(projects.iter().cloned());
+                    pending.extend(changes_of.iter().cloned());
                     next_poll = now + GIT_POLL;
                     flush_at = Some(now);
                 }

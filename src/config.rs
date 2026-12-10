@@ -32,6 +32,15 @@ impl ToolNoise {
     ];
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct WorktreeBinding {
+    pub project: PathBuf,
+    pub path: PathBuf,
+    pub common: PathBuf,
+    #[serde(default)]
+    pub checkout: PathBuf,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     /// Idioma da interface do Prumo (`pt-br` ou `en`).
@@ -133,6 +142,8 @@ pub struct Config {
     pub mcp_login_ignored: Vec<String>,
     #[serde(default, rename = "projeto")]
     pub projects: Vec<ProjectConfig>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub(crate) worktree_bindings: std::collections::HashMap<String, WorktreeBinding>,
     /// Contas extras isoladas do Antigravity (a conta padrão do Windows é implícita).
     #[serde(default, rename = "agy_conta")]
     pub agy_accounts: Vec<AgyAccountConfig>,
@@ -237,6 +248,7 @@ impl Default for Config {
             sidebar_width: None,
             mcp_login_ignored: Vec::new(),
             projects: Vec::new(),
+            worktree_bindings: Default::default(),
             agy_accounts: Vec::new(),
             panes: Default::default(),
         }

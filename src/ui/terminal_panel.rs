@@ -49,6 +49,13 @@ impl TerminalPanel {
             .count()
     }
 
+    pub(crate) fn is_open_in(&self, path: &std::path::Path) -> bool {
+        let parent = crate::projects::norm(path);
+        self.sessions.iter().any(|(cwd, session)| {
+            crate::projects::is_within(cwd, &parent) && session.status().is_open()
+        })
+    }
+
     #[cfg(all(test, windows))]
     pub(crate) fn insert_test_session(&mut self, project: &std::path::Path, ctx: egui::Context) {
         self.sessions.insert(

@@ -674,6 +674,10 @@ fn project_menu(
         ui.close();
     }
     if has_git {
+        if ui.button(lang.t("Worktrees…", "Worktrees…")).clicked() {
+            actions.push(Action::Worktrees(path.to_path_buf(), None));
+            ui.close();
+        }
         if ui
             .button(lang.t("Abrir no GitHub", "Open on GitHub"))
             .clicked()

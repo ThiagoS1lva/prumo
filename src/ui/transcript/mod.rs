@@ -52,6 +52,11 @@ impl PrumoApp {
         let area = ui.max_rect();
         self.drop_target(ui.ctx(), id, area);
         self.conversation_header(ui, id, thread);
+        if let Some((path, label)) = self.worktree_label(id) {
+            let context = format!("{label} · {}", path.display());
+            ui.add(egui::Label::new(egui::RichText::new(&context).monospace().small()).truncate())
+                .on_hover_text(&context);
+        }
         ui.separator();
 
         egui::Panel::bottom(("compositor", id))
@@ -68,7 +73,15 @@ impl PrumoApp {
                             self.config.language,
                         );
                     }
-                    self.composer(ui, id);
+                    if self.worktree_available(id) {
+                        self.composer(ui, id);
+                    } else {
+                        let lang = self.config.language;
+                        ui.weak(lang.t(
+                            "Restaure a pasta para enviar mensagens.",
+                            "Restore the folder to send messages.",
+                        ));
+                    }
                 })
             });
 
@@ -136,6 +149,14 @@ impl PrumoApp {
         let show_thinking = self.config.show_thinking;
         let tool_noise = self.config.tool_noise;
         let start = self.new_chat_start(id);
+        if let Some(project) = self.worktree_draft_project(id)
+            && ui
+                .button(lang.t("Pasta de trabalho…", "Working folder…"))
+                .clicked()
+        {
+            self.actions
+                .push(Action::Worktrees(project, Some(id.to_owned())));
+        }
         let Self {
             chats,
             workspace,

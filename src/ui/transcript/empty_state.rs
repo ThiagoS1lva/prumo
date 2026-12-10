@@ -27,7 +27,7 @@ impl PrumoApp {
         let project = self.current_project()?;
         let git = self
             .git
-            .get(&project)
+            .get(&chat.cwd)
             .and_then(crate::app::GitEntry::status)
             .and_then(|st| {
                 let branch = st.branch.clone()?;
@@ -73,7 +73,11 @@ pub(super) fn empty_new_chat(
     actions: &mut Vec<Action>,
     lang: Language,
 ) {
-    let project = project_name(&chat.cwd);
+    let project = project_name(
+        start
+            .map(|start| start.project.as_path())
+            .unwrap_or(&chat.cwd),
+    );
     ui.add_space(48.0);
     ui.vertical_centered(|ui| {
         widgets::monogram(ui, &project, 36.0);

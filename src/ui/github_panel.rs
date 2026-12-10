@@ -28,6 +28,13 @@ impl PrumoApp {
     pub(crate) fn github_panel(&mut self, ui: &mut egui::Ui) {
         let lang = self.config.language;
         let now = Utc::now();
+        if self.selected_uses_worktree() {
+            ui.weak(self.config.language.t(
+                "Selecione uma conversa na pasta do projeto para ver o GitHub.",
+                "Select a conversation in the project folder to view GitHub.",
+            ));
+            return;
+        }
         let project = self.current_project();
 
         // O cartão é o do painel lateral (`panel_frame` em `App::ui`).

@@ -32,6 +32,7 @@ mod sidebar_mode_tests;
 mod tests;
 mod ui_shell;
 mod updates;
+mod worktrees;
 pub(crate) use git_sync::GitRemoteEntry;
 
 use std::collections::{HashMap, HashSet};
@@ -136,6 +137,7 @@ pub enum Action {
     CancelDeleteThreads,
     /// Chat novo na pasta do projeto, com o provider escolhido.
     NewChat(Provider, PathBuf),
+    Worktrees(PathBuf, Option<String>),
     /// Troca o provider de uma conversa nova ainda sem mensagens.
     SwitchNewChatProvider(String, Provider),
     /// Seleciona provider + modelo (em conversa nova pode trocar de provider).
@@ -328,6 +330,7 @@ pub struct PrumoApp {
     pub agy_account_usage: HashMap<String, UsageState>,
     /// Estado do Git local por pasta de projeto (`config.projects[].path`).
     pub git: HashMap<PathBuf, GitEntry>,
+    worktrees: worktrees::State,
     pub(crate) git_push: HashMap<PathBuf, GitPushEntry>,
     pub(crate) git_remote: HashMap<PathBuf, GitRemoteEntry>,
     git_panel_branch: Option<git_sync::PanelBranch>,
@@ -496,6 +499,7 @@ impl PrumoApp {
             usage: HashMap::new(),
             agy_account_usage: HashMap::new(),
             git: HashMap::new(),
+            worktrees: worktrees::State::new(ctx.clone()),
             git_push: HashMap::new(),
             git_remote: HashMap::new(),
             git_panel_branch: None,
@@ -584,6 +588,7 @@ impl PrumoApp {
                 .projects
                 .iter()
                 .map(|p| p.path.clone())
+                .chain(self.worktree_paths().cloned())
                 .collect(),
         );
         let deleted: HashSet<&str> = self.config.deleted.iter().map(String::as_str).collect();
@@ -593,10 +598,18 @@ impl PrumoApp {
             .filter(|t| !deleted.contains(t.key().as_str()))
             .cloned()
             .collect();
-        self.views = projects::group(
+        self.discover_conversation_bindings(&active);
+        self.views = projects::group_with(
             &self.config.projects,
             &active,
             self.config.manual_project_order,
+            |thread| {
+                self.config
+                    .worktree_bindings
+                    .get(&thread.key())
+                    .map(|binding| binding.project.as_path())
+                    .or_else(|| self.worktree_owner(&thread.cwd).map(PathBuf::as_path))
+            },
         );
         let ignored: Vec<PathBuf> = self
             .ignored_dirs
@@ -604,8 +617,15 @@ impl PrumoApp {
             .chain(&self.config.ignored_suggestions)
             .cloned()
             .collect();
+        let ungrouped: Vec<_> = active
+            .into_iter()
+            .filter(|thread| {
+                !self.config.worktree_bindings.contains_key(&thread.key())
+                    && self.worktree_owner(&thread.cwd).is_none()
+            })
+            .collect();
         self.suggestions =
-            projects::suggestions(&self.config.projects, &active, &ignored, |p| p.is_dir());
+            projects::suggestions(&self.config.projects, &ungrouped, &ignored, |p| p.is_dir());
     }
 
     pub(super) fn save_config(&mut self) {
@@ -627,6 +647,9 @@ impl PrumoApp {
     }
 
     pub(super) fn active_cwd(&self, id: &str) -> Option<PathBuf> {
+        if let Some(binding) = self.binding(id) {
+            return Some(binding.path.clone());
+        }
         self.chats.get(id).map(|c| c.cwd.clone()).or_else(|| {
             self.threads
                 .iter()
@@ -637,6 +660,9 @@ impl PrumoApp {
 
     /// Estado agregado do CI do projeto ativo, para o ponto colorido na barra de título.
     pub(crate) fn active_ci_state(&self) -> Option<crate::sources::github::CiState> {
+        if self.selected_uses_worktree() {
+            return None;
+        }
         let project = self.current_project()?;
         if !self.config.is_github_enabled_for(&project) {
             return None;
@@ -681,6 +707,9 @@ impl PrumoApp {
     pub(crate) fn new_chat_cwd(&self) -> Option<PathBuf> {
         self.selected()
             .and_then(|(_, id)| {
+                if let Some(binding) = self.binding(id) {
+                    return Some(binding.project.clone());
+                }
                 self.views
                     .iter()
                     .find(|v| v.threads.iter().any(|t| &t.id == id))
@@ -693,6 +722,9 @@ impl PrumoApp {
     /// Projeto da conversa selecionada (o primeiro da sidebar, sem seleção).
     pub(crate) fn current_project(&self) -> Option<PathBuf> {
         let from_selected = self.selected().and_then(|(_, id)| {
+            if let Some(binding) = self.binding(id) {
+                return Some(binding.project.clone());
+            }
             self.views
                 .iter()
                 .find(|v| v.threads.iter().any(|t| &t.id == id))
@@ -706,6 +738,20 @@ impl PrumoApp {
                 })
         });
         from_selected.or_else(|| self.views.first().map(|v| v.path.clone()))
+    }
+
+    pub(crate) fn current_working_directory(&self) -> Option<PathBuf> {
+        if let Some((_, id)) = self.selected() {
+            if !self.worktree_available(id) {
+                return None;
+            }
+            if let Some(cwd) = self.active_cwd(id)
+                && (self.binding(id).is_some() || self.worktree_owner(&cwd).is_some())
+            {
+                return Some(cwd);
+            }
+        }
+        self.current_project()
     }
 
     pub fn running_chats(&self) -> usize {

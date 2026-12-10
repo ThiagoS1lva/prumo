@@ -46,7 +46,17 @@ pub fn project_name(path: &Path) -> String {
 
 /// Monta os projetos com suas threads. Cada thread vai para o projeto mais específico que a
 /// contém (o de caminho mais longo). Projetos ordenados por última atividade.
+#[cfg(test)]
 pub fn group(projects: &[ProjectConfig], threads: &[Thread], manual: bool) -> Vec<ProjectView> {
+    group_with(projects, threads, manual, |_| None)
+}
+
+pub fn group_with<'a>(
+    projects: &[ProjectConfig],
+    threads: &[Thread],
+    manual: bool,
+    logical_project: impl Fn(&Thread) -> Option<&'a Path>,
+) -> Vec<ProjectView> {
     let keys: Vec<String> = projects.iter().map(|p| norm(&p.path)).collect();
     let mut views: Vec<ProjectView> = projects
         .iter()
@@ -62,7 +72,12 @@ pub fn group(projects: &[ProjectConfig], threads: &[Thread], manual: bool) -> Ve
         .collect();
 
     for t in threads {
-        if let Some(i) = owner(&norm(&t.cwd), &keys) {
+        let project = logical_project(t).map(norm);
+        let index = project
+            .as_ref()
+            .and_then(|path| keys.iter().position(|key| key == path))
+            .or_else(|| owner(&norm(&t.cwd), &keys));
+        if let Some(i) = index {
             views[i].threads.push(t.clone());
         }
     }

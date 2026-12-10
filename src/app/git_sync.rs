@@ -49,7 +49,9 @@ pub(super) struct PanelBranch {
 impl PrumoApp {
     pub(super) fn sync_git_panel(&mut self) {
         let project = self.current_project().filter(|p| {
-            self.side_pane == Some(SidePane::Github) && self.config.is_github_enabled_for(p)
+            !self.selected_uses_worktree()
+                && self.side_pane == Some(SidePane::Github)
+                && self.config.is_github_enabled_for(p)
         });
         let Some(project) = project else {
             self.git_panel_branch = None;

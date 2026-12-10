@@ -255,6 +255,15 @@ impl ChatSession {
         self.backend.items()
     }
 
+    pub(crate) fn uses_working_directory(&self) -> bool {
+        self.backend.is_alive()
+            || self.loading
+            || self.running
+            || self.pending_send.is_some()
+            || !self.queue.is_empty()
+            || self.tasks.has_active()
+    }
+
     pub fn available_models(&self) -> Vec<SelectOption> {
         self.backend.available_models()
     }

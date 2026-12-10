@@ -172,6 +172,23 @@ impl PrumoApp {
             }
 
             let listing = projects::arrange(&view.threads, &pinned, &archived, "");
+            let has_git = self
+                .git
+                .get(&view.path)
+                .and_then(|entry| entry.status())
+                .is_some();
+            let pr = has_git
+                .then(|| {
+                    self.github
+                        .get(&view.path)?
+                        .result
+                        .as_ref()?
+                        .as_ref()
+                        .ok()?
+                        .pr
+                        .as_ref()
+                })
+                .flatten();
             egui::Popup::menu(&resp)
                 .id(popup_id)
                 .align(egui::RectAlign::RIGHT_START)
@@ -186,6 +203,20 @@ impl PrumoApp {
                                 .color(style::TEXT_PRIMARY),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.menu_button("…", |ui| {
+                                project_menu(
+                                    ui,
+                                    &mut self.actions,
+                                    &view.path,
+                                    view.config_index,
+                                    has_git,
+                                    pr,
+                                    manual_order,
+                                    lang,
+                                );
+                            })
+                            .response
+                            .on_hover_text(lang.t("Menu do projeto", "Project menu"));
                             if view.path.is_dir()
                                 && style::icon_button_small(
                                     ui,
@@ -237,17 +268,6 @@ impl PrumoApp {
                     }
                 });
 
-            let git = self.git.get(&view.path).and_then(|e| e.status());
-            let has_git = git.is_some();
-            let pr = has_git
-                .then(|| {
-                    self.github
-                        .get(&view.path)
-                        .and_then(|g| g.result.as_ref())
-                        .and_then(|r| r.as_ref().ok())
-                        .and_then(|s| s.pr.as_ref())
-                })
-                .flatten();
             resp.context_menu(|ui| {
                 project_menu(
                     ui,

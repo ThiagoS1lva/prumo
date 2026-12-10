@@ -47,6 +47,8 @@ impl eframe::App for PrumoApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.drain_updates();
         let ctx = ui.ctx().clone();
+        self.poll_worktrees(&ctx);
+        self.sync_worktree_changes();
         self.sync_github_worker(&ctx);
         self.sync_git_panel();
         self.poll_chats(&ctx);
@@ -143,23 +145,38 @@ impl eframe::App for PrumoApp {
                             ui.set_min_size(ui.available_size());
                             self.side_pane_toolbar(ui, 0.0, false);
                             match pane {
-                                SidePane::Files => self.side_panel(ui),
+                                SidePane::Files => {
+                                    if self.changes.open
+                                        && !self.changes.show_markdown
+                                        && self.selected_worktree_unavailable()
+                                    {
+                                        ui.weak(lang.t("Pasta indisponível", "Folder unavailable"));
+                                    } else {
+                                        self.side_panel(ui);
+                                    }
+                                }
                                 SidePane::Github => self.github_panel(ui),
                                 SidePane::Usage => self.usage_panel(ui),
                                 SidePane::Terminal => {
-                                    let project = self.current_project();
+                                    let project = self.current_working_directory();
                                     let interactive = !self.settings_open
                                         && !self.usage_modal.open
                                         && !self.processes_modal.open
                                         && !self.confirm_close
                                         && self.confirm_delete.is_none()
-                                        && !self.allow_close;
-                                    self.terminal_panel.show_for(
-                                        ui,
-                                        project,
-                                        interactive,
-                                        self.config.language,
-                                    );
+                                        && !self.allow_close
+                                        && !self.worktrees_open();
+                                    if self.selected_worktree_unavailable() {
+                                        self.terminal_panel.hide(ui.ctx());
+                                        ui.weak(lang.t("Pasta indisponível", "Folder unavailable"));
+                                    } else {
+                                        self.terminal_panel.show_for(
+                                            ui,
+                                            project,
+                                            interactive,
+                                            self.config.language,
+                                        );
+                                    }
                                 }
                             }
                         });
@@ -188,6 +205,7 @@ impl eframe::App for PrumoApp {
             self.delete_dialog(&ctx);
         }
         self.tab_close_dialog(&ctx);
+        self.worktrees_dialog(&ctx);
 
         self.sync_panes_config(&ctx);
         self.workspace.clear_rects();
@@ -416,10 +434,11 @@ impl PrumoApp {
             {
                 if !self.chats.contains_key(&id)
                     && let Some(thread) = &thread
+                    && self.worktree_available(&id)
                 {
                     let mut session = ChatSession::new_antigravity(
                         id.clone(),
-                        thread.cwd.clone(),
+                        self.active_cwd(&id).unwrap_or_else(|| thread.cwd.clone()),
                         false,
                         self.config.agy_model.clone(),
                         self.config.agy_effort.clone(),

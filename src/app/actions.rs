@@ -168,6 +168,9 @@ impl PrumoApp {
                         self.config
                             .archived
                             .retain(|k| !key_set.contains(k.as_str()));
+                        self.config
+                            .worktree_bindings
+                            .retain(|key, _| !key_set.contains(key.as_str()));
                         let open_before = self.workspace.open_conversations();
                         self.workspace.drop_conversations(|(p, id)| {
                             key_set.contains(format!("{}:{id}", p.slug()).as_str())
@@ -183,8 +186,9 @@ impl PrumoApp {
                 Action::NewChat(provider, cwd) => {
                     self.new_chat(provider, cwd);
                 }
+                Action::Worktrees(project, draft) => self.open_worktrees(project, draft),
                 Action::ToggleChanges(project) => {
-                    let project = project.or_else(|| self.current_project());
+                    let project = project.or_else(|| self.current_working_directory());
                     let shown = self.side_pane == Some(crate::ui::side_pane::SidePane::Files)
                         && !(self.md_viewer.open && self.changes.show_markdown);
                     if self.changes.open
@@ -319,62 +323,7 @@ impl PrumoApp {
                     self.prefill_chat(project, text, quote);
                 }
                 Action::SwitchNewChatProvider(id, provider) => {
-                    if self
-                        .chats
-                        .get(&id)
-                        .is_some_and(|chat| chat.pending_send.is_some())
-                    {
-                        continue;
-                    }
-                    let Some(old) = self.chats.remove(&id) else {
-                        continue;
-                    };
-                    let mut session = match provider {
-                        Provider::Claude => ChatSession::new_claude(
-                            id.clone(),
-                            old.cwd,
-                            true,
-                            Vec::new(),
-                            self.config.model.clone(),
-                            self.config.effort.clone(),
-                            self.config.permission_mode.clone(),
-                        ),
-                        Provider::Antigravity => {
-                            let account = self.config.effective_agy_account(&old.cwd);
-                            ChatSession::new_antigravity(
-                                id.clone(),
-                                old.cwd,
-                                true,
-                                self.config.agy_model.clone(),
-                                self.config.agy_effort.clone(),
-                                self.config.agy_permission_mode.clone(),
-                                account,
-                            )
-                        }
-                        Provider::Codex => ChatSession::new_codex(
-                            id.clone(),
-                            old.cwd,
-                            true,
-                            Vec::new(),
-                            self.config.codex_model.clone(),
-                            self.config.codex_effort.clone(),
-                            self.config.codex_permission_mode.clone(),
-                            self.config.codex_binary.clone(),
-                        ),
-                    };
-                    session.draft = old.draft;
-                    if session.provider == Provider::Codex && old.provider == Provider::Codex {
-                        session.draft_skill = old.draft_skill;
-                    }
-                    session.quotes = old.quotes;
-                    session.attachments = old.attachments;
-                    self.apply_project_mcp(&mut session);
-                    self.chats.insert(id.clone(), session);
-                    self.set_selected(Some((provider, id)));
-                    if self.config.last_provider != provider {
-                        self.config.last_provider = provider;
-                        self.save_config();
-                    }
+                    self.replace_draft_session(&id, provider, None)
                 }
                 Action::ToggleFavoriteModel(key) => {
                     Config::toggle(&mut self.config.favorite_models, &key);
@@ -495,7 +444,9 @@ impl PrumoApp {
                     }
                 }
                 Action::SetupCodexSandbox(id) => {
-                    if let Some(chat) = self.chats.get_mut(&id) {
+                    if self.worktree_available(&id)
+                        && let Some(chat) = self.chats.get_mut(&id)
+                    {
                         chat.setup_sandbox();
                     }
                 }
@@ -505,12 +456,16 @@ impl PrumoApp {
                     }
                 }
                 Action::RetrySend(id) => {
-                    if let Some(chat) = self.chats.get_mut(&id) {
+                    if self.worktree_available(&id)
+                        && let Some(chat) = self.chats.get_mut(&id)
+                    {
                         chat.retry_send(ctx);
                     }
                 }
                 Action::DiscardSend(id) => {
-                    if let Some(chat) = self.chats.get_mut(&id) {
+                    if self.worktree_available(&id)
+                        && let Some(chat) = self.chats.get_mut(&id)
+                    {
                         chat.discard_send(ctx);
                     }
                 }

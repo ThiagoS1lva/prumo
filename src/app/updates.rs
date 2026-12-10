@@ -462,12 +462,23 @@ impl PrumoApp {
                 rekey.push((id.clone(), chat.id.clone(), chat.provider));
             }
         }
+        let mut worktree_rekeyed = false;
         for (old_id, new_id, provider) in rekey {
+            let old_key = format!("{}:{old_id}", provider.slug());
+            if let Some(binding) = self.config.worktree_bindings.remove(&old_key) {
+                self.config
+                    .worktree_bindings
+                    .insert(format!("{}:{new_id}", provider.slug()), binding);
+                worktree_rekeyed = true;
+            }
             if let Some(chat) = self.chats.remove(&old_id) {
                 self.chats.insert(new_id.clone(), chat);
             }
             self.workspace
                 .rename_conversation(&(provider, old_id), (provider, new_id));
+        }
+        if worktree_rekeyed {
+            self.save_config();
         }
         for account_id in agy_turns {
             self.workers.notify_agy_turn_done(account_id);

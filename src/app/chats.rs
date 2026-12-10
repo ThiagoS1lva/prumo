@@ -16,6 +16,15 @@ use super::PrumoApp;
 
 impl PrumoApp {
     pub(super) fn send_chat(&mut self, id: &str, ctx: &egui::Context) {
+        if !self.worktree_available(id) {
+            self.status = Some(
+                self.config
+                    .language
+                    .t("Pasta indisponível.", "Folder unavailable.")
+                    .into(),
+            );
+            return;
+        }
         let draft_raw = match self.chats.get(id) {
             Some(c) => c.draft.clone(),
             None => self.workspace.idle(id).draft.clone(),
@@ -139,6 +148,9 @@ impl PrumoApp {
     /// Compacta a conversa pelo mesmo caminho do comando `/compact`, guardando o rascunho,
     /// as citações e os anexos que o usuário estava montando (o envio os consumiria).
     pub(super) fn compact_chat(&mut self, id: &str, ctx: &egui::Context) {
+        if !self.worktree_available(id) {
+            return;
+        }
         self.ensure_chat(id);
         let Some(chat) = self.chats.get_mut(id) else {
             return;
@@ -276,7 +288,15 @@ impl PrumoApp {
     }
 
     pub(super) fn apply_project_mcp(&self, session: &mut ChatSession) {
-        if let Some(proj) = self.config.find_project(&session.cwd) {
+        let key = format!("{}:{}", session.provider.slug(), session.id);
+        let project = self
+            .config
+            .worktree_bindings
+            .get(&key)
+            .map(|binding| binding.project.as_path())
+            .or_else(|| self.worktree_owner(&session.cwd).map(PathBuf::as_path))
+            .unwrap_or(&session.cwd);
+        if let Some(proj) = self.config.find_project(project) {
             session.mcp_disabled = proj.mcp_disabled.clone();
             session.mcp_enabled = proj.mcp_enabled.clone();
         }
@@ -287,6 +307,10 @@ impl PrumoApp {
             let Some(thread) = self.threads.iter().find(|t| t.id == id).cloned() else {
                 return;
             };
+            let cwd = self
+                .binding(id)
+                .map(|binding| binding.path.clone())
+                .unwrap_or_else(|| thread.cwd.clone());
             let (history, transcript_cache, transcript_context) = self
                 .workspace
                 .focused()
@@ -306,7 +330,7 @@ impl PrumoApp {
             let mut session = match thread.provider {
                 Provider::Claude => ChatSession::new_claude(
                     id.to_string(),
-                    thread.cwd.clone(),
+                    cwd.clone(),
                     false,
                     history,
                     self.config.model.clone(),
@@ -315,7 +339,7 @@ impl PrumoApp {
                 ),
                 Provider::Codex => ChatSession::new_codex(
                     id.to_string(),
-                    thread.cwd.clone(),
+                    cwd.clone(),
                     false,
                     history,
                     thread.model.clone().or(self.config.codex_model.clone()),
@@ -325,7 +349,7 @@ impl PrumoApp {
                 ),
                 Provider::Antigravity => ChatSession::new_antigravity(
                     id.to_string(),
-                    thread.cwd.clone(),
+                    cwd,
                     false,
                     self.config.agy_model.clone(),
                     self.config.agy_effort.clone(),
@@ -353,6 +377,90 @@ impl PrumoApp {
             session.quotes = std::mem::take(&mut idle.quotes);
             session.attachments = std::mem::take(&mut idle.attachments);
             self.chats.insert(id.to_string(), session);
+        }
+    }
+
+    pub(super) fn replace_draft_session(
+        &mut self,
+        id: &str,
+        provider: Provider,
+        cwd: Option<PathBuf>,
+    ) {
+        if self
+            .chats
+            .get(id)
+            .is_some_and(|chat| !chat.is_new || chat.running || chat.pending_send.is_some())
+        {
+            return;
+        }
+        let Some(old) = self.chats.remove(id) else {
+            return;
+        };
+        let cwd = cwd.unwrap_or_else(|| old.cwd.clone());
+        let old_key = format!("{}:{id}", old.provider.slug());
+        let new_key = format!("{}:{id}", provider.slug());
+        if old_key != new_key
+            && let Some(binding) = self.config.worktree_bindings.remove(&old_key)
+        {
+            self.config
+                .worktree_bindings
+                .insert(new_key.clone(), binding);
+        }
+        let mut session = match provider {
+            Provider::Claude => ChatSession::new_claude(
+                id.to_owned(),
+                cwd,
+                true,
+                Vec::new(),
+                self.config.model.clone(),
+                self.config.effort.clone(),
+                self.config.permission_mode.clone(),
+            ),
+            Provider::Antigravity => {
+                let account_project = self
+                    .config
+                    .worktree_bindings
+                    .get(&new_key)
+                    .map(|binding| binding.project.as_path())
+                    .unwrap_or(&cwd);
+                let account = self.config.effective_agy_account(account_project);
+                ChatSession::new_antigravity(
+                    id.to_owned(),
+                    cwd,
+                    true,
+                    self.config.agy_model.clone(),
+                    self.config.agy_effort.clone(),
+                    self.config.agy_permission_mode.clone(),
+                    account,
+                )
+            }
+            Provider::Codex => ChatSession::new_codex(
+                id.to_owned(),
+                cwd,
+                true,
+                Vec::new(),
+                self.config.codex_model.clone(),
+                self.config.codex_effort.clone(),
+                self.config.codex_permission_mode.clone(),
+                self.config.codex_binary.clone(),
+            ),
+        };
+        if old.provider == provider {
+            session.set_model_effort(old.model, old.effort);
+            session.set_mode(&old.mode);
+        }
+        session.draft = old.draft;
+        if session.provider == Provider::Codex && old.provider == Provider::Codex {
+            session.draft_skill = old.draft_skill;
+        }
+        session.quotes = old.quotes;
+        session.attachments = old.attachments;
+        self.apply_project_mcp(&mut session);
+        self.chats.insert(id.to_owned(), session);
+        self.set_selected(Some((provider, id.to_owned())));
+        if self.config.last_provider != provider {
+            self.config.last_provider = provider;
+            self.save_config();
         }
     }
 
