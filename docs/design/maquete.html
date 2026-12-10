@@ -199,7 +199,7 @@ svg{display:block;flex:none}
 .cmp-quota:hover{background:var(--bg-hover);color:var(--text-2)}
 .cmp-quota .ico{width:16px;height:16px}
 .cmp-quota .pct{font-family:var(--mono);font-size:10px;color:var(--text-2)}
-.compact-pop{position:absolute;left:calc(100% + 8px);top:54px;width:300px;padding:10px;background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:var(--r-lg);box-shadow:0 12px 32px rgba(0,0,0,.55);z-index:20}
+.compact-pop{position:absolute;left:calc(100% + 8px);top:54px;width:min(300px,calc(100vw - 126px));padding:10px;background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:var(--r-lg);box-shadow:0 12px 32px rgba(0,0,0,.55);z-index:20}
 .compact-pop .ph{display:flex;align-items:center;gap:8px;padding:2px 4px 8px;margin-bottom:6px;border-bottom:1px solid var(--border)}
 .compact-pop .ph .mono{width:18px;height:18px;border-radius:4px;background:var(--bg-active);display:grid;place-items:center;font-family:var(--mono);font-size:9px;color:var(--text-2)}
 .compact-pop .ph .n{flex:1;font-weight:600;font-size:13px}
@@ -667,6 +667,39 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
 .sstrip .sum b{color:var(--text-2);font-weight:600}
 .sstrip .sum b.w{color:var(--amber)} .sstrip .sum b.r{color:var(--red)} .sstrip .sum b.g{color:var(--green)}
 .drop-demo .tabghost{position:absolute;left:440px;top:-30px;display:flex;height:27px;align-items:center;padding:0 10px;border:1.5px dashed #F59E0B;border-radius:7px 7px 0 0;color:#F59E0B;font-size:12px}
+
+/* ---------- worktrees do projeto ---------- */
+.proj:focus-within .act{opacity:1}
+.project-pop{position:fixed;z-index:35;width:160px;padding:4px;background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:var(--r-md);box-shadow:0 8px 22px #0008}
+.project-pop .btn{width:100%}
+.wt-dialog{width:min(520px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:0;color:var(--text)}
+.wt-dialog::backdrop{background:#0009}
+.wt-dialog section,.wt-dialog form{padding:18px}
+.wt-dialog h3{margin:0}
+.wt-dialog .acts,.wt-row-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.wt-list{list-style:none;padding:0;margin:12px 0 0}
+.wt-row{border-top:1px solid var(--border-strong);padding:10px 0}
+.wt-row-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px}
+.wt-row-head strong,.wt-path{font:12px/1.45 var(--mono);overflow-wrap:anywhere}
+.wt-row-head strong{font-weight:600}
+.wt-state,.wt-path{color:var(--text-2);font-size:12px}
+.wt-state.warn,.wt-unavailable{color:var(--amber)}
+.wt-dialog .wt-path{display:block;margin:4px 0 0}
+.wt-row-actions{margin-top:6px}
+.wt-form-fields{display:grid;gap:10px;margin-top:14px}
+.wt-form-fields label,.wt-target label{display:grid;gap:4px;color:var(--text-2);font-size:12px}
+.wt-form-fields input,.wt-form-fields select,.wt-target select{width:100%;min-width:0;padding:6px 8px;border:1px solid var(--border-strong);border-radius:var(--r-sm);background:var(--bg-base);color:var(--text)}
+.wt-dialog p.wt-error{color:var(--red);margin:10px 0 0}
+.wt-dialog p.wt-confirm-note{margin:10px 0 0}
+.wt-target{margin:0 auto 14px;max-width:400px}
+.wt-target label{margin-bottom:4px}
+#wt-draft-path{display:block;margin-top:5px}
+.wt-context{display:flex;align-items:baseline;gap:8px;min-width:0;flex:none;padding:5px 12px;border-bottom:1px solid var(--border);font-size:12px}
+.wt-context strong{max-width:48%;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wt-context .wt-path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wt-context .wt-unavailable{white-space:nowrap}
+.wt-dialog :is(button,input,select):focus-visible,.wt-target select:focus-visible,.project-pop button:focus-visible{outline:2px solid #F59E0B;outline-offset:2px}
+@media(max-width:760px){#scr-empty .empty{padding:20px 12px}}
 </style>
 </head>
 <body>
@@ -705,6 +738,7 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
     <button data-pop="model">Seletor de modelo</button>
     <button data-pop="slash">Menu /</button>
     <button data-pop="modal">Confirmação</button>
+    <button id="demo-wt-missing" aria-pressed="false">Pasta indisponível</button>
   </div>
   <div class="grp"><b>Agente da conversa</b>
     <button data-agent-btn="claude" class="on">Claude</button>
@@ -762,7 +796,7 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
         <div class="conv" style="padding-left:26px"><span class="pv"><span class="logo-ico"><svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid" viewBox="0 0 256 257"><path fill="#D97757" d="m50.228 170.321 50.357-28.257.843-2.463-.843-1.361h-2.462l-8.426-.518-28.775-.778-24.952-1.037-24.175-1.296-6.092-1.297L0 125.796l.583-3.759 5.12-3.434 7.324.648 16.202 1.101 24.304 1.685 17.629 1.037 26.118 2.722h4.148l.583-1.685-1.426-1.037-1.101-1.037-25.147-17.045-27.22-18.017-14.258-10.37-7.713-5.25-3.888-4.925-1.685-10.758 7-7.713 9.397.649 2.398.648 9.527 7.323 20.35 15.75L94.817 91.9l3.889 3.24 1.555-1.102.195-.777-1.75-2.917-14.453-26.118-15.425-26.572-6.87-11.018-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0 82.05 1.426l4.472 3.888 6.61 15.101 10.694 23.786 16.591 32.34 4.861 9.592 2.592 8.879.973 2.722h1.685v-1.556l1.36-18.211 2.528-22.36 2.463-28.776.843-8.1 4.018-9.722 7.971-5.25 6.222 2.981 5.12 7.324-.713 4.73-3.046 19.768-5.962 30.98-3.889 20.739h2.268l2.593-2.593 10.499-13.934 17.628-22.036 7.778-8.749 9.073-9.657 5.833-4.601h11.018l8.1 12.055-3.628 12.443-11.342 14.388-9.398 12.184-13.48 18.147-8.426 14.518.778 1.166 2.01-.194 30.46-6.481 16.462-2.982 19.637-3.37 8.88 4.148.971 4.213-3.5 8.62-20.998 5.184-24.628 4.926-36.682 8.685-.454.324.519.648 16.526 1.555 7.065.389h17.304l32.21 2.398 8.426 5.574 5.055 6.805-.843 5.184-12.962 6.611-17.498-4.148-40.83-9.721-14-3.5h-1.944v1.167l11.666 11.406 21.387 19.314 26.767 24.887 1.36 6.157-3.434 4.86-3.63-.518-23.526-17.693-9.073-7.972-20.545-17.304h-1.36v1.814l4.73 6.935 25.017 37.59 1.296 11.536-1.814 3.76-6.481 2.268-7.13-1.297-14.647-20.544-15.1-23.138-12.185-20.739-1.49.843-7.194 77.448-3.37 3.953-7.778 2.981-6.48-4.925-3.436-7.972 3.435-15.749 4.148-20.544 3.37-16.333 3.046-20.285 1.815-6.74-.13-.454-1.49.194-15.295 20.999-23.267 31.433-18.406 19.702-4.407 1.75-7.648-3.954.713-7.064 4.277-6.286 25.47-32.405 15.36-20.092 9.917-11.6-.065-1.686h-.583L44.07 198.125l-12.055 1.555-5.185-4.86.648-7.972 2.463-2.593 20.35-13.999-.064.065Z"></path></svg></span></span><span class="tt">Plano da v0.5</span><span class="tm">ontem</span></div>
 
         <div class="sb-sec"><span class="label">Projetos</span><span style="display:flex;gap:2px"><button class="iconbtn sm" id="sidebarCollapse" title="Recolher sidebar (Ctrl+Shift+B)"><span class="ico sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></g></svg></span></button><button class="iconbtn sm" title="Adicionar projeto"><span class="ico sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M15 12L12 12M12 12L9 12M12 12L12 9M12 12L12 15"/></g></svg></span></button></span></div>
-        <div class="proj"><span class="chev"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="n">prumo</span><span class="act"><button class="iconbtn sm" title="Nova conversa neste projeto (Ctrl+N)"><span class="ico sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M15 12L12 12M12 12L9 12M12 12L12 9M12 12L12 15"/></g></svg></span></button><button class="iconbtn sm"><span class="ico sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g></svg></span></button></span><span class="meta">main</span></div>
+        <div class="proj"><span class="chev"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="n">prumo</span><span class="act"><button class="iconbtn sm" data-wt-new title="Nova conversa neste projeto (Ctrl+N)"><span class="ico sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M15 12L12 12M12 12L9 12M12 12L12 9M12 12L12 15"/></g></svg></span></button><button class="iconbtn sm" data-wt-menu aria-expanded="false" aria-controls="wt-project-menu" aria-label="Menu do projeto prumo" title="Menu do projeto"><span class="ico sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g></svg></span></button></span><span class="meta">main</span></div>
         <div class="conv on"><span class="dot pulse"></span><span class="tt">Paleta nova e página de configurações</span><span class="tm">agora</span></div>
         <div class="conv"><span class="pv"><span class="logo-ico"><svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid" viewBox="0 0 256 257"><path fill="#D97757" d="m50.228 170.321 50.357-28.257.843-2.463-.843-1.361h-2.462l-8.426-.518-28.775-.778-24.952-1.037-24.175-1.296-6.092-1.297L0 125.796l.583-3.759 5.12-3.434 7.324.648 16.202 1.101 24.304 1.685 17.629 1.037 26.118 2.722h4.148l.583-1.685-1.426-1.037-1.101-1.037-25.147-17.045-27.22-18.017-14.258-10.37-7.713-5.25-3.888-4.925-1.685-10.758 7-7.713 9.397.649 2.398.648 9.527 7.323 20.35 15.75L94.817 91.9l3.889 3.24 1.555-1.102.195-.777-1.75-2.917-14.453-26.118-15.425-26.572-6.87-11.018-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0 82.05 1.426l4.472 3.888 6.61 15.101 10.694 23.786 16.591 32.34 4.861 9.592 2.592 8.879.973 2.722h1.685v-1.556l1.36-18.211 2.528-22.36 2.463-28.776.843-8.1 4.018-9.722 7.971-5.25 6.222 2.981 5.12 7.324-.713 4.73-3.046 19.768-5.962 30.98-3.889 20.739h2.268l2.593-2.593 10.499-13.934 17.628-22.036 7.778-8.749 9.073-9.657 5.833-4.601h11.018l8.1 12.055-3.628 12.443-11.342 14.388-9.398 12.184-13.48 18.147-8.426 14.518.778 1.166 2.01-.194 30.46-6.481 16.462-2.982 19.637-3.37 8.88 4.148.971 4.213-3.5 8.62-20.998 5.184-24.628 4.926-36.682 8.685-.454.324.519.648 16.526 1.555 7.065.389h17.304l32.21 2.398 8.426 5.574 5.055 6.805-.843 5.184-12.962 6.611-17.498-4.148-40.83-9.721-14-3.5h-1.944v1.167l11.666 11.406 21.387 19.314 26.767 24.887 1.36 6.157-3.434 4.86-3.63-.518-23.526-17.693-9.073-7.972-20.545-17.304h-1.36v1.814l4.73 6.935 25.017 37.59 1.296 11.536-1.814 3.76-6.481 2.268-7.13-1.297-14.647-20.544-15.1-23.138-12.185-20.739-1.49.843-7.194 77.448-3.37 3.953-7.778 2.981-6.48-4.925-3.436-7.972 3.435-15.749 4.148-20.544 3.37-16.333 3.046-20.285 1.815-6.74-.13-.454-1.49.194-15.295 20.999-23.267 31.433-18.406 19.702-4.407 1.75-7.648-3.954.713-7.064 4.277-6.286 25.47-32.405 15.36-20.092 9.917-11.6-.065-1.686h-.583L44.07 198.125l-12.055 1.555-5.185-4.86.648-7.972 2.463-2.593 20.35-13.999-.064.065Z"></path></svg></span></span><span class="tt">Integração GitHub, fase 5</span><span class="tm">2 h</span></div>
         <div class="conv"><span class="pv"><span class="logo-ico"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><mask height="23" id="lobe-icons-antigravity-0-_R_0_" maskUnits="userSpaceOnUse" width="24" x="0" y="1"><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" fill="#fff"></path></mask><g mask="url(#lobe-icons-antigravity-0-_R_0_)"><g filter="url(#lobe-icons-antigravity-1-_R_0_)"><path d="M-1.018-3.992c-.408 3.591 2.686 6.89 6.91 7.37 4.225.48 7.98-2.043 8.387-5.633.408-3.59-2.686-6.89-6.91-7.37-4.225-.479-7.98 2.043-8.387 5.633z" fill="#FFE432"></path></g><g filter="url(#lobe-icons-antigravity-2-_R_0_)"><path d="M15.269 7.747c1.058 4.557 5.691 7.374 10.348 6.293 4.657-1.082 7.575-5.653 6.516-10.21-1.058-4.556-5.691-7.374-10.348-6.292-4.657 1.082-7.575 5.653-6.516 10.21z" fill="#FC413D"></path></g><g filter="url(#lobe-icons-antigravity-3-_R_0_)"><path d="M-12.443 10.804c1.338 4.703 7.36 7.11 13.453 5.378 6.092-1.733 9.947-6.95 8.61-11.652C8.282-.173 2.26-2.58-3.833-.848-9.925.884-13.78 6.1-12.443 10.804z" fill="#00B95C"></path></g><g filter="url(#lobe-icons-antigravity-4-_R_0_)"><path d="M-12.443 10.804c1.338 4.703 7.36 7.11 13.453 5.378 6.092-1.733 9.947-6.95 8.61-11.652C8.282-.173 2.26-2.58-3.833-.848-9.925.884-13.78 6.1-12.443 10.804z" fill="#00B95C"></path></g><g filter="url(#lobe-icons-antigravity-5-_R_0_)"><path d="M-7.608 14.703c3.352 3.424 9.126 3.208 12.896-.483 3.77-3.69 4.108-9.459.756-12.883C2.69-2.087-3.083-1.871-6.853 1.82c-3.77 3.69-4.108 9.458-.755 12.883z" fill="#00B95C"></path></g><g filter="url(#lobe-icons-antigravity-6-_R_0_)"><path d="M9.932 27.617c1.04 4.482 5.384 7.303 9.7 6.3 4.316-1.002 6.971-5.448 5.93-9.93-1.04-4.483-5.384-7.304-9.7-6.301-4.316 1.002-6.971 5.448-5.93 9.93z" fill="#3186FF"></path></g><g filter="url(#lobe-icons-antigravity-7-_R_0_)"><path d="M2.572-8.185C.392-3.329 2.778 2.472 7.9 4.771c5.122 2.3 11.042.227 13.222-4.63 2.18-4.855-.205-10.656-5.327-12.955-5.122-2.3-11.042-.227-13.222 4.63z" fill="#FBBC04"></path></g><g filter="url(#lobe-icons-antigravity-8-_R_0_)"><path d="M-3.267 38.686c-5.277-2.072 3.742-19.117 5.984-24.83 2.243-5.712 8.34-8.664 13.616-6.592 5.278 2.071 11.533 13.482 9.29 19.195-2.242 5.713-23.613 14.298-28.89 12.227z" fill="#3186FF"></path></g><g filter="url(#lobe-icons-antigravity-9-_R_0_)"><path d="M28.71 17.471c-1.413 1.649-5.1.808-8.236-1.878-3.135-2.687-4.531-6.201-3.118-7.85 1.412-1.649 5.1-.808 8.235 1.878s4.532 6.2 3.119 7.85z" fill="#749BFF"></path></g><g filter="url(#lobe-icons-antigravity-10-_R_0_)"><path d="M18.163 9.077c5.81 3.93 12.502 4.19 14.946.577 2.443-3.612-.287-9.727-6.098-13.658-5.81-3.931-12.502-4.19-14.946-.577-2.443 3.612.287 9.727 6.098 13.658z" fill="#FC413D"></path></g><g filter="url(#lobe-icons-antigravity-11-_R_0_)"><path d="M-.915 2.684c-1.44 3.473-.97 6.967 1.05 7.804 2.02.837 4.824-1.3 6.264-4.772 1.44-3.473.97-6.967-1.05-7.804-2.02-.837-4.824 1.3-6.264 4.772z" fill="#FFEE48"></path></g></g><defs><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="17.587" id="lobe-icons-antigravity-1-_R_0_" width="19.838" x="-3.288" y="-11.917"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="1.117"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="38.565" id="lobe-icons-antigravity-2-_R_0_" width="38.9" x="4.251" y="-13.493"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="5.4"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="36.517" id="lobe-icons-antigravity-3-_R_0_" width="40.955" x="-21.889" y="-10.592"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="4.591"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="36.517" id="lobe-icons-antigravity-4-_R_0_" width="40.955" x="-21.889" y="-10.592"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="4.591"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="36.595" id="lobe-icons-antigravity-5-_R_0_" width="36.632" x="-19.099" y="-10.278"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="4.591"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="34.087" id="lobe-icons-antigravity-6-_R_0_" width="33.533" x=".981" y="8.758"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="4.363"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="35.276" id="lobe-icons-antigravity-7-_R_0_" width="35.978" x="-6.143" y="-21.659"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="3.954"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="46.523" id="lobe-icons-antigravity-8-_R_0_" width="45.114" x="-11.96" y="-.46"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="3.531"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="24.054" id="lobe-icons-antigravity-9-_R_0_" width="25.094" x="10.485" y=".58"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="3.159"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="30.007" id="lobe-icons-antigravity-10-_R_0_" width="33.508" x="5.833" y="-12.467"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="2.669"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="26.151" id="lobe-icons-antigravity-11-_R_0_" width="22.194" x="-8.355" y="-8.876"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="3.303"></feGaussianBlur></filter></defs></svg></span></span><span class="tt">Revisar parsing do /usage</span><span class="tm">5 h</span></div>
@@ -799,13 +833,13 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
         <button class="iconbtn" id="sidebarExpand" title="Expandir sidebar (Ctrl+Shift+B)"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></g></svg></span></button>
       </div>
       <div class="cmp-list scroll">
-        <div class="cmp-proj on" title="prumo · 2 respondendo · 1 aguardando você"><span class="mono" style="color:#E0A84A">PR</span><span class="dot pulse"></span></div>
+        <button type="button" class="cmp-proj on" id="wt-compact-project" aria-controls="wt-compact-pop" aria-expanded="false" aria-label="Projeto prumo" title="prumo · 2 respondendo · 1 aguardando você"><span class="mono" style="color:#E0A84A">PR</span><span class="dot pulse"></span></button>
         <div class="cmp-proj" title="api-pagamentos · 1 aguardando você"><span class="mono" style="color:#6FA8FF">AP</span><span class="dot amber"></span></div>
         <div class="cmp-proj" title="site-pessoal · 3 não vistas"><span class="mono" style="color:#9B87F5">SP</span><span class="dot" style="background:#9B87F5"></span></div>
         <div class="cmp-proj" title="landing"><span class="mono" style="color:#7FBF9A">LD</span></div>
       </div>
-      <div class="compact-pop">
-        <div class="ph"><span class="mono">PR</span><span class="n">prumo</span><button class="iconbtn sm" title="Nova conversa neste projeto (Ctrl+N)"><span class="ico sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M15 12L12 12M12 12L9 12M12 12L12 9M12 12L12 15"/></g></svg></span></button></div>
+      <div class="compact-pop" id="wt-compact-pop" hidden>
+        <div class="ph"><span class="mono">PR</span><span class="n">prumo</span><button class="iconbtn sm" data-wt-new title="Nova conversa neste projeto (Ctrl+N)"><span class="ico sm"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M15 12L12 12M12 12L9 12M12 12L12 9M12 12L12 15"/></g></svg></span></button><button class="iconbtn sm" data-wt-menu aria-expanded="false" aria-controls="wt-project-menu" aria-label="Menu do projeto prumo" title="Menu do projeto">⋯</button></div>
         <div class="conv on"><span class="dot pulse"></span><span class="tt">Paleta nova e página de configurações</span><span class="tm">agora</span></div>
         <div class="conv"><span class="tt">Sidebar compacta em três estados</span><span class="tm">26m</span></div>
         <div class="conv"><span class="tt">Ajuste do painel de cotas</span><span class="tm">2h</span></div>
@@ -814,6 +848,10 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
     </aside>
 
 
+    <div class="project-pop" id="wt-project-menu" hidden>
+      <button type="button" class="btn ghost" id="wt-open-list" aria-haspopup="dialog">Worktrees…</button>
+    </div>
+
     <!-- ====== CONVERSA ====== -->
     <section class="card main" id="scr-chat">
       <div class="chat-head">
@@ -821,6 +859,7 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
         <span class="sp"></span>
         <button class="iconbtn" title="Mais ações"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></g></svg></span></button>
       </div>
+      <div class="wt-context"><strong>main</strong><span class="wt-path" title="D:\Projetos\prumo">D:\Projetos\prumo</span></div>
       <div class="transcript scroll">
         <div class="col">
           <button class="btn ghost sm" style="align-self:center;color:var(--text-3)">Mostrar anteriores</button>
@@ -1026,7 +1065,11 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
       <div class="empty">
         <div class="w">
           <h2>O que vamos fazer em prumo?</h2>
-          <p class="lead">branch main · 5 arquivos alterados</p>
+          <div class="wt-target">
+            <label for="wt-target-select">Pasta de trabalho</label>
+            <select id="wt-target-select" aria-describedby="wt-draft-path"></select>
+            <span class="wt-path" id="wt-draft-path"></span>
+          </div>
           <div class="agents"><div class="seg"><button class="on" data-agent-set="claude"><span class="logo-ico"><svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid" viewBox="0 0 256 257"><path fill="#D97757" d="m50.228 170.321 50.357-28.257.843-2.463-.843-1.361h-2.462l-8.426-.518-28.775-.778-24.952-1.037-24.175-1.296-6.092-1.297L0 125.796l.583-3.759 5.12-3.434 7.324.648 16.202 1.101 24.304 1.685 17.629 1.037 26.118 2.722h4.148l.583-1.685-1.426-1.037-1.101-1.037-25.147-17.045-27.22-18.017-14.258-10.37-7.713-5.25-3.888-4.925-1.685-10.758 7-7.713 9.397.649 2.398.648 9.527 7.323 20.35 15.75L94.817 91.9l3.889 3.24 1.555-1.102.195-.777-1.75-2.917-14.453-26.118-15.425-26.572-6.87-11.018-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0 82.05 1.426l4.472 3.888 6.61 15.101 10.694 23.786 16.591 32.34 4.861 9.592 2.592 8.879.973 2.722h1.685v-1.556l1.36-18.211 2.528-22.36 2.463-28.776.843-8.1 4.018-9.722 7.971-5.25 6.222 2.981 5.12 7.324-.713 4.73-3.046 19.768-5.962 30.98-3.889 20.739h2.268l2.593-2.593 10.499-13.934 17.628-22.036 7.778-8.749 9.073-9.657 5.833-4.601h11.018l8.1 12.055-3.628 12.443-11.342 14.388-9.398 12.184-13.48 18.147-8.426 14.518.778 1.166 2.01-.194 30.46-6.481 16.462-2.982 19.637-3.37 8.88 4.148.971 4.213-3.5 8.62-20.998 5.184-24.628 4.926-36.682 8.685-.454.324.519.648 16.526 1.555 7.065.389h17.304l32.21 2.398 8.426 5.574 5.055 6.805-.843 5.184-12.962 6.611-17.498-4.148-40.83-9.721-14-3.5h-1.944v1.167l11.666 11.406 21.387 19.314 26.767 24.887 1.36 6.157-3.434 4.86-3.63-.518-23.526-17.693-9.073-7.972-20.545-17.304h-1.36v1.814l4.73 6.935 25.017 37.59 1.296 11.536-1.814 3.76-6.481 2.268-7.13-1.297-14.647-20.544-15.1-23.138-12.185-20.739-1.49.843-7.194 77.448-3.37 3.953-7.778 2.981-6.48-4.925-3.436-7.972 3.435-15.749 4.148-20.544 3.37-16.333 3.046-20.285 1.815-6.74-.13-.454-1.49.194-15.295 20.999-23.267 31.433-18.406 19.702-4.407 1.75-7.648-3.954.713-7.064 4.277-6.286 25.47-32.405 15.36-20.092 9.917-11.6-.065-1.686h-.583L44.07 198.125l-12.055 1.555-5.185-4.86.648-7.972 2.463-2.593 20.35-13.999-.064.065Z"></path></svg></span>Claude</button><button data-agent-set="agy"><span class="logo-ico"><svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><mask height="23" id="lobe-icons-antigravity-0-_R_0_" maskUnits="userSpaceOnUse" width="24" x="0" y="1"><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z" fill="#fff"></path></mask><g mask="url(#lobe-icons-antigravity-0-_R_0_)"><g filter="url(#lobe-icons-antigravity-1-_R_0_)"><path d="M-1.018-3.992c-.408 3.591 2.686 6.89 6.91 7.37 4.225.48 7.98-2.043 8.387-5.633.408-3.59-2.686-6.89-6.91-7.37-4.225-.479-7.98 2.043-8.387 5.633z" fill="#FFE432"></path></g><g filter="url(#lobe-icons-antigravity-2-_R_0_)"><path d="M15.269 7.747c1.058 4.557 5.691 7.374 10.348 6.293 4.657-1.082 7.575-5.653 6.516-10.21-1.058-4.556-5.691-7.374-10.348-6.292-4.657 1.082-7.575 5.653-6.516 10.21z" fill="#FC413D"></path></g><g filter="url(#lobe-icons-antigravity-3-_R_0_)"><path d="M-12.443 10.804c1.338 4.703 7.36 7.11 13.453 5.378 6.092-1.733 9.947-6.95 8.61-11.652C8.282-.173 2.26-2.58-3.833-.848-9.925.884-13.78 6.1-12.443 10.804z" fill="#00B95C"></path></g><g filter="url(#lobe-icons-antigravity-4-_R_0_)"><path d="M-12.443 10.804c1.338 4.703 7.36 7.11 13.453 5.378 6.092-1.733 9.947-6.95 8.61-11.652C8.282-.173 2.26-2.58-3.833-.848-9.925.884-13.78 6.1-12.443 10.804z" fill="#00B95C"></path></g><g filter="url(#lobe-icons-antigravity-5-_R_0_)"><path d="M-7.608 14.703c3.352 3.424 9.126 3.208 12.896-.483 3.77-3.69 4.108-9.459.756-12.883C2.69-2.087-3.083-1.871-6.853 1.82c-3.77 3.69-4.108 9.458-.755 12.883z" fill="#00B95C"></path></g><g filter="url(#lobe-icons-antigravity-6-_R_0_)"><path d="M9.932 27.617c1.04 4.482 5.384 7.303 9.7 6.3 4.316-1.002 6.971-5.448 5.93-9.93-1.04-4.483-5.384-7.304-9.7-6.301-4.316 1.002-6.971 5.448-5.93 9.93z" fill="#3186FF"></path></g><g filter="url(#lobe-icons-antigravity-7-_R_0_)"><path d="M2.572-8.185C.392-3.329 2.778 2.472 7.9 4.771c5.122 2.3 11.042.227 13.222-4.63 2.18-4.855-.205-10.656-5.327-12.955-5.122-2.3-11.042-.227-13.222 4.63z" fill="#FBBC04"></path></g><g filter="url(#lobe-icons-antigravity-8-_R_0_)"><path d="M-3.267 38.686c-5.277-2.072 3.742-19.117 5.984-24.83 2.243-5.712 8.34-8.664 13.616-6.592 5.278 2.071 11.533 13.482 9.29 19.195-2.242 5.713-23.613 14.298-28.89 12.227z" fill="#3186FF"></path></g><g filter="url(#lobe-icons-antigravity-9-_R_0_)"><path d="M28.71 17.471c-1.413 1.649-5.1.808-8.236-1.878-3.135-2.687-4.531-6.201-3.118-7.85 1.412-1.649 5.1-.808 8.235 1.878s4.532 6.2 3.119 7.85z" fill="#749BFF"></path></g><g filter="url(#lobe-icons-antigravity-10-_R_0_)"><path d="M18.163 9.077c5.81 3.93 12.502 4.19 14.946.577 2.443-3.612-.287-9.727-6.098-13.658-5.81-3.931-12.502-4.19-14.946-.577-2.443 3.612.287 9.727 6.098 13.658z" fill="#FC413D"></path></g><g filter="url(#lobe-icons-antigravity-11-_R_0_)"><path d="M-.915 2.684c-1.44 3.473-.97 6.967 1.05 7.804 2.02.837 4.824-1.3 6.264-4.772 1.44-3.473.97-6.967-1.05-7.804-2.02-.837-4.824 1.3-6.264 4.772z" fill="#FFEE48"></path></g></g><defs><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="17.587" id="lobe-icons-antigravity-1-_R_0_" width="19.838" x="-3.288" y="-11.917"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="1.117"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="38.565" id="lobe-icons-antigravity-2-_R_0_" width="38.9" x="4.251" y="-13.493"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="5.4"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="36.517" id="lobe-icons-antigravity-3-_R_0_" width="40.955" x="-21.889" y="-10.592"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="4.591"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="36.517" id="lobe-icons-antigravity-4-_R_0_" width="40.955" x="-21.889" y="-10.592"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="4.591"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="36.595" id="lobe-icons-antigravity-5-_R_0_" width="36.632" x="-19.099" y="-10.278"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="4.591"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="34.087" id="lobe-icons-antigravity-6-_R_0_" width="33.533" x=".981" y="8.758"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="4.363"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="35.276" id="lobe-icons-antigravity-7-_R_0_" width="35.978" x="-6.143" y="-21.659"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="3.954"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="46.523" id="lobe-icons-antigravity-8-_R_0_" width="45.114" x="-11.96" y="-.46"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="3.531"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="24.054" id="lobe-icons-antigravity-9-_R_0_" width="25.094" x="10.485" y=".58"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="3.159"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="30.007" id="lobe-icons-antigravity-10-_R_0_" width="33.508" x="5.833" y="-12.467"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="2.669"></feGaussianBlur></filter><filter color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" height="26.151" id="lobe-icons-antigravity-11-_R_0_" width="22.194" x="-8.355" y="-8.876"><feFlood flood-opacity="0" result="BackgroundImageFix"></feFlood><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"></feBlend><feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="3.303"></feGaussianBlur></filter></defs></svg></span>Antigravity</button></div></div>
           <div class="composer">
             <div class="comp-text"><span class="ph">Escreva para começar. Use / para comandos.</span></div>
@@ -1039,7 +1082,7 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
               <button class="send" style="opacity:.4"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19 15L12 9L5 15"/></svg></span></button>
             </div>
           </div>
-          <div class="comp-chips"><span class="ctxchip"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2 2.2h7.4A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg></span>prumo</span><span class="ctxchip"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-12 7"/></svg>main</span></div>
+          <div class="comp-chips"><span class="ctxchip"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2 2.2h7.4A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg></span>prumo</span><span class="ctxchip"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-12 7"/></svg><span id="wt-draft-branch">main</span></span></div>
           <div class="starters">
             <div class="hd"><span class="label">Issues atribuídas a você</span><button class="btn ghost sm">Ver no GitHub</button></div>
             <div class="st-grid">
@@ -1067,8 +1110,9 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
               <div class="pn-tab" data-tab="t3" style="--c:#3F88FC"><span class="pv"></span><span class="tt">Testes do parser</span><span class="ts okk" title="Concluído">&#10003;</span><span class="tx" data-x="t3" title="Fechar aba">&times;</span></div>
               <button class="pn-add" title="Nova conversa nesta aba">+</button>
             </div>
-            <div class="pn-end"><span class="dot amber" title="Mesma pasta do outro painel: os dois agentes podem editar os mesmos arquivos"></span><button class="pn-add" title="Fechar painel">&times;</button></div>
+            <div class="pn-end"><button class="pn-add" title="Fechar painel">&times;</button></div>
           </div>
+          <div class="wt-context"><strong>main</strong><span class="wt-path" title="D:\Projetos\prumo">D:\Projetos\prumo</span></div>
           <div class="pn-confirm" id="pn-confirm">
             <p><b>Esta conversa está rodando.</b><br>Fechar a aba não encerra o agente: ele continua em segundo plano e a conversa fica na barra lateral.</p>
             <div class="row"><button class="btn" id="pn-cancel">Cancelar</button><button class="btn danger" id="pn-ok">Fechar aba</button></div>
@@ -1089,7 +1133,8 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
             </div>
             <div class="pn-end"><button class="pn-add" title="Fechar painel">&times;</button></div>
           </div>
-          <div class="pn-body"><div class="pn-view on"><div class="msgs"><div class="u">Ctrl+Alt+setas deve mover o foco.</div><div class="a">Pronto: o foco vai para o painel vizinho e para o compositor dele.</div></div><div class="comp">Peça algo ao Claude…</div></div></div>
+          <div class="wt-context"><strong>tarefa/atalhos</strong><span class="wt-unavailable hide" id="wt-pane-state">Pasta indisponível</span><span class="wt-path" id="wt-pane-path" title="D:\Projetos\prumo-worktrees\ajuste-dos-atalhos-do-compositor-e-da-navegação-entre-painéis">D:\Projetos\prumo-worktrees\ajuste-dos-atalhos-do-compositor-e-da-navegação-entre-painéis</span></div>
+          <div class="pn-body"><div class="pn-view on"><div class="msgs"><div class="u">Ctrl+Alt+setas deve mover o foco.</div><div class="a">Pronto: o foco vai para o painel vizinho e para o compositor dele.</div></div><div class="comp" id="wt-pane-composer">Peça algo ao Claude…</div><div class="comp wt-unavailable hide" id="wt-pane-unavailable">Restaure a pasta para enviar mensagens, abrir o Terminal ou consultar Alterações.</div></div></div>
         </div>
       </div>
       <!-- faixa de status dos agentes (proposta da v0.17) -->
@@ -1519,6 +1564,32 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
   </div>
 </div>
 
+<dialog class="modal wt-dialog" id="wt-dialog" aria-labelledby="wt-title">
+  <section id="wt-inventory">
+    <h3 id="wt-title">Worktrees de prumo</h3>
+    <ul class="wt-list" id="wt-list"></ul>
+    <p class="wt-state" id="wt-list-feedback" role="status" hidden></p>
+    <div class="acts"><button type="button" class="btn ghost" id="wt-close">Fechar</button><button type="button" class="btn primary" id="wt-create">Nova worktree</button></div>
+  </section>
+  <form id="wt-form" hidden>
+    <h3 id="wt-form-title">Nova worktree</h3>
+    <div class="wt-form-fields">
+      <label>Nova branch<input name="branch" placeholder="tarefa/revisao" required></label>
+      <label>Referência de origem<select name="base"></select></label>
+      <label>Pasta de destino<input name="path" placeholder="D:\Projetos\prumo-worktrees\revisao" required></label>
+    </div>
+    <p class="wt-error" id="wt-form-error" role="alert" hidden></p>
+    <div class="acts"><button type="button" class="btn ghost" data-wt-back>Cancelar</button><button type="submit" class="btn primary">Criar worktree</button></div>
+  </form>
+  <section id="wt-confirm" hidden>
+    <h3 id="wt-confirm-title">Remover worktree?</h3>
+    <div class="wt-path" id="wt-remove-branch"></div>
+    <div class="wt-path" id="wt-remove-path"></div>
+    <p class="wt-confirm-note">A pasta será removida. A branch e as conversas serão mantidas.</p>
+    <div class="acts"><button type="button" class="btn ghost" data-wt-back>Cancelar</button><button type="button" class="btn danger" id="wt-remove">Remover worktree</button></div>
+  </section>
+</dialog>
+
 <script>
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 function previewCopy(button){
@@ -1554,6 +1625,7 @@ function render(){
 function setSidebarCompact(compact){
   $('#sb-chat').classList.toggle('hide',compact);
   $('#sb-compact').classList.toggle('hide',!compact);
+  closeWtMenu();
 }
 $('#sidebarCollapse').onclick=()=>setSidebarCompact(true);
 $('#sidebarExpand').onclick=()=>setSidebarCompact(false);
@@ -1797,6 +1869,175 @@ $$('.sw').forEach(b=>b.onclick=()=>{
   setAgent(a);
 });
 setAgent('claude');
+
+/* ---- worktrees (dados de exemplo, sem operações no disco) ---- */
+const wtDialog=$('#wt-dialog'), wtForm=$('#wt-form'), wtTarget=$('#wt-target-select');
+const wtMenu=$('#wt-project-menu'), wtProject=$('#wt-compact-project'), wtPopover=$('#wt-compact-pop');
+const wtRows=[
+  {branch:'main',path:String.raw`D:\Projetos\prumo`,state:'Pasta principal'},
+  {branch:'tarefa/atalhos',path:$('#wt-pane-path').textContent,state:'Em uso por uma conversa'},
+  {branch:'tarefa/revisao',path:String.raw`D:\Projetos\prumo-worktrees\revisão da documentação e dos atalhos de navegação`,state:'Limpa',removable:true},
+  {branch:'tarefa/exportacao',path:String.raw`D:\Projetos\prumo-worktrees\exportação`,state:'Pasta indisponível',missing:true},
+];
+const wtBranches=new Set(wtRows.map(row=>row.branch));
+let wtMenuAnchor, wtRemoveTarget, wtFromDraft=false, wtDraftPath=wtRows[0].path;
+
+function closeWtMenu(){
+  wtMenu.hidden=true;
+  if(wtMenuAnchor?.hasAttribute('data-wt-menu'))wtMenuAnchor.setAttribute('aria-expanded','false');
+}
+function openWtMenu(anchor){
+  closeWtMenu();
+  wtMenuAnchor=anchor;
+  wtMenu.hidden=false;
+  if(anchor.hasAttribute('data-wt-menu'))anchor.setAttribute('aria-expanded','true');
+  const box=anchor.getBoundingClientRect();
+  wtMenu.style.left=Math.min(box.left,innerWidth-wtMenu.offsetWidth-8)+'px';
+  wtMenu.style.top=Math.min(box.bottom+4,innerHeight-wtMenu.offsetHeight-8)+'px';
+  $('#wt-open-list').focus();
+}
+$$('[data-wt-menu]').forEach(button=>button.onclick=()=>{
+  if(!wtMenu.hidden&&wtMenuAnchor===button)closeWtMenu();
+  else openWtMenu(button);
+});
+wtProject.onclick=()=>{
+  closeWtMenu();
+  wtPopover.hidden=!wtPopover.hidden;
+  wtProject.setAttribute('aria-expanded',String(!wtPopover.hidden));
+};
+wtProject.oncontextmenu=event=>{event.preventDefault();openWtMenu(wtProject)};
+document.addEventListener('click',event=>{
+  if(!event.target.closest('#wt-project-menu,[data-wt-menu]'))closeWtMenu();
+  if(!event.target.closest('#wt-compact-pop,#wt-compact-project,#wt-project-menu,#wt-dialog')&&!wtDialog.open){
+    wtPopover.hidden=true;
+    wtProject.setAttribute('aria-expanded','false');
+  }
+});
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&!wtMenu.hidden){closeWtMenu();wtMenuAnchor.focus()}
+});
+window.addEventListener('resize',closeWtMenu);
+
+function renderWtTarget(){
+  const available=wtRows.filter(row=>!row.missing);
+  const chosen=available.find(row=>row.path===wtDraftPath)||available[0];
+  wtDraftPath=chosen.path;
+  wtTarget.replaceChildren(...available.map((row,i)=>new Option(i?row.branch:'Pasta do projeto · main',row.path)),new Option('Nova worktree…',''));
+  wtTarget.value=wtDraftPath;
+  $('#wt-draft-path').textContent=wtDraftPath;
+  $('#wt-draft-branch').textContent=chosen.branch;
+}
+$$('[data-wt-new]').forEach(button=>button.onclick=()=>{
+  st.screen='empty';st.settings=false;
+  wtDraftPath=wtRows[0].path;
+  renderWtTarget();render();wtTarget.focus();
+});
+wtTarget.onchange=()=>{
+  if(wtTarget.value){wtDraftPath=wtTarget.value;renderWtTarget()}
+  else{renderWtTarget();openWtForm(true)}
+};
+
+function showWtView(view,title,focus){
+  ['wt-inventory','wt-form','wt-confirm'].forEach(id=>$('#'+id).hidden=id!==view);
+  wtDialog.setAttribute('aria-labelledby',title);
+  if(!wtDialog.open)wtDialog.showModal();
+  $(focus).focus();
+}
+function wtFeedback(message){
+  const feedback=$('#wt-list-feedback');
+  feedback.hidden=!message;
+  feedback.textContent=message;
+}
+function wtElement(tag,className,text){
+  const element=document.createElement(tag);
+  element.className=className;
+  element.textContent=text;
+  return element;
+}
+function wtAction(label,className,handler){
+  const button=wtElement('button','btn sm '+className,label);
+  button.type='button';
+  button.onclick=handler;
+  return button;
+}
+function showWtList(message=''){
+  $('#wt-list').replaceChildren(...wtRows.map(row=>{
+    const item=wtElement('li','wt-row','');
+    const head=wtElement('div','wt-row-head','');
+    head.append(wtElement('strong','',row.branch),wtElement('span',row.missing?'wt-state warn':'wt-state',row.state));
+    item.append(head,wtElement('div','wt-path',row.path));
+    if(!row.missing){
+      const actions=wtElement('div','wt-row-actions','');
+      actions.append(wtAction('Abrir pasta','ghost',()=>wtFeedback('Na aplicação, o Explorer abre '+row.path)));
+      if(row.removable)actions.append(wtAction('Remover','danger-ghost',()=>{
+        wtRemoveTarget=row;
+        $('#wt-remove-branch').textContent=row.branch;
+        $('#wt-remove-path').textContent=row.path;
+        showWtView('wt-confirm','wt-confirm-title','#wt-confirm [data-wt-back]');
+      }));
+      item.append(actions);
+    }
+    return item;
+  }));
+  wtFeedback(message);
+  showWtView('wt-inventory','wt-title','#wt-close');
+}
+$('#wt-open-list').onclick=()=>{closeWtMenu();showWtList()};
+$('#wt-close').onclick=()=>wtDialog.close();
+function openWtForm(fromDraft){
+  wtFromDraft=fromDraft;
+  wtForm.elements.base.replaceChildren(...[...wtBranches].map(branch=>new Option(branch)));
+  wtForm.reset();
+  $('#wt-form-error').hidden=true;
+  showWtView('wt-form','wt-form-title','#wt-form [name="branch"]');
+}
+$('#wt-create').onclick=()=>openWtForm(false);
+wtForm.onsubmit=event=>{
+  event.preventDefault();
+  const branch=wtForm.elements.branch.value.trim(), path=wtForm.elements.path.value.trim();
+  const error=$('#wt-form-error');
+  const duplicate=wtBranches.has(branch)||wtRows.some(row=>row.path.toLowerCase()===path.toLowerCase());
+  const absolute=/^(?:[a-z]:[\\/]|\\\\)/i.test(path);
+  if(!branch||!absolute||duplicate){
+    error.textContent=duplicate?'A branch ou a pasta já está em uso.':'Informe uma branch e um caminho absoluto para a pasta.';
+    error.hidden=false;
+    return;
+  }
+  wtBranches.add(branch);
+  wtRows.push({branch,path,state:'Limpa',removable:true});
+  if(wtFromDraft){wtDraftPath=path;wtDialog.close()}
+  else showWtList('Worktree criada.');
+  renderWtTarget();
+};
+function backWtDialog(){
+  if(!wtForm.hidden&&wtFromDraft)wtDialog.close();
+  else showWtList();
+}
+$$('[data-wt-back]').forEach(button=>button.onclick=backWtDialog);
+$('#wt-remove').onclick=()=>{
+  wtRows.splice(wtRows.indexOf(wtRemoveTarget),1);
+  renderWtTarget();
+  showWtList('Worktree removida. A branch foi mantida.');
+};
+wtDialog.addEventListener('cancel',event=>{
+  if($('#wt-inventory').hidden){event.preventDefault();backWtDialog()}
+});
+wtDialog.addEventListener('close',()=>{
+  if(!$('#wt-inventory').hidden)wtMenuAnchor?.focus();
+  else if(wtFromDraft)wtTarget.focus();
+});
+$('#demo-wt-missing').onclick=event=>{
+  const button=event.currentTarget;
+  const missing=button.getAttribute('aria-pressed')!=='true';
+  button.setAttribute('aria-pressed',String(missing));
+  button.classList.toggle('on',missing);
+  $('#wt-pane-state').classList.toggle('hide',!missing);
+  $('#wt-pane-composer').classList.toggle('hide',missing);
+  $('#wt-pane-unavailable').classList.toggle('hide',!missing);
+  st.screen='panes';st.settings=false;render();
+};
+renderWtTarget();
+
 const tr=$('.transcript'), jb=$('#jumpBottom');
 if(tr&&jb){
   const syncJb=()=>jb.classList.toggle('show',tr.scrollHeight-tr.scrollTop-tr.clientHeight>200);

@@ -145,6 +145,7 @@ Regras:
 
 - **Item de conversa** (30 px): logo do provider à esquerda; quando a conversa está respondendo, o logo dá lugar a um ponto pulsante na assinatura do provider dela (terracota ou azul, mesmo que a conversa aberta seja de outro agente). O título é truncado com reticências e o tempo relativo fica à direita. Um ponto `AMBER` antes do tempo marca a conversa esperando você, e o tooltip diz se é "Aguardando aprovação" (permissão) ou "Aguardando sua resposta" (pergunta, plano ou pedido de MCP); o aviso do Windows segue a mesma diferença ("Claude tem uma pergunta"). Selecionado: fundo `BG_SURFACE`.
 - **Projeto:** seta para recolher, nome em Medium e a branch em `TEXT_MUTED` à direita. Os botões "+" e ⋯ só aparecem no hover.
+- **Worktrees:** ação no menu ⋯ do projeto. Na coluna compacta, o cabeçalho do popover oferece o mesmo menu e o clique direito no monograma também o abre.
 - **"Mostrar mais N"** é um botão ghost pequeno, não um link.
 - **Bloco de cotas no pé da sidebar:** fundo `BG_BASE` e borda; fica `BG_SURFACE` no hover, e o clique abre o painel de Cotas. O cabeçalho ("Cotas", "há N min") tem à direita o botão secundário **Uso** (22 px, ícone de barras), com área de clique própria, que abre o modal de uso de tokens (6.8). Tem 3 linhas, cada uma com logo, nome da janela, barra de 4 px com o tracinho de ritmo e o percentual em mono:
   - **Conversa aberta do Claude:** Sessão e Semana do Claude, e na terceira linha a janela **mais cheia** do Gemini (5 h ou semana).
@@ -248,6 +249,7 @@ Regras:
 
 - **Pergunta centralizada** ("O que vamos fazer em *projeto*?") em Display, com a branch e o número de arquivos alterados embaixo.
 - **Escolha do agente:** segmentado Claude/Antigravity.
+- **Pasta de trabalho:** seletor acima do compositor com a pasta do projeto como padrão. As worktrees existentes aparecem por branch e mostram o caminho completo ao selecionar. A opção **Nova worktree…** usa o mesmo formulário do gerenciador. Depois de criar, a worktree fica selecionada no rascunho e o usuário envia a primeira mensagem quando quiser. Em caso de erro, o formulário mantém os valores e exibe o motivo junto aos campos.
 - **Campo de mensagem** com os chips.
 - **Atalhos das issues atribuídas:** cartões em duas colunas que começam a conversa com o contexto da issue.
 
@@ -282,6 +284,13 @@ Duas peças acima do compositor (src/ui/transcript/cache_strip.rs), referência 
 - **De onde vem o tempo:** *Claude* informa o TTL em cada resposta (ephemeral_1h ou ephemeral_5m), então a contagem é exata. *Codex* não informa: o cache é automático e some depois de ~5 a 10 min parado, então a linha diz \"estimado\". *Antigravity* (Gemini, cache implícito sem garantia) não traz dado pelo ACP: não há contagem, só o aviso quando a conversa ficou parada.
 - **Aviso (anner âmbar, o mesmo da conversa alterada fora):** aparece quando o cache acabou (ou, no Antigravity, ficou 30 min parada) e o contexto passa do limite configurado (padrão 50 mil tokens). Texto: \"O cache expirou. A próxima mensagem reenvia ~N mil tokens do contexto e consome mais cota.\" Ações: **Ignorar** (ghost, esconde até a próxima resposta) e **Compactar antes** (secundário, só Claude e Codex).
 - **Limite:** Configurações → Geral, \"Avisar contexto longo a partir de\" com 25 mil, 50 mil, 100 mil ou 200 mil tokens.
+
+### 6.11 Worktrees do projeto
+
+- **Lista:** modal com o nome do projeto no título e rolagem no corpo. Cada linha mostra branch, caminho absoluto em mono e estado em texto. A pasta principal vem primeiro. Uma worktree indisponível permanece visível com seu último caminho.
+- **Ações:** **Nova worktree** abre um formulário com branch nova, referência local de origem e pasta de destino. **Abrir pasta** abre o Explorer. A linha exibe **Remover** apenas quando elegível e informa o motivo quando houver impedimento. A confirmação destrutiva exibe branch e caminho por extenso e informa que a branch será mantida. Cancelar volta à lista.
+- **Cabeçalho da conversa:** a linha de contexto abaixo do título, ou das abas, mostra a branch e a pasta usadas pelo painel. Em largura reduzida, o caminho pode ser truncado ali, com o valor integral no tooltip. No gerenciador e na confirmação, o caminho quebra em várias linhas.
+- **Pasta indisponível:** o contexto usa `AMBER` com o rótulo **Pasta indisponível** e mostra o último caminho. O histórico continua visível. Compositor, Terminal e Alterações apresentam o estado indisponível para aquele painel.
 
 ## 7. Interação
 
