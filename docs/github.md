@@ -102,7 +102,9 @@ v COMMITADO NA BRANCH  2              Ver tudo
 - **Só leitura.** Sem stage (`+`) nem descartar (↶): descartar apaga trabalho do agente sem volta. No lugar, um botão **Pedir ao agente para commitar**, que coloca no compositor um pedido com a lista dos arquivos.
 
 ### 3. Card do GitHub (`ui/github_panel.rs`)
-O painel abre com o estado da branch. Havendo commits a enviar, mostra o destino e permite revisar os commits antes do push. Uma branch local pode ser publicada no remoto escolhido. O envio usa o SHA exibido e a referência de destino explícita. A publicação só cria uma referência nova e configura o upstream local após o envio. Em caso de divergência, o painel mostra quantos commits há de cada lado.
+O painel abre com o estado da branch e consulta o upstream em segundo plano. **Atualizar** consulta o remoto Git e atualiza PR e CI. **Push (N)** e **Pull (N)** mostram as contagens e ficam ao lado das listas recolhíveis de commits a enviar e a trazer. Uma falha na consulta mantém a última contagem identificada como desatualizada e bloqueia as ações até uma nova consulta.
+
+Push e Pull conferem a branch, o upstream e os SHAs revisados. O Pull opera apenas por fast-forward e usa o SHA remoto exibido. O Push exige que a referência remota ainda aponte para o ancestral revisado. Uma branch local pode ser publicada no remoto escolhido. A publicação só cria uma referência nova e configura o upstream local após o envio. Em caso de divergência, as duas listas ficam disponíveis e **Investigar no chat** preenche o compositor com o contexto da branch.
 
 O resumo do CI e o ponto na barra superior acompanham a branch e o SHA atual. Execuções anteriores ou de outras branches aparecem no histórico recolhível. Depois do envio, o painel busca o resultado do novo commit em segundo plano.
 
@@ -130,7 +132,7 @@ O resumo do CI e o ponto na barra superior acompanham a branch e o SHA atual. Ex
 
 ## Fora do escopo (decisão)
 
-- Fazer commit, pull, merge, rebase, stage ou descartar alterações pela UI. O fluxo de envio aceita apenas atualizações fast-forward de branches existentes e a criação de uma branch remota.
+- Fazer commit, reconciliar branches divergentes por merge ou rebase, stage ou descartar alterações pela UI. Push e Pull de branches existentes aceitam apenas fast-forward.
 - Webhooks, GitHub App, OAuth próprio ou qualquer token guardado pelo Prumo.
 - Worktrees.
 
