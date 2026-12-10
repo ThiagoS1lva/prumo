@@ -217,15 +217,11 @@ impl PrumoApp {
                         modal.page = dialog::Page::List;
                         modal.error = None;
                         if let (Some(id), Some(path)) = (modal.draft.clone(), reply.created)
-                            && let Some(path) =
-                                self.worktrees.inventory(&reply.project).and_then(|list| {
-                                    list.trees
-                                        .iter()
-                                        .find(|tree| {
-                                            norm(&tree.path) == norm(&path) && !tree.missing
-                                        })
-                                        .map(|tree| tree.path.clone())
-                                })
+                            && let Some(path) = self
+                                .worktrees
+                                .inventory(&reply.project)
+                                .and_then(|list| list.find_checkout(&path))
+                                .map(|tree| tree.path.clone())
                         {
                             self.select_worktree(&id, &reply.project, path);
                             self.worktrees.modal = None;
@@ -374,13 +370,11 @@ impl PrumoApp {
                         &binding.checkout
                     };
                     norm(&list.common) == norm(&binding.common)
-                        && list.trees.iter().any(|tree| {
-                            !tree.missing
-                                && norm(&tree.path) == norm(checkout)
-                                && tree.git_link.as_ref().is_none_or(|expected| {
-                                    worktrees::read_git_link(&tree.path)
-                                        .is_some_and(|current| &current == expected)
-                                })
+                        && list.find_checkout(checkout).is_some_and(|tree| {
+                            tree.git_link.as_ref().is_none_or(|expected| {
+                                worktrees::read_git_link(&tree.path)
+                                    .is_some_and(|current| &current == expected)
+                            })
                         })
                 })
     }

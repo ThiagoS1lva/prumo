@@ -25,9 +25,11 @@ fn terminal_e_alteracoes_usam_o_diretorio_do_painel_em_foco() {
     app.workspace
         .open_beside((Provider::Claude, "draft".into()));
     let draft = app.new_chat(Provider::Claude, project.clone());
-    app.select_worktree(&draft, &project, linked.clone());
+    // A conversa recebe o caminho alternativo para o mesmo checkout listado pelo Git.
+    let linked_dir = project.join("..").join(linked.file_name().unwrap());
+    app.select_worktree(&draft, &project, linked_dir.clone());
     app.changes.open_for(project.clone());
-    for (index, path, file) in [(0, &project, "raiz.txt"), (1, &linked, "tarefa.txt")] {
+    for (index, path, file) in [(0, &project, "raiz.txt"), (1, &linked_dir, "tarefa.txt")] {
         app.workspace.set_focus(index);
         app.sync_worktree_changes();
         let cwd = app.current_working_directory().unwrap();

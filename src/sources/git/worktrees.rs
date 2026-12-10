@@ -23,6 +23,19 @@ pub(crate) struct Inventory {
     pub trees: Vec<Worktree>,
 }
 
+impl Inventory {
+    pub(crate) fn find_checkout(&self, path: &Path) -> Option<&Worktree> {
+        let key = norm(path);
+        let mut available = self.trees.iter().filter(|tree| !tree.missing);
+        if let Some(tree) = available.clone().find(|tree| norm(&tree.path) == key) {
+            return Some(tree);
+        }
+        // O Git pode listar a mesma pasta por um caminho diferente, como numa junção do Windows.
+        let canonical = path.canonicalize().ok()?;
+        available.find(|tree| tree.path.canonicalize().is_ok_and(|path| path == canonical))
+    }
+}
+
 fn run(root: &Path, args: &[&str]) -> Result<String, SourceError> {
     let args: Vec<_> = ["--no-optional-locks"]
         .into_iter()
