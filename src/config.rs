@@ -128,6 +128,14 @@ pub struct Config {
     /// (um `node.exe` a menos por MCP). Só vale na sessão; a config do usuário não muda.
     #[serde(default)]
     pub mcp_node_direct: bool,
+    /// Claude e Codex: cada MCP stdio sobe uma vez por projeto e as conversas o compartilham
+    /// pelo hub local (`mcp_hub`), em vez de uma cópia por conversa.
+    #[serde(default)]
+    pub mcp_shared: bool,
+    /// MCPs que continuam com uma instância por conversa mesmo com `mcp_shared` (têm estado
+    /// próprio, como navegador ou terminal).
+    #[serde(default)]
+    pub mcp_exclusive: Vec<String>,
     /// Sidebar visível (aberta ou compacta).
     #[serde(default = "default_true")]
     pub sidebar_visible: bool,
@@ -243,6 +251,8 @@ impl Default for Config {
             github_enabled: true,
             github_refresh_minutes: default_github_refresh_minutes(),
             mcp_node_direct: false,
+            mcp_shared: false,
+            mcp_exclusive: Vec::new(),
             sidebar_visible: true,
             sidebar_compact: false,
             sidebar_width: None,

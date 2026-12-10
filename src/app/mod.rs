@@ -228,6 +228,10 @@ pub enum Action {
     ToggleNotifications,
     ToggleShowThinking,
     ToggleMcpNodeDirect,
+    /// Liga o hub que compartilha os MCPs stdio entre as conversas.
+    ToggleMcpShared,
+    /// Marca/desmarca um MCP como "instância própria por conversa".
+    ToggleMcpExclusive(String),
     SetToolNoise(crate::config::ToolNoise),
     StopTask(String, String),
     SetRefreshMinutes(u64),
@@ -454,6 +458,8 @@ impl PrumoApp {
             config.agy_account_ids(),
         );
         crate::sources::mcp::set_node_direct_enabled(config.mcp_node_direct);
+        crate::mcp_hub::set_enabled(config.mcp_shared);
+        crate::mcp_hub::set_exclusive(config.mcp_exclusive.clone());
         Self::with_workers(&cc.egui_ctx, config, probe_dir, workers)
     }
 

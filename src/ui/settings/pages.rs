@@ -321,6 +321,21 @@ impl PrumoApp {
                         }
                     },
                 );
+                divider(ui);
+                let mut shared = self.config.mcp_shared;
+                row(
+                    ui,
+                    lang.t("Compartilhar MCPs entre conversas", "Share MCPs across conversations"),
+                    Some(lang.t(
+                        "Claude e Codex: cada MCP local sobe uma vez por projeto e todas as conversas usam essa instância, em vez de uma cópia por conversa. MCPs com estado (navegador, terminal) podem ficar com instância própria na página MCP. Vale para conversas abertas depois.",
+                        "Claude and Codex: each local MCP starts once per project and every conversation uses that instance, instead of one copy per conversation. Stateful MCPs (browser, terminal) can keep their own instance on the MCP page. Applies to conversations opened afterwards.",
+                    )),
+                    |ui| {
+                        if style::toggle(ui, &mut shared).changed() {
+                            self.actions.push(Action::ToggleMcpShared);
+                        }
+                    },
+                );
             },
         );
     }

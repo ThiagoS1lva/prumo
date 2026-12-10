@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, CornerRadius, FontId, Margin, RichText, Stroke};
 
-use crate::app::PrumoApp;
+use crate::app::{Action, PrumoApp};
 use crate::i18n::{Language, mcp as i18n};
 use crate::model::Provider;
 use crate::sources::mcp::{self, McpScope, McpServer, McpStatus, McpTransport};
@@ -188,12 +188,18 @@ impl PrumoApp {
                 self.mcp.cancel_test(key);
                 return;
             }
+            // Só a config do Prumo: vale para as próximas conversas.
+            Some(RowAction::ToggleExclusive(name)) => {
+                self.actions.push(Action::ToggleMcpExclusive(name.clone()));
+                return;
+            }
             _ => {}
         }
         let busy = self.mcp.busy.is_some();
         match action {
             _ if busy => {}
-            Some(RowAction::Test(_) | RowAction::CancelTest(_)) => {}
+            Some(RowAction::Test(_) | RowAction::CancelTest(_) | RowAction::ToggleExclusive(_)) => {
+            }
             None => {}
             Some(RowAction::Edit(s)) => {
                 self.mcp.editor = Some(McpEditorState::from_server(&s));
@@ -250,6 +256,13 @@ impl PrumoApp {
             })
             .collect();
         let mut action = None;
+        // Hub de MCPs ligado: stdio do Claude/Codex é compartilhado, salvo os marcados. Os de
+        // escopo de projeto (`.mcp.json`) o Claude sobe sozinho, sem passar pelo hub.
+        let shareable = self.config.mcp_shared
+            && matches!(s.provider, Provider::Claude | Provider::Codex)
+            && s.scope != McpScope::Project
+            && matches!(s.transport, McpTransport::Stdio { .. });
+        let exclusive = self.config.mcp_exclusive.contains(&s.name);
 
         egui::Frame::new()
             .inner_margin(Margin::symmetric(12, 8))
@@ -275,6 +288,13 @@ impl PrumoApp {
                     style::pill(ui, s.transport.kind_label(), style::TEXT_SECONDARY);
                     if s.scope != McpScope::User {
                         style::pill(ui, s.scope.label_for(lang), style::TEXT_MUTED);
+                    }
+                    if shareable && exclusive {
+                        style::pill(
+                            ui,
+                            lang.t("instância própria", "own instance"),
+                            style::TEXT_MUTED,
+                        );
                     }
                     match &status {
                         McpStatus::Error(_) => {
@@ -350,6 +370,28 @@ impl PrumoApp {
                                 && ui.button(lang.t("Copiar para todos", "Copy to all")).clicked()
                             {
                                 action = Some(RowAction::Copy(s.clone(), copyable));
+                            }
+                            if shareable {
+                                let (label, tip) = if exclusive {
+                                    (
+                                        lang.t("Compartilhar entre conversas", "Share across conversations"),
+                                        lang.t(
+                                            "Uma instância por projeto, usada por todas as conversas",
+                                            "One instance per project, used by every conversation",
+                                        ),
+                                    )
+                                } else {
+                                    (
+                                        lang.t("Instância própria por conversa", "Own instance per conversation"),
+                                        lang.t(
+                                            "Para MCPs com estado (navegador, terminal): cada conversa sobe a sua cópia",
+                                            "For stateful MCPs (browser, terminal): each conversation starts its own copy",
+                                        ),
+                                    )
+                                };
+                                if ui.button(label).on_hover_text(tip).clicked() {
+                                    action = Some(RowAction::ToggleExclusive(s.name.clone()));
+                                }
                             }
                             if is_claude_remote(s)
                                 && ui
@@ -491,6 +533,7 @@ enum RowAction {
     Logout(String),
     Test(McpServer),
     CancelTest(TestKey),
+    ToggleExclusive(String),
 }
 
 fn test_result_ui(ui: &mut egui::Ui, state: &TestState, lang: Language) {

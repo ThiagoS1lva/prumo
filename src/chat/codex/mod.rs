@@ -26,6 +26,7 @@ struct ConnectionResult {
     report_id: bool,
     models: Vec<ModelInfo>,
     temp_image_dirs: TempImageDirs,
+    mcp_leases: Vec<crate::mcp_hub::Lease>,
     result: anyhow::Result<Option<String>>,
 }
 
@@ -62,6 +63,8 @@ pub struct CodexBackend {
     selected_effort: Option<String>,
     temp_image_dirs: TempImageDirs,
     needs_images: bool,
+    /// Instâncias do hub de MCPs que o app-server desta conversa usa (largadas ao encerrar).
+    mcp_leases: Vec<crate::mcp_hub::Lease>,
 }
 
 impl CodexBackend {
@@ -100,6 +103,7 @@ impl CodexBackend {
             selected_effort: None,
             temp_image_dirs: TempImageDirs::default(),
             needs_images: false,
+            mcp_leases: Vec::new(),
         }
     }
 
@@ -107,8 +111,15 @@ impl CodexBackend {
         if self.rpc.is_some() {
             return Ok(());
         }
-        let mut rpc =
-            crate::sources::codex_rpc::CodexRpc::spawn(self.binary.as_deref(), &cfg.cwd, ctx)?;
+        // Hub de MCPs ligado: os MCPs stdio viram a ponte para a instância do projeto.
+        let (overrides, leases) = crate::mcp_hub::codex_overrides(&cfg.cwd);
+        let mut rpc = crate::sources::codex_rpc::CodexRpc::spawn_with_overrides(
+            self.binary.as_deref(),
+            &overrides,
+            &cfg.cwd,
+            ctx,
+        )?;
+        self.mcp_leases = leases;
         rpc.initialize(
             "prumo",
             "Prumo",
@@ -248,6 +259,7 @@ impl CodexBackend {
             self.binary.clone(),
         );
         connection.rpc = self.rpc.take();
+        connection.mcp_leases = std::mem::take(&mut self.mcp_leases);
         connection.models.clone_from(&self.models);
         let cfg = cfg.clone();
         let ctx = ctx.clone();
@@ -265,6 +277,7 @@ impl CodexBackend {
                     report_id: connection.report_id,
                     models: connection.models,
                     temp_image_dirs: connection.temp_image_dirs,
+                    mcp_leases: std::mem::take(&mut connection.mcp_leases),
                     result,
                 });
                 ctx.request_repaint();
@@ -349,11 +362,15 @@ impl ChatBackend for CodexBackend {
     fn setup_sandbox(&mut self) -> anyhow::Result<()> {
         if self.rpc.is_none() {
             let ctx = egui::Context::default();
-            let mut rpc = crate::sources::codex_rpc::CodexRpc::spawn(
+            // Este app-server segue para o chat depois (`ensure` o reaproveita): já com o hub.
+            let (overrides, leases) = crate::mcp_hub::codex_overrides(&self.cwd);
+            let mut rpc = crate::sources::codex_rpc::CodexRpc::spawn_with_overrides(
                 self.binary.as_deref(),
+                &overrides,
                 &self.cwd,
                 &ctx,
             )?;
+            self.mcp_leases = leases;
             rpc.initialize(
                 "prumo",
                 "Prumo",
@@ -383,6 +400,7 @@ impl ChatBackend for CodexBackend {
         self.interrupt_pending = false;
         self.turn_id = None;
         self.temp_image_dirs = TempImageDirs::default();
+        self.mcp_leases.clear();
     }
 
     fn poll(&mut self) -> Vec<BackendEvent> {
@@ -397,6 +415,7 @@ impl ChatBackend for CodexBackend {
             let result = match result {
                 Ok(mut connection) => {
                     self.rpc = connection.rpc;
+                    self.mcp_leases = connection.mcp_leases;
                     self.id = connection.id;
                     self.temp_image_dirs
                         .0

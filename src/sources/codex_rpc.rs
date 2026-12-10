@@ -74,10 +74,20 @@ impl CodexRpc {
         cwd: &Path,
         ctx: &egui::Context,
     ) -> anyhow::Result<Self> {
+        Self::spawn_with_overrides(configured_binary, &[], cwd, ctx)
+    }
+
+    /// Como `spawn`, com opções globais antes do `app-server` (os `-c` do hub de MCPs).
+    pub fn spawn_with_overrides(
+        configured_binary: Option<&Path>,
+        overrides: &[String],
+        cwd: &Path,
+        ctx: &egui::Context,
+    ) -> anyhow::Result<Self> {
         let binary = crate::sources::codex_bin::find(configured_binary)
             .context("`codex` não encontrado; configure codex_binary no config.toml")?;
         let mut command = Command::new(binary);
-        command.arg("app-server");
+        command.args(overrides).arg("app-server");
         Self::spawn_command(command, cwd, ctx)
     }
 

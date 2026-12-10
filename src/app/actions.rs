@@ -636,6 +636,22 @@ impl PrumoApp {
                     crate::sources::mcp::set_node_direct_enabled(self.config.mcp_node_direct);
                     self.save_config();
                 }
+                Action::ToggleMcpShared => {
+                    self.config.mcp_shared = !self.config.mcp_shared;
+                    crate::mcp_hub::set_enabled(self.config.mcp_shared);
+                    self.save_config();
+                }
+                Action::ToggleMcpExclusive(name) => {
+                    let list = &mut self.config.mcp_exclusive;
+                    match list.iter().position(|n| *n == name) {
+                        Some(i) => {
+                            list.remove(i);
+                        }
+                        None => list.push(name),
+                    }
+                    crate::mcp_hub::set_exclusive(list.clone());
+                    self.save_config();
+                }
                 Action::SetToolNoise(noise) => {
                     self.config.tool_noise = noise;
                     self.save_config();

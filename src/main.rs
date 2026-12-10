@@ -8,6 +8,7 @@ mod config;
 mod i18n;
 mod identity;
 mod keep_awake;
+mod mcp_hub;
 mod model;
 mod pace;
 mod process_job;
@@ -24,6 +25,12 @@ mod worker;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    // Ponte stdio→hub dos MCPs compartilhados (`mcp_hub::bridge`): sai antes de abrir janela.
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("--mcp-bridge") {
+        std::process::exit(mcp_hub::run_bridge(args.next().as_deref()));
+    }
+
     // Precisa ser a primeira coisa: na instalação/atualização o Velopack roda hooks e pode encerrar
     // o processo aqui.
     velopack::VelopackApp::build()

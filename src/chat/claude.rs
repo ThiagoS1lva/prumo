@@ -39,6 +39,8 @@ pub struct ClaudeBackend {
     mcp_reconnect_requests: Vec<String>,
     /// Arquivo temporário `--mcp-config` criado para esta sessão (removido ao encerrar).
     temp_mcp_config: Option<PathBuf>,
+    /// Instâncias do hub de MCPs que este processo usa (largadas ao encerrar).
+    mcp_leases: Vec<crate::mcp_hub::Lease>,
     /// Comandos `/` e skills devolvidos no `control_response` do `initialize`.
     commands: Vec<SlashCommand>,
     projects_dir: Option<PathBuf>,
@@ -79,6 +81,7 @@ impl ClaudeBackend {
             mcp_status_request: None,
             mcp_reconnect_requests: Vec::new(),
             temp_mcp_config: None,
+            mcp_leases: Vec::new(),
             commands: Vec::new(),
             projects_dir,
             file: None,
@@ -346,11 +349,29 @@ impl ChatBackend for ClaudeBackend {
             let npm_root = mcp::node_direct_enabled()
                 .then(mcp::node_global_root)
                 .flatten();
-            let plan = if cfg.mcp_disabled.is_empty() && npm_root.is_none() {
+            let hub = crate::mcp_hub::is_enabled();
+            self.mcp_leases.clear();
+            let plan = if cfg.mcp_disabled.is_empty() && npm_root.is_none() && !hub {
                 None
             } else {
                 let servers = mcp::discover_claude_local(Some(&cfg.cwd));
-                mcp::session_mcp_servers(&servers, &cfg.mcp_disabled, npm_root.as_deref())
+                let leases = &mut self.mcp_leases;
+                mcp::session_mcp_servers(&servers, &cfg.mcp_disabled, |s| {
+                    let direct = npm_root
+                        .as_deref()
+                        .and_then(|root| mcp::resolve_node_direct(&s.transport, root));
+                    // Hub ligado: a instância compartilhada do projeto (já com `node` direto).
+                    let effective = direct.as_ref().unwrap_or(&s.transport);
+                    if let Some(lease) = crate::mcp_hub::lease(&s.name, effective, &cfg.cwd) {
+                        let url = lease.url().to_string();
+                        leases.push(lease);
+                        return Some(mcp::McpTransport::Http {
+                            url,
+                            headers: Default::default(),
+                        });
+                    }
+                    direct
+                })
             };
             let (mcp_config, strict_mcp_config) = match plan {
                 Some((list, strict)) => match mcp::write_claude_session_mcp_config(
@@ -458,6 +479,7 @@ impl ChatBackend for ClaudeBackend {
         if let Some(old) = self.temp_mcp_config.take() {
             mcp::cleanup_claude_session_mcp_config(&old);
         }
+        self.mcp_leases.clear();
     }
 
     fn poll(&mut self) -> Vec<BackendEvent> {

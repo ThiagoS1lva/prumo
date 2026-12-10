@@ -192,9 +192,10 @@ fn npm_global_root() -> Option<PathBuf> {
 }
 
 /// Servidores do Claude que vão no `--mcp-config` da sessão, com `true` quando precisa de
-/// `--strict-mcp-config` (há MCP desligado no projeto). `root` é a pasta global do npm.
+/// `--strict-mcp-config` (há MCP desligado no projeto). `swap` devolve o transporte que substitui
+/// o do servidor na sessão (`node` direto, hub de MCPs) ou `None` para manter.
 ///
-/// - Com `disabled`, é a lista completa (como antes), já com a troca por `node` onde der.
+/// - Com `disabled`, é a lista completa (como antes), já com as trocas onde der.
 /// - Sem `disabled`, só os servidores trocados: o `--mcp-config` com o mesmo nome substitui o
 ///   original e as demais fontes (conectores, plugins) continuam valendo, sem `strict` (veja
 ///   `docs/mcp-node-direto.md`).
@@ -204,7 +205,7 @@ fn npm_global_root() -> Option<PathBuf> {
 pub fn session_servers(
     servers: &[McpServer],
     disabled: &[String],
-    root: Option<&Path>,
+    mut swap: impl FnMut(&McpServer) -> Option<McpTransport>,
 ) -> Option<(Vec<McpServer>, bool)> {
     let strict = !disabled.is_empty();
     // Um servidor por nome; o escopo mais específico vem depois e vence, como no `claude`.
@@ -220,9 +221,9 @@ pub fn session_servers(
         if s.enabled
             && s.scope != McpScope::Project
             && !disabled.contains(&s.name)
-            && let Some(direct) = root.and_then(|r| resolve_node_direct(&s.transport, r))
+            && let Some(swapped) = swap(s)
         {
-            s.transport = direct;
+            s.transport = swapped;
             changed.push(s.clone());
         }
     }
@@ -411,6 +412,11 @@ mod tests {
         }
     }
 
+    /// A troca por `node` direto, como a sessão faz com a opção ligada.
+    fn direct(root: Option<&Path>) -> impl FnMut(&McpServer) -> Option<McpTransport> + '_ {
+        move |s| root.and_then(|r| resolve_node_direct(&s.transport, r))
+    }
+
     fn names(list: &[McpServer]) -> Vec<&str> {
         list.iter().map(|s| s.name.as_str()).collect()
     }
@@ -432,13 +438,14 @@ mod tests {
                 },
             ),
         ];
-        let (list, strict) = session_servers(&servers, &[], Some(&fake.root)).expect("troca a");
+        let (list, strict) =
+            session_servers(&servers, &[], direct(Some(&fake.root))).expect("troca a");
         assert!(!strict);
         assert_eq!(names(&list), ["a"]);
         assert_eq!(stdio(&list[0].transport).0, "node");
         // Sem pasta global (ainda não descoberta) ou sem nada trocável: nada a gravar.
-        assert!(session_servers(&servers, &[], None).is_none());
-        assert!(session_servers(&servers[1..], &[], Some(&fake.root)).is_none());
+        assert!(session_servers(&servers, &[], direct(None)).is_none());
+        assert!(session_servers(&servers[1..], &[], direct(Some(&fake.root))).is_none());
     }
 
     #[test]
@@ -451,7 +458,8 @@ mod tests {
             server("off", McpScope::User, npx(&["-y", "pkg-a"])),
         ];
         let disabled = vec!["off".to_string()];
-        let (list, strict) = session_servers(&servers, &disabled, Some(&fake.root)).unwrap();
+        let (list, strict) =
+            session_servers(&servers, &disabled, direct(Some(&fake.root))).unwrap();
         assert!(strict);
         assert_eq!(names(&list), ["a", "b", "off"]);
         assert_eq!(stdio(&list[0].transport).0, "node");
@@ -459,7 +467,7 @@ mod tests {
         // O desligado não é trocado (e o `build_claude_strict_config` o omite).
         assert_eq!(stdio(&list[2].transport).0, "npx.cmd");
         // Sem pasta global, o comportamento antigo: lista completa, nada trocado.
-        let (sem_raiz, strict) = session_servers(&servers, &disabled, None).unwrap();
+        let (sem_raiz, strict) = session_servers(&servers, &disabled, direct(None)).unwrap();
         assert!(strict);
         assert_eq!(stdio(&sem_raiz[0].transport).0, "npx.cmd");
     }
@@ -479,11 +487,11 @@ mod tests {
             server("a", McpScope::Local, outro),
             server("p", McpScope::Project, npx(&["-y", "pkg-a"])),
         ];
-        assert!(session_servers(&servers, &[], Some(&fake.root)).is_none());
+        assert!(session_servers(&servers, &[], direct(Some(&fake.root))).is_none());
         // Desligado no config do Claude (`enabled: false`) também fica de fora.
         let mut off = server("a", McpScope::User, npx(&["-y", "pkg-a"]));
         off.enabled = false;
-        assert!(session_servers(&[off], &[], Some(&fake.root)).is_none());
+        assert!(session_servers(&[off], &[], direct(Some(&fake.root))).is_none());
     }
 
     #[test]

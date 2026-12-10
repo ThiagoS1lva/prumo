@@ -39,7 +39,7 @@ pub use discover::{
     read_codex_mcp_config,
 };
 pub use node_direct::{
-    is_enabled as node_direct_enabled, ready_global_root as node_global_root,
+    is_enabled as node_direct_enabled, ready_global_root as node_global_root, resolve_node_direct,
     session_servers as session_mcp_servers, set_enabled as set_node_direct_enabled,
 };
 
