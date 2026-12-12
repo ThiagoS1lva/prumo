@@ -7,6 +7,8 @@ mod events;
 mod integration;
 mod process;
 mod profile;
+#[cfg(test)]
+mod real;
 mod sessions;
 use crate::model::Provider;
 pub(super) use profile::Profile;

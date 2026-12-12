@@ -12,7 +12,7 @@ ADE minimalista em Rust (eframe/egui) para Windows: sidebar por projeto, chat in
 - **Limite de 800 linhas por arquivo `.rs` em `src/`:** nenhum arquivo Rust em `src/` pode ultrapassar 800 linhas (verificado por `tests::arquivos_em_src_respeitam_limite_de_linhas` em `src/main.rs`). Quando um módulo crescer, divida-o em submódulos coesos.
 - **Versionamento (SemVer pré-1.0):** `0.X.0` (minor) para feature nova relevante ou marco; `0.X.Y` (patch) apenas para correções de bug, ajustes de UI ou polimento daquela `0.X`; `1.0.0` quando o conjunto principal estiver estável no uso diário. Evite empilhar features grandes em patch.
 - **Release:** suba a versão em `Cargo.toml` (e `Cargo.lock`/`README.md`), faça o commit e crie a tag `vX.Y.Z` (a mesma versão). O push da tag dispara `.github/workflows/release.yml`, que empacota com o Velopack e publica na GitHub Release; os apps instalados se atualizam sozinhos. Mantenha o `vpk` do workflow na mesma versão do crate `velopack`.
-- Diagnóstico com os dados reais da máquina (sessões e as duas sondagens de `/usage`, 0 tokens): `cargo test dados_reais -- --ignored --nocapture`.
+- Diagnóstico com os dados reais da máquina (sessões e as duas sondagens de `/usage`, 0 tokens): `cargo test dados_reais -- --ignored --nocapture`. Teste `dados_reais` que gasta cota (a conversa real do OpenCode, `dados_reais_opencode_conversa`) só roda com uma variável de ambiente explícita (`PRUMO_OPENCODE_MODELO`); sem ela, sai sem fazer nada.
 - Mudanças no parsing de `/usage` vêm acompanhadas de uma fixture real em `tests/fixtures/usage/`. Antes de commitar uma fixture, troque dados pessoais (caminhos, IDs de sessão) por valores genéricos.
 
 ## Armadilhas conhecidas

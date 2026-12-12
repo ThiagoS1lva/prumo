@@ -4,7 +4,7 @@ Plano para trazer o **OpenCode** como quarto provider, ao lado do Claude, do Ant
 
 ## Revisão de 12/12/2026
 
-**Etapas 0 a 8 implementadas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. O painel abre o histórico local e permite enviar mensagens. O seletor oferece modelos, variantes e agentes. Configurações › OpenCode mostra a conta e os padrões das conversas novas, e o chat faz o login quando o ACP pede. A sidebar, o painel de Cotas e o modal de tokens mostram a cota oficial ou o gasto estimado. A página de MCPs lista, adiciona, edita, liga, desliga e remove os servidores do OpenCode. A próxima entrega são as perguntas e o polimento.
+**Etapas 0 a 9 implementadas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. O painel abre o histórico local e permite enviar mensagens. O seletor oferece modelos, variantes e agentes. Configurações › OpenCode mostra a conta e os padrões das conversas novas, e o chat faz o login quando o ACP pede. A sidebar, o painel de Cotas e o modal de tokens mostram a cota oficial ou o gasto estimado. A página de MCPs lista, adiciona, edita, liga, desliga e remove os servidores do OpenCode. As perguntas do OpenCode viram o cartão de formulário, validado numa conversa real com modelo gratuito. A próxima entrega é o release.
 
 `Provider::ALL` reúne os quatro identificadores. `Provider::ENABLED` mantém as operações implementadas nos três providers atuais. `Provider::chat_providers` acrescenta o OpenCode quando o executável é encontrado, sem alterar cotas e MCPs. Sem executável, o seletor e os atalhos ignoram os favoritos do OpenCode.
 
@@ -73,6 +73,8 @@ Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 
 - `elicitation/create` com `mode: "form"` vira o mesmo cartão de formulário das elicitações MCP do Claude e do Codex (`chat/form.rs`): texto, número, sim/não, escolha única ou múltipla, obrigatórios e validação. Um campo `<chave>_custom` do schema aparece como o campo de texto que é. Sem nome de servidor, o título é "O OpenCode pede informações".
 - Enviar responde `accept` com o `content` validado; Recusar, `decline`; interromper o turno ou encerrar o processo, `cancel`. Não há botão Cancelar separado: o Esc/Interromper faz esse papel. Outro `mode` recebe `decline`. O cartão não é gravado em `pendentes/` e as respostas não vão para o disco.
 - `cargo test opencode_pergunta` roda as três respostas contra o servidor ACP simulado.
+- No histórico lido do banco, o `task` (subagente) mostra o tipo e a descrição; o `question`, a primeira pergunta; `webfetch`, `websearch` e `skill`, a URL, a busca ou o nome.
+- **Conversa real em 12/12** (`opencode/deepseek-v4.1-flash-free`, pasta temporária, pelo `AcpBackend` do Prumo): o modelo gravou o arquivo pedido com `write` (sem pedido de permissão no agente `build` padrão), chamou o `question`, que chegou como `elicitation/create` com os campos `q0` (escolha única) e `q0_custom` (texto), ambos opcionais e com título e descrição; o `accept` com a primeira opção chegou ao modelo, que a citou na resposta. Turno em 9 a 13 s, custo US$ 0. Para repetir (gasta cota; sem a variável o teste não faz nada): `PRUMO_OPENCODE_MODELO=opencode/<modelo>-free cargo test dados_reais_opencode_conversa -- --ignored --nocapture`. Cada execução deixa uma sessão no `opencode.db`, ligada a uma pasta temporária que não é projeto do Prumo.
 
 ### Mudanças desde o plano original
 
@@ -329,6 +331,8 @@ Até a etapa 3, usar apenas leituras e testes locais. A partir da 4, os testes m
 - Botão "Abrir uso no OpenCode" no "Sem dados de cota": falta saber o endereço do painel de uso (a rota oficial, quando existir, traz `workspace.url`).
 - `opencode stats` detalhado no painel de gasto.
 - MCP por sessão (`mcpServers`) para overrides temporários.
+- Revisão dedicada dos estados vazios e de erro do OpenCode e do foco por teclado no cartão de formulário (a etapa 9 cobriu o cartão, os resumos do histórico e a conversa real).
+- Botão "Cancelar" no cartão de formulário, separado de interromper o turno.
 - MCPs do OpenCode na sincronização automática entre agentes (`mcp_sync`/`mcp_apply`), com prévia e reversão testadas com o quarto destino.
 - "Sair da conta" de MCP do OpenCode (`opencode mcp logout <nome>`) na página de MCPs.
 - Configuração do OpenCode em pastas acima do projeto (até a raiz do Git) e pelas variáveis `OPENCODE_CONFIG`/`OPENCODE_CONFIG_DIR`; hoje o Prumo lê só a pasta do projeto e a global.
