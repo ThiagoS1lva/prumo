@@ -195,24 +195,29 @@ impl ChatSession {
         Self::new(id, cwd, is_new, backend, model, effort, mode)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new_antigravity(
         id: String,
         cwd: PathBuf,
         is_new: bool,
+        history: Vec<Item>,
         model: Option<String>,
         effort: Option<String>,
         mode: String,
         account_id: Option<String>,
     ) -> Self {
-        let backend = Box::new(AcpBackend::new(
-            id.clone(),
-            cwd.clone(),
-            is_new,
-            model.clone(),
-            effort.clone(),
-            mode.clone(),
-            account_id.clone(),
-        ));
+        let backend = Box::new(
+            AcpBackend::new(
+                id.clone(),
+                cwd.clone(),
+                is_new,
+                model.clone(),
+                effort.clone(),
+                mode.clone(),
+                account_id.clone(),
+            )
+            .with_history(history),
+        );
         let mut session = Self::new(id, cwd, is_new, backend, model, effort, mode);
         session.agy_account = account_id;
         session

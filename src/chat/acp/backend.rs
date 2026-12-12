@@ -27,11 +27,19 @@ impl ChatBackend for AcpBackend {
     }
 
     fn items(&self) -> &[Item] {
-        &self.items
+        if !self.fallback_items.is_empty() {
+            &self.fallback_items
+        } else {
+            &self.items
+        }
     }
 
     fn push_user_message(&mut self, text: String, images: Vec<Attachment>) {
-        self.items.push(Item::User { text, images });
+        if !self.fallback_items.is_empty() {
+            self.fallback_items.push(Item::User { text, images });
+        } else {
+            self.items.push(Item::User { text, images });
+        }
     }
 
     fn start_load(&mut self, cfg: &SessionConfig, ctx: &egui::Context) -> anyhow::Result<()> {
@@ -200,6 +208,11 @@ impl ChatBackend for AcpBackend {
         self.pending_approvals.clear();
         self.chunk_kind = None;
         self.chunk_buf.clear();
+        if self.items.is_empty() && !self.fallback_items.is_empty() {
+            self.items = std::mem::take(&mut self.fallback_items);
+        } else {
+            self.fallback_items.clear();
+        }
     }
 
     fn poll(&mut self) -> Vec<BackendEvent> {

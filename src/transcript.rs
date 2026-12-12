@@ -40,11 +40,17 @@ pub struct Transcript {
 
 impl Transcript {
     pub fn new(thread: &Thread, codex_binary: Option<PathBuf>) -> Self {
-        let path = if thread.provider == crate::model::Provider::Claude {
-            claude_dir()
-                .and_then(|d| claude_transcript::find_session_file(&d.join("projects"), &thread.id))
-        } else {
-            None
+        let path = match thread.provider {
+            crate::model::Provider::Claude => claude_dir().and_then(|d| {
+                claude_transcript::find_session_file(&d.join("projects"), &thread.id)
+            }),
+            crate::model::Provider::Antigravity => {
+                crate::sources::agy_transcript::find_transcript_file(
+                    &thread.id,
+                    thread.account_id.as_deref(),
+                )
+            }
+            crate::model::Provider::Codex => None,
         };
         let mut t = Self {
             id: thread.id.clone(),
@@ -132,7 +138,10 @@ impl Transcript {
                     });
                     (items, None, context)
                 }
-                crate::model::Provider::Antigravity => (Ok(Vec::new()), None, None),
+                crate::model::Provider::Antigravity => match path.as_deref() {
+                    Some(p) => (crate::sources::agy_transcript::load(p, &cwd), None, None),
+                    None => (Ok(Vec::new()), None, None),
+                },
             };
             let _ = tx.send((stamp, result, cache, context));
             ctx.request_repaint();

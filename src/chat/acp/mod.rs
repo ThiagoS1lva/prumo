@@ -94,6 +94,9 @@ pub struct AcpBackend {
     /// ID da requisição `session/prompt` em andamento.
     prompt_id: Option<u64>,
     items: Vec<Item>,
+    /// Histórico já visível (ex.: lido do `transcript.jsonl`) preservado enquanto o `session/load`
+    /// remonta `items` em segundo plano, evitando piscar a tela vazia.
+    fallback_items: Vec<Item>,
     tools: HashMap<String, usize>,
     /// Quando cada ferramenta apareceu, para medir a duração até o resultado.
     tool_started: HashMap<String, std::time::Instant>,
@@ -137,6 +140,12 @@ impl AcpBackend {
         backend
     }
 
+    /// Preenche o histórico inicial (lido do `transcript.jsonl`) antes de subir o `agy acp`.
+    pub fn with_history(mut self, history: Vec<Item>) -> Self {
+        self.items = history;
+        self
+    }
+
     pub(crate) fn with_db_paths(
         id: String,
         cwd: PathBuf,
@@ -161,6 +170,7 @@ impl AcpBackend {
             image_support: None,
             prompt_id: None,
             items: Vec::new(),
+            fallback_items: Vec::new(),
             tools: HashMap::new(),
             tool_started: HashMap::new(),
             chunk_kind: None,
@@ -540,7 +550,9 @@ impl AcpBackend {
                     crate::sources::mcp::build_acp_mcp_servers(&agy, &self.mcp_enabled)
                 };
                 let (method, params) = if is_load {
-                    self.items.clear();
+                    if !self.items.is_empty() {
+                        self.fallback_items = std::mem::take(&mut self.items);
+                    }
                     self.tools.clear();
                     (
                         "session/load",
@@ -602,16 +614,23 @@ impl AcpBackend {
                 self.phase = Phase::Ready;
                 self.reapply_settings();
                 if is_load {
+                    self.fallback_items.clear();
                     self.load_history_images();
                     out.push(BackendEvent::HistoryLoaded { error: None });
                 }
-                if let Some((text, images)) = self.pending_prompt.take()
-                    && let Err(e) = self.send_prompt_now(&text, &images)
-                {
-                    out.push(BackendEvent::TurnDone {
-                        failed: true,
-                        error: Some(format!("Não foi possível enviar a mensagem: {e}")),
-                    });
+                if let Some((text, images)) = self.pending_prompt.take() {
+                    if is_load {
+                        self.items.push(Item::User {
+                            text: text.clone(),
+                            images: images.clone(),
+                        });
+                    }
+                    if let Err(e) = self.send_prompt_now(&text, &images) {
+                        out.push(BackendEvent::TurnDone {
+                            failed: true,
+                            error: Some(format!("Não foi possível enviar a mensagem: {e}")),
+                        });
+                    }
                 }
             }
             _ if req_num.is_some() && req_num == self.prompt_id => {

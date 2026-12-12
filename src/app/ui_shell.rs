@@ -434,20 +434,47 @@ impl PrumoApp {
             {
                 if !self.chats.contains_key(&id)
                     && let Some(thread) = &thread
-                    && self.worktree_available(&id)
                 {
-                    let mut session = ChatSession::new_antigravity(
-                        id.clone(),
-                        self.active_cwd(&id).unwrap_or_else(|| thread.cwd.clone()),
-                        false,
-                        self.config.agy_model.clone(),
-                        self.config.agy_effort.clone(),
-                        self.config.agy_permission_mode.clone(),
-                        thread.account_id.clone(),
-                    );
-                    self.apply_project_mcp(&mut session);
-                    session.start_load(ctx);
-                    self.chats.insert(id.clone(), session);
+                    let has_local = self
+                        .workspace
+                        .focused()
+                        .transcript
+                        .as_ref()
+                        .is_some_and(|t| t.id == thread.id)
+                        || crate::sources::agy_transcript::find_transcript_file(
+                            &thread.id,
+                            thread.account_id.as_deref(),
+                        )
+                        .is_some();
+                    if has_local {
+                        if self
+                            .workspace
+                            .focused()
+                            .transcript
+                            .as_ref()
+                            .is_none_or(|t| t.id != thread.id)
+                        {
+                            self.workspace.focused_mut().transcript =
+                                Some(crate::transcript::Transcript::new(
+                                    thread,
+                                    self.config.codex_binary.clone(),
+                                ));
+                        }
+                    } else if self.worktree_available(&id) {
+                        let mut session = ChatSession::new_antigravity(
+                            id.clone(),
+                            self.active_cwd(&id).unwrap_or_else(|| thread.cwd.clone()),
+                            false,
+                            Vec::new(),
+                            self.config.agy_model.clone(),
+                            self.config.agy_effort.clone(),
+                            self.config.agy_permission_mode.clone(),
+                            thread.account_id.clone(),
+                        );
+                        self.apply_project_mcp(&mut session);
+                        session.start_load(ctx);
+                        self.chats.insert(id.clone(), session);
+                    }
                 }
                 self.conversation(ui, &id, thread.as_ref());
             }

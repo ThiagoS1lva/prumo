@@ -8,6 +8,7 @@ mod agy_cost;
 pub mod agy_images;
 pub mod agy_sessions;
 pub mod agy_tokens;
+pub mod agy_transcript;
 pub mod agy_usage;
 pub mod claude_cost;
 pub mod claude_get_usage;

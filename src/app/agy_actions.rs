@@ -88,6 +88,7 @@ impl PrumoApp {
                 id.clone(),
                 old.cwd,
                 true,
+                Vec::new(),
                 old.model,
                 old.effort,
                 old.mode,

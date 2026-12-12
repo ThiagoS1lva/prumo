@@ -360,3 +360,77 @@ fn imagens_do_historico_entram_na_mensagem_certa() {
     ));
     assert!(matches!(&items[0], Item::User { images, .. } if images.is_empty()));
 }
+
+#[test]
+fn historico_inicial_nao_pisca_no_load_e_preserva_prompt_pendente() {
+    let initial = vec![
+        Item::User {
+            text: "oi".into(),
+            images: Vec::new(),
+        },
+        Item::Assistant {
+            text: "olá".into()
+        },
+    ];
+    let mut backend = AcpBackend::new(
+        "s1".into(),
+        PathBuf::from("."),
+        false,
+        None,
+        None,
+        "default".into(),
+        None,
+    )
+    .with_history(initial.clone());
+    backend.push_user_message("nova pergunta".into(), Vec::new());
+    backend.pending_prompt = Some(("nova pergunta".into(), Vec::new()));
+    backend.phase = Phase::Initializing { init_id: 1 };
+
+    let mut events = Vec::new();
+    let init_ok = json!({"jsonrpc": "2.0", "id": 1, "result": {}}).to_string();
+    backend.handle_message(acp_protocol::parse(&init_ok).unwrap(), &mut events);
+
+    // Durante o session/load, o histórico + mensagem recém-enviada seguem visíveis.
+    assert_eq!(backend.items().len(), 3);
+    assert!(matches!(
+        &backend.items()[2],
+        Item::User { text, .. } if text == "nova pergunta"
+    ));
+
+    // Simula o replay do session/load e sua resposta de sucesso.
+    backend.phase = Phase::Opening {
+        req_id: 2,
+        is_load: true,
+    };
+    let chunk = json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "s1", "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "oi"}}}
+    })
+    .to_string();
+    backend.handle_message(acp_protocol::parse(&chunk).unwrap(), &mut events);
+    let load_ok = json!({"jsonrpc": "2.0", "id": 2, "result": {}}).to_string();
+    backend.handle_message(acp_protocol::parse(&load_ok).unwrap(), &mut events);
+
+    // Após concluir o load, os itens vêm do replay + a nova pergunta pendente.
+    assert_eq!(backend.items().len(), 2);
+    assert!(matches!(&backend.items()[0], Item::User { text, .. } if text == "oi"));
+    assert!(matches!(
+        &backend.items()[1],
+        Item::User { text, .. } if text == "nova pergunta"
+    ));
+
+    // Se o load falhar antes de preencher items, o histórico de fallback é restaurado.
+    let mut failing = AcpBackend::new(
+        "s2".into(),
+        PathBuf::from("."),
+        false,
+        None,
+        None,
+        "default".into(),
+        None,
+    )
+    .with_history(initial);
+    failing.fallback_items = std::mem::take(&mut failing.items);
+    failing.shutdown();
+    assert_eq!(failing.items().len(), 2);
+}

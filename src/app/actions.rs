@@ -356,6 +356,7 @@ impl PrumoApp {
                                         id.clone(),
                                         old.cwd,
                                         true,
+                                        Vec::new(),
                                         model.clone(),
                                         self.config.agy_effort.clone(),
                                         self.config.agy_permission_mode.clone(),

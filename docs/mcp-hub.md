@@ -76,6 +76,3 @@ chamado da thread da UI).
 - **Antigravity no hub:** só com um hub que fique de pé sem o Prumo (serviço à parte) ou se o
   `agy` ganhar troca de MCP por sessão.
 - **Repassar notificações** do servidor às sessões (fluxo GET em SSE) e os pedidos `roots`.
-- **Verificação com os agentes reais** (projeto descartável, `scripts/config_teste.py`): contar os
-  `node.exe` com várias conversas abertas e conferir a ponte no build release, em que o
-  `prumo.exe` é `windows_subsystem`.
