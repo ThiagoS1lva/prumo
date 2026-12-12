@@ -14,6 +14,7 @@ mod cli;
 mod codex;
 mod discover;
 mod node_direct;
+pub mod opencode;
 #[cfg(test)]
 mod tests;
 

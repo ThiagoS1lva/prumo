@@ -18,6 +18,7 @@ use super::mcp_sync::{ProviderMcps, SyncAction, SyncState, fingerprint, plan, re
 use crate::model::Provider;
 
 pub use system::SystemProviders;
+pub(crate) use system::write_backup;
 
 /// O acesso aos providers, separado para os testes usarem um falso.
 pub trait Providers {

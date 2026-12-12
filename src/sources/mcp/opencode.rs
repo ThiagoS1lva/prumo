@@ -1,0 +1,580 @@
+//! MCPs do OpenCode: leitura de `mcp.servers` na configuração global e na do projeto, status
+//! pelo `/api/mcp` do serviço local, inclusão pelo `opencode mcp add` e edição do JSONC.
+//!
+//! Remover e desativar não têm subcomando no CLI, então são edições do arquivo: só o trecho do
+//! servidor muda, com cópia de segurança, conferência de que o arquivo não mudou desde a leitura,
+//! escrita por arquivo temporário e volta ao conteúdo anterior se o resultado não validar. O
+//! `PUT`/`DELETE` de `/api/experimental/mcp` só altera o processo em execução e não é usado.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+
+use super::super::{SourceError, jsonc, probe};
+use super::cli::validate_server_name;
+use super::{McpScope, McpServer, McpStatus, McpTransport};
+use crate::i18n::Language;
+use crate::model::Provider;
+
+const CLI_TIMEOUT: Duration = Duration::from_secs(30);
+const API_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// Campos que o Prumo não representa: com algum deles, o servidor não é copiado nem editado.
+const EXTRA_FIELDS: [&str; 5] = ["cwd", "oauth", "codemode", "timeout", "protocol"];
+const KNOWN_FIELDS: [&str; 7] = [
+    "type",
+    "command",
+    "environment",
+    "url",
+    "headers",
+    "disabled",
+    "enabled",
+];
+
+/// `~/.config/opencode` (ou `$XDG_CONFIG_HOME/opencode`), como o `opencode debug paths` mostra.
+pub fn global_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(dir).join("opencode"));
+    }
+    Some(
+        directories::BaseDirs::new()?
+            .home_dir()
+            .join(".config")
+            .join("opencode"),
+    )
+}
+
+/// Arquivos de um escopo, do de menor para o de maior precedência.
+pub fn config_files(scope: McpScope, global: Option<&Path>, cwd: Option<&Path>) -> Vec<PathBuf> {
+    match scope {
+        McpScope::User => global
+            .map(|dir| {
+                ["config.json", "opencode.json", "opencode.jsonc"]
+                    .map(|f| dir.join(f))
+                    .to_vec()
+            })
+            .unwrap_or_default(),
+        McpScope::Project => cwd
+            .map(|dir| {
+                let hidden = dir.join(".opencode");
+                vec![
+                    dir.join("opencode.json"),
+                    dir.join("opencode.jsonc"),
+                    hidden.join("opencode.json"),
+                    hidden.join("opencode.jsonc"),
+                ]
+            })
+            .unwrap_or_default(),
+        McpScope::Local => Vec::new(),
+    }
+}
+
+/// Um servidor como está no arquivo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub transport: McpTransport,
+    pub enabled: bool,
+    pub extra: Vec<&'static str>,
+}
+
+/// `mcp.servers` de uma configuração. O formato antigo, com os nomes direto em `mcp`, é
+/// ignorado pelo OpenCode v2 e também fica de fora aqui.
+pub fn parse_servers(root: &Value) -> Vec<Entry> {
+    let Some(servers) = root
+        .get("mcp")
+        .and_then(|m| m.get("servers"))
+        .and_then(Value::as_object)
+    else {
+        return Vec::new();
+    };
+    servers
+        .iter()
+        .filter_map(|(name, v)| parse_entry(name, v))
+        .collect()
+}
+
+fn string_map(v: Option<&Value>) -> BTreeMap<String, String> {
+    v.and_then(Value::as_object)
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_entry(name: &str, v: &Value) -> Option<Entry> {
+    let obj = v.as_object()?;
+    let transport = match obj.get("type").and_then(Value::as_str)? {
+        "local" => {
+            let mut parts = obj
+                .get("command")?
+                .as_array()?
+                .iter()
+                .map(|p| p.as_str().map(str::to_string));
+            let command = parts.next()??;
+            McpTransport::Stdio {
+                command,
+                args: parts.collect::<Option<_>>()?,
+                env: string_map(obj.get("environment")),
+            }
+        }
+        "remote" => McpTransport::Http {
+            url: obj.get("url")?.as_str()?.to_string(),
+            headers: string_map(obj.get("headers")),
+        },
+        _ => return None,
+    };
+    let mut extra: Vec<&'static str> = EXTRA_FIELDS
+        .into_iter()
+        .filter(|f| obj.contains_key(*f))
+        .collect();
+    if obj
+        .keys()
+        .any(|k| !KNOWN_FIELDS.contains(&k.as_str()) && !EXTRA_FIELDS.contains(&k.as_str()))
+    {
+        extra.push("…");
+    }
+    Some(Entry {
+        name: name.to_string(),
+        transport,
+        enabled: obj.get("disabled") != Some(&Value::Bool(true))
+            && obj.get("enabled") != Some(&Value::Bool(false)),
+        extra,
+    })
+}
+
+/// O que vale em um escopo: o arquivo de maior precedência ganha em nomes repetidos.
+fn scope_entries(files: &[PathBuf]) -> Vec<(Entry, PathBuf)> {
+    let mut out: Vec<(Entry, PathBuf)> = Vec::new();
+    for path in files {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        let Ok(root) = jsonc::to_value(&text) else {
+            continue;
+        };
+        for entry in parse_servers(&root) {
+            out.retain(|(e, _)| e.name != entry.name);
+            out.push((entry, path.clone()));
+        }
+    }
+    out
+}
+
+/// Servidores da configuração global e da do projeto, só lendo os arquivos.
+pub fn discover(global: Option<&Path>, cwd: Option<&Path>) -> Vec<McpServer> {
+    [McpScope::User, McpScope::Project]
+        .into_iter()
+        .flat_map(|scope| {
+            scope_entries(&config_files(scope, global, cwd))
+                .into_iter()
+                .map(move |(e, _)| McpServer {
+                    name: e.name,
+                    provider: Provider::Opencode,
+                    scope,
+                    transport: e.transport,
+                    enabled: e.enabled,
+                    status: if e.enabled {
+                        McpStatus::Enabled
+                    } else {
+                        McpStatus::Disabled
+                    },
+                    tools: Vec::new(),
+                    non_portable: e.extra,
+                })
+        })
+        .collect()
+}
+
+/// Lê `data[]` do `GET /api/mcp`.
+pub fn parse_live_status(v: &Value) -> Vec<(String, McpStatus)> {
+    let rows = v.get("data").unwrap_or(v).as_array();
+    rows.into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let name = row.get("name")?.as_str()?.to_string();
+            let status = row.get("status")?;
+            let error = status
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let status = match status.get("status")?.as_str()? {
+                "connected" => McpStatus::Connected,
+                "pending" => McpStatus::Pending,
+                "disabled" => McpStatus::Disabled,
+                "needs_auth" | "needs_client_registration" => McpStatus::NeedsAuth,
+                "failed" => McpStatus::Error(error),
+                _ => McpStatus::Unknown,
+            };
+            Some((name, status))
+        })
+        .collect()
+}
+
+/// Argumentos de `opencode mcp add`.
+pub fn add_args(
+    name: &str,
+    scope: McpScope,
+    transport: &McpTransport,
+) -> anyhow::Result<Vec<String>> {
+    validate_server_name(name)?;
+    let mut args: Vec<String> = vec!["mcp".into(), "add".into()];
+    if scope == McpScope::User {
+        args.push("--global".into());
+    }
+    match transport {
+        McpTransport::Stdio {
+            command,
+            args: a,
+            env,
+        } => {
+            if command.trim().is_empty() {
+                anyhow::bail!("Informe o comando do servidor");
+            }
+            for (k, v) in env {
+                args.extend(["--env".into(), format!("{k}={v}")]);
+            }
+            args.extend([name.to_string(), "--".into(), command.clone()]);
+            args.extend(a.iter().cloned());
+        }
+        McpTransport::Http { url, headers } => {
+            args.extend(["--url".into(), url.clone()]);
+            for (k, v) in headers {
+                args.extend(["--header".into(), format!("{k}={v}")]);
+            }
+            args.push(name.to_string());
+        }
+        McpTransport::Sse { .. } => anyhow::bail!("O OpenCode não aceita o transporte `sse`"),
+    }
+    Ok(args)
+}
+
+/// Objeto gravado em `mcp.servers.<nome>`.
+pub fn to_config_json(transport: &McpTransport, enabled: bool) -> Option<Value> {
+    let mut obj = Map::new();
+    match transport {
+        McpTransport::Stdio { command, args, env } => {
+            obj.insert("type".into(), json!("local"));
+            let mut cmd = vec![command.clone()];
+            cmd.extend(args.iter().cloned());
+            obj.insert("command".into(), json!(cmd));
+            if !env.is_empty() {
+                obj.insert("environment".into(), json!(env));
+            }
+        }
+        McpTransport::Http { url, headers } => {
+            obj.insert("type".into(), json!("remote"));
+            obj.insert("url".into(), json!(url));
+            if !headers.is_empty() {
+                obj.insert("headers".into(), json!(headers));
+            }
+        }
+        McpTransport::Sse { .. } => return None,
+    }
+    if !enabled {
+        obj.insert("disabled".into(), json!(true));
+    }
+    Some(Value::Object(obj))
+}
+
+/// Edição de um servidor no JSONC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Edit {
+    SetEnabled(bool),
+    Remove,
+    Replace(McpTransport),
+}
+
+/// Aplica a edição ao texto, mexendo só no trecho do servidor.
+pub fn apply_edit(text: &str, name: &str, edit: &Edit) -> anyhow::Result<String> {
+    let root = jsonc::parse(text)?;
+    let servers = root
+        .get("mcp")
+        .map(|m| &m.value)
+        .and_then(|m| m.get("servers"))
+        .map(|s| &s.value)
+        .filter(|s| s.is_object())
+        .ok_or_else(|| anyhow::anyhow!("`mcp.servers` não encontrado"))?;
+    let index = servers
+        .members()
+        .iter()
+        .rposition(|m| m.key == name)
+        .ok_or_else(|| anyhow::anyhow!("servidor `{name}` não encontrado"))?;
+    let member = &servers.members()[index];
+    match edit {
+        Edit::Remove => jsonc::remove_member(text, servers, index),
+        Edit::Replace(transport) => {
+            let enabled =
+                parse_entry(name, &member.value.to_value(text)?).is_none_or(|e| e.enabled);
+            let value = to_config_json(transport, enabled)
+                .ok_or_else(|| anyhow::anyhow!("O OpenCode não aceita o transporte `sse`"))?;
+            Ok(jsonc::replace_value(text, member, &value))
+        }
+        Edit::SetEnabled(on) => {
+            let server = &member.value;
+            if !server.is_object() {
+                anyhow::bail!("servidor `{name}` não é um objeto");
+            }
+            // `enabled: false` é o formato antigo; quem liga tira os dois bloqueios.
+            let mut out = text.to_string();
+            if let Some(m) = server.get("disabled") {
+                out = jsonc::replace(&out, &m.value, if *on { "false" } else { "true" });
+            } else if !on {
+                out = jsonc::insert_first(&out, server, "disabled", &json!(true));
+            }
+            if *on {
+                let reparsed = jsonc::parse(&out)?;
+                let server = reparsed
+                    .get("mcp")
+                    .and_then(|m| m.value.get("servers"))
+                    .and_then(|s| s.value.members().iter().rfind(|m| m.key == name))
+                    .map(|m| m.value.clone());
+                if let Some(m) = server.as_ref().and_then(|s| s.get("enabled")) {
+                    out = jsonc::replace(&out, &m.value, "true");
+                }
+            }
+            Ok(out)
+        }
+    }
+}
+
+/// Confere que a edição produziu um arquivo válido com o efeito pedido e nada mais.
+pub fn validate(old: &str, new: &str, name: &str, edit: &Edit) -> anyhow::Result<()> {
+    let before = jsonc::to_value(old)?;
+    let after = jsonc::to_value(new)?;
+    if before.get("$schema") != after.get("$schema") {
+        anyhow::bail!("`$schema` mudou");
+    }
+    if !after
+        .get("mcp")
+        .and_then(|m| m.get("servers"))
+        .is_some_and(Value::is_object)
+    {
+        anyhow::bail!("`mcp.servers` deixou de ser um objeto");
+    }
+    // Um servidor que fica sem `type`, `command` ou `url` válidos não entra na lista.
+    let entry = parse_servers(&after).into_iter().find(|e| e.name == name);
+    let ok = match (edit, &entry) {
+        (Edit::Remove, None) => true,
+        (Edit::SetEnabled(on), Some(e)) => e.enabled == *on,
+        (Edit::Replace(t), Some(e)) => &e.transport == t,
+        _ => false,
+    };
+    if !ok {
+        anyhow::bail!("a edição não teve o efeito esperado");
+    }
+    // O resto da configuração continua igual.
+    let strip = |mut v: Value| {
+        if let Some(s) = v
+            .get_mut("mcp")
+            .and_then(|m| m.get_mut("servers"))
+            .and_then(Value::as_object_mut)
+        {
+            s.remove(name);
+        }
+        v
+    };
+    if strip(before) != strip(after) {
+        anyhow::bail!("a edição alterou outras partes do arquivo");
+    }
+    Ok(())
+}
+
+/// O `opencode` e as pastas que ele usa, para operar sobre um projeto.
+#[derive(Debug, Clone)]
+pub struct OpencodeMcp {
+    pub binary: PathBuf,
+    pub global: Option<PathBuf>,
+    pub cwd: PathBuf,
+    pub backup_dir: PathBuf,
+    pub lang: Language,
+}
+
+impl OpencodeMcp {
+    pub fn new(binary: PathBuf, cwd: &Path, lang: Language) -> Self {
+        Self {
+            binary,
+            global: global_dir(),
+            cwd: cwd.to_path_buf(),
+            backup_dir: super::super::mcp_apply::sync_dir().join("backup"),
+            lang,
+        }
+    }
+
+    fn files(&self, scope: McpScope) -> Vec<PathBuf> {
+        config_files(scope, self.global.as_deref(), Some(&self.cwd))
+    }
+
+    fn header(&self) -> String {
+        format!("x-opencode-directory:{}", self.cwd.display())
+    }
+
+    fn bin(&self) -> &str {
+        self.binary.to_str().unwrap_or("opencode")
+    }
+
+    /// Status de cada servidor no serviço local. `None` se o serviço não respondeu.
+    pub fn live_status(&self) -> Option<Vec<(String, McpStatus)>> {
+        let header = self.header();
+        let out = probe::run_raw(
+            self.bin(),
+            &["api", "get", "/api/mcp", "-H", &header],
+            &self.cwd,
+            API_TIMEOUT,
+        )
+        .ok()?;
+        if !out.success {
+            return None;
+        }
+        Some(parse_live_status(&serde_json::from_str(&out.stdout).ok()?))
+    }
+
+    /// Pede ao serviço que releia a configuração do diretório.
+    pub fn reload(&self) -> Result<(), SourceError> {
+        let header = self.header();
+        let out = probe::run_raw(
+            self.bin(),
+            &["api", "post", "/api/location/reload", "-H", &header],
+            &self.cwd,
+            API_TIMEOUT,
+        )
+        .map_err(|e| e.into_source_error("opencode"))?;
+        if out.success {
+            Ok(())
+        } else {
+            Err(SourceError::with_raw(
+                self.lang.t(
+                    "O OpenCode não recarregou a configuração",
+                    "OpenCode did not reload the configuration",
+                ),
+                format!("{}{}", out.stdout, out.stderr),
+            ))
+        }
+    }
+
+    /// Grava pelo `opencode mcp add`, que sobrescreve um nome existente sem avisar: por isso a
+    /// configuração é relida antes e depois.
+    pub fn add(
+        &self,
+        name: &str,
+        scope: McpScope,
+        transport: &McpTransport,
+    ) -> Result<(), SourceError> {
+        if scope_entries(&self.files(scope))
+            .iter()
+            .any(|(e, _)| e.name == name)
+        {
+            return Err(SourceError::new(self.lang.t(
+                "já existe um servidor com este nome",
+                "a server with this name already exists",
+            )));
+        }
+        let args = add_args(name, scope, transport).map_err(|e| SourceError::new(e.to_string()))?;
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = probe::run_with(
+            self.bin(),
+            &refs,
+            &self.cwd,
+            &[],
+            CLI_TIMEOUT,
+            probe::OnTimeout::KillTree,
+        )
+        .map_err(|e| e.into_source_error("opencode"))?;
+        let saved = scope_entries(&self.files(scope))
+            .into_iter()
+            .any(|(e, _)| e.name == name && &e.transport == transport);
+        if !out.success || !saved {
+            return Err(SourceError::with_raw(
+                self.lang.t(
+                    "O `opencode mcp add` não gravou o servidor",
+                    "`opencode mcp add` did not save the server",
+                ),
+                format!("{}{}", out.stdout, out.stderr),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Edita o servidor no arquivo de maior precedência do escopo. `seen` é o servidor como a
+    /// página o mostrou: se o arquivo mudou desde então, nada é gravado.
+    pub fn edit(&self, seen: &McpServer, edit: &Edit) -> Result<PathBuf, SourceError> {
+        let lang = self.lang;
+        let reload_hint = || {
+            SourceError::new(lang.t(
+                "A configuração do OpenCode mudou fora do Prumo; recarregue a lista",
+                "The OpenCode configuration changed outside Prumo; reload the list",
+            ))
+        };
+        let (entry, path) = scope_entries(&self.files(seen.scope))
+            .into_iter()
+            .find(|(e, _)| e.name == seen.name)
+            .ok_or_else(reload_hint)?;
+        if entry.transport != seen.transport || entry.enabled != seen.enabled {
+            return Err(reload_hint());
+        }
+        let old = std::fs::read_to_string(&path)
+            .map_err(|e| SourceError::new(format!("{}: {e}", path.display())))?;
+        let fail = |e: anyhow::Error| {
+            SourceError::with_raw(
+                lang.t(
+                    "Não foi possível editar a configuração do OpenCode",
+                    "Could not edit the OpenCode configuration",
+                ),
+                e.to_string(),
+            )
+        };
+        let new = apply_edit(&old, &seen.name, edit).map_err(fail)?;
+        validate(&old, &new, &seen.name, edit).map_err(fail)?;
+        let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("json");
+        super::super::mcp_apply::write_backup(
+            &self.backup_dir,
+            Provider::Opencode.slug(),
+            extension,
+            old.as_bytes(),
+        )
+        .map_err(|e| fail(e.into()))?;
+        write_checked(&path, &old, &new).map_err(|e| match e {
+            WriteError::Changed => reload_hint(),
+            WriteError::Other(e) => fail(e),
+        })?;
+        Ok(path)
+    }
+}
+
+enum WriteError {
+    Changed,
+    Other(anyhow::Error),
+}
+
+/// Grava `new` no lugar de `old` por um temporário, se o arquivo ainda tiver `old`. Se o
+/// resultado não puder ser lido de volta, devolve o conteúdo anterior.
+fn write_checked(path: &Path, old: &str, new: &str) -> Result<(), WriteError> {
+    let other = |e: std::io::Error| WriteError::Other(e.into());
+    if std::fs::read_to_string(path).map_err(other)? != old {
+        return Err(WriteError::Changed);
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".prumo.tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, new).map_err(other)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(other(e));
+    }
+    let written = std::fs::read_to_string(path).unwrap_or_default();
+    if written != new || jsonc::to_value(&written).is_err() {
+        let _ = std::fs::write(path, old);
+        return Err(WriteError::Other(anyhow::anyhow!(
+            "o arquivo gravado não confere; o conteúdo anterior foi restaurado"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

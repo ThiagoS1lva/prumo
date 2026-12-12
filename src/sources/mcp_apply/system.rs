@@ -257,7 +257,12 @@ impl Providers for SystemProviders {
 }
 
 /// `<provider>-<data>.<ext>`, mantendo só as últimas.
-fn write_backup(dir: &Path, prefix: &str, extension: &str, content: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_backup(
+    dir: &Path,
+    prefix: &str,
+    extension: &str,
+    content: &[u8],
+) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S%.3f");
     std::fs::write(dir.join(format!("{prefix}-{stamp}.{extension}")), content)?;
