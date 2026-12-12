@@ -256,9 +256,12 @@ fn raw(hub_url: &str, request: &str) -> String {
     let (host, _) = http::split_url(hub_url).unwrap();
     let mut stream = TcpStream::connect(host).unwrap();
     stream.write_all(request.as_bytes()).unwrap();
-    let mut out = String::new();
-    stream.read_to_string(&mut out).unwrap();
-    out
+    // No Windows, um reset depois da resposta (conexão já fechada pelo hub) vira erro na
+    // leitura mesmo com os dados recebidos, e o teste falhava às vezes com a máquina ocupada.
+    // O `read_to_end` mantém o que chegou; as asserções conferem o conteúdo.
+    let mut out = Vec::new();
+    let _ = stream.read_to_end(&mut out);
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[test]
