@@ -225,23 +225,25 @@ impl PrumoApp {
     /// Campo de busca: Ctrl+F foca, Esc limpa.
     fn search_box(&mut self, ui: &mut egui::Ui) {
         let lang = self.config.language;
+        // O egui tira o foco no começo do quadro do Esc: vale o foco do quadro anterior. A tecla
+        // é consumida para não interromper também o turno da conversa aberta.
+        let focus_id = ui.make_persistent_id("busca_sidebar_foco");
+        let had_focus = ui.data(|d| d.get_temp::<bool>(focus_id).unwrap_or(false));
+        if had_focus
+            && !self.search.is_empty()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.search.clear();
+        }
         let resp = ui.add(
             egui::TextEdit::singleline(&mut self.search)
                 .hint_text(lang.t("Buscar conversas (Ctrl+F)", "Search conversations (Ctrl+F)"))
                 .desired_width(f32::INFINITY),
         );
-        let (ctrl_f, esc) = ui.input(|i| {
-            (
-                i.modifiers.command && i.key_pressed(egui::Key::F),
-                i.key_pressed(egui::Key::Escape),
-            )
-        });
-        if ctrl_f {
+        let focused = resp.has_focus();
+        ui.data_mut(|d| d.insert_temp(focus_id, focused));
+        if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
             resp.request_focus();
-        }
-        if esc && resp.has_focus() {
-            self.search.clear();
-            resp.surrender_focus();
         }
     }
 

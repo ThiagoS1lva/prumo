@@ -559,3 +559,37 @@ fn cotas_rolam_em_vez_de_passar_da_altura_do_painel() {
         area.bottom()
     );
 }
+
+#[test]
+fn esc_na_busca_da_sidebar_limpa_o_texto() {
+    let (ctx, mut app) = app();
+    let mut eframe_frame = eframe::Frame::_new_kittest();
+    render(&ctx, &mut app, &mut eframe_frame, Vec::new());
+
+    atalho(
+        &ctx,
+        &mut app,
+        &mut eframe_frame,
+        egui::Key::F,
+        egui::Modifiers::COMMAND,
+    );
+    render(
+        &ctx,
+        &mut app,
+        &mut eframe_frame,
+        vec![
+            egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+            egui::Event::Text("abc".into()),
+        ],
+    );
+    assert_eq!(app.search, "abc", "Ctrl+F não focou a busca");
+
+    render(
+        &ctx,
+        &mut app,
+        &mut eframe_frame,
+        vec![tecla(egui::Key::Escape, egui::Modifiers::NONE)],
+    );
+    render(&ctx, &mut app, &mut eframe_frame, Vec::new());
+    assert!(app.search.is_empty(), "Esc deveria limpar a busca");
+}
