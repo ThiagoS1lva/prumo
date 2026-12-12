@@ -288,9 +288,143 @@ fn codex_cli_action(
     }
 }
 
+/// Integração do OpenCode com conta salva. Só nome e quantidade: rótulos e IDs de credencial
+/// não saem de `opencode auth list`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpencodeIntegration {
+    pub id: String,
+    pub name: String,
+    pub connections: usize,
+}
+
+/// `opencode auth list --format json`, sem as entradas de OAuth de MCP (`mcp_*`).
+pub fn parse_opencode_status(
+    lang: Language,
+    json: &str,
+) -> Result<Vec<OpencodeIntegration>, SourceError> {
+    let rows: Vec<serde_json::Value> = serde_json::from_str(json.trim())
+        .map_err(|e| SourceError::with_raw(i18n::opencode_auth_unexpected(lang, &e), json))?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let id = row["id"].as_str()?.trim();
+            let connections = row["connections"].as_array().map_or(0, Vec::len);
+            if id.is_empty() || id.starts_with("mcp_") || connections == 0 {
+                return None;
+            }
+            let name = row["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            Some(OpencodeIntegration {
+                id: id.into(),
+                name: name.unwrap_or(id).into(),
+                connections,
+            })
+        })
+        .collect())
+}
+
+/// Não abre sessão nem gasta cota; nunca chama `auth export`.
+pub fn opencode_status(
+    lang: Language,
+    binary: &Path,
+    cwd: &Path,
+) -> Result<Vec<OpencodeIntegration>, SourceError> {
+    let bin = binary.to_string_lossy();
+    let out = probe::run_raw(
+        &bin,
+        &["auth", "list", "--format", "json"],
+        cwd,
+        Duration::from_secs(30),
+    )
+    .map_err(|e| e.into_source_error("opencode"))?;
+    if !out.success {
+        return Err(SourceError::with_raw(
+            i18n::opencode_action_incomplete(lang, "auth list"),
+            out.stderr,
+        )
+        .check_login(crate::model::Provider::Opencode));
+    }
+    parse_opencode_status(lang, &out.stdout)
+}
+
+/// Login e logout interativos num console próprio. Bloqueia até o console fechar.
+pub fn opencode_console(
+    lang: Language,
+    binary: &Path,
+    args: &[&str],
+    cwd: &Path,
+) -> Result<(), SourceError> {
+    debug_assert!(!args.contains(&"export"));
+    let mut cmd = Command::new(binary);
+    cmd.args(args).current_dir(cwd);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NEW_CONSOLE);
+    }
+    let action = args.join(" ");
+    let status = cmd
+        .spawn()
+        .and_then(|mut child| child.wait())
+        .map_err(|e| SourceError::new(i18n::opencode_console_failed(lang, &e)))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(SourceError::new(i18n::opencode_action_incomplete(
+            lang, &action,
+        )))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "roda `opencode auth list` instalado; imprime só a contagem"]
+    fn dados_reais_opencode_conta() {
+        let bin = crate::sources::opencode_bin::find(None).unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        let list = opencode_status(Language::PtBr, &bin, &cwd).unwrap();
+        println!("{} integrações com conta", list.len());
+    }
+
+    #[test]
+    fn le_status_do_opencode_sem_credenciais_nem_mcp() {
+        // Formato de `opencode auth list --format json` (v2.0.28), com valores genéricos.
+        let json = r#"[
+          {"id":"provedor-a","name":"Provedor A","connections":[
+            {"type":"credential","id":"cred_exemplo","label":"padrao","method":"key"},
+            {"type":"env"}]},
+          {"id":"provedor-b","name":"","connections":[{"type":"credential","method":"oauth"}]},
+          {"id":"sem-conta","name":"Sem conta","connections":[]},
+          {"id":"mcp_0000","name":"supabase-app","connections":[{"type":"credential"}]}
+        ]"#;
+        let list = parse_opencode_status(Language::PtBr, json).unwrap();
+        assert_eq!(
+            list,
+            [
+                OpencodeIntegration {
+                    id: "provedor-a".into(),
+                    name: "Provedor A".into(),
+                    connections: 2,
+                },
+                OpencodeIntegration {
+                    id: "provedor-b".into(),
+                    name: "provedor-b".into(),
+                    connections: 1,
+                },
+            ]
+        );
+        assert!(
+            parse_opencode_status(Language::PtBr, "[]")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(parse_opencode_status(Language::En, "Usage: opencode").is_err());
+    }
 
     #[test]
     fn reconhece_erros_de_login() {

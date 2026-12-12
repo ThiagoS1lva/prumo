@@ -535,21 +535,7 @@ impl PrumoApp {
                     self.config.agy_permission_mode = m;
                     self.save_config();
                 }
-                Action::SetOpencodeBinary(binary) => {
-                    self.opencode_catalogs.clear();
-                    self.opencode_executable =
-                        crate::sources::opencode_bin::find(binary.as_deref());
-                    if self.opencode_executable.is_none()
-                        && self.config.last_provider == Provider::Opencode
-                    {
-                        self.config.last_provider = Provider::Claude;
-                    }
-                    self.command_cache
-                        .retain(|(provider, _), _| *provider != Provider::Opencode);
-                    self.workers.set_opencode_binary(binary.clone());
-                    self.config.opencode_binary = binary;
-                    self.save_config();
-                }
+                Action::Opencode(action) => self.apply_opencode(action, ctx),
                 Action::SetCodexBinary(binary) => {
                     if binary != self.config.codex_binary {
                         self.workers.set_codex_binary(binary.clone());
@@ -690,6 +676,7 @@ impl PrumoApp {
                     self.settings_open = true;
                     self.account.invalidate();
                     self.codex_account.invalidate();
+                    self.opencode_account.invalidate();
                     if let Some(page) = page {
                         self.settings_page = page;
                     }

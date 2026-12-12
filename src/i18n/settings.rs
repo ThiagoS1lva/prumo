@@ -118,3 +118,14 @@ pub const fn opencode_fallback(lang: Language) -> &'static str {
 pub const fn opencode_check(lang: Language) -> &'static str {
     lang.t("Verificar novamente", "Check again")
 }
+
+pub const fn opencode_add_account(lang: Language) -> &'static str {
+    lang.t("Adicionar conta", "Add account")
+}
+
+pub const fn opencode_signed_out(lang: Language) -> &'static str {
+    lang.t(
+        "Entre em um provedor para conversar com o OpenCode.",
+        "Sign in to a provider to chat with OpenCode.",
+    )
+}

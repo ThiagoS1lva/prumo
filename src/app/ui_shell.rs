@@ -65,6 +65,7 @@ impl eframe::App for PrumoApp {
         if self.agy_account.poll(lang) {
             self.workers.refresh_usage();
         }
+        self.poll_opencode_account(&ctx);
         if self.codex_account.poll(&ctx, lang) {
             self.codex_skills.clear();
             self.workers.refresh_usage();

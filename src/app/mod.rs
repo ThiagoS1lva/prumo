@@ -7,7 +7,9 @@ mod archived_delete_tests;
 mod chats;
 mod git_sync;
 pub mod mcp_login;
+mod opencode_actions;
 mod opencode_catalog;
+pub use opencode_actions::OpencodeAction;
 #[cfg(test)]
 mod pane_grid_tests;
 #[cfg(test)]
@@ -180,7 +182,7 @@ pub enum Action {
     SetAgyDefaultEffort(Option<String>),
     SetAgyDefaultMode(String),
     SetCodexBinary(Option<PathBuf>),
-    SetOpencodeBinary(Option<PathBuf>),
+    Opencode(OpencodeAction),
     SetCodexDefaultModel(Option<String>),
     SetCodexDefaultEffort(Option<String>),
     SetCodexDefaultMode(String),
@@ -334,6 +336,7 @@ pub struct PrumoApp {
     pub antigravity_error: Option<SourceError>,
     pub codex_error: Option<SourceError>,
     opencode_catalogs: opencode_catalog::Cache,
+    pub opencode_account: crate::ui::opencode_account::OpencodeAccountState,
     pub opencode_executable: Option<PathBuf>,
     pub opencode_error: Option<SourceError>,
     pub(crate) codex_models: Vec<crate::chat::codex_protocol::ModelInfo>,
@@ -501,6 +504,7 @@ impl PrumoApp {
         }
         Self {
             opencode_catalogs: Default::default(),
+            opencode_account: Default::default(),
             opencode_executable,
             config,
             workers,

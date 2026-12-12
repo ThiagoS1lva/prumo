@@ -34,8 +34,19 @@ impl PrumoApp {
         ctx: &eframe::egui::Context,
         id: &str,
     ) -> (Option<Arc<Catalog>>, bool) {
-        let (Some(binary), Some(cwd)) = (self.opencode_executable.clone(), self.active_cwd(id))
-        else {
+        match self.active_cwd(id) {
+            Some(cwd) => self.opencode_catalog_at(ctx, cwd),
+            None => (None, false),
+        }
+    }
+
+    /// Catálogo de uma pasta (as Configurações usam a do projeto selecionado).
+    pub(crate) fn opencode_catalog_at(
+        &mut self,
+        ctx: &eframe::egui::Context,
+        cwd: PathBuf,
+    ) -> (Option<Arc<Catalog>>, bool) {
+        let Some(binary) = self.opencode_executable.clone() else {
             return (None, false);
         };
         let entry = self

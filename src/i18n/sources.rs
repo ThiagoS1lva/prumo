@@ -213,3 +213,24 @@ pub fn codex_action_incomplete(lang: Language, action: &str) -> String {
         Language::En => format!("`codex {action}` was not completed"),
     }
 }
+
+pub fn opencode_auth_unexpected(lang: Language, err: &dyn std::fmt::Display) -> String {
+    match lang {
+        Language::PtBr => format!("Resposta inesperada de `opencode auth list`: {err}"),
+        Language::En => format!("Unexpected `opencode auth list` response: {err}"),
+    }
+}
+
+pub fn opencode_console_failed(lang: Language, err: &dyn std::fmt::Display) -> String {
+    match lang {
+        Language::PtBr => format!("Não foi possível abrir o console do OpenCode: {err}"),
+        Language::En => format!("Could not open OpenCode console: {err}"),
+    }
+}
+
+pub fn opencode_action_incomplete(lang: Language, action: &str) -> String {
+    match lang {
+        Language::PtBr => format!("`opencode {action}` não foi concluído"),
+        Language::En => format!("`opencode {action}` was not completed"),
+    }
+}
