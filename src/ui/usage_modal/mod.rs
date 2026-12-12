@@ -35,7 +35,13 @@ const NOTICE_TIME: Duration = Duration::from_secs(8);
 /// grupo só; o Antigravity tem um por família de modelos, e a janela leva o nome do grupo.
 fn weekly_quotas(usage: &HashMap<Provider, UsageState>) -> Vec<(Provider, UsageWindow)> {
     let mut out = Vec::new();
-    for provider in [Provider::Claude, Provider::Codex, Provider::Antigravity] {
+    // O OpenCode só entra com a cota oficial: gasto estimado não tem janela para projetar.
+    for provider in [
+        Provider::Claude,
+        Provider::Codex,
+        Provider::Antigravity,
+        Provider::Opencode,
+    ] {
         let Some(Ok(result)) = usage.get(&provider).and_then(|u| u.result.as_ref()) else {
             continue;
         };
@@ -137,6 +143,7 @@ impl PrumoApp {
         let now = Utc::now();
         let mut modal = std::mem::take(&mut self.usage_modal);
         let generation = self.usage_generation;
+        let opencode = self.opencode_executable.is_some();
         let quotas = weekly_quotas(&self.usage);
         if !modal
             .cache
@@ -193,7 +200,7 @@ impl PrumoApp {
                 );
                 ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
                     ui.set_clip_rect(rect);
-                    header(ui, &mut modal, rect, &mut export, lang);
+                    header(ui, &mut modal, rect, &mut export, opencode, lang);
                     let snapshot = modal.cache.as_ref().map(|c| &c.snapshot);
                     if let Some(snapshot) = snapshot {
                         egui::ScrollArea::vertical()
@@ -242,6 +249,7 @@ fn header(
     modal: &mut UsageModal,
     modal_rect: egui::Rect,
     export: &mut bool,
+    opencode: bool,
     lang: Language,
 ) {
     ui.label(
@@ -252,10 +260,12 @@ fn header(
     ui.add_space(2.0);
     ui.label(
         RichText::new(lang.t(
-            "Lido das conversas locais do Claude e do Codex, só leitura. O valor em US$ é o \
-             custo equivalente em API, não o que a assinatura cobra.",
-            "Read from local Claude and Codex conversations, read-only. The USD value is the \
-             API-equivalent cost, not what your subscription charges.",
+            "Lido das conversas locais dos agentes, só leitura. O valor em US$ é o custo \
+             equivalente em API (no OpenCode, o custo que ele registra), não o que a \
+             assinatura cobra.",
+            "Read from local agent conversations, read-only. The USD value is the \
+             API-equivalent cost (in OpenCode, the cost it records), not what your \
+             subscription charges.",
         ))
         .size(12.5)
         .color(style::TEXT_MUTED),
@@ -306,11 +316,14 @@ fn header(
             if let Some(v) = select_width(ui, "uso_projeto", &query.project, &projects, 160.0) {
                 query.project = v;
             }
-            let providers = [
+            let mut providers = vec![
                 (None, lang.t("Todos os agentes", "All agents").to_string()),
                 (Some(Provider::Claude), "Claude".to_string()),
                 (Some(Provider::Codex), "Codex".to_string()),
             ];
+            if opencode {
+                providers.push((Some(Provider::Opencode), "OpenCode".to_string()));
+            }
             if let Some(v) = select_width(ui, "uso_agente", &query.provider, &providers, 150.0) {
                 query.provider = v;
             }
@@ -670,4 +683,41 @@ fn stat_card(ui: &mut Ui, label: &str, value: &str, foot: Foot, lang: Language) 
                 }
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ProviderUsage, Spend};
+
+    #[test]
+    fn opencode_entra_na_projecao_so_com_cota_oficial() {
+        let state = |usage: ProviderUsage| UsageState {
+            loading: false,
+            result: Some(Ok(usage)),
+            at: None,
+        };
+        let estimated = ProviderUsage {
+            spend: Some(Spend {
+                session: 1.0,
+                weekly: 5.0,
+                monthly: 9.0,
+            }),
+            ..ProviderUsage::default()
+        };
+        let mut usage = HashMap::from([(Provider::Opencode, state(estimated))]);
+        assert!(weekly_quotas(&usage).is_empty());
+        let official = crate::sources::opencode_usage::parse_limits(
+            &serde_json::from_str(include_str!(
+                "../../../tests/fixtures/opencode/limites-simulado.json"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        usage.insert(Provider::Opencode, state(official));
+        let quotas = weekly_quotas(&usage);
+        assert_eq!(quotas.len(), 1);
+        assert_eq!(quotas[0].0, Provider::Opencode);
+        assert_eq!(quotas[0].1.kind, WindowKind::Weekly);
+    }
 }

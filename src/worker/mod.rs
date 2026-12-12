@@ -402,6 +402,7 @@ fn spawn_sessions(
                     oc.configure(binary);
                 }
                 let opencode = oc.scan(&fs_tx);
+                let opencode_events = oc.usage_events();
                 let claude = projects_dir
                     .as_deref()
                     .map(|d| cache.scan(d))
@@ -417,6 +418,7 @@ fn spawn_sessions(
                     let agy_paths: Vec<PathBuf> = agy_entries.into_iter().map(|(_, p)| p).collect();
                     other_tokens.extend(agy_cache.scan(&agy_paths, threads));
                 }
+                other_tokens.extend(opencode_events);
                 let codex = list_codex_threads(
                     &codex_service,
                     &std::env::current_dir().unwrap_or_default(),

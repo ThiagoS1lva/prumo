@@ -4,7 +4,7 @@ Plano para trazer o **OpenCode** como quarto provider, ao lado do Claude, do Ant
 
 ## Revisão de 12/12/2026
 
-**Etapas 0 a 6 implementadas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. O painel abre o histórico local e permite enviar mensagens. O seletor oferece modelos, variantes e agentes. Configurações › OpenCode mostra a conta e os padrões das conversas novas, e o chat faz o login quando o ACP pede. A próxima entrega são as cotas e o gasto.
+**Etapas 0 a 7 implementadas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. O painel abre o histórico local e permite enviar mensagens. O seletor oferece modelos, variantes e agentes. Configurações › OpenCode mostra a conta e os padrões das conversas novas, e o chat faz o login quando o ACP pede. A sidebar, o painel de Cotas e o modal de tokens mostram a cota oficial ou o gasto estimado. A próxima entrega são os MCPs.
 
 `Provider::ALL` reúne os quatro identificadores. `Provider::ENABLED` mantém as operações implementadas nos três providers atuais. `Provider::chat_providers` acrescenta o OpenCode quando o executável é encontrado, sem alterar cotas e MCPs. Sem executável, o seletor e os atalhos ignoram os favoritos do OpenCode.
 
@@ -47,6 +47,15 @@ Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 
 - Os padrões de modelo, esforço e agente usam o catálogo da pasta selecionada. Trocar o modelo devolve o esforço ao padrão, e um valor salvo fora do catálogo continua na lista.
 - Quando a abertura da sessão ou o prompt volta com `auth_required`, a mensagem já está na transcrição e o backend guarda o prompt recusado. O cartão roda `opencode acp --login` no diretório da conversa; ao concluir, o Prumo reabre o ACP e reenvia a mensagem. Uma falha no login vira o erro da conversa.
 - `cargo test dados_reais_opencode_conta -- --ignored --nocapture` roda só o `auth list` e imprime a contagem.
+
+### Etapa 7 — Cotas e gasto
+
+- `sources/opencode_usage.rs` tenta `GET /api/experimental/usage/limits` pelo `opencode api`. A resposta só vale com `go.rolling`, `go.weekly` ou `go.monthly` e `percent` numérico; `limited` leva a janela a 100%. Em 12/12 a rota respondeu `HTTP 404` com código de saída 1, e o Prumo usa o gasto local.
+- O gasto soma o `cost` das mensagens `assistant` em 5 h, 7 dias e 30 dias. **A mesma mensagem existe em `message` e `session_message` com o mesmo id** (19.751 no banco desta máquina, com custos iguais): o formato antigo só entra quando o id não está no novo. Subagentes somam na conversa de origem. O raciocínio conta como saída.
+- `WindowKind::Monthly` não tem duração fixa, então não gera ritmo, projeção nem alerta. `ProviderUsage::spend` guarda o gasto em US$ separado das janelas percentuais.
+- Sidebar: com cota oficial, 5 h e semana como nos outros agentes; com gasto, o valor e "estimado", sem barra; com tudo zerado, "Sem dados de cota". O gasto nunca concorre à terceira linha. O painel de Cotas mostra 5 h, 7 dias e 30 dias, e o custo da conversa usa primeiro o `usage_update` do ACP.
+- O modal de tokens recebe os eventos do OpenCode e ganha o filtro "OpenCode". A leitura custa cerca de 0,5 s para 25 mil mensagens e roda no máximo uma vez por minuto, depois de o banco mudar. A projeção semanal só usa a cota oficial.
+- Em 12/12 as 25.022 mensagens locais somavam US$ 0 nas três janelas, então esta máquina mostra "Sem dados de cota". `cargo test dados_reais_opencode_gasto -- --ignored --nocapture` repete a leitura e imprime só os totais.
 
 ### Mudanças desde o plano original
 
@@ -300,6 +309,7 @@ Até a etapa 3, usar apenas leituras e testes locais. A partir da 4, os testes m
 - Diretórios adicionais/worktrees no `session/new`.
 - Edição de agentes e políticas do OpenCode dentro do Prumo (por enquanto, JSONC).
 - Forecast mensal e budgets do Console quando a API oficial estiver estável.
+- Botão "Abrir uso no OpenCode" no "Sem dados de cota": falta saber o endereço do painel de uso (a rota oficial, quando existir, traz `workspace.url`).
 - `opencode stats` detalhado no painel de gasto.
 - MCP por sessão (`mcpServers`) para overrides temporários.
 - Login OAuth de MCP dentro do Prumo, em vez de console.
