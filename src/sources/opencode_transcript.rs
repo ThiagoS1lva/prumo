@@ -178,11 +178,7 @@ fn tool(part: &Value, index: usize) -> Tool {
         .as_str()
         .or_else(|| part["tool"].as_str())
         .unwrap_or("tool");
-    let arg = args["command"]
-        .as_str()
-        .or_else(|| args["filePath"].as_str())
-        .or_else(|| args["pattern"].as_str());
-    let summary = match arg {
+    let summary = match tool_arg(name, args) {
         Some(v) => format!(
             "{name} · {}",
             v.lines()
@@ -228,11 +224,32 @@ fn tool(part: &Value, index: usize) -> Tool {
         summary,
         input: args["command"]
             .as_str()
+            .filter(|_| name != "task")
             .map(str::to_owned)
             .unwrap_or_else(|| claude_transcript::format_input(name, args)),
         diff: diff(state),
         result,
         duration,
+    }
+}
+
+/// O que vai depois do nome da ferramenta no resumo. O `task` (subagente) às vezes traz um
+/// `command` de barra, que não descreve a tarefa.
+fn tool_arg(name: &str, args: &Value) -> Option<String> {
+    let s = |k: &str| args[k].as_str().filter(|v| !v.trim().is_empty());
+    match name {
+        "task" => match (s("subagent_type"), s("description")) {
+            (Some(kind), Some(desc)) => Some(format!("{kind}: {desc}")),
+            (kind, desc) => desc.or(kind).map(str::to_owned),
+        },
+        "question" => args
+            .pointer("/questions/0/question")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        _ => ["command", "filePath", "pattern", "url", "query", "name"]
+            .into_iter()
+            .find_map(s)
+            .map(str::to_owned),
     }
 }
 
@@ -269,4 +286,49 @@ fn diff(state: &Value) -> Option<Vec<DiffLine>> {
         args["oldString"].as_str()?,
         args["newString"].as_str()?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tool;
+    use serde_json::json;
+
+    #[test]
+    fn resumo_de_subagente_pergunta_e_busca() {
+        let part = |name: &str, input: serde_json::Value| json!({"type":"tool","tool":name,"state":{"status":"completed","input":input,"output":"ok"}});
+        let task = tool(
+            &part(
+                "task",
+                json!({"command":"/revisar","description":"Revisar o módulo","prompt":"Leia tudo","subagent_type":"general"}),
+            ),
+            0,
+        );
+        assert_eq!(task.summary, "task · general: Revisar o módulo");
+        assert!(task.input.contains("Leia tudo"), "{}", task.input);
+        let question = tool(
+            &part(
+                "question",
+                json!({"questions":[{"header":"Cor","question":"Qual cor usar?","options":[]}]}),
+            ),
+            1,
+        );
+        assert_eq!(question.summary, "question · Qual cor usar?");
+        let fetch = tool(
+            &part(
+                "webfetch",
+                json!({"url":"https://exemplo.invalid","format":"text"}),
+            ),
+            2,
+        );
+        assert_eq!(fetch.summary, "webfetch · https://exemplo.invalid");
+        let bash = tool(
+            &part("bash", json!({"command":"cargo test\nsegunda linha"})),
+            3,
+        );
+        assert_eq!(bash.summary, "bash · cargo test");
+        assert_eq!(
+            tool(&part("todowrite", json!({"todos":[]})), 4).summary,
+            "todowrite"
+        );
+    }
 }
