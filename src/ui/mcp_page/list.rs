@@ -193,13 +193,21 @@ impl PrumoApp {
                 self.actions.push(Action::ToggleMcpExclusive(name.clone()));
                 return;
             }
+            Some(RowAction::ToggleGlobal(name)) => {
+                self.actions.push(Action::ToggleMcpGlobal(name.clone()));
+                return;
+            }
             _ => {}
         }
         let busy = self.mcp.busy.is_some();
         match action {
             _ if busy => {}
-            Some(RowAction::Test(_) | RowAction::CancelTest(_) | RowAction::ToggleExclusive(_)) => {
-            }
+            Some(
+                RowAction::Test(_)
+                | RowAction::CancelTest(_)
+                | RowAction::ToggleExclusive(_)
+                | RowAction::ToggleGlobal(_),
+            ) => {}
             None => {}
             Some(RowAction::Edit(s)) => {
                 self.mcp.editor = Some(McpEditorState::from_server(&s));
@@ -263,6 +271,7 @@ impl PrumoApp {
             && s.scope != McpScope::Project
             && matches!(s.transport, McpTransport::Stdio { .. });
         let exclusive = self.config.mcp_exclusive.contains(&s.name);
+        let global = !exclusive && self.config.mcp_global.contains(&s.name);
 
         egui::Frame::new()
             .inner_margin(Margin::symmetric(12, 8))
@@ -295,6 +304,8 @@ impl PrumoApp {
                             lang.t("instância própria", "own instance"),
                             style::TEXT_MUTED,
                         );
+                    } else if shareable && global {
+                        style::pill(ui, lang.t("global", "global"), style::TEXT_MUTED);
                     }
                     match &status {
                         McpStatus::Error(_) => {
@@ -372,9 +383,40 @@ impl PrumoApp {
                                 action = Some(RowAction::Copy(s.clone(), copyable));
                             }
                             if shareable {
-                                let (label, tip) = if exclusive {
+                                let (global_label, global_tip) = if global {
                                     (
-                                        lang.t("Compartilhar entre conversas", "Share across conversations"),
+                                        lang.t("Compartilhar por projeto", "Share per project"),
+                                        lang.t(
+                                            "Uma instância por projeto, usada por todas as conversas dele",
+                                            "One instance per project, shared by its conversations",
+                                        ),
+                                    )
+                                } else {
+                                    (
+                                        lang.t(
+                                            "Instância global (todos os projetos)",
+                                            "Global instance (all projects)",
+                                        ),
+                                        lang.t(
+                                            "Para MCPs que não dependem da pasta (APIs remotas, docs): um único processo para todos os projetos",
+                                            "For folder-independent MCPs (remote APIs, docs): one process across all projects",
+                                        ),
+                                    )
+                                };
+                                if ui
+                                    .button(global_label)
+                                    .on_hover_text(global_tip)
+                                    .clicked()
+                                {
+                                    action = Some(RowAction::ToggleGlobal(s.name.clone()));
+                                }
+
+                                let (excl_label, excl_tip) = if exclusive {
+                                    (
+                                        lang.t(
+                                            "Compartilhar entre conversas",
+                                            "Share across conversations",
+                                        ),
                                         lang.t(
                                             "Uma instância por projeto, usada por todas as conversas",
                                             "One instance per project, used by every conversation",
@@ -382,14 +424,17 @@ impl PrumoApp {
                                     )
                                 } else {
                                     (
-                                        lang.t("Instância própria por conversa", "Own instance per conversation"),
+                                        lang.t(
+                                            "Instância própria por conversa",
+                                            "Own instance per conversation",
+                                        ),
                                         lang.t(
                                             "Para MCPs com estado (navegador, terminal): cada conversa sobe a sua cópia",
                                             "For stateful MCPs (browser, terminal): each conversation starts its own copy",
                                         ),
                                     )
                                 };
-                                if ui.button(label).on_hover_text(tip).clicked() {
+                                if ui.button(excl_label).on_hover_text(excl_tip).clicked() {
                                     action = Some(RowAction::ToggleExclusive(s.name.clone()));
                                 }
                             }
@@ -534,6 +579,7 @@ enum RowAction {
     Test(McpServer),
     CancelTest(TestKey),
     ToggleExclusive(String),
+    ToggleGlobal(String),
 }
 
 fn test_result_ui(ui: &mut egui::Ui, state: &TestState, lang: Language) {

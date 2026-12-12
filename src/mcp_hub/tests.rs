@@ -303,7 +303,7 @@ fn chave_muda_com_config_e_pasta() {
     let other_env = BTreeMap::from([("CHAVE".to_string(), "b".to_string())]);
     let args = vec!["-y".to_string(), "pkg-exemplo".to_string()];
     let key = |env: &BTreeMap<String, String>, cwd: &str| {
-        instance_key("supabase app", "npx", &args, env, Path::new(cwd))
+        instance_key("supabase app", "npx", &args, env, Some(Path::new(cwd)))
     };
     assert_eq!(
         key(&env, "C:/projeto-exemplo"),
@@ -315,6 +315,13 @@ fn chave_muda_com_config_e_pasta() {
     );
     assert_ne!(key(&env, "C:/projeto-exemplo"), key(&env, "C:/outro"));
     assert!(key(&env, "C:/x").starts_with("supabase_app-"));
+
+    // Instância global ignora a pasta, mas ainda separa por config/env e não colide com por-projeto.
+    let global_a = instance_key("supabase app", "npx", &args, &env, None);
+    let global_b = instance_key("supabase app", "npx", &args, &other_env, None);
+    assert_ne!(global_a, key(&env, "C:/projeto-exemplo"));
+    assert_ne!(global_a, global_b);
+    assert!(global_a.starts_with("supabase_app-"));
 }
 
 #[test]

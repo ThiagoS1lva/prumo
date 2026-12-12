@@ -648,9 +648,28 @@ impl PrumoApp {
                         Some(i) => {
                             list.remove(i);
                         }
-                        None => list.push(name),
+                        None => {
+                            self.config.mcp_global.retain(|n| *n != name);
+                            list.push(name);
+                        }
                     }
-                    crate::mcp_hub::set_exclusive(list.clone());
+                    crate::mcp_hub::set_exclusive(self.config.mcp_exclusive.clone());
+                    crate::mcp_hub::set_global(self.config.mcp_global.clone());
+                    self.save_config();
+                }
+                Action::ToggleMcpGlobal(name) => {
+                    let list = &mut self.config.mcp_global;
+                    match list.iter().position(|n| *n == name) {
+                        Some(i) => {
+                            list.remove(i);
+                        }
+                        None => {
+                            self.config.mcp_exclusive.retain(|n| *n != name);
+                            list.push(name);
+                        }
+                    }
+                    crate::mcp_hub::set_global(self.config.mcp_global.clone());
+                    crate::mcp_hub::set_exclusive(self.config.mcp_exclusive.clone());
                     self.save_config();
                 }
                 Action::SetToolNoise(noise) => {

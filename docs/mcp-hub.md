@@ -40,13 +40,18 @@ sobem o processo depois de ligada.
 7. **Falha ao subir:** a sessão que pediu recebe erro JSON-RPC; por 5 minutos as conversas novas
    usam o MCP próprio, como sem o hub.
 
-## Instância própria
+## Instância própria e instância global
 
 MCPs com estado (navegador, terminal, transação aberta) não podem ser divididos: duas conversas
 mexeriam na mesma aba. Na página MCP, cada servidor compartilhável tem
 **"Instância própria por conversa"** (`Config::mcp_exclusive`); marcado, ele volta a subir uma
-cópia por conversa. Não aparece para MCP do escopo de projeto (`.mcp.json`), que o Claude sobe
-sozinho.
+cópia por conversa.
+
+Para MCPs que não dependem da pasta do projeto (wrappers de API remota, docs), o mesmo menu
+oferece **"Instância global (todos os projetos)"** (`Config::mcp_global`): a chave da instância
+ignora o `cwd` e o servidor sobe uma única vez para todos os projetos (com pasta inicial neutra,
+para não travar worktrees). As duas marcações são mutuamente exclusivas e não aparecem para MCP
+do escopo de projeto (`.mcp.json`), que o Claude sobe sozinho.
 
 ## Limites conhecidos
 
@@ -70,9 +75,6 @@ chamado da thread da UI).
 
 ## Depois
 
-- **Instância global** para MCPs que não dependem da pasta (wrappers de API remota, docs): um
-  processo para todos os projetos. Não dá para detectar sozinho; seria uma marcação do usuário,
-  como a "instância própria".
 - **Antigravity no hub:** só com um hub que fique de pé sem o Prumo (serviço à parte) ou se o
   `agy` ganhar troca de MCP por sessão.
 - **Repassar notificações** do servidor às sessões (fluxo GET em SSE) e os pedidos `roots`.

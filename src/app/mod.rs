@@ -236,6 +236,8 @@ pub enum Action {
     ToggleMcpShared,
     /// Marca/desmarca um MCP como "instância própria por conversa".
     ToggleMcpExclusive(String),
+    /// Marca/desmarca um MCP como "instância global" (um processo para todos os projetos).
+    ToggleMcpGlobal(String),
     SetToolNoise(crate::config::ToolNoise),
     StopTask(String, String),
     SetRefreshMinutes(u64),
@@ -466,6 +468,7 @@ impl PrumoApp {
         crate::sources::mcp::set_node_direct_enabled(config.mcp_node_direct);
         crate::mcp_hub::set_enabled(config.mcp_shared);
         crate::mcp_hub::set_exclusive(config.mcp_exclusive.clone());
+        crate::mcp_hub::set_global(config.mcp_global.clone());
         Self::with_workers(&cc.egui_ctx, config, probe_dir, workers)
     }
 

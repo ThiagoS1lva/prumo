@@ -38,6 +38,7 @@ const KEEPALIVE: Duration = Duration::from_secs(20);
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static EXCLUSIVE: RwLock<Vec<String>> = RwLock::new(Vec::new());
+static GLOBAL_SERVERS: RwLock<Vec<String>> = RwLock::new(Vec::new());
 static GLOBAL: OnceLock<Option<Arc<Hub>>> = OnceLock::new();
 
 /// Liga ou desliga o compartilhamento (opção das configurações). Vale para sessões novas.
@@ -62,6 +63,19 @@ fn is_exclusive(name: &str) -> bool {
         .any(|n| n == name)
 }
 
+/// MCPs que compartilham uma única instância entre todos os projetos (não dependem da pasta).
+pub fn set_global(names: Vec<String>) {
+    *GLOBAL_SERVERS.write().unwrap_or_else(|e| e.into_inner()) = names;
+}
+
+fn is_global(name: &str) -> bool {
+    GLOBAL_SERVERS
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|n| n == name)
+}
+
 fn global() -> Option<Arc<Hub>> {
     GLOBAL.get_or_init(|| Hub::start(IDLE_GRACE).ok()).clone()
 }
@@ -79,29 +93,42 @@ pub fn lease(
     if !is_enabled() || is_exclusive(name) {
         return None;
     }
-    let key = instance_key(name, command, args, env, cwd);
+    let global_mode = is_global(name);
+    let key = instance_key(name, command, args, env, (!global_mode).then_some(cwd));
+    // Instância global roda fora de uma pasta de projeto específica para não travar worktrees.
+    let spawn_cwd = if global_mode {
+        directories::BaseDirs::new()
+            .map(|b| b.home_dir().to_path_buf())
+            .unwrap_or_else(|| cwd.to_path_buf())
+    } else {
+        cwd.to_path_buf()
+    };
     let spawner = process::ProcessSpawner {
         command: command.clone(),
         args: args.clone(),
         env: env.clone(),
-        cwd: cwd.to_path_buf(),
+        cwd: spawn_cwd,
     };
     global()?.lease_with(key, Box::new(spawner))
 }
 
 /// Chave estável dentro do processo: o nome só ajuda a ler a URL; quem decide é a config.
+/// `cwd: None` indica instância global (compartilhada entre todos os projetos).
 fn instance_key(
     name: &str,
     command: &str,
     args: &[String],
     env: &BTreeMap<String, String>,
-    cwd: &Path,
+    cwd: Option<&Path>,
 ) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     command.hash(&mut h);
     args.hash(&mut h);
     env.hash(&mut h);
-    cwd.to_string_lossy().to_lowercase().hash(&mut h);
+    match cwd {
+        Some(dir) => dir.to_string_lossy().to_lowercase().hash(&mut h),
+        None => "@global".hash(&mut h),
+    }
     let label: String = name
         .chars()
         .map(|c| {

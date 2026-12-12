@@ -136,6 +136,10 @@ pub struct Config {
     /// próprio, como navegador ou terminal).
     #[serde(default)]
     pub mcp_exclusive: Vec<String>,
+    /// MCPs que compartilham uma única instância global entre todos os projetos (não dependem da
+    /// pasta, como wrappers de API remota ou docs).
+    #[serde(default)]
+    pub mcp_global: Vec<String>,
     /// Sidebar visível (aberta ou compacta).
     #[serde(default = "default_true")]
     pub sidebar_visible: bool,
@@ -253,6 +257,7 @@ impl Default for Config {
             mcp_node_direct: false,
             mcp_shared: true,
             mcp_exclusive: Vec::new(),
+            mcp_global: Vec::new(),
             sidebar_visible: true,
             sidebar_compact: false,
             sidebar_width: None,
