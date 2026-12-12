@@ -229,6 +229,7 @@ Regras:
 - **Página:** título Display, frase de apoio em `TEXT_MUTED` e grupos.
   - Cada grupo é um cartão `BG_SURFACE` com linhas: título e descrição à esquerda, controle à direita.
   - Mudanças são salvas na hora, sem botão Salvar.
+- **Geral → Conversas apagadas:** linha "Excluir conversas arquivadas" com a descrição "Tira da lista do Prumo as N conversas arquivadas. Os arquivos do agente não são alterados." e o botão "Excluir…" (ghost vermelho), que abre a confirmação "Excluir N conversas?" de sempre. Conta só as arquivadas que ainda estão na lista; sem nenhuma, a descrição vira "Nenhuma conversa arquivada." e o botão fica desativado. (A maquete diz "Remove do disco": o Prumo nunca apaga os arquivos dos agentes.)
 - **Sobre o Prumo:** mostra a versão em uso, o estado da busca e os caminhos de configuração e de dados locais. O indicador âmbar na engrenagem sinaliza uma versão disponível e abre Sobre. "Procurar atualizações" verifica, "Baixar atualização" inicia o download e "Reiniciar para atualizar" aplica o pacote. Uma cópia sem atualizador oferece "Ver versões no GitHub". Cada caminho tem um botão para abrir a pasta no Explorer.
 - **Conta** (primeiro grupo das páginas Claude e Antigravity):
   - **Claude:** uma linha com o estado (`claude auth status`): "Conectado" com e-mail e plano e o botão Sair (secundário), ou "Desconectado" com Entrar (primário). Se as cotas acusarem falta de login, o título vira "Sessão expirada" e aparece "Entrar de novo" (primário). Entrar abre o `claude auth login` num console próprio; enquanto espera, uma linha com spinner; no fim, o resultado em `GREEN`/`RED`.
@@ -350,5 +351,4 @@ Itens que aparecem na maquete só como ilustração e **não** fazem parte da v0
 - aviso de "turno terminou com o app em segundo plano";
 - "Abrir pasta de dados" em Sobre;
 - "Ligar o GitHub em todos os projetos";
-- "Excluir conversas arquivadas" em lote;
 - tema claro.

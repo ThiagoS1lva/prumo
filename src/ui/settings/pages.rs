@@ -122,6 +122,8 @@ impl PrumoApp {
                 },
             );
         });
+        ui.add_space(16.0);
+        self.deleted_conversations_group(ui);
     }
 
     pub(super) fn page_notifications(&mut self, ui: &mut Ui) {

@@ -2,6 +2,8 @@
 
 mod actions;
 mod agy_actions;
+#[cfg(test)]
+mod archived_delete_tests;
 mod chats;
 mod git_sync;
 pub mod mcp_login;

@@ -3,6 +3,7 @@
 
 mod about_page;
 mod agy_page;
+mod archived;
 mod pages;
 mod search;
 

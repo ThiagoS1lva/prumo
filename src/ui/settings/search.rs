@@ -18,6 +18,12 @@ const ENTRIES: &[(SettingsPage, Label)] = &[
     (SettingsPage::Geral, |l| {
         l.t("Encerrar chat parado após", "Stop idle chat after")
     }),
+    (SettingsPage::Geral, |l| {
+        l.t(
+            "Excluir conversas arquivadas",
+            "Delete archived conversations",
+        )
+    }),
     (SettingsPage::Avisos, |l| {
         l.t("Avisos do Windows", "Windows notifications")
     }),
