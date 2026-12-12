@@ -1,5 +1,6 @@
-//! Cota do Claude via `claude -p /usage --output-format json --no-session-persistence
-//! --strict-mcp-config`.
+//! Cota do Claude. A fonte principal é o pedido estruturado `get_usage`
+//! (`claude_get_usage`); este módulo é a reserva, quando ele falha ou não traz janelas:
+//! `claude -p /usage --output-format json --no-session-persistence --strict-mcp-config`.
 //!
 //! O campo `result` é texto para humanos, por exemplo:
 //! `Current session: 10% used · resets Dec 2, 1:10am (America/Sao_Paulo)`.
@@ -18,6 +19,16 @@ use super::{SourceError, account, probe};
 use crate::model::{Provider, ProviderUsage, UsageGroup, UsageWindow, WindowKind};
 
 pub fn fetch(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
+    // O `get_usage` é experimental: qualquer falha (pedido removido, formato novo, sem login ou
+    // sem assinatura) cai no `/usage` de texto, que também classifica login e conta de API.
+    if let Ok(usage) = super::claude_get_usage::fetch(probe_dir) {
+        return Ok(usage);
+    }
+    fetch_text(probe_dir)
+}
+
+/// Só o `/usage` de texto, sem tentar o `get_usage` antes.
+pub fn fetch_text(probe_dir: &Path) -> Result<ProviderUsage, SourceError> {
     let out = probe::run(
         "claude",
         // Sem `--no-session-persistence`, cada sondagem grava uma sessão em ~/.claude/projects.

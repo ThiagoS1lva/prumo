@@ -10,6 +10,7 @@ pub mod agy_sessions;
 pub mod agy_tokens;
 pub mod agy_usage;
 pub mod claude_cost;
+pub mod claude_get_usage;
 pub mod claude_sessions;
 pub mod claude_transcript;
 pub mod claude_usage;
@@ -147,7 +148,11 @@ mod dados_reais {
             inicio.elapsed()
         );
         let sonda = crate::config::probe_dir();
-        println!("claude /usage: {:#?}", claude_usage::fetch(&sonda));
+        println!("claude get_usage: {:#?}", claude_get_usage::fetch(&sonda));
+        println!(
+            "claude /usage (texto): {:#?}",
+            claude_usage::fetch_text(&sonda)
+        );
         println!("agy /usage: {:#?}", agy_usage::fetch(&sonda));
     }
 }

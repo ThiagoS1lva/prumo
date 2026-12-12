@@ -59,7 +59,8 @@ src/
     claude_sessions.rs   lê ~/.claude/projects/*/*.jsonl -> Thread (cache por mtime/tamanho)
     claude_transcript.rs interpreta JSONL do Claude em árvore de itens (texto, tools, diffs, imagens)
     claude_cost.rs       custo equivalente em API deduplicado por requestId
-    claude_usage.rs      roda `claude -p /usage` e interpreta o texto
+    claude_get_usage.rs  pede o `get_usage` ao `claude` (stream-json), com as cotas estruturadas
+    claude_usage.rs      reserva: roda `claude -p /usage` e interpreta o texto
     agy_sessions.rs      lê ~/.gemini/*/conversation_summaries.db (somente leitura) -> Thread
     agy_usage.rs         roda `agy -p /usage --output-format json` e interpreta o JSON
     commands.rs          descoberta de comandos `/` e skills locais + ao vivo por provider
@@ -127,7 +128,9 @@ A geometria da janela (tamanho e posição) fica com a persistência do próprio
 - O formato não é documentado. Se o schema mudar, a UI mostra "Não foi possível ler as conversas do Antigravity" e o resto continua funcionando.
 - `agy conversations list` não mostra a pasta da conversa, então não serve para a sidebar.
 
-### 3.3 Cota do Claude: `claude -p /usage`
+### 3.3 Cota do Claude: `get_usage` e, na reserva, `claude -p /usage`
+- Fonte principal (v0.28): o pedido de controle `get_usage` do `stream-json`, o mesmo que o Agent SDK usa. O Prumo sobe `claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --strict-mcp-config`, escreve só o pedido e fecha o stdin; o `claude` responde e sai, sem rodar turno (cerca de 1 a 2 s). A resposta traz `rate_limits.five_hour`, `seven_day`, `seven_day_opus`/`sonnet` e `model_scoped` com `utilization` e `resets_at` em ISO 8601, e `behaviors` para a dica. Sem login ou sem assinatura vem `rate_limits: null`. Fixture: `tests/fixtures/usage/claude-get-usage.ndjson` (`scripts/get_usage_captura.py`).
+- A API é marcada como experimental: qualquer falha do `get_usage` cai no `/usage` de texto descrito abaixo, que também classifica falta de login e conta de API.
 - Comando: `claude -p "/usage" --output-format json --no-session-persistence --strict-mcp-config`, rodado com cwd em `%LOCALAPPDATA%\prumo\sonda`. Sem `--no-session-persistence`, cada sondagem gravaria uma sessão em `~/.claude/projects`; sem `--strict-mcp-config`, subiria os servidores MCP do usuário, que piscavam consoles.
 - Custo: 0 turnos e 0 tokens (`num_turns: 0`, `local_command: "usage"`), cerca de 0,4 s.
 - O campo `result` é **texto para humanos**. Exemplo em `tests/fixtures/usage/claude-usage.json`:
@@ -139,7 +142,7 @@ A geometria da janela (tamanho e posição) fica com a persistência do próprio
   - "Current session" vira a janela de Sessão (300 min); "Current week (...)" vira uma janela semanal (10080 min), com o rótulo entre parênteses.
   - A data vem sem ano: usar o ano corrente e, se a data resultante ficar no passado, somar um ano. Aceitar `2pm` e `1:10am`.
 - O bloco "What's contributing to your usage?" vai inteiro para o tooltip do painel do Claude.
-- Se a interpretação falhar, o painel mostra "Formato do /usage mudou" com o texto bruto no tooltip. Plano B na seção 9.
+- Se a interpretação falhar (e o `get_usage` também), o painel mostra "Formato do /usage mudou" com o texto bruto no tooltip.
 
 ### 3.4 Cota do Antigravity: `agy usage --json`
 - Custo: 0 turnos, 0 tokens, `conversation_id` vazio (não cria conversa).
@@ -263,7 +266,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 | Risco | Mitigação |
 | --- | --- |
-| O texto do `claude -p /usage` muda | Testes com fixtures reais, erro visível com o texto bruto, plano B via `stream-json`. |
+| O texto do `claude -p /usage` muda | Fonte principal estruturada (`get_usage`), testes com fixtures reais, erro visível com o texto bruto. |
 | O schema do `conversation_summaries.db` muda | Erro isolado na fonte do Antigravity; o resto do app segue funcionando. |
 | O formato dos JSONL do Claude muda | Ler só campos estáveis (`cwd`, `sessionId`, `timestamp`) e tratar o resto como opcional. |
 | Rodar `/usage` por um shell que converte o argumento | Sempre usar `std::process::Command` com o argumento literal, nunca via shell (veja `CLAUDE.md`). |
@@ -280,7 +283,6 @@ Itens conscientemente deixados de fora (conferidos contra o código em 12/12/202
 - **Edição de imagem antes de enviar** (recortar). Outros arquivos (PDF, texto, planilhas etc.) já anexam por caminho; o que ficou fora é enviar o conteúdo nativamente (bloco `document` do Claude, `resource` do ACP, `localFile` do Codex) e pastas inteiras. Colar arquivo copiado no Explorer (`CF_HDROP`) já funciona para imagens (`composer/clipboard_files.rs`: o egui descarta o Ctrl+V sem texto nem imagem, então o atalho é detectado por `GetAsyncKeyState` e a lista vem do `arboard`); falta o teste manual.
 - **Testes manuais de imagens na UI:** conferir pendências em [`docs/imagens.md`](imagens.md) (Ferramenta de Captura, Explorer, "Copiar imagem" do navegador).
 - **Ler o `transcript.jsonl` do CLI do Antigravity** como atalho rápido ao abrir conversas antigas (sem esperar o `session/load`).
-- **Plano B da cota do Claude:** o pedido de controle "usage" via `stream-json`, o mesmo que o Agent SDK usa. Dá dados estruturados, mas a API é marcada como experimental.
 - **Skill no meio da mensagem (sondado em 06/12/2026):** o menu `/` abre em qualquer palavra e, ali, oferece só skills. Sondagem com uma skill descartável e o texto enviado sem reescrita: o `claude` (haiku, `-p`) invocou a skill via ferramenta `Skill` em `por favor use /skill agora` e em `Oi, tudo bem? /skill` (2 de 2), enquanto no começo da mensagem o CLI expande o comando direto; o `codex exec` carregou a skill com `por favor use $skill agora`. Nos dois a invocação no meio é decisão do modelo, não do CLI, então não é garantida. O `agy` não foi sondado (decisão de 06/12/2026: tratar como só no começo); no Antigravity o menu e o destaque de `/` ficam restritos ao começo da mensagem. Se um dia testar com `agy -p` numa pasta temporária com `.agent/skills/`, libere o meio do texto em `matches_for` (`slash_menu.rs`) e o `anywhere` de `SlashLinks` (`slash_links.rs`, que decide o destaque).
 - **Sondagem do `agy` sem MCP:** `agy -p /usage` (e o subcomando `agy usage --json`, que dá o mesmo JSON) sobe todos os servidores MCP do usuário a cada sondagem. Eles ganham consoles que piscavam a cada 5 min (em teste: a sondagem roda numa desktop invisível, `sources::hidden_desktop`), mas continuam gastando processos e tempo. O `--settings` não tem chave para desligar MCP (`mcpEnabled`, `allowMcpServers`, `allowedMcpServers` e `mcpServers` dão "unknown setting"; testado em 04/12/2026). Retomar se uma versão nova do `agy` trouxer algo como o `--strict-mcp-config` do Claude.
 - **Assinatura de código**, só se o teste de bloqueio da fase 0 falhar: SignPath Foundation (gratuito para open source, sujeito a aprovação), Azure Trusted Signing (pago, conferir se atende pessoa física no Brasil) ou pedir liberação à TI.

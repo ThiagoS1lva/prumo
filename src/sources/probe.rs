@@ -180,6 +180,28 @@ pub enum OnTimeout {
     KillProcess,
 }
 
+/// Como `run`, mandando `input` pelo stdin e fechando-o em seguida (o `claude` com
+/// `--input-format stream-json` responde aos pedidos já enviados e sai).
+pub fn run_input(
+    binary: &str,
+    args: &[&str],
+    cwd: &Path,
+    input: &str,
+    timeout: Duration,
+) -> Result<String, SourceError> {
+    let out = spawn_and_wait(
+        binary,
+        args,
+        cwd,
+        &[],
+        Some(input.as_bytes().to_vec()),
+        timeout,
+        OnTimeout::KillTree,
+    )
+    .map_err(|e| e.into_source_error(binary))?;
+    finish(binary, out)
+}
+
 /// `run_raw` com variáveis de ambiente extras e escolha do que encerrar no prazo.
 pub fn run_with(
     binary: &str,
@@ -189,12 +211,28 @@ pub fn run_with(
     timeout: Duration,
     on_timeout: OnTimeout,
 ) -> Result<ProbeOutput, SpawnError> {
+    spawn_and_wait(binary, args, cwd, envs, None, timeout, on_timeout)
+}
+
+fn spawn_and_wait(
+    binary: &str,
+    args: &[&str],
+    cwd: &Path,
+    envs: &[(&str, &std::ffi::OsStr)],
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+    on_timeout: OnTimeout,
+) -> Result<ProbeOutput, SpawnError> {
     let resolved = resolve_binary(binary);
     let mut cmd = Command::new(&resolved);
     cmd.args(args)
         .envs(envs.iter().copied())
         .current_dir(cwd)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(windows)]
@@ -230,6 +268,14 @@ pub fn run_with(
         let _ = stderr.read_to_end(&mut b);
         String::from_utf8_lossy(&b).into_owned()
     });
+    // A escrita também vai para uma thread: com o pipe cheio ela bloquearia o prazo. Soltar o
+    // `stdin` no fim fecha o pipe, e o processo sabe que não vem mais nada.
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&input);
+        });
+    }
 
     let started = Instant::now();
     let status = loop {
