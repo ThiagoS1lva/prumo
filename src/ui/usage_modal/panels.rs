@@ -8,7 +8,7 @@ use eframe::egui::{
 use super::snapshot::QuotaProjection;
 use super::{card, fmt, seg_group};
 use crate::i18n::Language;
-use crate::model::Thread;
+use crate::model::{Provider, Thread};
 use crate::pace::Projection;
 use crate::projects;
 use crate::time_fmt;
@@ -247,19 +247,25 @@ fn share_row(ui: &mut Ui, label: &str, value: &str, fraction: f32) {
     painter.rect_filled(fill, CornerRadius::same(3), style::TEXT_SECONDARY);
 }
 
-fn thread_title(threads: &[Thread], rank: &SessionRank, lang: Language) -> String {
+fn find_thread<'a>(threads: &'a [Thread], rank: &SessionRank) -> Option<&'a Thread> {
     threads
         .iter()
         .find(|t| t.provider == rank.provider && *t.id == *rank.session)
-        .map(|t| t.title.clone())
-        .unwrap_or_else(|| {
-            let short: String = rank.session.chars().take(8).collect();
-            format!("{} {short}", lang.t("Conversa", "Conversation"))
-        })
 }
 
-/// Conversas que mais consumiram tokens no período.
-pub fn ranking_card(ui: &mut Ui, ranking: &[SessionRank], threads: &[Thread], lang: Language) {
+fn fallback_title(rank: &SessionRank, lang: Language) -> String {
+    let short: String = rank.session.chars().take(8).collect();
+    format!("{} {short}", lang.t("Conversa", "Conversation"))
+}
+
+/// Conversas que mais consumiram tokens no período. Devolve a conversa clicada: só as que estão
+/// na sidebar abrem (uma conversa apagada ou de projeto removido continua no ranking).
+pub fn ranking_card(
+    ui: &mut Ui,
+    ranking: &[SessionRank],
+    threads: &[Thread],
+    lang: Language,
+) -> Option<(Provider, String)> {
     card(ui, |ui| {
         ui.horizontal(|ui| {
             card_title(
@@ -277,23 +283,32 @@ pub fn ranking_card(ui: &mut Ui, ranking: &[SessionRank], threads: &[Thread], la
         ui.add_space(8.0);
         if ranking.is_empty() {
             empty(ui, 70.0, lang);
-            return;
+            return None;
         }
         let width = ui.available_width();
         let (cols, widths) = columns(width);
         header_row(ui, width, &cols, &widths, lang);
+        let mut opened = None;
         for rank in ranking {
-            rank_row(
-                ui,
+            let thread = find_thread(threads, rank);
+            let title = thread.map_or_else(|| fallback_title(rank, lang), |t| t.title.clone());
+            let row = RankRow {
                 rank,
-                &thread_title(threads, rank, lang),
-                width,
-                &cols,
-                &widths,
-                lang,
-            );
+                title: &title,
+                openable: thread.is_some(),
+            };
+            if rank_row(ui, &row, width, &cols, &widths, lang) {
+                opened = thread.map(|t| (t.provider, t.id.clone()));
+            }
         }
-    });
+        opened
+    })
+}
+
+struct RankRow<'a> {
+    rank: &'a SessionRank,
+    title: &'a str,
+    openable: bool,
 }
 
 /// Colunas numéricas (da direita para a esquerda) e a largura de cada uma.
@@ -331,16 +346,27 @@ fn header_row(ui: &mut Ui, width: f32, cols: &[f32; 3], _widths: &[f32; 3], lang
     }
 }
 
+/// Desenha a linha e diz se ela foi clicada.
 fn rank_row(
     ui: &mut Ui,
-    rank: &SessionRank,
-    title: &str,
+    row: &RankRow,
     width: f32,
     cols: &[f32; 3],
     widths: &[f32; 3],
     lang: Language,
-) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 46.0), Sense::hover());
+) -> bool {
+    let (rank, title) = (row.rank, row.title);
+    let sense = if row.openable {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, 46.0), sense);
+    if row.openable {
+        resp = resp
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(lang.t("Abrir conversa", "Open conversation"));
+    }
     let p = ui.painter_at(rect);
     p.hline(rect.x_range(), rect.top(), Stroke::new(1.0, style::BORDER));
     if resp.hovered() {
@@ -399,6 +425,7 @@ fn rank_row(
             style::TEXT_SECONDARY,
         );
     }
+    resp.clicked()
 }
 
 /// Um trecho de frase; o que está em destaque sai em negrito.
@@ -656,6 +683,74 @@ mod tests {
         assert_eq!(
             texto(&describe(&p, None, agora(), &brt())),
             "A cota desta janela já acabou; reseta em 3d 0h."
+        );
+    }
+
+    /// Clica em cada altura do cartão e junta o que abriu.
+    fn cliques_no_ranking(ranking: &[SessionRank], threads: &[Thread]) -> Vec<(Provider, String)> {
+        let mut abertas = Vec::new();
+        for y in (0..300).step_by(8) {
+            let ctx = egui::Context::default();
+            let pos = pos2(150.0, y as f32);
+            let mut abriu = None;
+            for evento in [
+                egui::Event::PointerMoved(pos),
+                botao(pos, true),
+                botao(pos, false),
+            ] {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(500.0, 300.0))),
+                    events: vec![evento],
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    if let Some(o) = ranking_card(ui, ranking, threads, Language::PtBr) {
+                        abriu = Some(o);
+                    }
+                });
+                out.textures_delta.clear();
+            }
+            abertas.extend(abriu);
+        }
+        abertas
+    }
+
+    fn botao(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn clicar_no_ranking_abre_so_conversas_que_estao_na_sidebar() {
+        let rank = |session: &str| SessionRank {
+            provider: Provider::Claude,
+            session: session.into(),
+            project: "C:/projeto-exemplo".into(),
+            model: "claude-sonnet-5-5".into(),
+            sum: Sum::default(),
+        };
+        let thread = Thread {
+            provider: Provider::Claude,
+            account_id: None,
+            id: "na-sidebar".into(),
+            title: "Conversa de exemplo".into(),
+            cwd: "C:/projeto-exemplo".into(),
+            created_at: None,
+            last_activity: Utc::now(),
+            model: None,
+            cost_usd: None,
+        };
+        let abertas = cliques_no_ranking(&[rank("na-sidebar"), rank("apagada")], &[thread]);
+        assert!(!abertas.is_empty(), "nenhum clique abriu a conversa");
+        assert!(
+            abertas
+                .iter()
+                .all(|o| *o == (Provider::Claude, "na-sidebar".to_string())),
+            "{abertas:?}"
         );
     }
 }

@@ -161,6 +161,7 @@ impl PrumoApp {
         let threads = &self.threads;
         let mut close = false;
         let mut export = false;
+        let mut opened = None;
         let response = egui::Modal::new(egui::Id::unique("uso_tokens"))
             .backdrop_color(Color32::from_black_alpha(150))
             .frame(
@@ -199,7 +200,7 @@ impl PrumoApp {
                             .id_salt("uso_tokens_corpo")
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                body(
+                                opened = body(
                                     ui,
                                     snapshot,
                                     (&mut modal.query, &mut modal.breakdown),
@@ -225,6 +226,10 @@ impl PrumoApp {
             ctx.request_repaint_after(NOTICE_TIME);
         }
         self.usage_modal = modal;
+        if let Some((provider, id)) = opened {
+            self.actions.push(Action::Select(provider, id));
+            close = true;
+        }
         if close || response.should_close() {
             self.actions.push(Action::CloseUsage);
         }
@@ -367,7 +372,7 @@ fn body(
     accent: Color32,
     loading: bool,
     lang: Language,
-) {
+) -> Option<(Provider, String)> {
     ui.spacing_mut().item_spacing.y = 14.0;
     stat_cards(ui, s, lang);
     card(ui, |ui| {
@@ -419,7 +424,7 @@ fn body(
             panels::breakdown_card(ui, tab, s.breakdown(*tab), lang);
         });
     });
-    panels::ranking_card(ui, &s.sessions, threads, lang);
+    let opened = panels::ranking_card(ui, &s.sessions, threads, lang);
     panels::projection_card(ui, &s.projections, lang);
     if s.total.unpriced > 0 {
         ui.add_space(2.0);
@@ -452,6 +457,7 @@ fn body(
             .color(style::TEXT_MUTED),
         );
     }
+    opened
 }
 
 /// Cartão `BG_SURFACE` com borda, como `.ucard2` da maquete.
