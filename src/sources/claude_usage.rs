@@ -60,9 +60,11 @@ struct Output {
 }
 
 static WINDOW_LINE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^Current (session|week)(?: \(([^)]*)\))?: (\d+(?:\.\d+)?)% used(?:\s*[·•|—–-]\s*resets (.+?)(?: \(([^)]+)\))?)?\s*$",
-    )
+    Regex::new(concat!(
+        r"^Current (session|week)(?: \(([^)]*)\))?: (\d+(?:\.\d+)?)% used",
+        // O Claude pode incluir "15m of 5h" ou "day 1 of 7" antes de "resets".
+        r"(?:\s*[·•|—–-]\s*(?:[^·•|]+?\s*[·•|]\s*)?resets (.+?)(?: \(([^)]+)\))?)?\s*$",
+    ))
     .unwrap()
 });
 
@@ -259,6 +261,8 @@ mod tests {
     use chrono::Timelike;
 
     const FIXTURE: &str = include_str!("../../tests/fixtures/usage/claude-usage.json");
+    const ELAPSED_FIXTURE: &str =
+        include_str!("../../tests/fixtures/usage/claude-usage-elapsed.json");
     const COST_FALLBACK_FIXTURE: &str =
         include_str!("../../tests/fixtures/usage/claude-usage-cost-fallback.json");
 
@@ -291,6 +295,24 @@ mod tests {
         let details = usage.details.unwrap();
         assert!(details.starts_with("What's contributing"));
         assert!(details.contains("Last 7d"));
+    }
+
+    #[test]
+    fn fixture_real_com_tempo_decorrido_preserva_cotas_e_resets() {
+        let now = Local.with_ymd_and_hms(2026, 12, 11, 17, 0, 0).unwrap();
+        let usage = parse(ELAPSED_FIXTURE, now).unwrap();
+        let w = &usage.groups[0].windows;
+        assert_eq!(w.len(), 2);
+
+        assert_eq!(w[0].kind, WindowKind::Session);
+        assert_eq!(w[0].used_percent, 20.0);
+        let r = local(w[0].resets_at.unwrap());
+        assert_eq!((r.month(), r.day(), r.hour(), r.minute()), (12, 11, 21, 29));
+
+        assert_eq!(w[1].kind, WindowKind::Weekly);
+        assert_eq!(w[1].used_percent, 2.0);
+        let r = local(w[1].resets_at.unwrap());
+        assert_eq!((r.month(), r.day(), r.hour(), r.minute()), (12, 18, 13, 59));
     }
 
     #[test]

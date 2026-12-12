@@ -1,0 +1,9 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "local_command": "usage",
+  "is_error": false,
+  "num_turns": 0,
+  "total_cost_usd": 0,
+  "result": "You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 20% used · 15m of 5h · resets Dec 11, 9:29pm (America/Sao_Paulo)\nCurrent week (all models): 2% used · day 1 of 7 · resets Dec 18, 1:59pm (America/Sao_Paulo)"
+}
