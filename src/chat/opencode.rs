@@ -23,7 +23,11 @@ pub fn backend(binary: Option<&Path>, cfg: &SessionConfig) -> anyhow::Result<Acp
     ))
 }
 
-#[allow(dead_code)] // Fallback da descoberta de sessões na etapa 3.
+pub fn list_all(binary: Option<&Path>) -> anyhow::Result<Vec<serde_json::Value>> {
+    profile(binary)?.list_all()
+}
+
+#[cfg(test)]
 pub fn list_sessions(
     binary: Option<&Path>,
     cwd: &Path,
@@ -40,5 +44,15 @@ mod tests {
         let cwd = std::env::current_dir().unwrap();
         let page = super::list_sessions(None, &cwd, None).unwrap();
         assert!(page["sessions"].is_array());
+        let rows = super::list_all(None).unwrap();
+        let path = crate::sources::opencode_sessions::db_path().unwrap();
+        let indexed = crate::sources::opencode_sessions::from_acp(&path, rows).unwrap();
+        let local = crate::sources::opencode_sessions::read_db(&path).unwrap();
+        assert!(
+            indexed
+                .iter()
+                .all(|session| local.iter().any(|item| item.id == session.id))
+        );
+        println!("{} sessões no índice de reserva ACP", indexed.len());
     }
 }

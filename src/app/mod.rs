@@ -332,6 +332,7 @@ pub struct PrumoApp {
     pub processes_modal: crate::ui::processes_modal::ProcessesModal,
     pub antigravity_error: Option<SourceError>,
     pub codex_error: Option<SourceError>,
+    pub opencode_error: Option<SourceError>,
     pub(crate) codex_models: Vec<crate::chat::codex_protocol::ModelInfo>,
     pub threads_loaded: bool,
     pub views: Vec<ProjectView>,
@@ -457,15 +458,7 @@ impl PrumoApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = Config::load();
         let probe_dir = crate::config::probe_dir();
-        let workers = Workers::start(
-            cc.egui_ctx.clone(),
-            config.refresh_minutes,
-            config.codex_binary.clone(),
-            config.github_enabled,
-            config.github_refresh_minutes,
-            probe_dir.clone(),
-            config.agy_account_ids(),
-        );
+        let workers = Workers::start(cc.egui_ctx.clone(), &config, probe_dir.clone());
         crate::sources::mcp::set_node_direct_enabled(config.mcp_node_direct);
         crate::mcp_hub::set_enabled(config.mcp_shared);
         crate::mcp_hub::set_exclusive(config.mcp_exclusive.clone());
@@ -508,6 +501,7 @@ impl PrumoApp {
             processes_modal: Default::default(),
             antigravity_error: None,
             codex_error: None,
+            opencode_error: None,
             codex_models: Vec::new(),
             threads_loaded: false,
             views: Vec::new(),

@@ -50,7 +50,10 @@ const ASSISTANT_FG: Color32 = Color32::from_gray(232);
 impl PrumoApp {
     pub(crate) fn conversation(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
         let area = ui.max_rect();
-        self.drop_target(ui.ctx(), id, area);
+        let read_only = thread.is_some_and(|t| t.provider == Provider::Opencode);
+        if !read_only {
+            self.drop_target(ui.ctx(), id, area);
+        }
         self.conversation_header(ui, id, thread);
         if let Some((path, label)) = self.worktree_label(id) {
             let context = format!("{label} · {}", path.display());
@@ -73,7 +76,9 @@ impl PrumoApp {
                             self.config.language,
                         );
                     }
-                    if self.worktree_available(id) {
+                    if read_only {
+                        ui.weak(chat_i18n::opencode_read_only(self.config.language));
+                    } else if self.worktree_available(id) {
                         self.composer(ui, id);
                     } else {
                         let lang = self.config.language;
@@ -190,7 +195,7 @@ impl PrumoApp {
                 let Some(t) = transcript.as_mut() else {
                     return;
                 };
-                t.refresh(thread, ui.ctx());
+                t.refresh(thread, ui.ctx(), lang);
                 match &t.items {
                     None => {
                         centered_loading(ui, lang);

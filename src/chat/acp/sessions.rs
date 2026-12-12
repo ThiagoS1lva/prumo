@@ -175,20 +175,38 @@ impl AcpProcess {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn list_page(
         &mut self,
         profile: &Profile,
-        cwd: &Path,
+        cwd: Option<&Path>,
         cursor: Option<&str>,
     ) -> anyhow::Result<Value> {
         let deadline = Instant::now() + Duration::from_secs(15);
+        self.initialize_listing(profile, deadline)?;
+        self.next_page(cwd, cursor, deadline)
+    }
+
+    fn initialize_listing(&mut self, profile: &Profile, deadline: Instant) -> anyhow::Result<()> {
         let id = self.request("initialize", profile.initialize())?;
         let result = self.read_result(id, deadline)?;
         anyhow::ensure!(
             result["protocolVersion"] == 1 && Capabilities::parse(&result).list,
             "Servidor sem session/list"
         );
-        let mut params = json!({"cwd":cwd.to_string_lossy()});
+        Ok(())
+    }
+
+    fn next_page(
+        &mut self,
+        cwd: Option<&Path>,
+        cursor: Option<&str>,
+        deadline: Instant,
+    ) -> anyhow::Result<Value> {
+        let mut params = json!({});
+        if let Some(cwd) = cwd {
+            params["cwd"] = json!(cwd.to_string_lossy());
+        }
         if let Some(cursor) = cursor {
             params["cursor"] = json!(cursor);
         }
@@ -200,6 +218,7 @@ impl AcpProcess {
 }
 
 impl Profile {
+    #[cfg(test)]
     pub(in crate::chat) fn list_sessions(
         &self,
         cwd: &Path,
@@ -212,7 +231,36 @@ impl Profile {
             self.provider().label(),
             &egui::Context::default(),
         )?;
-        proc.list_page(self, cwd, cursor)
+        proc.list_page(self, Some(cwd), cursor)
+    }
+
+    /// Reserva para bancos desconhecidos. Todas as páginas dividem o mesmo prazo e processo.
+    pub(in crate::chat) fn list_all(&self) -> anyhow::Result<Vec<Value>> {
+        let mut proc = AcpProcess::spawn(
+            &std::env::temp_dir(),
+            self.command(""),
+            self.provider().label(),
+            &egui::Context::default(),
+        )?;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        proc.initialize_listing(self, deadline)?;
+        let mut result = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            let mut page = proc.next_page(None, cursor.as_deref(), deadline)?;
+            result.append(
+                page["sessions"]
+                    .as_array_mut()
+                    .context("Lista de sessões inválida")?,
+            );
+            let Some(next) = page["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
+                break;
+            };
+            anyhow::ensure!(seen.insert(next.to_owned()), "Cursor ACP repetido");
+            cursor = Some(next.to_owned());
+        }
+        Ok(result)
     }
 }
 

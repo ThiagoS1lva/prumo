@@ -277,7 +277,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 ### Próxima versão proposta · v0.30.0
 
-[OpenCode como quarto provider](opencode.md). Etapas 0 a 2 implementadas sobre a v0.29.0. O app localiza o executável e o cliente ACP aceita perfis de Antigravity e OpenCode. A próxima etapa é ler o histórico e as transcrições.
+[OpenCode como quarto provider](opencode.md). Etapas 0 a 3 implementadas sobre a v0.29.0. O app localiza o executável, lista sessões de ambos os formatos e exibe a transcrição em modo somente leitura. A próxima etapa é o chat integrado.
 
 ## 9. Depois
 

@@ -221,3 +221,28 @@ pub fn slash_menu_heading(lang: Language, skills_only: bool, provider: &str) -> 
         commands_and_skills_of(lang, provider)
     }
 }
+
+pub fn opencode_read_only(lang: Language) -> &'static str {
+    lang.t(
+        "Histórico do OpenCode · Somente leitura",
+        "OpenCode history · Read only",
+    )
+}
+
+pub fn opencode_compaction(lang: Language) -> &'static str {
+    lang.t("Contexto compactado", "Context compacted")
+}
+
+pub fn opencode_invalid(lang: Language) -> &'static str {
+    lang.t(
+        "Não foi possível ler parte da conversa.",
+        "Part of the conversation could not be read.",
+    )
+}
+
+pub fn opencode_unavailable(lang: Language) -> &'static str {
+    lang.t(
+        "Não foi possível ler o histórico do OpenCode.",
+        "Could not read OpenCode history.",
+    )
+}

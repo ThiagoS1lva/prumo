@@ -412,7 +412,9 @@ impl PrumoApp {
     pub(super) fn draw_pane(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let thread = self.selected_thread().cloned();
         match self.selected().cloned() {
-            Some((Provider::Claude, id)) if thread.is_some() || self.chats.contains_key(&id) => {
+            Some((Provider::Claude | Provider::Codex | Provider::Opencode, id))
+                if thread.is_some() || self.chats.contains_key(&id) =>
+            {
                 if let Some(thread) = &thread
                     && self
                         .workspace
@@ -475,23 +477,6 @@ impl PrumoApp {
                         session.start_load(ctx);
                         self.chats.insert(id.clone(), session);
                     }
-                }
-                self.conversation(ui, &id, thread.as_ref());
-            }
-            Some((Provider::Codex, id)) if thread.is_some() || self.chats.contains_key(&id) => {
-                if let Some(thread) = &thread
-                    && self
-                        .workspace
-                        .focused()
-                        .transcript
-                        .as_ref()
-                        .is_none_or(|t| t.id != thread.id)
-                {
-                    self.workspace.focused_mut().transcript =
-                        Some(crate::transcript::Transcript::new(
-                            thread,
-                            self.config.codex_binary.clone(),
-                        ));
                 }
                 self.conversation(ui, &id, thread.as_ref());
             }

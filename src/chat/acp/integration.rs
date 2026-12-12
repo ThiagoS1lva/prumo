@@ -264,7 +264,9 @@ fn lista_paginada_sem_abrir_sessao() {
     let b = backend(false);
     let mut proc =
         AcpProcess::spawn(&b.cwd, command("list"), "teste", &egui::Context::default()).unwrap();
-    let page = proc.list_page(&b.profile, &b.cwd, Some("p2")).unwrap();
+    let page = proc
+        .list_page(&b.profile, Some(&b.cwd), Some("p2"))
+        .unwrap();
     assert_eq!(page["nextCursor"], "p3");
     assert_eq!(page["sessions"][0]["sessionId"], "sessao-teste");
 }

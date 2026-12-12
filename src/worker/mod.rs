@@ -2,6 +2,7 @@
 //! a UI por canal e pedem um repaint.
 
 mod codex;
+mod opencode;
 mod watchers;
 
 use std::path::PathBuf;
@@ -36,6 +37,7 @@ pub enum Update {
         other_tokens: Vec<UsageEvent>,
         antigravity: Result<Vec<Thread>, SourceError>,
         codex: Result<Vec<Thread>, SourceError>,
+        opencode: Result<Vec<Thread>, SourceError>,
     },
     CodexModels {
         binary: Option<PathBuf>,
@@ -162,6 +164,7 @@ pub struct Workers {
     github_cmds: Sender<GithubCmd>,
     /// Caminho configurado do `codex`, para o observador dos MCPs.
     mcp_cmds: Sender<Option<PathBuf>>,
+    opencode_cmds: Sender<Option<PathBuf>>,
     update_cmds: Sender<crate::updater::Command>,
     /// Lista compartilhada de IDs de contas extras do Antigravity (lida pelo worker de sessões).
     agy_accounts: Arc<Mutex<Vec<String>>>,
@@ -179,21 +182,18 @@ impl Workers {
             git_remote_cmds: unbounded().0,
             github_cmds: unbounded().0,
             mcp_cmds: unbounded().0,
+            opencode_cmds: unbounded().0,
             update_cmds: unbounded().0,
             agy_accounts: Arc::new(Mutex::new(Vec::new())),
         };
         (workers, tx)
     }
 
-    pub fn start(
-        ctx: egui::Context,
-        refresh_minutes: u64,
-        codex_binary: Option<PathBuf>,
-        github_enabled: bool,
-        github_refresh_minutes: u64,
-        probe_dir: PathBuf,
-        agy_account_ids: Vec<String>,
-    ) -> Self {
+    pub fn start(ctx: egui::Context, config: &crate::config::Config, probe_dir: PathBuf) -> Self {
+        let codex_binary = config.codex_binary.clone();
+        let agy_account_ids = config.agy_account_ids();
+        let (opencode_cmds, opencode_rx) = unbounded();
+        let _ = opencode_cmds.send(config.opencode_binary.clone());
         let (tx, updates) = unbounded();
         let (usage_cmds, refresh_rx) = unbounded();
         let (codex_catalog_cmds, codex_catalog_rx) = unbounded();
@@ -212,6 +212,7 @@ impl Workers {
             tx.clone(),
             codex_service.clone(),
             agy_accounts.clone(),
+            opencode_rx,
         );
         spawn_codex_catalog(
             ctx.clone(),
@@ -226,8 +227,8 @@ impl Workers {
             ctx.clone(),
             tx.clone(),
             github_rx,
-            github_enabled,
-            github_refresh_minutes,
+            config.github_enabled,
+            config.github_refresh_minutes,
         );
         let update_cmds = crate::updater::spawn(ctx.clone(), tx.clone());
         spawn_command_probe(ctx.clone(), tx.clone(), probe_dir.clone());
@@ -235,7 +236,7 @@ impl Workers {
             ctx,
             tx,
             refresh_rx,
-            refresh_minutes,
+            config.refresh_minutes,
             probe_dir,
             codex_service,
             agy_account_ids,
@@ -248,9 +249,14 @@ impl Workers {
             git_remote_cmds,
             github_cmds,
             mcp_cmds,
+            opencode_cmds,
             update_cmds,
             agy_accounts,
         }
+    }
+
+    pub fn set_opencode_binary(&self, binary: Option<PathBuf>) {
+        let _ = self.opencode_cmds.send(binary);
     }
 
     pub fn request_app_update(&self, command: crate::updater::Command) -> bool {
@@ -355,6 +361,7 @@ fn spawn_sessions(
     tx: Sender<Update>,
     codex_service: CodexServiceHandle,
     agy_accounts: Arc<Mutex<Vec<String>>>,
+    opencode_rx: Receiver<Option<PathBuf>>,
 ) {
     std::thread::Builder::new()
         .name("sessoes".into())
@@ -364,6 +371,7 @@ fn spawn_sessions(
             let (codex_fs_tx, codex_fs_rx) = unbounded::<notify::Result<notify::Event>>();
             // Sem o watcher (pasta ainda inexistente ou erro do SO), a releitura a cada 30 s cobre
             // e o watcher tenta anexar novamente assim que a pasta for criada.
+            let mut oc = opencode::Index::default();
             let mut claude_watcher: Option<notify::RecommendedWatcher> = None;
             let mut codex_watcher: Option<notify::RecommendedWatcher> = None;
             let mut codex_watch_path = None;
@@ -384,6 +392,10 @@ fn spawn_sessions(
                         claude_watcher = Some(w);
                     }
                 }
+                for binary in opencode_rx.try_iter() {
+                    oc.configure(binary);
+                }
+                let opencode = oc.scan(&fs_tx);
                 let claude = projects_dir
                     .as_deref()
                     .map(|d| cache.scan(d))
@@ -436,6 +448,7 @@ fn spawn_sessions(
                         other_tokens,
                         antigravity,
                         codex,
+                        opencode,
                     })
                     .is_err()
                 {
@@ -446,6 +459,11 @@ fn spawn_sessions(
                 // Espera uma mudança em disco (ou o tempo de releitura) e junta a rajada de
                 // eventos que o Claude gera ao escrever.
                 let changed = crossbeam_channel::select! {
+                    recv(opencode_rx) -> binary => {
+                        let Ok(binary) = binary else { return; };
+                        oc.configure(binary);
+                        continue;
+                    },
                     recv(fs_rx) -> event => event.is_ok(),
                     recv(codex_fs_rx) -> event => event.is_ok(),
                     default(SESSIONS_POLL) => false,

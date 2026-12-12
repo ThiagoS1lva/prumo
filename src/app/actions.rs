@@ -521,6 +521,7 @@ impl PrumoApp {
                     self.save_config();
                 }
                 Action::SetOpencodeBinary(binary) => {
+                    self.workers.set_opencode_binary(binary.clone());
                     self.config.opencode_binary = binary;
                     self.save_config();
                 }

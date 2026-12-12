@@ -44,14 +44,9 @@ impl PrumoApp {
                     other_tokens,
                     antigravity,
                     codex,
+                    opencode,
                 } => {
-                    let previous_codex: Vec<_> = self
-                        .threads
-                        .iter()
-                        .filter(|thread| thread.provider == Provider::Codex)
-                        .cloned()
-                        .collect();
-                    self.threads = claude;
+                    let previous = std::mem::replace(&mut self.threads, claude);
                     self.set_usage_events(&claude_costs, other_tokens);
                     self.claude_costs = claude_costs;
                     match antigravity {
@@ -61,14 +56,21 @@ impl PrumoApp {
                         }
                         Err(e) => self.antigravity_error = Some(e),
                     }
-                    match codex {
-                        Ok(list) => {
-                            self.threads.extend(list);
-                            self.codex_error = None;
-                        }
-                        Err(error) => {
-                            self.threads.extend(previous_codex);
-                            self.codex_error = Some(error);
+                    for (provider, result, error) in [
+                        (Provider::Codex, codex, &mut self.codex_error),
+                        (Provider::Opencode, opencode, &mut self.opencode_error),
+                    ] {
+                        match result {
+                            Ok(list) => {
+                                self.threads.extend(list);
+                                *error = None;
+                            }
+                            Err(e) => {
+                                self.threads.extend(
+                                    previous.iter().filter(|t| t.provider == provider).cloned(),
+                                );
+                                *error = Some(e);
+                            }
                         }
                     }
                     self.threads_loaded = true;
@@ -652,6 +654,87 @@ impl PrumoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn session_update(
+        opencode: Result<Vec<crate::model::Thread>, crate::sources::SourceError>,
+    ) -> Update {
+        Update::Threads {
+            claude: vec![],
+            claude_costs: vec![],
+            other_tokens: vec![],
+            antigravity: Ok(vec![]),
+            codex: Ok(vec![]),
+            opencode,
+        }
+    }
+
+    #[test]
+    fn opencode_preserva_lista_em_erro_e_limpa_quando_removido() {
+        let ctx = egui::Context::default();
+        let (workers, tx) = crate::worker::Workers::with_test_updates();
+        let mut config = crate::config::Config::default();
+        let dir = PathBuf::from("D:/projeto-teste");
+        config.add_project(&dir);
+        let mut app = PrumoApp::with_workers(&ctx, config, std::env::temp_dir(), workers);
+        let thread = crate::model::Thread {
+            id: "exemplo".into(),
+            provider: Provider::Opencode,
+            cwd: dir,
+            account_id: None,
+            title: "Sessão".into(),
+            model: None,
+            cost_usd: None,
+            created_at: None,
+            last_activity: Utc::now(),
+        };
+        tx.send(session_update(Ok(vec![thread.clone()]))).unwrap();
+        app.drain_updates();
+        assert!(app.views.iter().any(|v| v.threads.contains(&thread)));
+        app.set_selected(Some((Provider::Opencode, thread.id.clone())));
+        tx.send(session_update(Err(crate::sources::SourceError::new(
+            "ocupado",
+        ))))
+        .unwrap();
+        app.drain_updates();
+        assert_eq!(app.selected_thread(), Some(&thread));
+        assert!(app.opencode_error.is_some());
+        tx.send(session_update(Ok(vec![]))).unwrap();
+        app.drain_updates();
+        assert!(app.selected_thread().is_none());
+        assert!(app.opencode_error.is_none());
+    }
+
+    #[test]
+    #[ignore = "abre uma conversa real do OpenCode somente para leitura"]
+    fn dados_reais_opencode_painel() {
+        let ctx = egui::Context::default();
+        let (workers, tx) = crate::worker::Workers::with_test_updates();
+        let path = crate::sources::opencode_sessions::db_path().unwrap();
+        let list = crate::sources::opencode_sessions::read_db(&path).unwrap();
+        let Some(first) = list.first() else {
+            return;
+        };
+        let mut config = crate::config::Config::default();
+        config.add_project(&first.cwd);
+        let mut app = PrumoApp::with_workers(&ctx, config, std::env::temp_dir(), workers);
+        let id = first.id.clone();
+        tx.send(session_update(Ok(list))).unwrap();
+        app.drain_updates();
+        app.set_selected(Some((Provider::Opencode, id.clone())));
+        let start = Instant::now();
+        loop {
+            let mut frame = ctx.run_ui(Default::default(), |ui| app.draw_pane(ui, &ctx));
+            frame.textures_delta.clear();
+            let panel = app.workspace.focused().transcript.as_ref().unwrap();
+            if let Some(items) = &panel.items {
+                assert!(items.as_ref().is_ok_and(|v| !v.is_empty()));
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(15));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!app.chats.contains_key(&id));
+    }
 
     #[test]
     fn avisa_em_segundo_plano_em_conclusao_erro_ou_aprovacao() {

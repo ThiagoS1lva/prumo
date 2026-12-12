@@ -72,7 +72,7 @@ impl Transcript {
 
     /// Recebe o resultado do carregamento e, se o arquivo mudou desde a última leitura, começa
     /// outra. Chamado a cada quadro com a conversa visível.
-    pub fn refresh(&mut self, thread: &Thread, ctx: &egui::Context) {
+    pub fn refresh(&mut self, thread: &Thread, ctx: &egui::Context, lang: crate::i18n::Language) {
         if let Some(rx) = &self.rx
             && let Ok((stamp, result, cache, context)) = rx.try_recv()
         {
@@ -98,11 +98,20 @@ impl Transcript {
                 meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
                 meta.len(),
             )
-        } else if thread.provider == crate::model::Provider::Codex {
+        } else if matches!(
+            thread.provider,
+            crate::model::Provider::Codex | crate::model::Provider::Opencode
+        ) {
             (
                 SystemTime::UNIX_EPOCH
-                    + std::time::Duration::from_secs(thread.last_activity.timestamp().max(0) as u64),
-                0,
+                    + std::time::Duration::from_millis(
+                        thread.last_activity.timestamp_millis().max(0) as u64,
+                    ),
+                if thread.provider == crate::model::Provider::Opencode {
+                    lang as u64
+                } else {
+                    0
+                },
             )
         } else {
             return;
@@ -132,7 +141,15 @@ impl Transcript {
                     ),
                 },
                 crate::model::Provider::Opencode => {
-                    (Err(anyhow::anyhow!("OpenCode indisponível")), None, None)
+                    let items = crate::sources::opencode_sessions::db_path()
+                        .ok_or_else(|| anyhow::anyhow!("OpenCode"))
+                        .and_then(|path| {
+                            crate::sources::opencode_transcript::load(&path, &thread_id, lang)
+                        })
+                        .map_err(|_| {
+                            anyhow::anyhow!(crate::i18n::chat::opencode_unavailable(lang))
+                        });
+                    (items, None, None)
                 }
                 crate::model::Provider::Codex => {
                     let items = load_codex_transcript(binary.as_deref(), &cwd, &thread_id, &ctx);

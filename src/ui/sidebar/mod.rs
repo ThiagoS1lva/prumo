@@ -269,6 +269,13 @@ impl PrumoApp {
                 );
             });
         }
+        if let Some(err) = &self.opencode_error {
+            ui.colored_label(
+                crate::ui::style::RED,
+                crate::i18n::chat::opencode_unavailable(lang),
+            )
+            .on_hover_text(&err.message);
+        }
         if let Some(err) = &self.antigravity_error {
             let resp = ui.colored_label(crate::ui::style::RED, &err.message);
             if let Some(raw) = &err.raw {
