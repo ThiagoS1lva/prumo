@@ -266,3 +266,18 @@ pub fn turn_tokens(lang: Language, (input, output, total): (u64, u64, u64)) -> S
         lang.t("saída", "out")
     )
 }
+
+pub fn catalog_status(lang: Language, loading: bool) -> &'static str {
+    if loading {
+        lang.t("Carregando modelos…", "Loading models…")
+    } else {
+        lang.t(
+            "Catálogo indisponível. Tentar novamente",
+            "Catalog unavailable. Retry",
+        )
+    }
+}
+
+pub fn opencode_default(lang: Language) -> &'static str {
+    lang.t("Padrão do OpenCode", "OpenCode default")
+}

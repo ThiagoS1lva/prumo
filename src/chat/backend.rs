@@ -179,6 +179,10 @@ pub trait ChatBackend {
     fn live_stats(&self) -> Option<&super::opencode::LiveStats> {
         None
     }
+    fn agents(&self) -> &[(String, String)] {
+        &[]
+    }
+
     fn streaming_thought(&self) -> Option<&str> {
         None
     }

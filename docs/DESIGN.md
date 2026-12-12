@@ -300,6 +300,7 @@ Duas peças acima do compositor (src/ui/transcript/cache_strip.rs), referência 
 Manter o fundo neutro e a densidade das outras conversas. Usar verde-água no foco e na seleção da conversa. Conexão e sucesso continuam em verde. Na maquete, selecionar OpenCode na barra de demonstração ou em Nova conversa.
 
 - Em Nova conversa, oferecer o OpenCode quando instalado. Em larguras pequenas, manter os quatro ícones e mostrar o nome ao passar o mouse. O cabeçalho mostra custo e tokens do turno. A transcrição indica novas tentativas, compactação e atividade das sessões-filhas.
+- O seletor agrupa modelos do OpenCode por provedor de origem. A busca inclui o identificador completo. Favoritos e resultados mostram a origem junto do nome. O rodapé só exibe esforço se houver variantes.
 - O compositor mostra o modelo e o agente do diretório. Planejar ativa `plan` e volta ao agente anterior ao desligar. Ocultar o controle quando não houver `plan`.
 - A sidebar mostra 5 h e semana. Para gasto estimado, mostrar moeda e “estimado” sem barra ou marcador de ritmo. O detalhe mensal fica em Cotas.
 - O cartão de pergunta segue a largura da transcrição. Exibir rótulos, campos obrigatórios, erros junto ao campo e as ações Responder, Recusar e Cancelar. Ao validar, focar o primeiro campo inválido.

@@ -7,6 +7,7 @@ mod archived_delete_tests;
 mod chats;
 mod git_sync;
 pub mod mcp_login;
+mod opencode_catalog;
 #[cfg(test)]
 mod pane_grid_tests;
 #[cfg(test)]
@@ -332,6 +333,7 @@ pub struct PrumoApp {
     pub processes_modal: crate::ui::processes_modal::ProcessesModal,
     pub antigravity_error: Option<SourceError>,
     pub codex_error: Option<SourceError>,
+    opencode_catalogs: opencode_catalog::Cache,
     pub opencode_executable: Option<PathBuf>,
     pub opencode_error: Option<SourceError>,
     pub(crate) codex_models: Vec<crate::chat::codex_protocol::ModelInfo>,
@@ -498,6 +500,7 @@ impl PrumoApp {
             config.last_provider = Provider::Claude;
         }
         Self {
+            opencode_catalogs: Default::default(),
             opencode_executable,
             config,
             workers,

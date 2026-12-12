@@ -8,6 +8,7 @@ mod clipboard_files;
 mod markdown;
 mod mcp_login_banner;
 mod mention_menu;
+mod opencode;
 mod slash_links;
 mod slash_menu;
 
@@ -48,8 +49,17 @@ impl PrumoApp {
             Some(c) => (
                 c.provider,
                 Some(c.cwd.clone()),
-                c.model.clone(),
-                c.effort.clone(),
+                c.model.clone().or_else(|| {
+                    (c.provider == Provider::Opencode)
+                        .then(|| c.active_model.clone())
+                        .flatten()
+                }),
+                c.effort.clone().or_else(|| {
+                    if c.model.is_some() && c.model != c.active_model {
+                        return None;
+                    }
+                    c.live_stats()?.active_effort.clone()
+                }),
                 c.mode.clone(),
                 c.running,
                 c.changed_outside,
@@ -76,13 +86,7 @@ impl PrumoApp {
                             &[][..],
                         )
                     } else if prov == Provider::Opencode {
-                        (
-                            thread_model.or_else(|| self.config.opencode_model.clone()),
-                            self.config.opencode_effort.clone(),
-                            self.config.opencode_agent.clone().unwrap_or_default(),
-                            &[][..],
-                            &[][..],
-                        )
+                        (thread_model, None, String::new(), &[][..], &[][..])
                     } else {
                         (
                             self.config.model.clone(),
@@ -425,7 +429,9 @@ impl PrumoApp {
                     if style::icon_button(ui, widgets::SolarIcon::Paperclip, hint).clicked() {
                         self.actions.push(Action::PickImages(id.into()));
                     }
-                    if provider != Provider::Opencode {
+                    if provider == Provider::Opencode {
+                        self.opencode_agent_picker(ui, id, &mode);
+                    } else {
                         mode_picker(ui, id, provider, &mode, &mut self.actions, lang);
                     }
 
@@ -457,27 +463,18 @@ impl PrumoApp {
                         {
                             self.actions.push(Action::Interrupt(id.into()));
                         }
-                        if provider == Provider::Opencode {
-                            let active = self.chats.get(id)
-                                .and_then(|c| c.active_model.as_deref())
-                                .or(model.as_deref())
-                                .unwrap_or(lang.t("Modelo padrão", "Default model"));
-                            let label = if mode.is_empty() { active.to_owned() } else { format!("{active} · {mode}") };
-                            ui.add(egui::Label::new(&label).truncate()).on_hover_text(&label);
-                        } else {
-                            self.model_effort_picker(
-                                ui,
-                                crate::ui::model_picker::PickerContext {
-                                    id,
-                                    provider,
-                                    model,
-                                    effort,
-                                    live_models: &models,
-                                    live_efforts: &efforts,
-                                    can_switch_provider,
-                                },
-                            );
-                        }
+                        self.model_effort_picker(
+                            ui,
+                            crate::ui::model_picker::PickerContext {
+                                id,
+                                provider,
+                                model,
+                                effort,
+                                live_models: &models,
+                                live_efforts: &efforts,
+                                can_switch_provider,
+                            },
+                        );
                         if provider == Provider::Antigravity && !self.config.agy_accounts.is_empty()
                         {
                             let chat_acc = self

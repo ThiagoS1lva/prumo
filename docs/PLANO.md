@@ -277,7 +277,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 ### Próxima versão proposta · v0.30.0
 
-[OpenCode como quarto provider](opencode.md). Etapas 0 a 4 implementadas sobre a v0.29.0. O app localiza o executável, lê os dois formatos de histórico e permite criar e continuar conversas via ACP. A próxima etapa é o seletor de modelos, esforço e agentes.
+[OpenCode como quarto provider](opencode.md). Etapas 0 a 5 implementadas sobre a v0.29.0. O app lê os dois formatos de histórico e permite conversar via ACP com escolha de modelo, esforço e agente. A próxima etapa é a configuração da conta e dos padrões do OpenCode.
 
 ## 9. Depois
 

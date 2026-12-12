@@ -96,6 +96,7 @@ pub struct ChatSession {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mode: String,
+    pub previous_agent: Option<String>,
     /// Modelo em uso, informado pelo provider no início do turno.
     pub active_model: Option<String>,
     /// Título atualizado ao vivo pelo provider, quando houver.
@@ -159,6 +160,7 @@ impl ChatSession {
             pending_send: None,
             model,
             effort,
+            previous_agent: None,
             mode,
             active_model: None,
             title: None,
@@ -258,6 +260,10 @@ impl ChatSession {
 
     pub fn live_stats(&self) -> Option<&super::opencode::LiveStats> {
         self.backend.live_stats()
+    }
+
+    pub fn agents(&self) -> &[(String, String)] {
+        self.backend.agents()
     }
 
     pub fn streaming_thought(&self) -> Option<&str> {
@@ -445,6 +451,9 @@ impl ChatSession {
     }
 
     pub fn set_mode(&mut self, mode: &str) {
+        if self.provider == Provider::Opencode && mode == "plan" && self.mode != "plan" {
+            self.previous_agent = Some(self.mode.clone());
+        }
         self.mode = mode.to_string();
         self.backend.set_mode(mode, self.running);
     }

@@ -7,13 +7,16 @@ use eframe::egui::{
     Stroke, Ui, Vec2, pos2,
 };
 
+mod paint;
 use crate::app::{Action, PrumoApp};
 use crate::chat::acp::{DEFAULT_AGY_EFFORTS, DEFAULT_AGY_MODELS};
 use crate::chat::session::SelectOption;
 use crate::chat::{EFFORTS, MODELS};
 use crate::i18n::{self, Language};
 use crate::model::Provider;
+use crate::sources::opencode_api::{Catalog, Model};
 use crate::ui::{style, widgets};
+use paint::{draw_search_icon, model_row, picker_pill_button};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PickerTab {
@@ -28,7 +31,14 @@ pub fn favorite_key(provider: Provider, model: Option<&str>) -> String {
 
 pub fn parse_favorite_key(key: &str) -> Option<(Provider, Option<String>)> {
     let (p, m) = key.split_once(':')?;
-    let provider = Provider::from_slug(p).filter(|p| Provider::ENABLED.contains(p))?;
+    let provider = Provider::from_slug(p)?;
+    if provider == Provider::Opencode
+        && !m
+            .split_once('/')
+            .is_some_and(|(p, m)| !p.is_empty() && !m.is_empty())
+    {
+        return None;
+    }
     let model = if m.is_empty() {
         None
     } else {
@@ -77,6 +87,8 @@ impl PrumoApp {
         if let Some(idx) = pressed
             && let Some(key) = self.config.favorite_models.get(idx)
             && let Some((provider, model)) = parse_favorite_key(key)
+            && (provider != Provider::Opencode || self.opencode_executable.is_some())
+            && self.workspace.drawn_pane_is_focused()
         {
             self.actions
                 .push(Action::PickChatModel(id.into(), provider, model));
@@ -107,10 +119,24 @@ impl PrumoApp {
         } else {
             (live_models, live_efforts)
         };
-        let model_label = live_models
-            .iter()
-            .find(|o| o.value == model)
-            .map(|o| o.label.clone())
+        let oc = provider == Provider::Opencode;
+        let (mut catalog, mut loading) = if oc {
+            self.opencode_catalog(ui.ctx(), id)
+        } else {
+            (None, false)
+        };
+        let current = catalog
+            .as_ref()
+            .and_then(|c| c.models.get(model.as_deref()?));
+        let model_label = current
+            .map(|m| m.label.clone())
+            .or_else(|| {
+                live_models
+                    .iter()
+                    .find(|o| o.value == model)
+                    .filter(|_| !oc || model.is_some())
+                    .map(|o| o.label.clone())
+            })
             .unwrap_or_else(|| default_model_label(lang, provider, model.as_deref()));
         let effort_label = live_efforts
             .iter()
@@ -118,7 +144,7 @@ impl PrumoApp {
             .map(|o| o.label.clone())
             .unwrap_or_else(|| default_effort_label(lang, provider, effort.as_deref()));
 
-        let pill_text = if effort.is_some() {
+        let pill_text = if effort.as_deref().is_some_and(|v| !oc || v != "default") {
             format!("{model_label} · {effort_label}")
         } else {
             model_label.clone()
@@ -156,12 +182,20 @@ impl PrumoApp {
         } else {
             crate::chat::codex::model_options(&self.codex_models)
         };
-        let efforts = if !live_efforts.is_empty() {
+        let efforts = if oc {
+            let active = self.chats.get(id).and_then(|c| c.active_model.as_deref());
+            oc_efforts(lang, current, live_efforts, active == model.as_deref())
+        } else if !live_efforts.is_empty() {
             live_efforts.to_vec()
         } else {
             default_efforts(lang, provider)
         };
 
+        let show_oc = (oc || can_switch_provider) && self.opencode_executable.is_some();
+        if !oc && show_oc {
+            (catalog, loading) = self.opencode_catalog(ui.ctx(), id);
+        }
+        let opencode_models = oc_models(catalog.as_deref(), if oc { live_models } else { &[] });
         // Centralizado acima do botão, dentro da área da conversa (margem de 8 px).
         // O `clip_rect` aqui é o do compositor; na vertical vale a janela (sem a barra de título).
         let clip = ui.clip_rect();
@@ -194,6 +228,8 @@ impl PrumoApp {
                             claude_models: &claude_models,
                             agy_models: &agy_models,
                             codex_models: &codex_models,
+                            opencode_models: &opencode_models,
+                            oc_status: (show_oc && opencode_models.is_empty()).then_some(loading),
                             efforts: &efforts,
                         },
                     );
@@ -248,52 +284,48 @@ impl PrumoApp {
         ui.add_space(4.0);
 
         let query = self.picker_search.trim().to_lowercase();
-        let mut sections: Vec<(Option<Provider>, &str, Vec<PickerEntry>)> = Vec::new();
+        let mut sections = Vec::new();
         if !query.is_empty() {
             sections.push((
                 None,
-                "",
-                build_entries(
-                    lang,
-                    PickerTab::Favorites,
-                    &query,
-                    &[],
-                    b.claude_models,
-                    b.agy_models,
-                    b.codex_models,
-                ),
+                String::new(),
+                build_entries(lang, PickerTab::Favorites, &query, &[], &b),
             ));
         } else {
-            if !self.config.favorite_models.is_empty() {
-                sections.push((
-                    None,
-                    fav_title,
-                    build_entries(
-                        lang,
-                        PickerTab::Favorites,
-                        "",
-                        &self.config.favorite_models,
-                        b.claude_models,
-                        b.agy_models,
-                        b.codex_models,
-                    ),
-                ));
+            let favorites = build_entries(
+                lang,
+                PickerTab::Favorites,
+                "",
+                &self.config.favorite_models,
+                &b,
+            );
+            if !favorites.is_empty() {
+                sections.push((None, fav_title.to_owned(), favorites));
             }
-            for p in [Provider::Claude, Provider::Antigravity, Provider::Codex] {
+            for p in Provider::ALL {
                 if b.can_switch_provider || p == b.provider {
-                    sections.push((
-                        Some(p),
-                        p.label(),
-                        build_entries(
-                            lang,
-                            PickerTab::Provider(p),
-                            "",
-                            &[],
-                            b.claude_models,
-                            b.agy_models,
-                            b.codex_models,
-                        ),
-                    ));
+                    let models = build_entries(lang, PickerTab::Provider(p), "", &[], &b);
+                    if p == Provider::Opencode {
+                        let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+                        for entry in models {
+                            let Some((upstream, _)) =
+                                entry.value.as_deref().and_then(|m| m.split_once('/'))
+                            else {
+                                continue;
+                            };
+                            groups
+                                .entry(format!("OpenCode · {upstream}"))
+                                .or_default()
+                                .push(entry);
+                        }
+                        sections.extend(
+                            groups
+                                .into_iter()
+                                .map(|(name, items)| (Some(p), name, items)),
+                        );
+                    } else {
+                        sections.push((Some(p), p.label().to_owned(), models));
+                    }
                 }
             }
         }
@@ -303,7 +335,17 @@ impl PrumoApp {
             .max_height(300.0)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                if sections.iter().all(|(_, _, e)| e.is_empty()) {
+                if let Some(loading) = b.oc_status {
+                    section_header(ui, Some(Provider::Opencode), "OpenCode");
+                    let status = i18n::chat::catalog_status(lang, loading);
+                    if ui
+                        .add_enabled(!loading, egui::Button::new(status).frame(false))
+                        .clicked()
+                    {
+                        self.retry_opencode_catalog(b.id);
+                    }
+                }
+                if b.oc_status.is_none() && sections.iter().all(|(_, _, e)| e.is_empty()) {
                     ui.add_space(20.0);
                     ui.vertical_centered(|ui| {
                         ui.label(
@@ -378,7 +420,16 @@ impl PrumoApp {
             ui.spacing_mut().item_spacing = Vec2::new(2.0, 4.0);
             ui.add_space(10.0);
             for opt in b.efforts {
-                if style::segment(ui, &opt.label, &opt.value == b.effort).clicked() {
+                if style::segment(
+                    ui,
+                    &opt.label,
+                    &opt.value == b.effort
+                        || (b.provider == Provider::Opencode
+                            && b.effort.is_none()
+                            && opt.value.as_deref() == Some("default")),
+                )
+                .clicked()
+                {
                     self.actions.push(Action::SetChatModelEffort(
                         b.id.into(),
                         b.model.clone(),
@@ -402,6 +453,8 @@ struct PickerBody<'a> {
     claude_models: &'a [SelectOption],
     agy_models: &'a [SelectOption],
     codex_models: &'a [SelectOption],
+    opencode_models: &'a [SelectOption],
+    oc_status: Option<bool>,
     efforts: &'a [SelectOption],
 }
 
@@ -428,10 +481,9 @@ fn build_entries(
     tab: PickerTab,
     query: &str,
     favorites: &[String],
-    claude_models: &[SelectOption],
-    agy_models: &[SelectOption],
-    codex_models: &[SelectOption],
+    b: &PickerBody<'_>,
 ) -> Vec<PickerEntry> {
+    let (claude_models, agy_models, codex_models) = (b.claude_models, b.agy_models, b.codex_models);
     let mut all: Vec<PickerEntry> = Vec::new();
     let push_list = |list: &[SelectOption], provider: Provider, dst: &mut Vec<PickerEntry>| {
         for opt in list {
@@ -448,8 +500,15 @@ fn build_entries(
         push_list(claude_models, Provider::Claude, &mut all);
         push_list(agy_models, Provider::Antigravity, &mut all);
         push_list(codex_models, Provider::Codex, &mut all);
+        push_list(b.opencode_models, Provider::Opencode, &mut all);
+        for entry in &mut all {
+            if entry.provider == Provider::Opencode {
+                entry.label = origin(&entry.label, entry.value.as_deref());
+            }
+        }
         all.retain(|e| {
             e.label.to_lowercase().contains(query)
+                || e.fav_key.to_lowercase().contains(query)
                 || e.provider.label().to_lowercase().contains(query)
         });
         return all;
@@ -464,6 +523,9 @@ fn build_entries(
                 let list = match p {
                     Provider::Claude => claude_models,
                     Provider::Antigravity => agy_models,
+                    Provider::Opencode if b.opencode_models.iter().any(|o| o.value == val) => {
+                        b.opencode_models
+                    }
                     Provider::Opencode => continue,
                     Provider::Codex => codex_models,
                 };
@@ -472,6 +534,11 @@ fn build_entries(
                     .find(|o| o.value == val)
                     .map(|o| o.label.clone())
                     .unwrap_or_else(|| default_model_label(lang, p, val.as_deref()));
+                let label = if p == Provider::Opencode {
+                    origin(&label, val.as_deref())
+                } else {
+                    label
+                };
                 all.push(PickerEntry {
                     provider: p,
                     value: val,
@@ -489,181 +556,15 @@ fn build_entries(
             push_list(agy_models, Provider::Antigravity, &mut all);
             all
         }
-        PickerTab::Provider(Provider::Opencode) => Vec::new(),
+        PickerTab::Provider(Provider::Opencode) => {
+            push_list(b.opencode_models, Provider::Opencode, &mut all);
+            all
+        }
         PickerTab::Provider(Provider::Codex) => {
             push_list(codex_models, Provider::Codex, &mut all);
             all
         }
     }
-}
-
-fn picker_pill_button(ui: &mut Ui, provider: Provider, text: &str) -> Response {
-    let font = FontId::proportional(12.5);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_string(), font, style::TEXT_PRIMARY);
-    let width = 10.0 + 14.0 + 6.0 + galley.size().x + 18.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 26.0), Sense::click());
-    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    if ui.is_rect_visible(rect) {
-        let fill = if resp.hovered() {
-            style::BG_HOVER
-        } else {
-            Color32::TRANSPARENT
-        };
-        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-        let icon =
-            Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), Vec2::splat(14.0));
-        widgets::paint_logo(ui, provider, icon);
-        ui.painter().galley(
-            pos2(icon.right() + 6.0, rect.center().y - galley.size().y / 2.0),
-            galley,
-            style::TEXT_PRIMARY,
-        );
-        // Setinha discreta apontando para cima.
-        let arrow_rect =
-            Rect::from_center_size(pos2(rect.right() - 9.0, rect.center().y), Vec2::splat(11.0));
-        widgets::paint_solar_icon(
-            ui,
-            widgets::SolarIcon::ArrowUp,
-            arrow_rect,
-            style::TEXT_MUTED,
-        );
-    }
-    resp
-}
-
-/// Linha de modelo: `[logo] Nome [✓]` à esquerda e `[Ctrl+N] [★]` à direita.
-#[allow(clippy::too_many_arguments)]
-fn model_row(
-    ui: &mut Ui,
-    lang: Language,
-    provider: Provider,
-    label: &str,
-    selected: bool,
-    favorited: bool,
-    shortcut: Option<&str>,
-    allowed: bool,
-) -> (bool, bool) {
-    let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), Sense::click());
-    let star_rect = Rect::from_center_size(
-        pos2(rect.right() - 16.0, rect.center().y),
-        Vec2::splat(22.0),
-    );
-    let pointer = ui.ctx().pointer_hover_pos();
-    let star_hovered = pointer.is_some_and(|p| star_rect.contains(p));
-    let row_hovered = resp.hovered();
-
-    if allowed || star_hovered {
-        resp.clone().on_hover_cursor(CursorIcon::PointingHand);
-    }
-
-    let hover_t = ui.ctx().animate_bool_with_time(
-        ui.make_persistent_id(("model_row_hover", provider, label)),
-        row_hovered && allowed,
-        0.12,
-    );
-    if ui.is_rect_visible(rect) {
-        if hover_t > 0.01 {
-            let inner = rect.shrink2(egui::vec2(6.0, 1.0));
-            ui.painter().rect_filled(
-                inner,
-                CornerRadius::same(6),
-                style::lerp_color(Color32::TRANSPARENT, style::BG_HOVER, hover_t),
-            );
-        }
-        let icon =
-            Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(14.0));
-        widgets::paint_logo(ui, provider, icon);
-
-        let fg = if !allowed {
-            style::TEXT_MUTED
-        } else if selected {
-            Color32::WHITE
-        } else {
-            style::TEXT_PRIMARY
-        };
-        let font = FontId::proportional(13.0);
-        let text_galley = ui.painter().layout_no_wrap(label.to_string(), font, fg);
-        let text_pos = pos2(
-            icon.right() + 8.0,
-            rect.center().y - text_galley.size().y / 2.0,
-        );
-        let check_x = text_pos.x + text_galley.size().x + 8.0;
-        ui.painter().galley(text_pos, text_galley, fg);
-
-        if selected {
-            draw_check(ui, pos2(check_x, rect.center().y), style::TEXT_PRIMARY);
-        }
-
-        if let Some(sc) = shortcut {
-            let sc_galley = ui.painter().layout_no_wrap(
-                sc.to_string(),
-                FontId::proportional(10.5),
-                style::TEXT_MUTED,
-            );
-            let badge = Rect::from_center_size(
-                pos2(
-                    star_rect.left() - sc_galley.size().x / 2.0 - 8.0,
-                    rect.center().y,
-                ),
-                sc_galley.size() + egui::vec2(8.0, 4.0),
-            );
-            ui.painter()
-                .rect_filled(badge, CornerRadius::same(4), style::BG_SURFACE);
-            ui.painter().galley(
-                badge.center() - sc_galley.size() / 2.0,
-                sc_galley,
-                style::TEXT_MUTED,
-            );
-        }
-
-        if favorited || row_hovered {
-            let star_color = if favorited {
-                style::AMBER
-            } else if star_hovered {
-                style::TEXT_PRIMARY
-            } else {
-                style::TEXT_MUTED
-            };
-            draw_star(ui, star_rect.center(), 5.5, favorited, star_color);
-        }
-    }
-
-    if !allowed {
-        resp.clone().on_hover_text(lang.t(
-            "Troca de provider disponível em conversas novas",
-            "Provider switching is only available in new conversations",
-        ));
-    }
-
-    let clicked = resp.clicked();
-    let star_clicked = clicked && star_hovered;
-    let row_clicked = clicked && !star_hovered;
-    (row_clicked, star_clicked)
-}
-
-fn draw_search_icon(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-    if ui.is_rect_visible(rect) {
-        widgets::paint_solar_icon(ui, widgets::SolarIcon::Search, rect, style::TEXT_MUTED);
-    }
-}
-
-fn draw_check(ui: &Ui, center: egui::Pos2, color: Color32) {
-    let rect = Rect::from_center_size(center, Vec2::splat(13.0));
-    widgets::paint_solar_icon(ui, widgets::SolarIcon::Check, rect, color);
-}
-
-fn draw_star(ui: &Ui, center: egui::Pos2, r: f32, filled: bool, color: Color32) {
-    let icon = if filled {
-        widgets::SolarIcon::StarFilled
-    } else {
-        widgets::SolarIcon::Star
-    };
-    let rect = Rect::from_center_size(center, Vec2::splat(r * 2.1));
-    widgets::paint_solar_icon(ui, icon, rect, color);
 }
 
 fn claude_default_models(lang: Language) -> Vec<SelectOption> {
@@ -735,7 +636,8 @@ fn default_model_label(lang: Language, provider: Provider, model: Option<&str>) 
             })
             .or_else(|| model.map(str::to_string))
             .unwrap_or_else(|| i18n::common::agy_default_model(lang).into()),
-        Provider::Codex | Provider::Opencode => model
+        Provider::Opencode => model.unwrap_or(i18n::chat::opencode_default(lang)).into(),
+        Provider::Codex => model
             .unwrap_or(i18n::common::codex_default_model(lang))
             .to_string(),
     }
@@ -761,3 +663,60 @@ fn default_effort_label(lang: Language, provider: Provider, effort: Option<&str>
             .to_string(),
     }
 }
+
+fn origin(label: &str, value: Option<&str>) -> String {
+    match value.and_then(|v| v.split_once('/')) {
+        Some((p, _)) => format!("{p} · {label}"),
+        _ => label.into(),
+    }
+}
+
+fn oc_models(catalog: Option<&Catalog>, live: &[SelectOption]) -> Vec<SelectOption> {
+    if live.iter().any(|m| m.value.is_some()) {
+        return live.iter().filter(|m| m.value.is_some()).cloned().collect();
+    }
+    catalog
+        .into_iter()
+        .flat_map(|c| &c.models)
+        .map(|(id, m)| SelectOption {
+            value: Some(id.clone()),
+            label: m.label.clone(),
+        })
+        .collect()
+}
+
+fn oc_efforts(
+    lang: Language,
+    model: Option<&Model>,
+    live: &[SelectOption],
+    active: bool,
+) -> Vec<SelectOption> {
+    let mut options: Vec<_> = if active && live.iter().any(|o| o.value.is_some()) {
+        live.iter()
+            .filter(|o| o.value.as_deref().is_some_and(|id| id != "default"))
+            .cloned()
+            .collect()
+    } else {
+        model
+            .into_iter()
+            .flat_map(|m| &m.variants)
+            .map(|v| SelectOption {
+                value: Some(v.clone()),
+                label: v.clone(),
+            })
+            .collect()
+    };
+    if !options.is_empty() {
+        options.insert(
+            0,
+            SelectOption {
+                value: Some("default".into()),
+                label: i18n::common::default_label(lang).into(),
+            },
+        );
+    }
+    options
+}
+
+#[cfg(test)]
+mod tests;

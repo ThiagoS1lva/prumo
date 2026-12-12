@@ -336,7 +336,9 @@ impl PrumoApp {
                     self.save_config();
                 }
                 Action::PickChatModel(id, provider, model) => {
-                    if !Provider::ENABLED.contains(&provider) {
+                    if !Provider::chat_providers(self.opencode_executable.is_some())
+                        .contains(&provider)
+                    {
                         continue;
                     }
                     self.ensure_chat(&id);
@@ -354,11 +356,19 @@ impl PrumoApp {
                     else {
                         continue;
                     };
-                    chat.set_model_effort(model.clone(), chat.effort.clone());
+                    let effort = if provider == Provider::Opencode && model != chat.model {
+                        None
+                    } else {
+                        chat.effort.clone()
+                    };
+                    chat.set_model_effort(model.clone(), effort);
                     match provider {
                         Provider::Claude => self.config.model = model,
                         Provider::Antigravity => self.config.agy_model = model,
-                        Provider::Opencode => continue,
+                        Provider::Opencode => {
+                            self.config.opencode_model = model;
+                            self.config.opencode_effort = chat.effort.clone();
+                        }
                         Provider::Codex => self.config.codex_model = model,
                     }
                     self.save_config();
@@ -446,13 +456,13 @@ impl PrumoApp {
                         c.set_mode(&mode);
                         c.provider
                     } else {
-                        Provider::Claude
+                        continue;
                     };
                     // Conversa nova começa no último modo usado daquele provider.
                     match provider {
                         Provider::Claude => self.config.permission_mode = mode,
                         Provider::Antigravity => self.config.agy_permission_mode = mode,
-                        Provider::Opencode => continue,
+                        Provider::Opencode => self.config.opencode_agent = Some(mode),
                         Provider::Codex => self.config.codex_permission_mode = mode,
                     }
                     self.save_config();
@@ -463,7 +473,7 @@ impl PrumoApp {
                         c.set_model_effort(model.clone(), effort.clone());
                         c.provider
                     } else {
-                        Provider::Claude
+                        continue;
                     };
                     // No Codex, só escolher um modelo muda o padrão dos próximos chats.
                     match provider {
@@ -475,7 +485,10 @@ impl PrumoApp {
                             self.config.agy_model = model;
                             self.config.agy_effort = effort;
                         }
-                        Provider::Opencode => continue,
+                        Provider::Opencode => {
+                            self.config.opencode_model = model;
+                            self.config.opencode_effort = effort;
+                        }
                         Provider::Codex => {
                             self.config.codex_effort = effort;
                         }
@@ -523,6 +536,7 @@ impl PrumoApp {
                     self.save_config();
                 }
                 Action::SetOpencodeBinary(binary) => {
+                    self.opencode_catalogs.clear();
                     self.opencode_executable =
                         crate::sources::opencode_bin::find(binary.as_deref());
                     if self.opencode_executable.is_none()

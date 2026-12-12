@@ -348,7 +348,16 @@ impl PrumoApp {
                     let Some(binary) = &self.opencode_executable else {
                         return;
                     };
-                    crate::chat::opencode::session(binary, &self.config, id, cwd, false, history)
+                    let mut session = crate::chat::opencode::session(
+                        binary,
+                        &self.config,
+                        id,
+                        cwd,
+                        false,
+                        history,
+                    );
+                    session.active_model = thread.model.clone();
+                    session
                 }
                 Provider::Codex => ChatSession::new_codex(
                     id.to_string(),
@@ -474,6 +483,7 @@ impl PrumoApp {
         if old.provider == provider {
             session.set_model_effort(old.model, old.effort);
             session.set_mode(&old.mode);
+            session.previous_agent = old.previous_agent;
         }
         session.draft = old.draft;
         if session.provider == Provider::Codex && old.provider == Provider::Codex {
@@ -592,7 +602,7 @@ mod tests {
         let oc = Provider::Opencode;
         assert_eq!(Provider::from_slug("opencode"), Some(oc));
         assert_eq!(oc.label(), "OpenCode");
-        assert!(crate::ui::model_picker::parse_favorite_key("opencode:local/modelo").is_none());
+        assert!(crate::ui::model_picker::parse_favorite_key("opencode:local/modelo").is_some());
         let ctx = egui::Context::default();
         let (workers, _updates) = Workers::with_test_updates();
         let mut app =

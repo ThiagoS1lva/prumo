@@ -22,6 +22,10 @@ impl ChatBackend for AcpBackend {
         (self.provider() == Provider::Opencode).then_some(&self.stats)
     }
 
+    fn agents(&self) -> &[(String, String)] {
+        &self.agents
+    }
+
     fn streaming_thought(&self) -> Option<&str> {
         (self.phase == Phase::Ready && self.chunk_kind == Some(super::ChunkKind::Thought))
             .then_some(self.chunk_buf.as_str())
@@ -78,9 +82,26 @@ impl ChatBackend for AcpBackend {
             self.restart_pending = false;
         }
         if self.process.is_none() {
+            self.settings_dirty = false;
             self.spawn_and_init(ctx)?;
             self.pending_prompt = Some((text.to_string(), images.to_vec()));
             return Ok(());
+        }
+        if self.phase == Phase::Ready && self.settings_dirty {
+            // Não alterar o turno em curso. Confirmar modelo, variante e agente antes do próximo.
+            self.queue_settings();
+            if let Some((method, params)) = self.settings.pop_front() {
+                let req_id = self
+                    .process
+                    .as_mut()
+                    .expect("ACP pronto")
+                    .request(method, params)?;
+                self.phase = Phase::Configuring {
+                    req_id,
+                    is_load: false,
+                };
+            }
+            self.settings_dirty = false;
         }
         match self.phase {
             Phase::Ready => self
@@ -137,8 +158,16 @@ impl ChatBackend for AcpBackend {
         let Some(wire_mode) = self.profile.wire_mode(mode) else {
             return;
         };
+        if self.provider() == Provider::Opencode && running {
+            self.settings_dirty = true;
+            return;
+        }
         let want_skip = self.profile.skip(mode);
         self.mode = mode.to_string();
+        if self.provider() == Provider::Opencode {
+            self.settings_dirty = true;
+            return;
+        }
         if want_skip != self.skip_permissions {
             // Entrar ou sair de Acesso total exige reabrir o processo com/sem flag.
             if self.process.is_some() {
@@ -164,9 +193,17 @@ impl ChatBackend for AcpBackend {
         }
     }
 
-    fn set_model_effort(&mut self, model: Option<&str>, effort: Option<&str>, _running: bool) {
+    fn set_model_effort(&mut self, model: Option<&str>, effort: Option<&str>, running: bool) {
+        if self.provider() == Provider::Opencode && running {
+            self.settings_dirty = true;
+            return;
+        }
         self.model = model.map(str::to_string);
         self.effort = effort.map(str::to_string);
+        if self.provider() == Provider::Opencode {
+            self.settings_dirty = true;
+            return;
+        }
         if self.phase != Phase::Ready {
             return;
         }

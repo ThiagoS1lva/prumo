@@ -4,9 +4,9 @@ Plano para trazer o **OpenCode** como quarto provider, ao lado do Claude, do Ant
 
 ## Revisão de 12/12/2026
 
-**Etapas 0 a 4 implementadas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. O painel abre o histórico local e permite enviar mensagens. A próxima entrega é o seletor de modelos, esforço e agentes.
+**Etapas 0 a 5 implementadas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. O painel abre o histórico local e permite enviar mensagens. O seletor oferece modelos, variantes e agentes. A próxima entrega é a configuração da conta.
 
-`Provider::ALL` reúne os quatro identificadores. `Provider::ENABLED` mantém as operações implementadas nos três providers atuais. `Provider::chat_providers` acrescenta o OpenCode quando o executável é encontrado, sem alterar cotas e MCPs. Ao adicionar o catálogo na etapa 5, habilitar favoritos do OpenCode apenas quando o executável estiver disponível.
+`Provider::ALL` reúne os quatro identificadores. `Provider::ENABLED` mantém as operações implementadas nos três providers atuais. `Provider::chat_providers` acrescenta o OpenCode quando o executável é encontrado, sem alterar cotas e MCPs. Sem executável, o seletor e os atalhos ignoram os favoritos do OpenCode.
 
 Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 com `loadSession` e a resposta dos catálogos de modelos e agentes. A rota de limites continua respondendo 404. Nenhum prompt foi enviado. Os detalhes de banco e as contagens da sondagem de 05/12 são referências para os testes.
 
@@ -27,10 +27,18 @@ Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 
 
 ### Etapa 4 — Chat integrado
 
-- Nova conversa e Nova conversa ao lado oferecem o OpenCode quando instalado. O seletor usa só os ícones se faltar espaço. A ação de verificar o executável atualiza a disponibilidade. O compositor mostra o modelo e o agente. A escolha interativa entra na etapa 5.
+- Nova conversa e Nova conversa ao lado oferecem o OpenCode quando instalado. O seletor usa só os ícones se faltar espaço. A ação de verificar o executável atualiza a disponibilidade. O compositor mostra o modelo e o agente.
 - Abrir um rascunho ou ler o histórico não inicia processo de chat. O primeiro envio cria a sessão ou chama `session/load` com replay. Cada conversa tem processo próprio, inclusive em worktrees. O encerramento por ociosidade preserva a transcrição.
 - O chat recebe texto, raciocínio, imagens, ferramentas, permissões, título e comandos do diretório. O cabeçalho separa os tokens do turno do custo acumulado em USD. O anel indica o contexto usado. O chat mostra a próxima tentativa e a compactação. Texto e ferramentas de sessões-filhas não alteram os indicadores da sessão-pai.
 - `cargo test opencode` inclui os fluxos de criação e reabertura com servidor simulado, as três respostas de permissão e o painel em PT-BR e EN. Os testes com dados reais permanecem somente leitura. A conversa com modelo real no projeto descartável está prevista na etapa 9.
+
+### Etapa 5 — Modelos, esforço e agentes
+
+- `sources/opencode_api.rs` usa `opencode api get` com o cabeçalho `x-opencode-directory`. O compositor consulta o catálogo em segundo plano, com cache por executável e diretório efetivo. A validade é de cinco minutos e, em caso de erro, há nova tentativa manual ou automática após 15 segundos. Uma falha ao recarregar mantém o catálogo anterior. As opções da sessão ACP têm prioridade.
+- O seletor agrupa por `providerID` e usa `id` para distinguir variantes rápidas com o mesmo `modelID`. A busca inclui a origem e o identificador. Favoritos usam `opencode:<provider>/<id>`. Os atalhos Ctrl+1 a Ctrl+9 atuam apenas no painel em foco.
+- O controle de esforço aparece quando há variantes. Trocar o modelo limpa o esforço anterior. Planejar guarda o agente anterior e só aparece se houver `plan` e outro agente. Em painéis estreitos fica dentro da lista de agentes.
+- Os padrões salvos valem para novas conversas. Reabrir uma conversa respeita o estado do servidor. Uma mudança durante o turno fica para a próxima mensagem, com confirmação sequencial pelo ACP.
+- Em 12/12/2026 a consulta local retornou 162 modelos e dois agentes visíveis no diretório do Prumo. `cargo test dados_reais_opencode_catalogo -- --ignored --nocapture` repete a leitura sem enviar prompts. Os testes automatizados do seletor usam dados simulados.
 
 ### Mudanças desde o plano original
 
@@ -97,7 +105,7 @@ Sondagens de leitura em **05/12/2026**, com `opencode v2.0.28` no Windows, mais 
 
 ### API local e catálogos
 
-- `opencode api get /api/model` devolve 154 modelos; `/api/agent`, `/api/mcp` e `/api/integration` também respondem no serviço de fundo.
+- `opencode api get /api/model` devolveu 154 modelos na sondagem original; `/api/agent`, `/api/mcp` e `/api/integration` também respondem no serviço de fundo.
 - `opencode api --standalone` devolveu catálogos vazios nas sondagens; usar o serviço de fundo com `x-opencode-directory`.
 - `GET /api/experimental/usage/limits` responde **404** no `v2.0.28`. Se uma versão futura oferecer essa rota, validar o formato antes de aceitar os seguintes campos candidatos:
   - `go.rolling`, `go.weekly`, `go.monthly`: `percent`, `limited`, `resetsAt`;

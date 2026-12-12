@@ -1,0 +1,16 @@
+{
+  "models": {"data": [
+    {"id":"texto-fast","modelID":"texto","name":"Texto rápido","providerID":"local","enabled":true,"variants":[{"id":"low"},{"id":"high"},{"id":"high"}]},
+    {"id":"texto","providerID":"local","enabled":true,"variants":[]},
+    {"id":"org/texto","providerID":"outro","enabled":true,"variants":[{"id":"thinking"}]},
+    {"id":"inativo","providerID":"local","enabled":false},
+    {"id":"texto","providerID":"local","enabled":true}
+  ]},
+  "agents": {"data": [
+    {"id":"build","name":"Build","mode":"primary"},
+    {"id":"plan","mode":"primary"},
+    {"id":"revisor","mode":"all"},
+    {"id":"interno","mode":"primary","hidden":true},
+    {"id":"filho","mode":"subagent"}
+  ]}
+}

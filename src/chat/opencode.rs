@@ -10,6 +10,7 @@ pub struct LiveStats {
     pub cost_usd: Option<f64>,
     pub tokens: Option<(u64, u64, u64)>,
     pub retry: Option<(u64, String)>,
+    pub active_effort: Option<String>,
 }
 
 fn profile(binary: Option<&Path>) -> anyhow::Result<Profile> {
@@ -29,9 +30,13 @@ pub fn session(
         cwd,
         session_id: id.into(),
         is_new,
-        model: config.opencode_model.clone(),
-        effort: config.opencode_effort.clone(),
-        mode: config.opencode_agent.clone().unwrap_or_default(),
+        model: config.opencode_model.clone().filter(|_| is_new),
+        effort: config.opencode_effort.clone().filter(|_| is_new),
+        mode: config
+            .opencode_agent
+            .clone()
+            .filter(|_| is_new)
+            .unwrap_or_default(),
         mcp_disabled: vec![],
         mcp_enabled: vec![],
         agy_account: None,

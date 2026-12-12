@@ -312,6 +312,12 @@ impl AcpBackend {
             }
         }
         self.phase = Phase::Ready;
+        if matches!(self.profile, Profile::Opencode { .. })
+            && !self.settings_dirty
+            && !self.mode.is_empty()
+        {
+            out.push(BackendEvent::ModeChanged(self.mode.clone()));
+        }
         if is_load {
             if self.items.is_empty()
                 && !self.fallback_items.is_empty()

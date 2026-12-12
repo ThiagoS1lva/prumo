@@ -96,6 +96,7 @@ pub struct AcpBackend {
     skip_permissions: bool,
     /// Entrar ou sair do Acesso total (`bypassPermissions`) exige reabrir o processo.
     restart_pending: bool,
+    settings_dirty: bool,
     process: Option<AcpProcess>,
     phase: Phase,
     /// Prompt aguardando o fim do handshake (`initialize` + `session/new` ou `session/load`).
@@ -187,6 +188,7 @@ impl AcpBackend {
             skip_permissions: profile.skip(&mode),
             mode,
             restart_pending: false,
+            settings_dirty: false,
             process: None,
             phase: Phase::Idle,
             pending_prompt: None,
@@ -330,6 +332,7 @@ impl AcpBackend {
             && !options.iter().any(|o| o.id == "effort")
         {
             self.efforts.clear();
+            self.stats.active_effort = None;
         }
         for opt in options {
             match opt.id.as_str() {
@@ -342,12 +345,20 @@ impl AcpBackend {
                     }
                 }
                 id if id == self.profile.effort_id() => {
+                    self.stats.active_effort =
+                        Some(opt.current_value).filter(|v| !v.is_empty() && v != "default");
                     if !opt.options.is_empty() || self.provider() == Provider::Opencode {
                         self.efforts = opt.options;
                     }
                 }
                 "mode" if !self.skip_permissions && !opt.current_value.is_empty() => {
                     self.agents = opt.options;
+                    if self.provider() == Provider::Opencode
+                        && (self.settings_dirty
+                            || (self.phase != Phase::Ready && !self.mode.is_empty()))
+                    {
+                        continue;
+                    }
                     let mapped = self.profile.local_mode(&opt.current_value);
                     self.mode = mapped.clone();
                     out.push(BackendEvent::ModeChanged(mapped));
@@ -521,7 +532,12 @@ impl AcpBackend {
             }
             Update::OpenCode(value) => self.opencode_update(&value, out),
             Update::Title(title) => out.push(BackendEvent::Title(title)),
-            Update::Mode(mode) if !self.skip_permissions => {
+            Update::Mode(mode)
+                if !self.skip_permissions
+                    && !(self.provider() == Provider::Opencode
+                        && (self.settings_dirty
+                            || (self.phase != Phase::Ready && !self.mode.is_empty()))) =>
+            {
                 let mapped = self.profile.local_mode(&mode);
                 self.mode = mapped.clone();
                 out.push(BackendEvent::ModeChanged(mapped));
@@ -599,13 +615,7 @@ impl AcpBackend {
                         out.push(BackendEvent::SessionId(sid.to_string()));
                     }
                     if let Some(opts) = res.get("configOptions") {
-                        let requested = self.mode.clone();
                         self.apply_config_options(parse_config_options(opts), out);
-                        if self.provider() == Provider::Opencode
-                            && self.profile.wire_mode(&requested).is_some()
-                        {
-                            self.mode = requested;
-                        }
                     }
                 }
                 self.queue_settings();

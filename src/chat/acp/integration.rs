@@ -76,7 +76,11 @@ fn servidor_acp() {
                     reply(id, json!({}));
                     continue;
                 }
-                let opening = scenario.strip_prefix("chat-").unwrap_or(&scenario);
+                let opening = if scenario == "switch" {
+                    "new"
+                } else {
+                    scenario.strip_prefix("chat-").unwrap_or(&scenario)
+                };
                 assert_eq!(method, format!("session/{opening}"));
                 assert!(std::path::Path::new(params["cwd"].as_str().unwrap()).is_absolute());
                 assert_eq!(params["mcpServers"], json!([]));
@@ -113,11 +117,25 @@ fn servidor_acp() {
                     );
                     return;
                 }
-                assert_eq!(params["modeId"], "revisor");
+                if scenario != "switch" {
+                    assert_eq!(params["modeId"], "revisor");
+                }
                 options.push((json!("mode"), params["modeId"].clone()));
                 reply(id, json!({}));
             }
             "session/prompt" => {
+                if scenario == "switch" && !turn.is_null() {
+                    assert_eq!(
+                        &options[3..],
+                        &[
+                            (json!("model"), json!("local/novo")),
+                            (json!("effort"), json!("default")),
+                            (json!("mode"), json!("plan"))
+                        ]
+                    );
+                    reply(id, json!({"stopReason":"end_turn"}));
+                    continue;
+                }
                 assert_eq!(
                     options,
                     vec![
@@ -147,7 +165,9 @@ fn servidor_acp() {
                 assert_eq!(params["sessionId"], "sessao-teste");
                 assert!(!turn.is_null());
                 reply(&turn, json!({"stopReason":"cancelled"}));
-                return;
+                if scenario != "switch" {
+                    return;
+                }
             }
             other => panic!("Método inesperado: {other}"),
         }
@@ -506,4 +526,36 @@ fn opencode_chat_completo_novo_e_reaberto() {
         chat.reap_idle(Duration::ZERO);
         assert!(!chat.uses_working_directory());
     }
+}
+
+#[test]
+fn opencode_muda_modelo_variante_e_agente_no_proximo_turno() {
+    let mut b = backend(true);
+    let ctx = egui::Context::default();
+    b.start_process(command("switch"), &ctx).unwrap();
+    let mut config = cfg(true);
+    b.set_resources(vec![acp_protocol::TextResource {
+        uri: "file:///exemplo.txt".into(),
+        mime: "text/plain".into(),
+        text: "contexto".into(),
+    }])
+    .unwrap();
+    b.send_turn("pergunta", &[tests::png_minimo()], &config, &ctx)
+        .unwrap();
+    wait_for(&mut b, |e| matches!(e, BackendEvent::StreamingDelta(_)));
+    config.model = Some("local/novo".into());
+    config.effort = Some("default".into());
+    config.mode = "plan".into();
+    config.is_new = false;
+    b.set_model_effort(config.model.as_deref(), config.effort.as_deref(), true);
+    b.set_mode("plan", true);
+    assert!(b.settings_dirty);
+    assert_eq!(b.mode, "revisor");
+    assert_eq!(b.model.as_deref(), Some("local/exemplo"));
+    b.interrupt();
+    wait_for(&mut b, |e| matches!(e, BackendEvent::TurnDone { .. }));
+    b.send_turn("segunda", &[], &config, &ctx).unwrap();
+    wait_for(&mut b, |e| matches!(e, BackendEvent::TurnDone { .. }));
+    assert_eq!(b.mode, "plan");
+    assert!(!b.settings_dirty);
 }
