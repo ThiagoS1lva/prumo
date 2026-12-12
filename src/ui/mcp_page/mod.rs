@@ -3,6 +3,7 @@
 
 mod editor;
 mod list;
+mod save;
 mod state;
 
 use std::path::PathBuf;
