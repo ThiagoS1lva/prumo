@@ -376,7 +376,7 @@ fn body(
     ui.spacing_mut().item_spacing.y = 14.0;
     stat_cards(ui, s, lang);
     card(ui, |ui| {
-        chart_header(ui, query, accent, lang);
+        chart_header(ui, query, (accent, s.previous_is_complete), lang);
         ui.add_space(10.0);
         if s.is_empty() {
             let msg = if loading {
@@ -397,9 +397,11 @@ fn body(
                 style::TEXT_MUTED,
             );
         } else {
+            let previous = (query.compare_previous && s.previous_is_complete)
+                .then_some(s.previous_buckets.as_slice());
             chart::stacked_bars(
                 ui,
-                &s.buckets,
+                (&s.buckets, previous),
                 query.granularity,
                 accent,
                 query.hide_cache_read,
@@ -474,7 +476,14 @@ pub(super) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
-fn chart_header(ui: &mut Ui, query: &mut Query, accent: Color32, lang: Language) {
+/// Título, "Tudo / Sem cache lido", o botão "Período anterior" (só com histórico que cubra o
+/// período anterior) e a legenda.
+fn chart_header(
+    ui: &mut Ui,
+    query: &mut Query,
+    (accent, can_compare): (Color32, bool),
+    lang: Language,
+) {
     ui.horizontal(|ui| {
         let title = match query.granularity {
             Granularity::Hour => lang.t("Tokens por hora", "Tokens per hour"),
@@ -496,6 +505,23 @@ fn chart_header(ui: &mut Ui, query: &mut Query, accent: Color32, lang: Language)
                 }
             }
         });
+        let comparing = query.compare_previous && can_compare;
+        let resp = ui
+            .add_enabled_ui(can_compare, |ui| {
+                seg_group(ui, |ui| {
+                    let label = lang.t("Período anterior", "Previous period");
+                    if style::segment(ui, label, comparing).clicked() {
+                        query.compare_previous = !query.compare_previous;
+                    }
+                })
+            })
+            .response;
+        if !can_compare {
+            resp.on_disabled_hover_text(lang.t(
+                "Sem histórico do período anterior",
+                "No history for the previous period",
+            ));
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             let items = [
@@ -508,6 +534,20 @@ fn chart_header(ui: &mut Ui, query: &mut Query, accent: Color32, lang: Language)
                 ui.label(RichText::new(name).size(11.5).color(style::TEXT_SECONDARY));
                 let (sq, _) = ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
                 ui.painter().rect_filled(sq, CornerRadius::same(2), color);
+            }
+            if comparing {
+                ui.label(
+                    RichText::new(lang.t("Período anterior", "Previous period"))
+                        .size(11.5)
+                        .color(style::TEXT_SECONDARY),
+                );
+                let (line, _) = ui.allocate_exact_size(Vec2::new(14.0, 9.0), Sense::hover());
+                ui.painter().extend(egui::Shape::dashed_line(
+                    &[line.left_center(), line.right_center()],
+                    Stroke::new(1.5, chart::previous_color()),
+                    4.0,
+                    3.0,
+                ));
             }
         });
     });

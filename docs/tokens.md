@@ -39,7 +39,7 @@ Nunca ler `auth.json`, `.credentials.json` ou tokens OAuth.
 
 - Fatias 1 a 5 prontas (dados, agregador, Codex, modal com gráfico, cartões e filtros). O modal abre pelo botão **Uso** do bloco de cotas da sidebar (seção 6.8 do `DESIGN.md`).
 - Fatia 6 pronta: mapa de calor, quebra por projeto/modelo/agente e ranking de conversas.
-- Fatia 7 pronta: projeção da cota semanal (`pace::project`), dia mais pesado e exportação CSV. A comparação entre períodos ficou como a variação nos cartões de total; sobrepor o período anterior ao gráfico está em "Depois" do `PLANO.md`.
+- Fatia 7 pronta: projeção da cota semanal (`pace::project`), dia mais pesado e exportação CSV. A comparação entre períodos ficou como a variação nos cartões de total; a sobreposição do período anterior ao gráfico (botão "Período anterior", linha tracejada) entrou em 12/12/2026.
 - A projeção também cobre o Antigravity: uma linha por grupo de cota (ex.: "Gemini · Semanal"), com o dia mais pesado quando há tokens para aquele grupo.
 - O [preço de referência do Gemini](https://ai.google.dev/gemini-api/docs/pricing) inclui raciocínio na saída e cobre a leitura do cache. O custo usa a tarifa de texto, com aliases explícitos para variantes internas de Flash, Neon e Hydrogen. Armazenamento do cache e chamadas de ferramentas ficam fora do cálculo.
 - Fatia 8 (índice em disco): dispensada; o cálculo roda em cache por minuto sobre ~8 mil eventos.

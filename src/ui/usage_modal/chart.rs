@@ -14,6 +14,10 @@ use crate::usage_stats::{Bucket, Granularity};
 pub const CACHE_READ: Color32 = Color32::from_rgb(0x34, 0x34, 0x3A);
 pub const CACHE_WRITE: Color32 = Color32::from_rgb(0x5A, 0x5A, 0x60);
 pub const INPUT: Color32 = style::TEXT_SECONDARY;
+/// Linha tracejada do período anterior.
+pub fn previous_color() -> Color32 {
+    style::with_alpha(style::TEXT_PRIMARY, 0.55)
+}
 
 const LEFT: f32 = 52.0;
 const BOTTOM: f32 = 22.0;
@@ -96,10 +100,43 @@ fn segments(b: &Bucket, accent: Color32, lang: Language) -> [(&'static str, Colo
     ]
 }
 
-/// Desenha as barras; passar o mouse destaca uma coluna e abre o detalhe.
+/// Maior altura a desenhar, contando a linha do período anterior (só as barras que aparecem).
+fn drawn_max(buckets: &[Bucket], previous: Option<&[Bucket]>, hide_cache_read: bool) -> u64 {
+    buckets
+        .iter()
+        .chain(previous.unwrap_or_default().iter().take(buckets.len()))
+        .map(|b| drawn_total(b, hide_cache_read))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Ponto da linha do período anterior em cada barra: a barra `i` anterior sobre a barra `i` atual.
+fn previous_points(
+    previous: &[Bucket],
+    count: usize,
+    hide_cache_read: bool,
+    (plot, axis_max): (Rect, f64),
+) -> Vec<egui::Pos2> {
+    let slot = plot.width() / count.max(1) as f32;
+    previous
+        .iter()
+        .take(count)
+        .enumerate()
+        .map(|(i, b)| {
+            let value = drawn_total(b, hide_cache_read) as f32 / axis_max as f32;
+            pos2(
+                plot.left() + slot * (i as f32 + 0.5),
+                plot.bottom() - plot.height() * value,
+            )
+        })
+        .collect()
+}
+
+/// Desenha as barras (e, com `previous`, a linha do período anterior); passar o mouse destaca uma
+/// coluna e abre o detalhe.
 pub fn stacked_bars(
     ui: &mut Ui,
-    buckets: &[Bucket],
+    (buckets, previous): (&[Bucket], Option<&[Bucket]>),
     granularity: Granularity,
     accent: Color32,
     hide_cache_read: bool,
@@ -115,11 +152,7 @@ pub fn stacked_bars(
         pos2(rect.left() + LEFT, rect.top() + TOP),
         pos2(rect.right(), rect.bottom() - BOTTOM),
     );
-    let max = buckets
-        .iter()
-        .map(|b| drawn_total(b, hide_cache_read))
-        .max()
-        .unwrap_or(0);
+    let max = drawn_max(buckets, previous, hide_cache_read);
     let (axis_max, step) = nice_axis(max as f64);
 
     let mono = FontId::monospace(10.5);
@@ -199,6 +232,19 @@ pub fn stacked_bars(
         }
     }
 
+    if let Some(previous) = previous {
+        let points = previous_points(previous, n, hide_cache_read, (plot, axis_max));
+        painter.extend(egui::Shape::dashed_line(
+            &points,
+            Stroke::new(1.5, previous_color()),
+            4.0,
+            3.0,
+        ));
+        for p in points {
+            painter.circle_filled(p, 2.5, previous_color());
+        }
+    }
+
     let every = label_step(n, granularity);
     for (i, bucket) in buckets.iter().enumerate().filter(|(i, _)| i % every == 0) {
         painter.text(
@@ -211,15 +257,22 @@ pub fn stacked_bars(
     }
 
     if let (Some(i), Some(pointer)) = (hovered, resp.hover_pos()) {
-        tooltip(ui, resp.id, pointer, &buckets[i], granularity, accent, lang);
+        let before = previous.and_then(|p| p.get(i));
+        tooltip(
+            ui,
+            (resp.id, pointer),
+            (&buckets[i], before),
+            granularity,
+            accent,
+            lang,
+        );
     }
 }
 
 fn tooltip(
     ui: &Ui,
-    id: egui::Id,
-    pointer: egui::Pos2,
-    bucket: &Bucket,
+    (id, pointer): (egui::Id, egui::Pos2),
+    (bucket, before): (&Bucket, Option<&Bucket>),
     granularity: Granularity,
     accent: Color32,
     lang: Language,
@@ -277,6 +330,24 @@ fn tooltip(
                             &crate::ui::widgets::usd(bucket.sum.usd),
                         );
                     }
+                    if let Some(before) = before {
+                        ui.add_space(3.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} · {}",
+                                lang.t("Período anterior", "Previous period"),
+                                tooltip_title(before.start, granularity, lang),
+                            ))
+                            .size(11.5)
+                            .color(style::TEXT_MUTED),
+                        );
+                        tooltip_row(
+                            ui,
+                            Some(previous_color()),
+                            "Total",
+                            &fmt::tokens_for(lang, before.sum.tokens.total()),
+                        );
+                    }
                 });
         });
 }
@@ -313,6 +384,73 @@ mod tests {
         assert_eq!(nice_axis(13_000_000.0), (20_000_000.0, 5_000_000.0));
         assert_eq!(nice_axis(100.0), (100.0, 25.0));
         assert_eq!(nice_axis(101.0), (200.0, 50.0));
+    }
+
+    fn barra(cache_read: u64, output: u64) -> Bucket {
+        use crate::model::Tokens;
+        use crate::usage_stats::Sum;
+        Bucket {
+            start: chrono::NaiveDate::from_ymd_opt(2026, 11, 20)
+                .unwrap()
+                .and_hms_opt(0, 0, 0)
+                .unwrap(),
+            sum: Sum {
+                tokens: Tokens {
+                    cache_read,
+                    output,
+                    ..Tokens::default()
+                },
+                ..Sum::default()
+            },
+        }
+    }
+
+    #[test]
+    fn linha_do_periodo_anterior_alinha_com_as_barras() {
+        let plot = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 100.0));
+        // Uma barra anterior a mais (ex.: horário de verão) fica de fora.
+        let anteriores = [barra(0, 50), barra(100, 0), barra(0, 100), barra(0, 7)];
+        let pontos = previous_points(&anteriores, 3, false, (plot, 100.0));
+        assert_eq!(
+            pontos,
+            [pos2(50.0, 50.0), pos2(150.0, 0.0), pos2(250.0, 0.0)]
+        );
+        // "Sem cache lido" vale também para a linha.
+        let pontos = previous_points(&anteriores, 3, true, (plot, 100.0));
+        assert_eq!(pontos[1], pos2(150.0, 100.0));
+    }
+
+    #[test]
+    fn eixo_cobre_o_periodo_anterior_e_o_popover_abre_sem_panico() {
+        let atuais = [barra(0, 10), barra(0, 20)];
+        let anteriores = [barra(0, 400), barra(0, 5)];
+        let ctx = egui::Context::default();
+        let pos = pos2(200.0, 100.0);
+        for events in [vec![egui::Event::PointerMoved(pos)], Vec::new()] {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                stacked_bars(
+                    ui,
+                    (&atuais, Some(&anteriores)),
+                    Granularity::Day,
+                    style::PRUMO,
+                    false,
+                    230.0,
+                    Language::PtBr,
+                );
+            });
+            out.textures_delta.clear();
+        }
+        // O pico anterior define o eixo, senão a linha sairia do gráfico; o que passa do número
+        // de barras atuais não conta.
+        assert_eq!(drawn_max(&atuais, Some(&anteriores), false), 400);
+        assert_eq!(drawn_max(&atuais, Some(&anteriores[1..]), false), 20);
+        assert_eq!(drawn_max(&atuais[..1], Some(&anteriores[1..]), false), 10);
+        assert_eq!(drawn_max(&atuais, None, false), 20);
     }
 
     #[test]

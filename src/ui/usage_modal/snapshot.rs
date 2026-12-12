@@ -78,6 +78,8 @@ pub struct Query {
     pub granularity: Granularity,
     /// Esconde o cache lido das barras: ele é a maior parte dos tokens e achata o resto.
     pub hide_cache_read: bool,
+    /// Sobrepõe o período anterior de mesmo tamanho ao gráfico.
+    pub compare_previous: bool,
     /// Quantidade de horas ou dias (conforme a granularidade).
     pub count: u32,
     pub provider: Option<Provider>,
@@ -90,6 +92,7 @@ impl Default for Query {
         Self {
             granularity: Granularity::Day,
             hide_cache_read: false,
+            compare_previous: false,
             count: Granularity::Day.default_count(),
             provider: None,
             project: None,
@@ -131,6 +134,8 @@ impl Query {
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub buckets: Vec<Bucket>,
+    /// Barras do período anterior de mesmo tamanho, na mesma ordem (a primeira sobre a primeira).
+    pub previous_buckets: Vec<Bucket>,
     pub total: Sum,
     pub previous: Sum,
     /// `false` quando o histórico lido não cobre o período anterior inteiro (o Claude Code apaga
@@ -199,6 +204,7 @@ impl Snapshot {
                 })
                 .collect(),
             buckets: bucketize(events, &filter, query.granularity, tz),
+            previous_buckets: bucketize(events, &query.filter(pfrom, pto), query.granularity, tz),
             total: total(events, &filter),
             previous: total(events, &query.filter(pfrom, pto)),
             previous_is_complete: history_covers(events, &filter, pfrom),
@@ -302,6 +308,13 @@ mod tests {
         assert_eq!(s.buckets.len(), 2);
         assert_eq!(s.total.tokens.output, 150);
         assert_eq!(s.previous.tokens.output, 30);
+        // As barras anteriores alinham com as atuais: 17/11 cai na primeira (18/11 na segunda).
+        let anteriores: Vec<u64> = s
+            .previous_buckets
+            .iter()
+            .map(|b| b.sum.tokens.output)
+            .collect();
+        assert_eq!(anteriores, [30, 0]);
     }
 
     #[test]
