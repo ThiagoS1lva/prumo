@@ -88,15 +88,35 @@ fn opencode_mcp_le_servidores_validos_e_marca_campos_extras() {
 fn opencode_mcp_descobre_global_e_projeto_com_precedencia() {
     let temp = Temp::new("descobre");
     let global = temp.0.join("global");
-    let project = temp.0.join("projeto");
+    let parent = temp.0.join("pai");
+    let project = parent.join("projeto");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(project.join(".opencode")).unwrap();
+    std::fs::create_dir_all(parent.join(".opencode")).unwrap();
     let one = |name: &str, url: &str| {
         json!({ "mcp": { "servers": { name: { "type": "remote", "url": url } } } }).to_string()
     };
+    // O `config.json` antigo não é lido pela v2.
     std::fs::write(
         global.join("config.json"),
-        one("a", "https://velho.invalid"),
+        one("velho", "https://velho.invalid"),
+    )
+    .unwrap();
+    // Pastas acima do projeto também valem: o arquivo direto do pai perde para o do projeto,
+    // e qualquer `.opencode` vale mais que um arquivo direto.
+    std::fs::write(
+        parent.join("opencode.json"),
+        one("do-pai", "https://pai.invalid"),
+    )
+    .unwrap();
+    std::fs::write(
+        parent.join(".opencode/opencode.json"),
+        one("b", "https://pai-oculto.invalid"),
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("opencode.jsonc"),
+        one("b", "https://direto.invalid"),
     )
     .unwrap();
     std::fs::write(global.join("opencode.jsonc"), CONFIG).unwrap();
@@ -115,13 +135,19 @@ fn opencode_mcp_descobre_global_e_projeto_com_precedencia() {
         .collect();
     assert_eq!(
         global_a,
-        ["a", "docs-exemplo", "banco-exemplo", "antigo", "com-extra"]
+        ["docs-exemplo", "banco-exemplo", "antigo", "com-extra"]
     );
-    let project_a = servers
-        .iter()
-        .find(|s| s.scope == McpScope::Project)
-        .unwrap();
-    assert_eq!(project_a.transport, http("https://projeto.invalid"));
+    let project_one = |name: &str| {
+        servers
+            .iter()
+            .find(|s| s.scope == McpScope::Project && s.name == name)
+            .unwrap()
+            .transport
+            .clone()
+    };
+    assert_eq!(project_one("a"), http("https://projeto.invalid"));
+    assert_eq!(project_one("do-pai"), http("https://pai.invalid"));
+    assert_eq!(project_one("b"), http("https://pai-oculto.invalid"));
     assert!(servers.iter().all(|s| s.provider == Provider::Opencode));
     let banco = servers.iter().find(|s| s.name == "banco-exemplo").unwrap();
     assert_eq!(banco.status, McpStatus::Disabled);

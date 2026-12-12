@@ -59,7 +59,7 @@ Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 
 
 ### Etapa 8 — MCPs
 
-- `sources/mcp/opencode.rs` lê `mcp.servers` em `~/.config/opencode/{config.json,opencode.json,opencode.jsonc}` e em `<projeto>/{opencode.json,opencode.jsonc}` e `.opencode/`. Em nomes repetidos vale o arquivo de maior precedência. Nomes direto em `mcp` (formato antigo) são ignorados, como no v2: nesta máquina, os cinco servidores do `config.json` antigo não aparecem no `opencode mcp list`.
+- `sources/mcp/opencode.rs` lê `mcp.servers` em `~/.config/opencode/{opencode.json,opencode.jsonc}` e, como o OpenCode, em cada pasta da raiz do disco até o projeto: primeiro os `opencode.json(c)` diretos, do mais distante ao mais próximo, depois os de `.opencode/` na mesma ordem (qualquer `.opencode` vale mais que um arquivo direto). Em nomes repetidos vale o arquivo de maior precedência. Conferido com `opencode debug config` em 12/12: o `config.json` da pasta global não é lido, e `XDG_CONFIG_HOME`, `OPENCODE_CONFIG` e `OPENCODE_CONFIG_DIR` não mudam as fontes na v2.0.28. O `opencode mcp add` sem `--global` grava no `opencode.json` da própria pasta. Nomes direto em `mcp` (formato antigo) são ignorados, como no v2: nesta máquina, os cinco servidores do `config.json` antigo não aparecem no `opencode mcp list`.
 - O status vem do `GET /api/mcp` (`connected`, `pending`, `disabled`, `failed` com `error`, `needs_auth`). **A primeira consulta de um diretório volta com `data: []`** enquanto o serviço sobe os MCPs; a página tenta de novo depois de 3 s. O reload é `POST /api/location/reload`.
 - Adicionar usa `opencode mcp add [--global] [--env k=v | --url u --header k=v] <nome> [-- comando...]`. Testado numa pasta temporária: ele **sobrescreve um nome existente sem avisar**, preserva os comentários do `.jsonc` e grava no `opencode.jsonc` quando ele existe. O Prumo relê a configuração antes (nome existente é recusado) e depois (o servidor precisa estar lá).
 - Ligar, desligar, editar e remover editam o JSONC com `sources/jsonc.rs`, que guarda a posição de cada valor e troca só o trecho do servidor. A edição é recusada se o arquivo não tem mais o servidor como a página o mostrou ("recarregue a lista"); há cópia em `%LOCALAPPDATA%\prumo\mcp\backup`, escrita por temporário, releitura e volta ao conteúdo anterior se ela falhar. A validação confere `$schema`, o efeito pedido e que o resto do arquivo não mudou. Desligar grava `disabled: true`; ligar troca `disabled` para `false` e um `enabled: false` antigo para `true`.
@@ -333,7 +333,6 @@ Até a etapa 3, usar apenas leituras e testes locais. A partir da 4, os testes m
 - MCP por sessão (`mcpServers`) para overrides temporários.
 - Revisão dedicada dos estados vazios e de erro do OpenCode (a etapa 9 cobriu o cartão, os resumos do histórico e a conversa real).
 - MCPs do OpenCode na sincronização automática entre agentes (`mcp_sync`/`mcp_apply`), com prévia e reversão testadas com o quarto destino.
-- Configuração do OpenCode em pastas acima do projeto (até a raiz do Git) e pelas variáveis `OPENCODE_CONFIG`/`OPENCODE_CONFIG_DIR`; hoje o Prumo lê só a pasta do projeto e a global.
 - Login OAuth de MCP dentro do Prumo, em vez de console.
 - `session/resume` sem replay para retomar conversas longas mais rápido.
 - Suporte a `compaction_update` completo e resumo da compactação no painel.

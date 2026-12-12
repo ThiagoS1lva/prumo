@@ -33,11 +33,10 @@ const KNOWN_FIELDS: [&str; 7] = [
     "enabled",
 ];
 
-/// `~/.config/opencode` (ou `$XDG_CONFIG_HOME/opencode`), como o `opencode debug paths` mostra.
+/// `~/.config/opencode`. No Windows o carregador da v2.0.28 lê essa pasta mesmo com
+/// `XDG_CONFIG_HOME` definido (o `opencode debug config` lista as fontes), e ignora as variáveis
+/// `OPENCODE_CONFIG`/`OPENCODE_CONFIG_DIR`.
 pub fn global_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(dir).join("opencode"));
-    }
     Some(
         directories::BaseDirs::new()?
             .home_dir()
@@ -46,29 +45,35 @@ pub fn global_dir() -> Option<PathBuf> {
     )
 }
 
-/// Arquivos de um escopo, do de menor para o de maior precedência.
+const FILE_NAMES: [&str; 2] = ["opencode.json", "opencode.jsonc"];
+
+/// Arquivos de um escopo, do de menor para o de maior precedência. O `config.json` antigo da
+/// pasta global não é lido pela v2.
 pub fn config_files(scope: McpScope, global: Option<&Path>, cwd: Option<&Path>) -> Vec<PathBuf> {
     match scope {
         McpScope::User => global
-            .map(|dir| {
-                ["config.json", "opencode.json", "opencode.jsonc"]
-                    .map(|f| dir.join(f))
-                    .to_vec()
-            })
+            .map(|dir| FILE_NAMES.map(|f| dir.join(f)).to_vec())
             .unwrap_or_default(),
-        McpScope::Project => cwd
-            .map(|dir| {
-                let hidden = dir.join(".opencode");
-                vec![
-                    dir.join("opencode.json"),
-                    dir.join("opencode.jsonc"),
-                    hidden.join("opencode.json"),
-                    hidden.join("opencode.jsonc"),
-                ]
-            })
-            .unwrap_or_default(),
+        McpScope::Project => cwd.map(project_files).unwrap_or_default(),
         McpScope::Local => Vec::new(),
     }
+}
+
+/// Como o OpenCode: da raiz do disco até a pasta, primeiro os `opencode.json(c)` diretos e
+/// depois os de `.opencode/` (qualquer `.opencode` vale mais que um arquivo direto).
+fn project_files(cwd: &Path) -> Vec<PathBuf> {
+    // Nos testes, só as pastas dentro do temporário: nada da máquina entra no resultado.
+    let temp = std::env::temp_dir();
+    let mut dirs: Vec<&Path> = cwd
+        .ancestors()
+        .take_while(|d| !cfg!(test) || (d.starts_with(&temp) && *d != temp))
+        .collect();
+    dirs.reverse();
+    let direct = dirs.iter().flat_map(|d| FILE_NAMES.map(|f| d.join(f)));
+    let hidden = dirs
+        .iter()
+        .flat_map(|d| FILE_NAMES.map(|f| d.join(".opencode").join(f)));
+    direct.chain(hidden).collect()
 }
 
 /// Um servidor como está no arquivo.
