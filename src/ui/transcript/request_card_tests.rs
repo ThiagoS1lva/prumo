@@ -237,6 +237,17 @@ fn formulario_mcp_so_envia_com_o_obrigatorio() {
         form.content().unwrap(),
         serde_json::json!({"projeto": "blog", "publico": true})
     );
+
+    // Sem servidor, a pergunta é do próprio agente (o `question` do OpenCode).
+    approval.detail.clear();
+    let mut h = CardHarness::new();
+    h.frame(&mut approval, vec![]);
+    h.frame(&mut approval, vec![]);
+    assert!(
+        h.texts
+            .iter()
+            .any(|(t, _)| t == "O Claude pede informações")
+    );
 }
 
 #[test]

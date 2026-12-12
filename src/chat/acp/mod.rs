@@ -1,6 +1,7 @@
 //! Cliente ACP compartilhado por Antigravity e OpenCode.
 
 mod backend;
+mod elicitation;
 mod events;
 #[cfg(test)]
 mod integration;
@@ -19,7 +20,7 @@ use std::time::Instant;
 
 use anyhow::Context;
 use eframe::egui;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::acp_protocol::{
     self, ConfigOption, Message, PermissionRequest, ToolCall, Update, parse_config_options,
@@ -125,6 +126,8 @@ pub struct AcpBackend {
     /// devolve o texto); chegam depois do `HistoryLoaded`.
     history_images: Option<std::sync::mpsc::Receiver<Vec<Vec<Attachment>>>>,
     pending_approvals: HashMap<String, PendingApproval>,
+    /// Perguntas em formulário (`elicitation/create`) esperando resposta: id do cartão → id RPC.
+    pending_elicitations: HashMap<String, Value>,
     /// Lista dinâmica de modelos-base e níveis de raciocínio vinda de `configOptions`.
     models: Vec<(String, String)>,
     efforts: Vec<(String, String)>,
@@ -209,6 +212,7 @@ impl AcpBackend {
             chunk_images: Vec::new(),
             history_images: None,
             pending_approvals: HashMap::new(),
+            pending_elicitations: HashMap::new(),
             models: profile
                 .models()
                 .iter()
@@ -430,17 +434,10 @@ impl AcpBackend {
                     detail: Some(format!("{method}: o Prumo recusou este pedido.")),
                 });
                 if let Some(p) = &mut self.process {
-                    let line = if matches!(self.profile, Profile::Opencode { .. })
-                        && method == "elicitation/create"
-                    {
-                        // Até o cartão da etapa 9, nunca aceitar ou inventar respostas.
-                        json!({"jsonrpc":"2.0","id":id,"result":{"action":"cancel"}}).to_string()
-                    } else {
-                        acp_protocol::method_not_found(&id, &method)
-                    };
-                    let _ = p.send_raw(&line);
+                    let _ = p.send_raw(&acp_protocol::method_not_found(&id, &method));
                 }
             }
+            Message::Elicitation { id, params } => self.handle_elicitation(id, &params, out),
             Message::PermissionRequest(req) => self.handle_permission(req, out),
             Message::Update(upd) => self.handle_update(upd, out),
             Message::Response { id, result, error } => self.handle_response(id, result, error, out),
@@ -652,6 +649,7 @@ impl AcpBackend {
                     ))
                 });
                 self.pending_approvals.clear();
+                self.pending_elicitations.clear();
                 self.flush_chunk(out);
                 let prompt = self.last_prompt.take();
                 if let Some(err) = error {

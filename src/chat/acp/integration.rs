@@ -1,6 +1,7 @@
 //! Servidor ACP simulado em outro processo, sem CLI instalado ou chamadas de modelo.
 use super::*;
 use crate::chat::backend::SessionConfig;
+use serde_json::json;
 use std::io::{self, Write};
 use std::process::Command;
 use std::time::Duration;
@@ -82,7 +83,7 @@ fn servidor_acp() {
                     reply(id, json!({}));
                     continue;
                 }
-                let opening = if scenario == "switch" {
+                let opening = if scenario == "switch" || scenario == "ask" {
                     "new"
                 } else {
                     scenario.strip_prefix("chat-").unwrap_or(&scenario)
@@ -151,6 +152,10 @@ fn servidor_acp() {
                     ]
                 );
                 assert_eq!(params["sessionId"], "sessao-teste");
+                if scenario == "ask" {
+                    ask_reply(id);
+                    return;
+                }
                 if scenario.starts_with("chat-") {
                     chat_reply(id);
                     continue;
@@ -383,6 +388,46 @@ fn configuracao_recusada_descarta_prompt_sem_enviar() {
     ));
 }
 
+/// Três perguntas: a primeira respondida, a segunda recusada e a terceira cancelada pela
+/// interrupção, que chega antes do `session/cancel`.
+fn ask_reply(id: &Value) {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "cor": {"type": "string", "title": "Cor", "enum": ["azul", "verde"]},
+            "cor_custom": {"type": "string", "title": "Outra cor"},
+            "vezes": {"type": "integer", "minimum": 1}
+        },
+        "required": ["cor"]
+    });
+    let read = || {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    for (n, expected) in [
+        json!({"action":"accept","content":{"cor":"verde","vezes":3}}),
+        json!({"action":"decline"}),
+        json!({"action":"cancel"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        println!(
+            "{}",
+            json!({"jsonrpc":"2.0","id":200+n,"method":"elicitation/create","params":{
+                "sessionId":"sessao-teste","mode":"form","message":"Qual cor?","requestedSchema":schema}})
+        );
+        io::stdout().flush().unwrap();
+        let answer = read();
+        assert_eq!(answer["id"], 200 + n);
+        assert_eq!(answer["result"], expected);
+    }
+    let cancel = read();
+    assert_eq!(cancel["method"], "session/cancel");
+    reply(id, json!({"stopReason":"cancelled"}));
+}
+
 fn chat_reply(id: &Value) {
     let update = |u: Value| {
         println!(
@@ -596,4 +641,42 @@ fn opencode_auth_required_guarda_prompt_para_depois_do_login() {
     assert_eq!(text, "pergunta");
     assert!(images.is_empty());
     assert!(b.take_auth_retry().is_none());
+}
+
+#[test]
+fn opencode_pergunta_em_formulario_aceita_recusa_e_cancela() {
+    use crate::chat::backend::Answer;
+    let mut b = backend(true);
+    let ctx = egui::Context::default();
+    b.start_process(command("ask"), &ctx).unwrap();
+    b.send_turn("pergunta", &[], &cfg(true), &ctx).unwrap();
+    let next = |b: &mut AcpBackend| {
+        wait_for(b, |e| matches!(e, BackendEvent::Approval(_)))
+            .into_iter()
+            .find_map(|e| match e {
+                BackendEvent::Approval(a) => Some(a),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let mut first = next(&mut b);
+    assert_eq!(first.summary, "Qual cor?");
+    assert!(first.detail.is_empty());
+    let RequestKind::Form(form) = &mut first.kind else {
+        panic!("esperava formulário");
+    };
+    let names: Vec<&str> = form.fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["cor", "cor_custom", "vezes"]);
+    assert!(form.content().is_err(), "cor é obrigatória");
+    form.fields[0].toggle(1);
+    form.fields[2].text = "3".into();
+    b.answer_approval(first, Answer::Submit);
+
+    let second = next(&mut b);
+    b.answer_approval(second, Answer::Deny);
+
+    let _third = next(&mut b);
+    b.interrupt();
+    wait_for(&mut b, |e| matches!(e, BackendEvent::TurnDone { .. }));
+    assert!(b.pending_elicitations.is_empty());
 }

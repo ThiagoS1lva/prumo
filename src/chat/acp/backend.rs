@@ -120,6 +120,7 @@ impl ChatBackend for AcpBackend {
 
     fn interrupt(&mut self) {
         self.pending_approvals.clear();
+        self.cancel_elicitations();
         if self.pending_prompt.is_some() {
             self.shutdown();
             self.cancelled = true;
@@ -133,6 +134,10 @@ impl ChatBackend for AcpBackend {
     }
 
     fn answer_approval(&mut self, approval: Approval, answer: Answer) {
+        if self.pending_elicitations.contains_key(&approval.id) {
+            self.answer_elicitation(&approval, answer);
+            return;
+        }
         let Some(pending) = self.pending_approvals.remove(&approval.id) else {
             return;
         };
@@ -266,6 +271,7 @@ impl ChatBackend for AcpBackend {
         self.resources.clear();
         self.settings.clear();
         self.pending_approvals.clear();
+        self.pending_elicitations.clear();
         self.chunk_kind = None;
         self.chunk_buf.clear();
         if (self.provider() == Provider::Opencode || self.items.is_empty())

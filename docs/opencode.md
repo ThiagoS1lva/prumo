@@ -14,7 +14,7 @@ Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 
 
 - `chat/opencode.rs` resolve o executável e cria o perfil. `chat/acp/profile.rs` separa argumentos, capacidades, modos e padrões. Contas, bancos, imagens externas e injeção de MCPs do Antigravity ficam restritos ao perfil dele.
 - `chat/acp/sessions.rs` negocia abertura, retomada e listagem paginada. O OpenCode confirma modelo, esforço e agente antes do primeiro prompt. A retomada sem replay exige histórico local completo e suporte do servidor.
-- O cliente anuncia autenticação em terminal, formulários e compactação. O login interativo, a apresentação de compactação e os cartões de formulário pertencem às etapas seguintes. Até lá, perguntas de formulário recebem `cancel`.
+- O cliente anuncia autenticação em terminal, formulários e compactação. O login interativo, a apresentação de compactação e os cartões de formulário pertencem às etapas seguintes (o cartão de formulário entrou na etapa 9).
 - `cargo test chat::acp` usa um servidor simulado por stdio e a captura existente do Antigravity. `cargo test dados_reais_opencode -- --ignored` executa apenas `initialize` e `session/list` no CLI local. A fixture de abertura do OpenCode é sintética. Guardar capturas reais depende de autorização.
 
 ### Histórico e transcrição · etapa 3
@@ -67,6 +67,12 @@ Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 
 - Página: filtro OpenCode e destino no formulário só com o executável; escopo Global ou Projeto (Projeto só com uma conversa de projeto aberta; o "Local" do Claude vira Global no OpenCode); toggle; Autenticar abre `opencode mcp auth <nome>` num console quando o status é `needs_auth`. SSE é recusado.
 - A sincronização automática entre agentes e o hub continuam com os três providers anteriores (veja "Depois").
 - `cargo test dados_reais_opencode_mcp -- --ignored --nocapture` lê a configuração e o status reais e imprime só escopo, transporte e estado.
+
+### Etapa 9 — Perguntas e polimento
+
+- `elicitation/create` com `mode: "form"` vira o mesmo cartão de formulário das elicitações MCP do Claude e do Codex (`chat/form.rs`): texto, número, sim/não, escolha única ou múltipla, obrigatórios e validação. Um campo `<chave>_custom` do schema aparece como o campo de texto que é. Sem nome de servidor, o título é "O OpenCode pede informações".
+- Enviar responde `accept` com o `content` validado; Recusar, `decline`; interromper o turno ou encerrar o processo, `cancel`. Não há botão Cancelar separado: o Esc/Interromper faz esse papel. Outro `mode` recebe `decline`. O cartão não é gravado em `pendentes/` e as respostas não vão para o disco.
+- `cargo test opencode_pergunta` roda as três respostas contra o servidor ACP simulado.
 
 ### Mudanças desde o plano original
 

@@ -16,6 +16,11 @@ pub enum Message {
         error: Option<RpcError>,
     },
     PermissionRequest(PermissionRequest),
+    /// `elicitation/create` (pergunta em formulário do OpenCode): `params` como chegou.
+    Elicitation {
+        id: Value,
+        params: Value,
+    },
     Update(Update),
     /// Pedido JSON-RPC do servidor que o Prumo não implementa (ex.: fs/terminal).
     UnsupportedRequest {
@@ -157,6 +162,10 @@ pub fn parse(line: &str) -> Option<Message> {
                 options,
             }))
         }
+        (Some("elicitation/create"), Some(id)) => Some(Message::Elicitation {
+            id,
+            params: v.get("params").cloned().unwrap_or(Value::Null),
+        }),
         (Some(other), Some(id)) => Some(Message::UnsupportedRequest {
             id,
             method: other.to_string(),
@@ -513,6 +522,15 @@ pub fn permission_cancelled(rpc_id: &Value) -> String {
         }
     })
     .to_string()
+}
+
+/// Resposta a `elicitation/create`: `accept` (com `content`), `decline` ou `cancel`.
+pub fn elicitation_result(rpc_id: &Value, action: &str, content: Option<Value>) -> String {
+    let mut result = json!({ "action": action });
+    if let Some(content) = content {
+        result["content"] = content;
+    }
+    json!({ "jsonrpc": "2.0", "id": rpc_id, "result": result }).to_string()
 }
 
 pub fn method_not_found(rpc_id: &Value, method: &str) -> String {

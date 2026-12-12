@@ -225,11 +225,12 @@ fn title(provider: Provider, approval: &Approval, lang: Language) -> String {
         {
             format!("MCP {} requests information", approval.detail)
         }
+        // Sem servidor: a pergunta é do próprio agente (o `question` do OpenCode).
         (Language::PtBr, RequestKind::Form(_) | RequestKind::Link(_)) => {
-            "Um MCP pede informações".into()
+            format!("O {name} pede informações")
         }
         (Language::En, RequestKind::Form(_) | RequestKind::Link(_)) => {
-            "An MCP requests information".into()
+            format!("{name} requests information")
         }
     }
 }
