@@ -3,6 +3,7 @@
 
 mod editor;
 mod list;
+mod opencode;
 mod save;
 mod state;
 
@@ -80,6 +81,10 @@ impl PrumoApp {
         let cwd = self.active_mcp_cwd();
         self.mcp.language = lang;
         self.mcp.codex_binary = self.config.codex_binary.clone();
+        if self.mcp.opencode_binary != self.opencode_executable {
+            self.mcp.opencode_binary = self.opencode_executable.clone();
+            self.mcp.loaded = false;
+        }
         self.mcp.ensure_loaded(self.selected_cwd(), ctx);
         if self.mcp.sync.stale && self.mcp.busy.is_none() {
             self.mcp.spawn_sync(SyncOp::Refresh, ctx);
@@ -91,8 +96,8 @@ impl PrumoApp {
                 ui,
                 lang.t("Servidores MCP", "MCP Servers"),
                 lang.t(
-                    "Os servidores do Claude, do Antigravity e do Codex, com o projeto da conversa aberta.",
-                    "Servers from Claude, Antigravity, and Codex, including the active conversation's project.",
+                    "Os servidores de cada agente, com o projeto da conversa aberta.",
+                    "Each agent's servers, including the active conversation's project.",
                 ),
             );
             if self.mcp.loading || busy {

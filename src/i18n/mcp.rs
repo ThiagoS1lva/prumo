@@ -95,6 +95,24 @@ pub fn agy_toggled(lang: Language, name: &str, enabled: bool) -> String {
     }
 }
 
+pub fn opencode_toggling(lang: Language, name: &str, enabled: bool) -> String {
+    match (lang, enabled) {
+        (Language::PtBr, true) => format!("Ativando `{name}` no OpenCode..."),
+        (Language::PtBr, false) => format!("Desativando `{name}` no OpenCode..."),
+        (Language::En, true) => format!("Enabling `{name}` in OpenCode..."),
+        (Language::En, false) => format!("Disabling `{name}` in OpenCode..."),
+    }
+}
+
+pub fn opencode_toggled(lang: Language, name: &str, enabled: bool) -> String {
+    match (lang, enabled) {
+        (Language::PtBr, true) => format!("`{name}` ativado no OpenCode."),
+        (Language::PtBr, false) => format!("`{name}` desativado no OpenCode."),
+        (Language::En, true) => format!("`{name}` enabled in OpenCode."),
+        (Language::En, false) => format!("`{name}` disabled in OpenCode."),
+    }
+}
+
 pub fn waiting_claude_auth(lang: Language, name: &str) -> String {
     match lang {
         Language::PtBr => format!("Aguardando autenticação de `{name}`..."),

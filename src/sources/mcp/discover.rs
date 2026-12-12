@@ -50,12 +50,16 @@ fn agy_mcp_cache_dirs() -> Vec<PathBuf> {
     ]
 }
 
-/// Descobre todos os MCPs configurados localmente (os três providers) sem abrir processos.
+/// Descobre todos os MCPs configurados localmente (os quatro providers) sem abrir processos.
 pub fn discover_all_local(cwd: Option<&Path>) -> Vec<McpServer> {
     let mut out = Vec::new();
     out.extend(discover_claude_local(cwd));
     out.extend(discover_agy_local());
     out.extend(discover_codex_local());
+    out.extend(super::opencode::discover(
+        super::opencode::global_dir().as_deref(),
+        cwd,
+    ));
     out.sort_by(|a, b| {
         let rank = |p: Provider| Provider::ALL.iter().position(|x| *x == p);
         rank(a.provider).cmp(&rank(b.provider)).then_with(|| {

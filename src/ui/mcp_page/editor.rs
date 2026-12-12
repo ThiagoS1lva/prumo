@@ -11,7 +11,7 @@ use crate::model::Provider;
 use crate::sources::mcp::{self, McpScope, McpServer, McpTransport};
 use crate::ui::style;
 
-use super::split_args;
+use super::{opencode, split_args};
 
 const COMPUTER_USE_NAME: &str = "windows-mcp";
 const COMPUTER_USE_COMMAND: &str = "uvx";
@@ -45,15 +45,19 @@ impl EditorTarget {
         }
     }
 
-    fn providers(self) -> Vec<Provider> {
+    /// `all` são os providers que a página mostra.
+    fn providers(self, all: &[Provider]) -> Vec<Provider> {
         match self {
             Self::One(provider) => vec![provider],
-            Self::All => Provider::ENABLED.to_vec(),
+            Self::All => all.to_vec(),
         }
     }
 
     fn includes(self, provider: Provider) -> bool {
-        self.providers().contains(&provider)
+        match self {
+            Self::One(one) => one == provider,
+            Self::All => true,
+        }
     }
 }
 
@@ -242,6 +246,8 @@ impl PrumoApp {
         let busy = self.mcp.busy.is_some();
         let mut cancel = false;
         let mut submit: Option<EditorSubmit> = None;
+        let providers = self.mcp.providers();
+        let project = self.mcp.loaded_for_cwd.is_some();
 
         if let Some(ed) = &mut self.mcp.editor {
             let title = if ed.editing.is_some() {
@@ -297,8 +303,9 @@ impl PrumoApp {
                 .show(ui, |ui| {
                     ui.label("Provider");
                     ui.horizontal(|ui| {
-                        for t in Provider::ENABLED
-                            .into_iter()
+                        for t in providers
+                            .iter()
+                            .copied()
                             .map(EditorTarget::One)
                             .chain([EditorTarget::All])
                         {
@@ -327,6 +334,9 @@ impl PrumoApp {
                                 }
                             });
                         ui.end_row();
+                    }
+                    if ed.target == EditorTarget::One(Provider::Opencode) {
+                        opencode_scope_row(ui, &mut ed.scope, project, lang);
                     }
                 });
 
@@ -506,7 +516,7 @@ impl PrumoApp {
                                         Ok(transport) => {
                                             submit = Some((
                                                 vec![(name, transport)],
-                                                ed.target.providers(),
+                                                ed.target.providers(providers),
                                                 ed.scope,
                                                 ed.editing.clone(),
                                             ));
@@ -538,7 +548,7 @@ impl PrumoApp {
                                     } else {
                                         submit = Some((
                                             resolved,
-                                            ed.target.providers(),
+                                            ed.target.providers(providers),
                                             ed.scope,
                                             ed.editing.clone(),
                                         ));
@@ -560,6 +570,22 @@ impl PrumoApp {
             });
         }
 
+        // Sem projeto aberto, o "Projeto" do OpenCode gravaria na pasta de sondagem.
+        if let Some((_, targets, scope, _)) = &submit
+            && !project
+            && *scope == McpScope::Project
+            && targets.contains(&Provider::Opencode)
+            && let Some(ed) = &mut self.mcp.editor
+        {
+            ed.error = Some(
+                lang.t(
+                    "Abra uma conversa do projeto para gravar no opencode.jsonc dele.",
+                    "Open a conversation in the project to save to its opencode.jsonc.",
+                )
+                .into(),
+            );
+            submit = None;
+        }
         if cancel {
             self.mcp.editor = None;
         } else if let Some((entries, targets, scope, orig)) = submit {
@@ -567,6 +593,27 @@ impl PrumoApp {
                 .spawn_save(entries, targets, scope, orig, cwd.to_path_buf(), ctx);
         }
     }
+}
+
+/// Global ou Projeto do OpenCode; o Projeto só com uma conversa de projeto aberta.
+fn opencode_scope_row(ui: &mut egui::Ui, scope: &mut McpScope, project: bool, lang: Language) {
+    let current = opencode::scope_for(*scope);
+    let label = |sc| opencode::scope_label(Provider::Opencode, sc, lang);
+    ui.label(lang.t("Escopo (OpenCode)", "Scope (OpenCode)"));
+    egui::ComboBox::from_id_salt("mcp_scope_opencode")
+        .selected_text(label(current))
+        .show_ui(ui, |ui| {
+            for sc in [McpScope::User, McpScope::Project] {
+                let allowed = sc != McpScope::Project || project;
+                if ui
+                    .add_enabled(allowed, egui::Button::selectable(current == sc, label(sc)))
+                    .clicked()
+                {
+                    *scope = sc;
+                }
+            }
+        });
+    ui.end_row();
 }
 
 /// O que o destino escolhido não vai aceitar ou vai perder.
@@ -591,6 +638,19 @@ fn editor_warnings(ed: &McpEditorState, lang: Language) -> Vec<&'static str> {
         out.push(lang.t(
             "Aviso: o Codex não aceita headers e pode abrir o navegador para o login.",
             "Warning: Codex does not support headers and may open the browser to sign in.",
+        ));
+    }
+    if ed.target == EditorTarget::One(Provider::Opencode) && ed.transport_kind == TransportKind::Sse
+    {
+        out.push(lang.t(
+            "Aviso: o OpenCode aceita apenas `stdio` e `http` (não `sse`).",
+            "Warning: OpenCode only supports `stdio` and `http` (not `sse`).",
+        ));
+    }
+    if matches!(ed.editing, Some((Provider::Opencode, _, _))) {
+        out.push(lang.t(
+            "Salvar regrava o bloco deste servidor no opencode.jsonc: comentários dentro dele se perdem.",
+            "Saving rewrites this server's block in opencode.jsonc: comments inside it will be lost.",
         ));
     }
     if matches!(ed.editing, Some((Provider::Codex, _, _))) {
@@ -681,13 +741,20 @@ mod tests {
 
     #[test]
     fn editor_target_lista_e_filtra_providers() {
-        assert_eq!(EditorTarget::All.providers(), Provider::ENABLED.to_vec());
+        assert_eq!(
+            EditorTarget::All.providers(&Provider::ENABLED),
+            Provider::ENABLED.to_vec()
+        );
+        assert_eq!(
+            EditorTarget::All.providers(&Provider::ALL),
+            Provider::ALL.to_vec()
+        );
         assert!(EditorTarget::All.includes(Provider::Claude));
         assert!(EditorTarget::All.includes(Provider::Antigravity));
         assert!(EditorTarget::All.includes(Provider::Codex));
 
         let one = EditorTarget::One(Provider::Codex);
-        assert_eq!(one.providers(), vec![Provider::Codex]);
+        assert_eq!(one.providers(&Provider::ALL), vec![Provider::Codex]);
         assert!(one.includes(Provider::Codex));
         assert!(!one.includes(Provider::Claude));
     }

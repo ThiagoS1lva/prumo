@@ -65,12 +65,15 @@ fn pagina_cabe_na_largura_do_modal() {
     let (workers, _updates) = Workers::with_test_updates();
     let config = crate::config::Config::default();
     let mut app = PrumoApp::with_workers(&ctx, config, std::env::temp_dir(), workers);
+    // Com o OpenCode: quatro filtros e o botão Autenticar dele também precisam caber.
+    app.opencode_executable = Some("opencode.exe".into());
+    app.mcp.opencode_binary = app.opencode_executable.clone();
     app.mcp.loaded = true;
     app.mcp.sync.stale = false;
     app.mcp.sync.view = Some(sync_view_with_everything());
     // O resultado do "Conectar" com o texto mais longo também precisa caber.
     let long = crate::sources::mcp_probe::ProbeResult::NotTested("motivo ".repeat(30));
-    app.mcp.servers = Provider::ENABLED
+    app.mcp.servers = Provider::ALL
         .into_iter()
         .map(|provider| McpServer {
             name: format!("servidor-com-um-nome-bem-comprido-{}", provider.label()),

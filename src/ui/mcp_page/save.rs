@@ -5,19 +5,30 @@ use std::path::{Path, PathBuf};
 use crate::i18n::{Language, mcp as i18n};
 use crate::model::Provider;
 use crate::sources::SourceError;
+use crate::sources::mcp::opencode::Edit;
 use crate::sources::mcp::{self, McpScope, McpServer, McpTransport};
 
+use super::opencode;
+
+/// Executáveis escolhidos nas configurações do Prumo.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Binaries {
+    pub codex: Option<PathBuf>,
+    pub opencode: Option<PathBuf>,
+}
+
 pub(super) fn remove_from(
-    provider: Provider,
-    name: &str,
-    scope: McpScope,
-    codex_binary: Option<&Path>,
+    server: &McpServer,
+    bins: &Binaries,
     cwd: &Path,
+    lang: Language,
 ) -> Result<(), SourceError> {
-    if provider == Provider::Codex {
-        mcp::CodexCli::discover(codex_binary)?.remove(name, cwd)
-    } else {
-        mcp::remove_server(provider, name, scope, cwd)
+    match server.provider {
+        Provider::Codex => {
+            mcp::CodexCli::discover(bins.codex.as_deref())?.remove(&server.name, cwd)
+        }
+        Provider::Opencode => opencode::edit(bins, server, &Edit::Remove, cwd, lang),
+        provider => mcp::remove_server(provider, &server.name, server.scope, cwd),
     }
 }
 
@@ -28,7 +39,7 @@ pub(super) struct SaveJob {
     pub scope: McpScope,
     /// O servidor sendo editado.
     pub original: Option<McpServer>,
-    pub codex_binary: Option<PathBuf>,
+    pub bins: Binaries,
     pub cwd: PathBuf,
     pub lang: Language,
 }
@@ -67,13 +78,7 @@ impl SaveJob {
                 .iter()
                 .any(|(name, _)| self.is_in_place(old.provider, name))
         {
-            remove_from(
-                old.provider,
-                &old.name,
-                old.scope,
-                self.codex_binary.as_deref(),
-                &self.cwd,
-            )?;
+            remove_from(old, &self.bins, &self.cwd, self.lang)?;
         }
         let names: Vec<&str> = saved.iter().map(|p| p.label()).collect();
         let message = i18n::saved_in(self.lang, &names.join(", "), login_pending);
@@ -91,6 +96,7 @@ impl SaveJob {
             old.provider == provider
                 && old.name == name
                 && (provider != Provider::Claude || old.scope == self.scope)
+                && (provider != Provider::Opencode || old.scope == opencode::scope_for(self.scope))
         })
     }
 
@@ -136,9 +142,19 @@ impl SaveJob {
                     mcp::set_agy_enabled(name, false, &self.cwd)?;
                 }
             }
-            Provider::Opencode => return Err(mcp::opencode_unavailable()),
+            Provider::Opencode => {
+                let oc = opencode::tool(self.bins.opencode.as_deref(), &self.cwd, self.lang)?;
+                match in_place {
+                    Some(old) => {
+                        oc.edit(old, &Edit::Replace(transport.clone()))?;
+                    }
+                    None => oc.add(name, opencode::scope_for(self.scope), transport)?,
+                }
+                // Recarregar é cortesia: a próxima sessão já lê o arquivo novo.
+                let _ = oc.reload();
+            }
             Provider::Codex => {
-                let cli = mcp::CodexCli::discover(self.codex_binary.as_deref())?;
+                let cli = mcp::CodexCli::discover(self.bins.codex.as_deref())?;
                 let outcome = match in_place {
                     Some(_) => cli.replace(name, transport, &self.cwd)?,
                     None => cli.add(name, transport, &self.cwd)?,
@@ -147,5 +163,100 @@ impl SaveJob {
             }
         }
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Binaries, SaveJob, remove_from};
+    use crate::i18n::Language;
+    use crate::model::Provider;
+    use crate::sources::mcp::opencode::discover;
+    use crate::sources::mcp::{McpScope, McpTransport};
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    struct Temp(PathBuf);
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp(tag: &str) -> Temp {
+        let dir = std::env::temp_dir().join(format!("prumo-mcp-save-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Temp(dir)
+    }
+
+    const PROJECT: &str = "{\n  // do projeto\n  \"mcp\": {\n    \"servers\": {\n      \"a\": { \"type\": \"remote\", \"url\": \"https://a.invalid\" },\n      \"b\": { \"type\": \"remote\", \"url\": \"https://b.invalid\" }\n    }\n  }\n}\n";
+
+    fn http() -> McpTransport {
+        McpTransport::Http {
+            url: "https://novo.invalid".into(),
+            headers: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn opencode_sem_executavel_nao_grava() {
+        let dir = temp("sem-exe");
+        let job = SaveJob {
+            entries: vec![("novo".into(), http())],
+            targets: vec![Provider::Opencode],
+            scope: McpScope::Project,
+            original: None,
+            bins: Binaries::default(),
+            cwd: dir.0.clone(),
+            lang: Language::PtBr,
+        };
+        let err = job.run().unwrap_err();
+        assert!(
+            err.message.contains("OpenCode não encontrado"),
+            "{}",
+            err.message
+        );
+        assert!(std::fs::read_dir(&dir.0).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn opencode_remove_e_edita_so_no_arquivo_do_projeto() {
+        let dir = temp("projeto");
+        let file = dir.0.join("opencode.jsonc");
+        std::fs::write(&file, PROJECT).unwrap();
+        let servers = discover(None, Some(&dir.0));
+        let bins = Binaries {
+            codex: None,
+            opencode: Some(PathBuf::from("opencode-inexistente.exe")),
+        };
+        // O reload falha sem o executável, mas a edição fica.
+        remove_from(&servers[0], &bins, &dir.0, Language::PtBr).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("a.invalid") && text.contains("// do projeto"));
+
+        // Editar no mesmo escopo regrava no lugar.
+        let job = SaveJob {
+            entries: vec![("b".into(), http())],
+            targets: vec![Provider::Opencode],
+            scope: McpScope::Project,
+            original: Some(servers[1].clone()),
+            bins,
+            cwd: dir.0.clone(),
+            lang: Language::PtBr,
+        };
+        assert!(job.is_in_place(Provider::Opencode, "b"));
+        job.run().unwrap();
+        let after = discover(None, Some(&dir.0));
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].transport, http());
+
+        // Trocar para Global não é no lugar: sairia do projeto depois de entrar no global.
+        let moved = SaveJob {
+            scope: McpScope::User,
+            ..job
+        };
+        assert!(!moved.is_in_place(Provider::Opencode, "b"));
     }
 }

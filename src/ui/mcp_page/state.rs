@@ -19,7 +19,7 @@ use crate::sources::mcp_sync::fingerprint;
 use crate::ui::mcp_sync_card::{self, SyncOp, SyncUi, SyncView};
 
 use super::editor::McpEditorState;
-use super::save::{SaveJob, remove_from};
+use super::save::{Binaries, SaveJob, remove_from};
 
 /// Resultado de uma operação MCP executada em background (`std::thread`).
 pub enum McpTaskResult {
@@ -28,6 +28,8 @@ pub enum McpTaskResult {
         servers: Vec<McpServer>,
     },
     HealthChecked(Result<Vec<(String, McpStatus)>, SourceError>),
+    /// `GET /api/mcp` do OpenCode, por nome.
+    OpencodeStatus(Vec<(String, McpStatus)>),
     Synced(Box<SyncView>),
     Tested {
         key: TestKey,
@@ -76,6 +78,10 @@ pub struct McpUiState {
     pub search: String,
     /// `codex_binary` do config do Prumo, atualizado ao abrir a página.
     pub codex_binary: Option<PathBuf>,
+    /// Executável do OpenCode achado pelo app; sem ele, os MCPs do OpenCode ficam de fora.
+    pub opencode_binary: Option<PathBuf>,
+    /// Status do serviço local do OpenCode, por nome.
+    pub opencode_status: HashMap<String, McpStatus>,
     /// Idioma da interface, atualizado ao abrir a página.
     pub language: Language,
     pub busy: Option<String>,
@@ -89,7 +95,7 @@ pub struct McpUiState {
     pub tests: HashMap<TestKey, TestState>,
     /// Mudança vista pelo observador, ainda não aplicada à página.
     external: Option<Option<Box<SyncView>>>,
-    tx: Sender<McpTaskResult>,
+    pub(super) tx: Sender<McpTaskResult>,
     rx: Receiver<McpTaskResult>,
 }
 
@@ -104,6 +110,8 @@ impl Default for McpUiState {
             filter_provider: None,
             search: String::new(),
             codex_binary: None,
+            opencode_binary: None,
+            opencode_status: HashMap::new(),
             language: Language::PtBr,
             busy: None,
             feedback: None,
@@ -225,10 +233,12 @@ impl McpUiState {
         self.loaded_for_cwd = cwd.clone();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
+        let opencode = self.opencode_binary.is_some();
         std::thread::Builder::new()
             .name("mcp-discover".into())
             .spawn(move || {
-                let servers = mcp::discover_all_local(cwd.as_deref());
+                let mut servers = mcp::discover_all_local(cwd.as_deref());
+                servers.retain(|s| opencode || s.provider != Provider::Opencode);
                 let _ = tx.send(McpTaskResult::Discovered { cwd, servers });
                 ctx.request_repaint();
             })
@@ -260,6 +270,10 @@ impl McpUiState {
                     self.loaded = true;
                     self.loaded_for_cwd = cwd;
                     self.servers = servers;
+                    self.spawn_opencode_status(ctx);
+                }
+                McpTaskResult::OpencodeStatus(list) => {
+                    self.opencode_status = list.into_iter().collect();
                 }
                 McpTaskResult::Synced(view) => {
                     // Uma releitura não pode liberar os botões de outra operação.
@@ -341,6 +355,12 @@ impl McpUiState {
         {
             return st;
         }
+        if server.provider == Provider::Opencode
+            && server.enabled
+            && let Some(st) = self.opencode_status.get(&server.name)
+        {
+            return st;
+        }
         &server.status
     }
 
@@ -379,7 +399,7 @@ impl McpUiState {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         let refresh_cwd = Some(cwd.clone());
-        let codex_binary = self.codex_binary.clone();
+        let bins = self.binaries();
         // O servidor como está hoje, para saber o que a edição troca.
         let original = replace_original.and_then(|(prov, sc, name)| {
             self.servers
@@ -396,7 +416,7 @@ impl McpUiState {
                     targets,
                     scope,
                     original,
-                    codex_binary,
+                    bins,
                     cwd,
                     lang,
                 };
@@ -422,7 +442,15 @@ impl McpUiState {
         cwd: PathBuf,
         ctx: &egui::Context,
     ) {
-        let codex_binary = self.codex_binary.clone();
+        let Some(server) = self
+            .servers
+            .iter()
+            .find(|s| s.provider == provider && s.scope == scope && s.name == name)
+            .cloned()
+        else {
+            return;
+        };
+        let bins = self.binaries();
         let lang = self.language;
         self.busy = Some(i18n::removing_server(lang, &name));
         self.feedback = None;
@@ -433,7 +461,7 @@ impl McpUiState {
             .name("mcp-remove".into())
             .spawn(move || {
                 let _guard = mcp_apply::write_lock();
-                let res = remove_from(provider, &name, scope, codex_binary.as_deref(), &cwd);
+                let res = remove_from(&server, &bins, &cwd, lang);
                 let _ = tx.send(McpTaskResult::Mutated {
                     ok_message: i18n::server_removed(lang, &name),
                     result: res,
@@ -470,6 +498,18 @@ impl McpUiState {
                 ctx.request_repaint();
             })
             .ok();
+    }
+
+    pub(super) fn binaries(&self) -> Binaries {
+        Binaries {
+            codex: self.codex_binary.clone(),
+            opencode: self.opencode_binary.clone(),
+        }
+    }
+
+    /// Providers que a página mostra: o OpenCode só com o executável.
+    pub fn providers(&self) -> &'static [Provider] {
+        Provider::chat_providers(self.opencode_binary.is_some())
     }
 
     pub fn spawn_check_health(&mut self, cwd: PathBuf, ctx: &egui::Context) {
@@ -623,5 +663,41 @@ mod tests {
         });
         state.poll(&ctx);
         assert!(state.tests.is_empty());
+    }
+
+    #[test]
+    fn opencode_so_com_executavel_e_status_ao_vivo_so_para_os_ativos() {
+        let mut state = McpUiState::default();
+        assert!(!state.providers().contains(&Provider::Opencode));
+        state.opencode_binary = Some("opencode.exe".into());
+        assert!(state.providers().contains(&Provider::Opencode));
+        let server = |enabled| McpServer {
+            name: "srv".into(),
+            provider: Provider::Opencode,
+            scope: McpScope::User,
+            transport: McpTransport::Http {
+                url: "https://srv.invalid".into(),
+                headers: Default::default(),
+            },
+            enabled,
+            status: if enabled {
+                McpStatus::Enabled
+            } else {
+                McpStatus::Disabled
+            },
+            tools: Vec::new(),
+            non_portable: Vec::new(),
+        };
+        let ctx = egui::Context::default();
+        state
+            .tx
+            .send(McpTaskResult::OpencodeStatus(vec![(
+                "srv".into(),
+                McpStatus::NeedsAuth,
+            )]))
+            .unwrap();
+        state.poll(&ctx);
+        assert_eq!(state.effective_status(&server(true)), &McpStatus::NeedsAuth);
+        assert_eq!(state.effective_status(&server(false)), &McpStatus::Disabled);
     }
 }

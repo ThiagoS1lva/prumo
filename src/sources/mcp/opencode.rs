@@ -397,11 +397,23 @@ pub struct OpencodeMcp {
 
 impl OpencodeMcp {
     pub fn new(binary: PathBuf, cwd: &Path, lang: Language) -> Self {
+        // Nos testes, nunca a configuração global nem as cópias reais do usuário.
+        let (global, backup_dir) = if cfg!(test) {
+            (
+                None,
+                std::env::temp_dir().join("prumo-teste-opencode-backup"),
+            )
+        } else {
+            (
+                global_dir(),
+                super::super::mcp_apply::sync_dir().join("backup"),
+            )
+        };
         Self {
             binary,
-            global: global_dir(),
+            global,
             cwd: cwd.to_path_buf(),
-            backup_dir: super::super::mcp_apply::sync_dir().join("backup"),
+            backup_dir,
             lang,
         }
     }

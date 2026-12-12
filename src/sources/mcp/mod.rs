@@ -385,9 +385,9 @@ pub fn unsupported_reason_for(
     lang: Language,
 ) -> Option<&'static str> {
     match (transport, target) {
-        (_, Provider::Opencode) => Some(lang.t(
-            "MCPs do OpenCode ainda não estão disponíveis",
-            "OpenCode MCP servers are not available yet",
+        (McpTransport::Sse { .. }, Provider::Opencode) => Some(lang.t(
+            "O OpenCode não aceita o transporte `sse`",
+            "OpenCode does not support the `sse` transport",
         )),
         (McpTransport::Sse { .. }, Provider::Antigravity) => Some(lang.t(
             "O Antigravity não aceita o transporte `sse`",
@@ -420,9 +420,10 @@ pub fn copy_block_reason_for(
 ) -> Option<String> {
     if !server.non_portable.is_empty() {
         let fields = server.non_portable.join(", ");
+        let owner = server.provider.label();
         return Some(match lang {
-            Language::PtBr => format!("Usa campos que só o Codex entende: {fields}"),
-            Language::En => format!("Uses fields only Codex understands: {fields}"),
+            Language::PtBr => format!("Usa campos que só o {owner} entende: {fields}"),
+            Language::En => format!("Uses fields only {owner} understands: {fields}"),
         });
     }
     unsupported_reason_for(&server.transport, target, lang).map(str::to_string)
@@ -435,7 +436,14 @@ pub fn edit_block_reason(server: &McpServer) -> Option<&'static str> {
 
 /// Por que o Prumo não edita este servidor, no idioma pedido.
 pub fn edit_block_reason_for(server: &McpServer, lang: Language) -> Option<&'static str> {
-    if server.provider != Provider::Codex {
+    if server.provider == Provider::Opencode {
+        (!server.non_portable.is_empty()).then(|| {
+            lang.t(
+                "Tem campos que o Prumo não grava. Edite o opencode.jsonc",
+                "Contains fields that Prumo does not write. Edit opencode.jsonc",
+            )
+        })
+    } else if server.provider != Provider::Codex {
         None
     } else if !server.enabled {
         Some(lang.t(

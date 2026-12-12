@@ -13,6 +13,7 @@ use crate::sources::mcp_probe::{self, ProbeResult};
 use crate::ui::{style, widgets};
 
 use super::editor::McpEditorState;
+use super::opencode;
 use super::state::{TestKey, TestState, can_test, test_key};
 use super::{command_preview, mcp_list_height, paint_status_dot, status_color};
 
@@ -35,12 +36,13 @@ impl PrumoApp {
                     .desired_width((ui.available_width() - 600.0).max(120.0)),
             );
             ui.add_space(4.0);
-            for (opt, label) in [
-                (None, lang.t("Todos", "All")),
-                (Some(Provider::Claude), "Claude"),
-                (Some(Provider::Antigravity), "Antigravity"),
-                (Some(Provider::Codex), "Codex"),
-            ] {
+            let options = std::iter::once((None, lang.t("Todos", "All"))).chain(
+                self.mcp
+                    .providers()
+                    .iter()
+                    .map(|p| (Some(*p), p.label())),
+            );
+            for (opt, label) in options {
                 let active = self.mcp.filter_provider == opt;
                 if style::segment(ui, label, active).clicked() {
                     self.mcp.filter_provider = opt;
@@ -227,6 +229,13 @@ impl PrumoApp {
                 self.mcp
                     .spawn_agy_toggle(name, enabled, cwd.to_path_buf(), ctx);
             }
+            Some(RowAction::ToggleOpencode(s, enabled)) => {
+                self.mcp
+                    .spawn_opencode_toggle(s, enabled, cwd.to_path_buf(), ctx);
+            }
+            Some(RowAction::AuthOpencode(name)) => {
+                self.mcp.spawn_opencode_auth(name, cwd.to_path_buf(), ctx);
+            }
             Some(RowAction::Remove(prov, scope, name)) => {
                 self.mcp
                     .spawn_remove(prov, scope, name, cwd.to_path_buf(), ctx);
@@ -252,8 +261,11 @@ impl PrumoApp {
             other => other.label_for(lang).to_string(),
         };
         // Oferece cópia aos provedores que ainda não têm um servidor com este nome.
-        let missing: Vec<_> = Provider::ENABLED
-            .into_iter()
+        let missing: Vec<_> = self
+            .mcp
+            .providers()
+            .iter()
+            .copied()
             .filter(|p| {
                 *p != s.provider
                     && !self
@@ -296,7 +308,8 @@ impl PrumoApp {
                     style::pill(ui, s.provider.label(), style::TEXT_SECONDARY);
                     style::pill(ui, s.transport.kind_label(), style::TEXT_SECONDARY);
                     if s.scope != McpScope::User {
-                        style::pill(ui, s.scope.label_for(lang), style::TEXT_MUTED);
+                        let scope = opencode::scope_label(s.provider, s.scope, lang);
+                        style::pill(ui, scope, style::TEXT_MUTED);
                     }
                     if shareable && exclusive {
                         style::pill(
@@ -459,7 +472,7 @@ impl PrumoApp {
                             }
                         });
 
-                        if s.provider == Provider::Antigravity {
+                        if matches!(s.provider, Provider::Antigravity | Provider::Opencode) {
                             let mut on = s.enabled;
                             if style::toggle(ui, &mut on)
                                 .on_hover_text(if s.enabled {
@@ -469,8 +482,26 @@ impl PrumoApp {
                                 })
                                 .changed()
                             {
-                                action = Some(RowAction::ToggleAgy(s.name.clone(), on));
+                                action = Some(if s.provider == Provider::Opencode {
+                                    RowAction::ToggleOpencode(s.clone(), on)
+                                } else {
+                                    RowAction::ToggleAgy(s.name.clone(), on)
+                                });
                             }
+                        }
+                        if s.provider == Provider::Opencode
+                            && matches!(status, McpStatus::NeedsAuth)
+                            && style::secondary_button(
+                                ui,
+                                RichText::new(lang.t("Autenticar", "Authenticate")).size(12.0),
+                            )
+                            .on_hover_text(lang.t(
+                                "Abre o `opencode mcp auth` num terminal",
+                                "Opens `opencode mcp auth` in a terminal",
+                            ))
+                            .clicked()
+                        {
+                            action = Some(RowAction::AuthOpencode(s.name.clone()));
                         }
                         if is_claude_remote(s)
                             && matches!(status, McpStatus::NeedsAuth)
@@ -572,6 +603,8 @@ enum RowAction {
     Edit(McpServer),
     Copy(McpServer, Vec<Provider>),
     ToggleAgy(String, bool),
+    ToggleOpencode(McpServer, bool),
+    AuthOpencode(String),
     Remove(Provider, McpScope, String),
     Login(String),
     LoginCodex(String),

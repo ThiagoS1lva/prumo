@@ -4,7 +4,7 @@ Plano para trazer o **OpenCode** como quarto provider, ao lado do Claude, do Ant
 
 ## Revisão de 12/12/2026
 
-**Etapas 0 a 7 implementadas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. O painel abre o histórico local e permite enviar mensagens. O seletor oferece modelos, variantes e agentes. Configurações › OpenCode mostra a conta e os padrões das conversas novas, e o chat faz o login quando o ACP pede. A sidebar, o painel de Cotas e o modal de tokens mostram a cota oficial ou o gasto estimado. A próxima entrega são os MCPs.
+**Etapas 0 a 8 implementadas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. O painel abre o histórico local e permite enviar mensagens. O seletor oferece modelos, variantes e agentes. Configurações › OpenCode mostra a conta e os padrões das conversas novas, e o chat faz o login quando o ACP pede. A sidebar, o painel de Cotas e o modal de tokens mostram a cota oficial ou o gasto estimado. A página de MCPs lista, adiciona, edita, liga, desliga e remove os servidores do OpenCode. A próxima entrega são as perguntas e o polimento.
 
 `Provider::ALL` reúne os quatro identificadores. `Provider::ENABLED` mantém as operações implementadas nos três providers atuais. `Provider::chat_providers` acrescenta o OpenCode quando o executável é encontrado, sem alterar cotas e MCPs. Sem executável, o seletor e os atalhos ignoram os favoritos do OpenCode.
 
@@ -56,6 +56,17 @@ Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 
 - Sidebar: com cota oficial, 5 h e semana como nos outros agentes; com gasto, o valor e "estimado", sem barra; com tudo zerado, "Sem dados de cota". O gasto nunca concorre à terceira linha. O painel de Cotas mostra 5 h, 7 dias e 30 dias, e o custo da conversa usa primeiro o `usage_update` do ACP.
 - O modal de tokens recebe os eventos do OpenCode e ganha o filtro "OpenCode". A leitura custa cerca de 0,5 s para 25 mil mensagens e roda no máximo uma vez por minuto, depois de o banco mudar. A projeção semanal só usa a cota oficial.
 - Em 12/12 as 25.022 mensagens locais somavam US$ 0 nas três janelas, então esta máquina mostra "Sem dados de cota". `cargo test dados_reais_opencode_gasto -- --ignored --nocapture` repete a leitura e imprime só os totais.
+
+### Etapa 8 — MCPs
+
+- `sources/mcp/opencode.rs` lê `mcp.servers` em `~/.config/opencode/{config.json,opencode.json,opencode.jsonc}` e em `<projeto>/{opencode.json,opencode.jsonc}` e `.opencode/`. Em nomes repetidos vale o arquivo de maior precedência. Nomes direto em `mcp` (formato antigo) são ignorados, como no v2: nesta máquina, os cinco servidores do `config.json` antigo não aparecem no `opencode mcp list`.
+- O status vem do `GET /api/mcp` (`connected`, `pending`, `disabled`, `failed` com `error`, `needs_auth`). **A primeira consulta de um diretório volta com `data: []`** enquanto o serviço sobe os MCPs; a página tenta de novo depois de 3 s. O reload é `POST /api/location/reload`.
+- Adicionar usa `opencode mcp add [--global] [--env k=v | --url u --header k=v] <nome> [-- comando...]`. Testado numa pasta temporária: ele **sobrescreve um nome existente sem avisar**, preserva os comentários do `.jsonc` e grava no `opencode.jsonc` quando ele existe. O Prumo relê a configuração antes (nome existente é recusado) e depois (o servidor precisa estar lá).
+- Ligar, desligar, editar e remover editam o JSONC com `sources/jsonc.rs`, que guarda a posição de cada valor e troca só o trecho do servidor. A edição é recusada se o arquivo não tem mais o servidor como a página o mostrou ("recarregue a lista"); há cópia em `%LOCALAPPDATA%\prumo\mcp\backup`, escrita por temporário, releitura e volta ao conteúdo anterior se ela falhar. A validação confere `$schema`, o efeito pedido e que o resto do arquivo não mudou. Desligar grava `disabled: true`; ligar troca `disabled` para `false` e um `enabled: false` antigo para `true`.
+- Servidores com `cwd`, `oauth`, `codemode`, `timeout`, `protocol` ou outro campo desconhecido não são editados nem copiados pelo Prumo. Editar regrava o bloco do servidor (comentários dentro dele se perdem; o formulário avisa).
+- Página: filtro OpenCode e destino no formulário só com o executável; escopo Global ou Projeto (Projeto só com uma conversa de projeto aberta; o "Local" do Claude vira Global no OpenCode); toggle; Autenticar abre `opencode mcp auth <nome>` num console quando o status é `needs_auth`. SSE é recusado.
+- A sincronização automática entre agentes e o hub continuam com os três providers anteriores (veja "Depois").
+- `cargo test dados_reais_opencode_mcp -- --ignored --nocapture` lê a configuração e o status reais e imprime só escopo, transporte e estado.
 
 ### Mudanças desde o plano original
 
@@ -312,6 +323,9 @@ Até a etapa 3, usar apenas leituras e testes locais. A partir da 4, os testes m
 - Botão "Abrir uso no OpenCode" no "Sem dados de cota": falta saber o endereço do painel de uso (a rota oficial, quando existir, traz `workspace.url`).
 - `opencode stats` detalhado no painel de gasto.
 - MCP por sessão (`mcpServers`) para overrides temporários.
+- MCPs do OpenCode na sincronização automática entre agentes (`mcp_sync`/`mcp_apply`), com prévia e reversão testadas com o quarto destino.
+- "Sair da conta" de MCP do OpenCode (`opencode mcp logout <nome>`) na página de MCPs.
+- Configuração do OpenCode em pastas acima do projeto (até a raiz do Git) e pelas variáveis `OPENCODE_CONFIG`/`OPENCODE_CONFIG_DIR`; hoje o Prumo lê só a pasta do projeto e a global.
 - Login OAuth de MCP dentro do Prumo, em vez de console.
 - `session/resume` sem replay para retomar conversas longas mais rápido.
 - Suporte a `compaction_update` completo e resumo da compactação no painel.

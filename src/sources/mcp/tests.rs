@@ -303,7 +303,7 @@ fn diz_o_que_nao_da_para_copiar_nem_editar() {
             .iter()
             .all(|p| copy_block_reason(ok, *p).is_none())
     );
-    assert!(copy_block_reason(ok, Provider::Opencode).is_some());
+    assert!(copy_block_reason(ok, Provider::Opencode).is_none());
     assert!(edit_block_reason(ok).is_none());
     assert!(copy_block_reason(get("intocado"), Provider::Claude).is_some());
     assert!(edit_block_reason(get("intocado")).is_some());
@@ -315,6 +315,7 @@ fn diz_o_que_nao_da_para_copiar_nem_editar() {
     };
     assert!(unsupported_reason(&sse, Provider::Claude).is_none());
     assert!(unsupported_reason(&sse, Provider::Antigravity).is_some());
+    assert!(unsupported_reason(&sse, Provider::Opencode).is_some());
     let header = McpTransport::Http {
         url: "https://example.com/mcp".into(),
         headers: BTreeMap::from([("X".into(), "1".into())]),
