@@ -4,7 +4,7 @@ use std::time::Duration;
 use super::super::mcp::{CodexCli, McpStatus};
 use super::system::{BACKUPS_KEPT, read_json_provider};
 use super::*;
-use Provider::{Antigravity as Agy, Claude, Codex};
+use Provider::{Antigravity as Agy, Claude, Codex, Opencode};
 
 #[test]
 fn refresh_so_planeja_sem_escrever() {
@@ -56,6 +56,8 @@ struct Fake {
     /// Aparece depois de N leituras, como se instalado por fora.
     appears: Option<(usize, McpServer)>,
     reads: usize,
+    /// O OpenCode instalado (quarto destino).
+    opencode: bool,
 }
 
 impl Fake {
@@ -89,8 +91,10 @@ impl Providers for Fake {
             let (_, server) = self.appears.take().unwrap();
             self.servers.push(server);
         }
+        let opencode = self.opencode.then_some(Opencode);
         Provider::ENABLED
             .into_iter()
+            .chain(opencode)
             .map(|provider| ProviderMcps {
                 provider,
                 servers: self
@@ -298,8 +302,9 @@ fn escrita_que_nao_aparece_na_releitura_e_falha() {
 #[test]
 fn nome_que_surgiu_depois_do_plano_nao_e_sobrescrito() {
     let mut fake = Fake::with(&[(Claude, "a", "v1")]);
-    // A 1ª leitura é a do plano; na 2ª, antes de escrever, o `agy` já tem o nome.
-    fake.appears = Some((2, server(Agy, "a", stdio("de-fora"))));
+    // A 1ª leitura diz quem entra na aprovação e a 2ª é a do plano; na 3ª, antes de
+    // escrever, o `agy` já tem o nome.
+    fake.appears = Some((3, server(Agy, "a", stdio("de-fora"))));
     let report = approve(&mut fake, &mut SyncState::default());
     assert_eq!(fake.get(Agy, "a"), Some(&stdio("de-fora")));
     assert!(!fake.writes.contains(&"add antigravity a".to_string()));
@@ -506,6 +511,8 @@ fn ponta_a_ponta_isolado() {
             binary: crate::sources::codex_bin::find(None).expect("codex instalado"),
             config: codex.join("config.toml"),
         }),
+        // O `opencode mcp add` passa pelo serviço de fundo, que usa a pasta global real.
+        opencode: None,
         envs: vec![
             env("CLAUDE_CONFIG_DIR", &claude),
             env("USERPROFILE", &home),
@@ -525,7 +532,7 @@ fn ponta_a_ponta_real() {
         println!("pulado: defina PRUMO_MCP_REAL=1");
         return;
     }
-    let mut system = SystemProviders::discover(None).unwrap();
+    let mut system = SystemProviders::discover(None, None).unwrap();
     std::fs::create_dir_all(&system.cwd).unwrap();
     // Os passos manuais do cenário não passam pelo executor: copiar os três antes de tudo.
     for provider in Provider::ENABLED {
@@ -551,6 +558,147 @@ impl Drop for Temp {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn opencode_entra_depois_e_espera_a_aprovacao_dele() {
+    let mut fake = Fake::with(&[(Claude, "a", "npx")]);
+    // Histórico de antes do campo `joined`: aprovado para os três primeiros.
+    let mut state = SyncState {
+        approved: true,
+        ..Default::default()
+    };
+    run_automatic(&mut fake, &mut state);
+    assert!(fake.get(Agy, "a").is_some() && fake.get(Codex, "a").is_some());
+
+    fake.opencode = true;
+    fake.servers
+        .push(server(Opencode, "so-no-opencode", stdio("uvx")));
+    let report = run_automatic(&mut fake, &mut state);
+    assert!(fake.get(Opencode, "a").is_none(), "sem aprovação");
+    assert!(
+        fake.get(Claude, "so-no-opencode").is_none(),
+        "nem o que só o OpenCode tem vai para os outros"
+    );
+    assert!(report.pending.iter().any(|a| matches!(
+        a,
+        SyncAction::Add {
+            to: Opencode,
+            automatic: false,
+            ..
+        }
+    )));
+    assert_eq!(state.waiting(&fake.read(&state)), [Opencode]);
+
+    // Prévia aprovada: copia e passa a valer para os quatro.
+    let report = approve(&mut fake, &mut state);
+    assert!(report.done.contains(&("a".to_string(), Opencode)));
+    assert!(report.done.contains(&("so-no-opencode".to_string(), Codex)));
+    assert!(fake.backups.contains(&Opencode));
+    assert!(state.waiting(&fake.read(&state)).is_empty());
+    assert_eq!(state.joined, Provider::ALL.into_iter().collect());
+
+    // Novo no OpenCode: vai sozinho para os outros.
+    fake.servers.push(server(Opencode, "b", stdio("pipx")));
+    run_automatic(&mut fake, &mut state);
+    for p in Provider::ENABLED {
+        assert!(fake.get(p, "b").is_some(), "{p:?}");
+    }
+
+    // Reversão: removido no OpenCode, a pergunta devolve a ele.
+    fake.drop_server(Opencode, "a");
+    let report = refresh(&mut fake, &mut state);
+    assert!(report.pending.iter().any(|a| matches!(
+        a,
+        SyncAction::Removed { name, gone, .. } if name == "a" && gone == &[Opencode]
+    )));
+    decide(
+        &mut fake,
+        &mut state,
+        &Decision::Restore { name: "a".into() },
+    );
+    assert!(fake.get(Opencode, "a").is_some());
+    // E remover de todos inclui o quarto destino.
+    decide(
+        &mut fake,
+        &mut state,
+        &Decision::RemoveEverywhere { name: "b".into() },
+    );
+    for p in Provider::ALL {
+        assert!(fake.get(p, "b").is_none(), "{p:?}");
+    }
+}
+
+#[test]
+fn opencode_real_numa_pasta_temporaria_le_copia_troca_e_remove() {
+    let temp = Temp::new("opencode");
+    let global = temp.0.join("opencode-global");
+    std::fs::create_dir_all(&global).unwrap();
+    let file = global.join("opencode.jsonc");
+    let original = "{
+  // meus servidores
+  \"mcp\": { \"servers\": {
+    \"docs\": { \"type\": \"remote\", \"url\": \"https://a.invalid/mcp\" },
+    \"estranho\": { \"type\": \"outro\" }
+  } }
+}
+";
+    std::fs::write(&file, original).unwrap();
+    let mut system = SystemProviders {
+        claude_json: temp.0.join("nao-existe.json"),
+        agy_config: temp.0.join("nao-existe-agy.json"),
+        codex: None,
+        opencode: Some(mcp::opencode::OpencodeMcp {
+            binary: temp.0.join("opencode-inexistente.exe"),
+            global: Some(global.clone()),
+            cwd: temp.0.clone(),
+            backup_dir: temp.0.join("backup-oc"),
+            lang: crate::i18n::Language::PtBr,
+        }),
+        envs: Vec::new(),
+        cwd: temp.0.clone(),
+        backup_dir: temp.0.join("backup"),
+    };
+    let state = SyncState::default();
+    let read = system.read(&state);
+    let oc = read.iter().find(|p| p.provider == Opencode).unwrap();
+    assert_eq!(oc.servers.len(), 1);
+    assert_eq!(oc.unreadable, ["estranho"]);
+
+    system.backup(Opencode).unwrap();
+    let backups: Vec<_> = std::fs::read_dir(&system.backup_dir)
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(backups[0].path()).unwrap(),
+        original
+    );
+
+    // Trocar e remover editam só o trecho do servidor, mantendo o comentário.
+    let docs = oc.servers[0].clone();
+    let new = McpTransport::Http {
+        url: "https://b.invalid/mcp".into(),
+        headers: BTreeMap::new(),
+    };
+    system.replace(&docs, &new).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("b.invalid") && text.contains("// meus servidores"));
+    system.remove(Opencode, "docs").unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("b.invalid") && text.contains("estranho"));
+    // Adicionar passa pelo CLI: sem o executável, falha sem gravar nada.
+    assert!(system.add(Opencode, "novo", &stdio("npx")).is_err());
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("novo"));
+
+    // Sem arquivo global: vazio só para quem o histórico nunca viu no OpenCode.
+    std::fs::remove_file(&file).unwrap();
+    let read = system.read(&state);
+    assert!(
+        read.iter()
+            .any(|p| p.provider == Opencode && p.servers.is_empty())
+    );
 }
 
 #[test]
@@ -609,6 +757,7 @@ fn copia_de_seguranca_do_claude_leva_so_os_mcps_e_guarda_poucas() {
         claude_json,
         agy_config: temp.0.join("nao-existe.json"),
         codex: None,
+        opencode: None,
         envs: Vec::new(),
         cwd: temp.0.clone(),
         backup_dir: temp.0.join("backup"),

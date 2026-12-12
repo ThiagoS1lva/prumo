@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::super::mcp::opencode::{self, Edit, OpencodeMcp};
 use super::super::mcp::{self, CodexAdd, CodexCli, McpScope, McpServer, McpTransport};
 use super::super::mcp_sync::{ProviderMcps, SyncState};
 use super::super::{SourceError, probe};
@@ -22,6 +23,8 @@ pub struct SystemProviders {
     pub claude_json: PathBuf,
     pub agy_config: PathBuf,
     pub codex: Option<CodexCli>,
+    /// `opencode` e a pasta global (`~/.config/opencode`); `None` sem o executável.
+    pub opencode: Option<OpencodeMcp>,
     /// Variáveis extras para o `claude` e o `agy`.
     pub envs: Vec<(String, OsString)>,
     /// Pasta de trabalho dos CLIs.
@@ -30,15 +33,36 @@ pub struct SystemProviders {
 }
 
 impl SystemProviders {
-    pub fn discover(codex_binary: Option<&Path>) -> Option<Self> {
+    pub fn discover(codex_binary: Option<&Path>, opencode_binary: Option<&Path>) -> Option<Self> {
+        let cwd = crate::config::probe_dir();
+        let opencode = crate::sources::opencode_bin::find(opencode_binary)
+            .map(|binary| OpencodeMcp::new(binary, &cwd, crate::i18n::Language::PtBr));
         Some(Self {
             claude_json: mcp::claude_json_path()?,
             agy_config: mcp::agy_mcp_config_path()?,
             codex: CodexCli::discover(codex_binary).ok(),
+            opencode,
             envs: Vec::new(),
-            cwd: crate::config::probe_dir(),
+            cwd,
             backup_dir: sync_dir().join("backup"),
         })
+    }
+
+    fn opencode(&self) -> Result<&OpencodeMcp, SourceError> {
+        self.opencode
+            .as_ref()
+            .filter(|oc| oc.global.is_some())
+            .ok_or_else(mcp::opencode_unavailable)
+    }
+
+    /// O servidor global como está agora, para a edição conferir que nada mudou.
+    fn opencode_server(&self, name: &str) -> Result<McpServer, SourceError> {
+        let global = self.opencode()?.global.clone().unwrap_or_default();
+        opencode::read_global(&global)
+            .ok()
+            .flatten()
+            .and_then(|(servers, _)| servers.into_iter().find(|s| s.name == name))
+            .ok_or_else(|| SourceError::new("O servidor não está mais na configuração do OpenCode"))
     }
 
     fn run(&self, binary: &str, args: Vec<String>) -> Result<(), SourceError> {
@@ -175,7 +199,23 @@ impl Providers for SystemProviders {
                 unreadable: config.unreadable,
             })
         });
-        [claude, agy, codex].into_iter().flatten().collect()
+        let opencode = self.opencode().ok().and_then(|oc| {
+            let global = oc.global.as_deref()?;
+            let (servers, unreadable) = match opencode::read_global(global) {
+                Ok(Some(found)) => found,
+                Ok(None) if absent_is_empty(state, Provider::Opencode, true) => Default::default(),
+                _ => return None,
+            };
+            Some(ProviderMcps {
+                provider: Provider::Opencode,
+                servers,
+                unreadable,
+            })
+        });
+        [claude, agy, codex, opencode]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     /// Do Claude vai só o bloco `mcpServers`: o resto do `~/.claude.json` tem dados da conta.
@@ -183,7 +223,20 @@ impl Providers for SystemProviders {
         let (source, extension) = match provider {
             Provider::Claude => (self.claude_json.clone(), "json"),
             Provider::Antigravity => (self.agy_config.clone(), "json"),
-            Provider::Opencode => return Err(mcp::opencode_unavailable()),
+            Provider::Opencode => {
+                // Cada arquivo global que existe (em geral, só um).
+                let global = self.opencode()?.global.clone().unwrap_or_default();
+                for path in opencode::config_files(McpScope::User, Some(&global), None) {
+                    let Ok(content) = std::fs::read(&path) else {
+                        continue;
+                    };
+                    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("json");
+                    write_backup(&self.backup_dir, "opencode", extension, &content).map_err(
+                        |_| SourceError::new("Não foi possível fazer a cópia de segurança"),
+                    )?;
+                }
+                return Ok(());
+            }
             Provider::Codex => (self.codex()?.config.clone(), "toml"),
         };
         if !source.exists() {
@@ -208,7 +261,12 @@ impl Providers for SystemProviders {
         match provider {
             Provider::Claude => self.claude_add(name, transport)?,
             Provider::Antigravity => self.agy_add(name, transport)?,
-            Provider::Opencode => return Err(mcp::opencode_unavailable()),
+            Provider::Opencode => {
+                let oc = self.opencode()?;
+                oc.add(name, McpScope::User, transport)?;
+                // Um reload que falha não desfaz: a próxima sessão já lê o arquivo novo.
+                let _ = oc.reload();
+            }
             Provider::Codex => {
                 let added = self.codex()?.add(name, transport, &self.cwd)?;
                 return Ok(added == CodexAdd::LoginPending);
@@ -237,7 +295,11 @@ impl Providers for SystemProviders {
                     self.run("agy", mcp::agy_toggle_args(name, false))?;
                 }
             }
-            Provider::Opencode => return Err(mcp::opencode_unavailable()),
+            Provider::Opencode => {
+                let oc = self.opencode()?;
+                oc.edit(old, &Edit::Replace(transport.clone()))?;
+                let _ = oc.reload();
+            }
             Provider::Codex => {
                 let added = self.codex()?.replace(name, transport, &self.cwd)?;
                 return Ok(added == CodexAdd::LoginPending);
@@ -250,7 +312,13 @@ impl Providers for SystemProviders {
         match provider {
             Provider::Claude => self.run("claude", mcp::claude_remove_args(name, McpScope::User)),
             Provider::Antigravity => self.run("agy", mcp::agy_remove_args(name)),
-            Provider::Opencode => Err(mcp::opencode_unavailable()),
+            Provider::Opencode => {
+                let server = self.opencode_server(name)?;
+                let oc = self.opencode()?;
+                oc.edit(&server, &Edit::Remove)?;
+                let _ = oc.reload();
+                Ok(())
+            }
             Provider::Codex => self.codex()?.remove(name, &self.cwd),
         }
     }

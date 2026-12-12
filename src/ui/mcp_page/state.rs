@@ -164,10 +164,11 @@ impl McpUiState {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         let codex_binary = self.codex_binary.clone();
+        let opencode_binary = self.opencode_binary.clone();
         std::thread::Builder::new()
             .name("mcp-sync".into())
             .spawn(move || {
-                let view = mcp_sync_card::run_sync(&op, codex_binary);
+                let view = mcp_sync_card::run_sync(&op, codex_binary, opencode_binary);
                 let _ = tx.send(McpTaskResult::Synced(Box::new(view)));
                 ctx.request_repaint();
             })

@@ -195,6 +195,54 @@ pub fn discover(global: Option<&Path>, cwd: Option<&Path>) -> Vec<McpServer> {
         .collect()
 }
 
+/// Servidores globais para a sincronização entre agentes, com os nomes que estão em
+/// `mcp.servers` mas não puderam ser lidos. `Ok(None)`: nenhum arquivo global existe. `Err`:
+/// um arquivo existe e não deu para ler ou interpretar (falha de leitura não é remoção).
+#[allow(clippy::type_complexity)]
+pub fn read_global(global: &Path) -> Result<Option<(Vec<McpServer>, Vec<String>)>, ()> {
+    let mut found = false;
+    let mut servers: Vec<McpServer> = Vec::new();
+    let mut unreadable: Vec<String> = Vec::new();
+    for path in config_files(McpScope::User, Some(global), None) {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(()),
+        };
+        found = true;
+        if text.trim().is_empty() {
+            continue;
+        }
+        let root = jsonc::to_value(&text).map_err(|_| ())?;
+        let Some(section) = root.pointer("/mcp/servers") else {
+            continue;
+        };
+        let section = section.as_object().ok_or(())?;
+        for (name, value) in section {
+            servers.retain(|s| &s.name != name);
+            unreadable.retain(|n| n != name);
+            match parse_entry(name, value) {
+                Some(e) => servers.push(McpServer {
+                    name: e.name,
+                    provider: Provider::Opencode,
+                    scope: McpScope::User,
+                    transport: e.transport,
+                    enabled: e.enabled,
+                    status: if e.enabled {
+                        McpStatus::Enabled
+                    } else {
+                        McpStatus::Disabled
+                    },
+                    tools: Vec::new(),
+                    non_portable: e.extra,
+                }),
+                None => unreadable.push(name.clone()),
+            }
+        }
+    }
+    Ok(found.then_some((servers, unreadable)))
+}
+
 /// Lê `data[]` do `GET /api/mcp`.
 pub fn parse_live_status(v: &Value) -> Vec<(String, McpStatus)> {
     let rows = v.get("data").unwrap_or(v).as_array();

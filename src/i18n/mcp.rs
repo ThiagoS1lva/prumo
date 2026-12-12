@@ -209,6 +209,25 @@ pub fn sync_copy_title(lang: Language, from: &str, to: &str) -> String {
     }
 }
 
+pub fn sync_copy_btn(lang: Language, target: &str) -> String {
+    match lang {
+        Language::PtBr => format!("Copiar para o {target}"),
+        Language::En => format!("Copy to {target}"),
+    }
+}
+
+/// Provider que entrou depois da aprovação (ex.: o OpenCode).
+pub fn sync_waiting(lang: Language, providers: &str) -> String {
+    match lang {
+        Language::PtBr => format!(
+            "{providers} entrou na sincronização: nada é copiado para ele até você aprovar.              Depois, os MCPs novos são copiados sozinhos também para ele."
+        ),
+        Language::En => format!(
+            "{providers} joined the sync: nothing is copied to it until you approve.              After that, new MCPs are copied to it automatically too."
+        ),
+    }
+}
+
 pub fn sync_copy_browser_btn(lang: Language, target: &str) -> String {
     match lang {
         Language::PtBr => format!("Copiar para o {target} (abre o navegador)"),

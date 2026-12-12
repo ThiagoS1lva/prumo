@@ -9,9 +9,12 @@ fn sync_view_with_everything() -> crate::ui::mcp_sync_card::SyncView {
     use crate::sources::mcp_sync::SyncAction;
 
     let name = || "servidor-com-um-nome-bem-comprido-para-a-janela-estreita".to_string();
-    let all = Provider::ENABLED.to_vec();
+    let all = Provider::ALL.to_vec();
     let (from, to) = (Provider::Claude, Provider::Codex);
     crate::ui::mcp_sync_card::SyncView {
+        // Aprovada, com o OpenCode esperando a aprovação dele (aviso e botão a mais).
+        approved: true,
+        waiting: vec![Provider::Opencode],
         ignored: vec![name(), name()],
         report: SyncReport {
             pending: vec![

@@ -1,6 +1,6 @@
 # Prumo: MCPs compartilhados entre os providers
 
-Um MCP global instalado no **Claude Code**, no **Antigravity** ou no **Codex** passa a ficar disponível nos três, mesmo quando foi instalado fora do Prumo. A base é o gerenciamento descrito em [`mcp.md`](mcp.md) e as regras de [`CLAUDE.md`](../CLAUDE.md).
+Um MCP global instalado no **Claude Code**, no **Antigravity**, no **Codex** ou no **OpenCode** passa a ficar disponível nos outros, mesmo quando foi instalado fora do Prumo. A base é o gerenciamento descrito em [`mcp.md`](mcp.md) e as regras de [`CLAUDE.md`](../CLAUDE.md).
 
 ## Decisões
 
@@ -13,7 +13,8 @@ Um MCP global instalado no **Claude Code**, no **Antigravity** ou no **Codex** p
 | Remoção | **Sempre perguntar.** Opções: remover dos outros, manter nos outros ou restaurar onde foi removido. |
 | Edição | Também pergunta antes de aplicar nos outros (mesmo risco da remoção). |
 | Conflito | Mesmo nome com configuração diferente nunca é sobrescrito sozinho: o usuário escolhe qual vale, ou mantém as diferentes. |
-| Escrita | Só pelos CLIs oficiais (`claude mcp`, `agy mcp`, `codex mcp`). O Prumo não edita os arquivos de configuração. |
+| Escrita | Pelos CLIs oficiais (`claude mcp`, `agy mcp`, `codex mcp`, `opencode mcp add --global`). A exceção é o OpenCode, que não tem subcomando para trocar ou remover: aí o Prumo edita só o trecho do servidor no `~/.config/opencode/opencode.json(c)` (`sources::jsonc`), com cópia, conferência de conflito e releitura. |
+| Provider que entra depois | O OpenCode, ou um agente instalado depois da aprovação, **espera a aprovação dele**: nada é copiado para ele nem a partir dele até o usuário clicar em "Aprovar e copiar" de novo. O `sync.json` guarda os aprovados em `joined`; num histórico de antes do campo, valem os três primeiros. |
 | Credenciais | Nunca ler nem copiar tokens OAuth. Cada provider autentica por conta própria. |
 
 ## Limites
@@ -86,7 +87,7 @@ O Prumo guarda o último estado sincronizado em `%LOCALAPPDATA%\prumo\mcp\sync.j
 
 - **Falha de leitura não é remoção.** Arquivo ausente, ilegível, pela metade ou CLI não instalado tiram aquele provider do ciclo; nada é proposto a partir dele. Exceção: sem arquivo (ou vazio), um provider instalado e que o histórico nunca viu conta como vazio, para poder receber a primeira cópia.
 - **Reler o destino logo antes de cada `add`.** Se o nome apareceu, vira conflito (o `agy` e o Codex sobrescreveriam).
-- **Cópia de segurança** antes da primeira escrita em cada provider, em `%LOCALAPPDATA%\prumo\mcp\backup` (as 5 últimas). Do Claude vai só o bloco `mcpServers`: o resto do `~/.claude.json` tem dados da conta.
+- **Cópia de segurança** antes da primeira escrita em cada provider, em `%LOCALAPPDATA%\prumo\mcp\backup` (as 5 últimas). Do Claude vai só o bloco `mcpServers`: o resto do `~/.claude.json` tem dados da conta. Do OpenCode, cada arquivo global que existe.
 - **Atualização aprovada:** no Claude é `remove` + `add-json`, restaurando se o segundo falhar.
 - **Falha parcial:** o histórico só registra o que foi confirmado relendo o destino. Cópia pendente não segura o registro do que já existe, para uma remoção virar pergunta em vez de o servidor voltar.
 - **Sem laço:** rodar de novo sobre o resultado não gera ação.

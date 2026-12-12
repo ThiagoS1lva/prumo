@@ -2,8 +2,6 @@
 //! (`docs/mcp-sync.md`). Toda leitura e escrita roda numa thread; a lógica está em
 //! `sources::mcp_apply`.
 
-use std::path::{Path, PathBuf};
-
 use eframe::egui::{self, FontId, Margin, RichText, Stroke};
 
 use super::mcp_page::command_preview;
@@ -11,9 +9,13 @@ use crate::app::PrumoApp;
 use crate::i18n::{Language, mcp as i18n};
 use crate::model::Provider;
 use crate::sources::mcp::{self, McpScope, McpTransport};
-use crate::sources::mcp_apply::{self, Decision, Signature, SyncReport, SystemProviders, Watched};
-use crate::sources::mcp_sync::{ProviderMcps, SyncAction, SyncState};
+use crate::sources::mcp_apply::{Decision, SyncReport};
+use crate::sources::mcp_sync::{ProviderMcps, SyncAction};
 use crate::ui::style;
+
+mod run;
+
+pub use run::{run_sync, run_watched};
 
 const SUMMARY_CHARS: usize = 64;
 
@@ -35,6 +37,8 @@ pub struct SyncView {
     pub approved: bool,
     pub auto_off: bool,
     pub ignored: Vec<String>,
+    /// Providers que entraram depois da aprovação e esperam a deles.
+    pub waiting: Vec<Provider>,
     pub read: Vec<ProviderMcps>,
     pub report: SyncReport,
     pub error: Option<String>,
@@ -50,75 +54,6 @@ pub struct SyncUi {
     pub writing: bool,
     /// Nome aguardando confirmação de "Remover dos outros".
     pub confirm_remove: Option<String>,
-}
-
-/// Roda uma operação e grava o histórico. Bloqueia.
-pub fn run_sync(op: &SyncOp, codex_binary: Option<PathBuf>) -> SyncView {
-    let Some(mut providers) = SystemProviders::discover(codex_binary.as_deref()) else {
-        return SyncView {
-            error: Some("Pasta do usuário não encontrada".into()),
-            ..Default::default()
-        };
-    };
-    let _ = std::fs::create_dir_all(&providers.cwd);
-    let _guard = mcp_apply::write_lock();
-    let path = mcp_apply::sync_dir().join("sync.json");
-    let mut state = mcp_apply::load_state(&path);
-    let before = state.clone();
-    let report = match op {
-        SyncOp::Refresh => mcp_apply::refresh(&mut providers, &mut state),
-        SyncOp::Approve => mcp_apply::approve(&mut providers, &mut state),
-        SyncOp::Now => mcp_apply::run_automatic(&mut providers, &mut state),
-        SyncOp::AddOne(name, to) => mcp_apply::add_one(&mut providers, &mut state, name, *to),
-        SyncOp::Decide(decision) => mcp_apply::decide(&mut providers, &mut state, decision),
-    };
-    let error = save_if_changed(&path, &state, &before);
-    view_of(&mut providers, &state, report, error)
-}
-
-/// Uma passada do observador. `None`: nada mudou. `Some(None)`: mudou, mas nada foi aprovado.
-/// Bloqueia.
-pub fn run_watched(
-    codex_binary: Option<&Path>,
-    last: &mut Option<Signature>,
-) -> Option<Option<SyncView>> {
-    let mut providers = SystemProviders::discover(codex_binary)?;
-    let _ = std::fs::create_dir_all(&providers.cwd);
-    let _guard = mcp_apply::write_lock();
-    let path = mcp_apply::sync_dir().join("sync.json");
-    let mut state = mcp_apply::load_state(&path);
-    let before = state.clone();
-    match mcp_apply::watched(&mut providers, &mut state, last) {
-        Watched::Unchanged => None,
-        Watched::Changed => Some(None),
-        Watched::Synced(report) => {
-            let error = save_if_changed(&path, &state, &before);
-            Some(Some(view_of(&mut providers, &state, report, error)))
-        }
-    }
-}
-
-fn save_if_changed(path: &Path, state: &SyncState, before: &SyncState) -> Option<String> {
-    (state != before)
-        .then(|| mcp_apply::save_state(path, state).err())
-        .flatten()
-        .map(|e| format!("Não foi possível gravar o histórico: {e}"))
-}
-
-fn view_of(
-    providers: &mut impl mcp_apply::Providers,
-    state: &SyncState,
-    report: SyncReport,
-    error: Option<String>,
-) -> SyncView {
-    SyncView {
-        approved: state.approved,
-        auto_off: state.auto_off,
-        ignored: state.ignored.iter().cloned().collect(),
-        read: providers.read(state),
-        report,
-        error,
-    }
 }
 
 /// Uma linha do cartão.
@@ -408,9 +343,12 @@ fn item_ui(
                 for &(target, automatic) in targets {
                     // Antes da aprovação, só o que abre o navegador tem botão próprio.
                     let browser = target == Provider::Codex && http;
-                    if (browser || (view.approved && !automatic))
-                        && small(ui, &i18n::sync_copy_browser_btn(lang, target.label()))
-                    {
+                    let label = if browser {
+                        i18n::sync_copy_browser_btn(lang, target.label())
+                    } else {
+                        i18n::sync_copy_btn(lang, target.label())
+                    };
+                    if (browser || (view.approved && !automatic)) && small(ui, &label) {
                         op = Some(SyncOp::AddOne(name.clone(), target));
                     }
                 }
@@ -528,7 +466,7 @@ fn item_ui(
                 lang.t("parecem o mesmo servidor", "look like the same server"),
             );
             for name in [first, second] {
-                for p in Provider::ENABLED {
+                for p in Provider::ALL {
                     if transport_of(&view.read, p, name).is_some() {
                         note(ui, format!("`{name}`"), style::TEXT_SECONDARY);
                         version_line(ui, view, p, name);
@@ -587,7 +525,7 @@ pub fn card_for(
                         .color(style::TEXT_PRIMARY),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if !view.approved {
+                    if !view.approved || !view.waiting.is_empty() {
                         if style::primary_button(
                             ui,
                             lang.t("Aprovar e copiar", "Approve and copy"),
@@ -634,6 +572,13 @@ pub fn card_for(
                     );
                 }
             } else {
+                if !view.waiting.is_empty() {
+                    note(
+                        ui,
+                        i18n::sync_waiting(lang, &labels(&view.waiting)),
+                        style::TEXT_SECONDARY,
+                    );
+                }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label(

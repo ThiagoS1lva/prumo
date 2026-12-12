@@ -83,9 +83,11 @@ pub fn run_automatic(providers: &mut impl Providers, state: &mut SyncState) -> S
     run.finish()
 }
 
-/// A primeira sincronização, aprovada pelo usuário. O que abre o navegador continua pendente.
+/// A primeira sincronização, ou a de um provider que entrou depois, aprovada pelo usuário. O
+/// que abre o navegador continua pendente.
 pub fn approve(providers: &mut impl Providers, state: &mut SyncState) -> SyncReport {
-    state.approved = true;
+    let readable: Vec<Provider> = providers.read(state).iter().map(|p| p.provider).collect();
+    state.join(readable);
     run_automatic(providers, state)
 }
 
@@ -301,7 +303,7 @@ impl<'a, P: Providers> Run<'a, P> {
 
     fn holders(&mut self, name: &str) -> Vec<McpServer> {
         let read = self.read();
-        Provider::ENABLED
+        Provider::ALL
             .into_iter()
             .filter_map(|p| server_in(&read, p, name).cloned())
             .collect()

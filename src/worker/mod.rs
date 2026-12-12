@@ -26,7 +26,7 @@ use codex::{
     CodexService, CodexServiceHandle, codex_home, list_codex_threads, spawn_codex_catalog,
     spawn_usage,
 };
-use watchers::{spawn_git, spawn_git_remote, spawn_github, spawn_mcp};
+use watchers::{McpCmd, spawn_git, spawn_git_remote, spawn_github, spawn_mcp};
 
 pub enum Update {
     Threads {
@@ -165,7 +165,7 @@ pub struct Workers {
     git_remote_cmds: Sender<GitRemoteCmd>,
     github_cmds: Sender<GithubCmd>,
     /// Caminho configurado do `codex`, para o observador dos MCPs.
-    mcp_cmds: Sender<Option<PathBuf>>,
+    mcp_cmds: Sender<McpCmd>,
     opencode_cmds: Sender<Option<PathBuf>>,
     update_cmds: Sender<crate::updater::Command>,
     /// Lista compartilhada de IDs de contas extras do Antigravity (lida pelo worker de sessões).
@@ -204,7 +204,13 @@ impl Workers {
         let (github_cmds, github_rx) = unbounded();
         let (mcp_cmds, mcp_rx) = unbounded();
         let agy_accounts = Arc::new(Mutex::new(agy_account_ids.clone()));
-        spawn_mcp(ctx.clone(), tx.clone(), mcp_rx, codex_binary.clone());
+        spawn_mcp(
+            ctx.clone(),
+            tx.clone(),
+            mcp_rx,
+            codex_binary.clone(),
+            config.opencode_binary.clone(),
+        );
         let codex_service = Arc::new(Mutex::new(CodexService {
             binary: codex_binary,
             ..Default::default()
@@ -262,6 +268,7 @@ impl Workers {
         let _ = self
             .usage_cmds
             .send(UsageCmd::SetOpencodeBinary(binary.clone()));
+        let _ = self.mcp_cmds.send(McpCmd::Opencode(binary.clone()));
         let _ = self.opencode_cmds.send(binary);
     }
 
@@ -290,7 +297,7 @@ impl Workers {
     }
 
     pub fn set_codex_binary(&self, binary: Option<PathBuf>) {
-        let _ = self.mcp_cmds.send(binary.clone());
+        let _ = self.mcp_cmds.send(McpCmd::Codex(binary.clone()));
         let _ = self
             .codex_catalog_cmds
             .send(CodexCatalogCmd::SetBinary(binary));

@@ -21,17 +21,27 @@ const MCP_DEBOUNCE: Duration = Duration::from_secs(1);
 /// O Claude regrava o `~/.claude.json` o tempo todo.
 const MCP_MIN_GAP: Duration = Duration::from_secs(5);
 
-/// Observa as configurações de MCP dos três providers e replica os servidores novos, depois da
+/// Executável trocado nas configurações.
+pub(super) enum McpCmd {
+    Codex(Option<PathBuf>),
+    Opencode(Option<PathBuf>),
+}
+
+/// Observa as configurações de MCP dos providers e replica os servidores novos, depois da
 /// primeira sincronização aprovada (`docs/mcp-sync.md`).
 pub(super) fn spawn_mcp(
     ctx: egui::Context,
     tx: Sender<Update>,
-    cmd_rx: Receiver<Option<PathBuf>>,
+    cmd_rx: Receiver<McpCmd>,
     mut codex_binary: Option<PathBuf>,
+    mut opencode_binary: Option<PathBuf>,
 ) {
     std::thread::Builder::new()
         .name("mcp".into())
         .spawn(move || {
+            let opencode_files = mcp::opencode::global_dir()
+                .map(|dir| mcp::opencode::config_files(mcp::McpScope::User, Some(&dir), None))
+                .unwrap_or_default();
             let files: Vec<PathBuf> = [
                 mcp::claude_json_path(),
                 mcp::agy_mcp_config_path(),
@@ -39,6 +49,7 @@ pub(super) fn spawn_mcp(
             ]
             .into_iter()
             .flatten()
+            .chain(opencode_files)
             .collect();
             let (fs_tx, fs_rx) = unbounded::<notify::Result<notify::Event>>();
             let mut watcher = notify::recommended_watcher(move |ev| {
@@ -53,8 +64,11 @@ pub(super) fn spawn_mcp(
                 let timeout = due.saturating_duration_since(Instant::now());
                 crossbeam_channel::select! {
                     recv(cmd_rx) -> msg => match msg {
-                        Ok(binary) => {
-                            codex_binary = binary;
+                        Ok(cmd) => {
+                            match cmd {
+                                McpCmd::Codex(binary) => codex_binary = binary,
+                                McpCmd::Opencode(binary) => opencode_binary = binary,
+                            }
                             due = due.min(Instant::now() + MCP_DEBOUNCE);
                         }
                         Err(_) => return,
@@ -86,7 +100,11 @@ pub(super) fn spawn_mcp(
                 }
                 last_run = Instant::now();
                 due = last_run + MCP_POLL;
-                if let Some(view) = mcp_sync_card::run_watched(codex_binary.as_deref(), &mut last) {
+                if let Some(view) = mcp_sync_card::run_watched(
+                    codex_binary.as_deref(),
+                    opencode_binary.as_deref(),
+                    &mut last,
+                ) {
                     if tx.send(Update::Mcp(view.map(Box::new))).is_err() {
                         return;
                     }

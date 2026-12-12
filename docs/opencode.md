@@ -66,7 +66,7 @@ Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 
 - Ligar, desligar, editar e remover editam o JSONC com `sources/jsonc.rs`, que guarda a posição de cada valor e troca só o trecho do servidor. A edição é recusada se o arquivo não tem mais o servidor como a página o mostrou ("recarregue a lista"); há cópia em `%LOCALAPPDATA%\prumo\mcp\backup`, escrita por temporário, releitura e volta ao conteúdo anterior se ela falhar. A validação confere `$schema`, o efeito pedido e que o resto do arquivo não mudou. Desligar grava `disabled: true`; ligar troca `disabled` para `false` e um `enabled: false` antigo para `true`.
 - Servidores com `cwd`, `oauth`, `codemode`, `timeout`, `protocol` ou outro campo desconhecido não são editados nem copiados pelo Prumo. Editar regrava o bloco do servidor (comentários dentro dele se perdem; o formulário avisa).
 - Página: filtro OpenCode e destino no formulário só com o executável; escopo Global ou Projeto (Projeto só com uma conversa de projeto aberta; o "Local" do Claude vira Global no OpenCode); toggle; Autenticar abre `opencode mcp auth <nome>` num console quando o status é `needs_auth`; o menu ⋯ dos remotos tem Sair da conta, que roda `opencode mcp logout <nome>` sem console (sem credencial guardada ele também sai com 0 e "No stored credentials"). SSE é recusado.
-- A sincronização automática entre agentes e o hub continuam com os três providers anteriores (veja "Depois").
+- Sincronização entre agentes ([mcp-sync.md](mcp-sync.md)): o OpenCode é o quarto destino, lido da pasta global. Copiar usa `opencode mcp add --global`; trocar e remover editam o JSONC; há cópia dos arquivos globais antes da primeira escrita. Como entrou depois da aprovação, ele espera a dele: com o histórico já aprovado, nada vai para o OpenCode nem sai dele até "Aprovar e copiar" (o `sync.json` ganha `joined`). O observador também olha os `opencode.json(c)` globais. O hub continua com os três providers anteriores (veja "Depois").
 - `cargo test dados_reais_opencode_mcp -- --ignored --nocapture` lê a configuração e o status reais e imprime só escopo, transporte e estado.
 
 ### Etapa 9 — Perguntas e polimento
@@ -333,5 +333,4 @@ Até a etapa 3, usar apenas leituras e testes locais. A partir da 4, os testes m
 - `opencode stats` detalhado no painel de gasto.
 - MCP por sessão (`mcpServers`) para overrides temporários.
 - Revisão dedicada dos estados vazios e de erro do OpenCode (a etapa 9 cobriu o cartão, os resumos do histórico e a conversa real).
-- MCPs do OpenCode na sincronização automática entre agentes (`mcp_sync`/`mcp_apply`), com prévia e reversão testadas com o quarto destino.
 - Login OAuth de MCP dentro do Prumo, em vez de console.

@@ -366,7 +366,12 @@ fn nome_ilegivel_no_destino_nao_recebe_copia() {
 fn plano_real() {
     use crate::sources::mcp_apply::{Providers, SystemProviders};
     let state = SyncState::default();
-    let read = SystemProviders::discover(None).unwrap().read(&state);
+    let mut system = SystemProviders::discover(None, None).unwrap();
+    // Nos testes o OpenCode não aponta para a pasta global real; aqui só se lê.
+    if let Some(oc) = &mut system.opencode {
+        oc.global = crate::sources::mcp::opencode::global_dir();
+    }
+    let read = system.read(&state);
     println!(
         "lidos: {:?}",
         read.iter().map(|p| p.provider).collect::<Vec<_>>()

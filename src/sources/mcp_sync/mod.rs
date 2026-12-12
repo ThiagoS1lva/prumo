@@ -43,6 +43,10 @@ pub struct SyncState {
     pub ignored: BTreeSet<String>,
     /// Pares que o usuário disse serem servidores diferentes.
     pub distinct: BTreeSet<(String, String)>,
+    /// Destinos das cópias automáticas, anotados a cada aprovação. Um provider que aparece
+    /// depois (o OpenCode, ou um agente instalado mais tarde) espera nova aprovação. Vazio num
+    /// histórico de antes do campo: valem os três primeiros providers.
+    pub joined: BTreeSet<Provider>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -314,7 +318,9 @@ fn plan_name(
                     name: name.into(),
                     from,
                     to,
-                    automatic: state.approved && !opens_browser,
+                    // Origem e destino aprovados: um provider que entrou depois não recebe
+                    // nem espalha cópias antes da aprovação dele.
+                    automatic: state.joined(from) && state.joined(to) && !opens_browser,
                 });
             }
             None => actions.push(SyncAction::Blocked {
@@ -387,6 +393,36 @@ fn remember(state: &mut SyncState, inputs: &Inputs, name: &str) {
 // Decisões do usuário. As demais (aplicar, restaurar, remover dos outros) mexem nos providers, e
 // o histórico as acompanha no `record` seguinte.
 impl SyncState {
+    /// O provider recebe as cópias automáticas (a sincronização foi aprovada para ele).
+    pub fn joined(&self, provider: Provider) -> bool {
+        self.approved
+            && if self.joined.is_empty() {
+                Provider::ENABLED.contains(&provider)
+            } else {
+                self.joined.contains(&provider)
+            }
+    }
+
+    /// Aprova a sincronização para estes providers, mantendo os de um histórico antigo.
+    pub fn join(&mut self, providers: impl IntoIterator<Item = Provider>) {
+        if self.approved && self.joined.is_empty() {
+            self.joined.extend(Provider::ENABLED);
+        }
+        self.approved = true;
+        self.joined.extend(providers);
+    }
+
+    /// Providers lidos agora que ainda esperam aprovação, depois da primeira.
+    pub fn waiting(&self, read: &[ProviderMcps]) -> Vec<Provider> {
+        if !self.approved {
+            return Vec::new();
+        }
+        read.iter()
+            .map(|p| p.provider)
+            .filter(|p| !self.joined(*p))
+            .collect()
+    }
+
     pub fn ignore(&mut self, name: &str) {
         self.ignored.insert(name.to_string());
         self.servers.remove(name);
