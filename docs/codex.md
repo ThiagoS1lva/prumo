@@ -182,5 +182,5 @@ Para compactação e revisão, enviar a chamada pelo processo da conversa, aprov
 - `thread/fork` como ação da conversa e escopos adicionais para `/review` (branch ou commit).
 - Arquivar e renomear no próprio Codex (`thread/archive`, `thread/name/set`) em vez de só no Prumo.
 - Plano do turno (`turn/plan/updated`) e diff agregado (`turn/diff/updated`) no painel de mudanças.
-- Subagentes (`subAgentActivity`, `collabAgentToolCall`) como blocos próprios.
+- Subagentes (`subAgentActivity`, `collabAgentToolCall`) como blocos próprios na transcrição. Hoje eles já aparecem como tarefas em background na faixa de tarefas (`codex_subagent_task` em `chat/codex/mod.rs`).
 - Camada "Fast" (`serviceTier: priority`) no seletor de modelo.
