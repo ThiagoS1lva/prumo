@@ -167,7 +167,7 @@ Cada etapa é um commit, com `cargo fmt --check`, `cargo clippy --all-targets --
 
 ## Depois
 
-- OpenCode como quarto destino, quando a integração dele entrar.
+- OpenCode como quarto destino na [etapa 8 da integração](opencode.md#etapas).
 - Controle de MCPs por projeto no Codex.
 - Headers HTTP no Codex, se o CLI ganhar a opção.
 - Sincronizar o estado ligado/desligado.

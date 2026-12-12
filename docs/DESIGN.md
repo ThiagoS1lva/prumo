@@ -35,6 +35,7 @@ Constantes em `src/ui/style.rs`. Os nomes novos substituem os da v0.4.
 | `TEXT_MUTED` | `#6B6B70` | Rótulos de seção, metadados, placeholders |
 | `ACCENT_CLAUDE` | `#CF6B47` | Assinatura nas conversas do Claude (terracota) |
 | `ACCENT_ANTIGRAVITY` | `#3F88FC` | Assinatura nas conversas do Antigravity (azul do logo) |
+| `ACCENT_OPENCODE` | `#2DD4BF` | Assinatura proposta para o OpenCode (verde-água) |
 | `ACCENT_CODEX` | `#9B87F5` | Assinatura nas conversas do Codex (lilás) |
 | `PRUMO` | `#F59E0B` | Cor do Prumo (âmbar do ícone, `assets/icon.png`): destaque independente do provider. `prumo_line()` é ela a 45% (borda do editor de MCP). Fixa: não muda com o agente |
 | `accent(provider)` | uma das três cores acima | A assinatura em uso; nunca use as constantes direto nos widgets |
@@ -293,6 +294,15 @@ Duas peças acima do compositor (src/ui/transcript/cache_strip.rs), referência 
 - **Ações:** **Nova worktree** abre um formulário com branch nova, referência local de origem e pasta de destino. **Abrir pasta** abre o Explorer. A linha exibe **Remover** apenas quando elegível e informa o motivo quando houver impedimento. A confirmação destrutiva exibe branch e caminho por extenso e informa que a branch será mantida. Cancelar volta à lista.
 - **Cabeçalho da conversa:** a linha de contexto abaixo do título, ou das abas, mostra a branch e a pasta usadas pelo painel. Em largura reduzida, o caminho pode ser truncado ali, com o valor integral no tooltip. No gerenciador e na confirmação, o caminho quebra em várias linhas.
 - **Pasta indisponível:** o contexto usa `AMBER` com o rótulo **Pasta indisponível** e mostra o último caminho. O histórico continua visível. Compositor, Terminal e Alterações apresentam o estado indisponível para aquele painel.
+
+### 6.12 OpenCode (proposta para a v0.30.0)
+
+Manter o fundo neutro e a densidade das outras conversas. Usar verde-água no foco e na seleção da conversa. Conexão e sucesso continuam em verde. Na maquete, selecionar OpenCode na barra de demonstração ou em Nova conversa.
+
+- O compositor mostra o modelo e o agente do diretório. Planejar ativa `plan` e volta ao agente anterior ao desligar. Ocultar o controle quando não houver `plan`.
+- A sidebar mostra 5 h e semana. Para gasto estimado, mostrar moeda e “estimado” sem barra ou marcador de ritmo. O detalhe mensal fica em Cotas.
+- O cartão de pergunta segue a largura da transcrição. Exibir rótulos, campos obrigatórios, erros junto ao campo e as ações Responder, Recusar e Cancelar. Ao validar, focar o primeiro campo inválido.
+- Configurações reúne conta, executável e padrões. MCPs usa o filtro existente. Em painéis estreitos, priorizar o campo de mensagem e manter os seletores acessíveis por teclado.
 
 ## 7. Interação
 

@@ -275,6 +275,10 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 | AppLocker, WDAC ou antivírus corporativo bloqueiam executáveis não assinados em `%LOCALAPPDATA%` | Teste de bloqueio na fase 0. Se bloquear: pedir liberação à TI ou assinar o executável (ver "Depois"). |
 | PC sem o Visual C++ Redistributable | CRT estático (`+crt-static`). |
 
+### Próxima versão proposta · v0.30.0
+
+[OpenCode como quarto provider](opencode.md). Plano e maquete revisados sobre a v0.29.0. A implementação começa pela descoberta do executável e pela compatibilidade das configurações existentes.
+
 ## 9. Depois
 
 Itens conscientemente deixados de fora (conferidos contra o código em 12/12/2026, na v0.27.2). Mantenha esta lista atualizada.
@@ -289,7 +293,8 @@ Itens conscientemente deixados de fora (conferidos contra o código em 12/12/202
 - **Tema claro.**
 - **Codex:** seguem na seção "Depois" de [`codex.md`](codex.md): `/plan` com modo de colaboração, `turn/steer`, `thread/fork` e outros escopos de `/review`, arquivar e renomear no próprio Codex, status ao vivo dos MCPs (`mcpServerStatus/list`), plano e diff do turno no painel de mudanças, camada "Fast" (`serviceTier`) e subagentes como blocos próprios na transcrição (já aparecem como tarefas em background). A v0.9.0 adicionou comandos `/` e skills, incluindo `/compact` e `/review` das alterações locais.
 - **Botão "Conectar" nos MCPs:** o que ficou fora (SSE, "testar todos", login de MCP no Antigravity) está na seção "Depois" de [`mcp-conectar.md`](mcp-conectar.md).
-- **MCPs compartilhados:** o que ficou fora de [`mcp-sync.md`](mcp-sync.md) está na seção "Depois" de lá (OpenCode como destino, controle por projeto no Codex, headers HTTP no Codex e estado ligado/desligado).
+- **OpenCode após a v0.30.0** — [pendências](opencode.md#depois), incluindo hub, fork e retomada sem replay.
+- **MCPs compartilhados:** o que ficou fora de [`mcp-sync.md`](mcp-sync.md) está na seção "Depois" de lá (controle por projeto no Codex, headers HTTP no Codex e estado ligado/desligado).
 - **MCP por `node` direto** ([`mcp-node-direto.md`](mcp-node-direto.md), v0.25.0): a troca por sessão vale só para o Claude. Ficaram para depois a sugestão de versão HTTP/remota (MCP por URL não sobe processo local), o `agy acp` e o Codex (sobreposição por nome não validada) e a conferência pelo app aberto (modal de processos) além da medição por script.
 - **Uso de tokens** ([`tokens.md`](tokens.md)): o índice em disco só entra se a leitura pesar com meses de histórico. (Abrir a conversa ao clicar no ranking e sobrepor o período anterior ao gráfico entraram em 12/12/2026; só abrem as conversas que estão na sidebar, e a sobreposição só aparece quando o histórico cobre o período anterior.)
 - **Hub de MCPs** ([`mcp-hub.md`](mcp-hub.md)): uma instância por projeto (ou global, por marcação do usuário) para Claude e Codex, validado com agentes reais em 12/12/2026. Ficaram para depois o Antigravity (sem troca de MCP por sessão no `agy`; exigiria um hub de pé sem o Prumo) e o repasse de notificações e pedidos `roots`/`sampling` do servidor.
