@@ -13,10 +13,14 @@ pub enum Provider {
     Claude,
     Antigravity,
     Codex,
+    Opencode,
 }
 
 impl Provider {
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Antigravity, Self::Codex];
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Antigravity, Self::Codex, Self::Opencode];
+
+    /// Integrações com chat e operações de escrita disponíveis.
+    pub const ENABLED: [Self; 3] = [Self::Claude, Self::Antigravity, Self::Codex];
 
     pub fn from_slug(slug: &str) -> Option<Self> {
         Self::ALL
@@ -31,6 +35,7 @@ impl Provider {
             Provider::Claude => "Claude",
             Provider::Antigravity => "Antigravity",
             Provider::Codex => "Codex",
+            Provider::Opencode => "OpenCode",
         }
     }
 
@@ -40,6 +45,7 @@ impl Provider {
             Provider::Claude => "claude",
             Provider::Antigravity => "antigravity",
             Provider::Codex => "codex",
+            Provider::Opencode => "opencode",
         }
     }
 }

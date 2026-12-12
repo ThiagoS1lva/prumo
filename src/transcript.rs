@@ -50,7 +50,7 @@ impl Transcript {
                     thread.account_id.as_deref(),
                 )
             }
-            crate::model::Provider::Codex => None,
+            crate::model::Provider::Codex | crate::model::Provider::Opencode => None,
         };
         let mut t = Self {
             id: thread.id.clone(),
@@ -131,6 +131,9 @@ impl Transcript {
                         None,
                     ),
                 },
+                crate::model::Provider::Opencode => {
+                    (Err(anyhow::anyhow!("OpenCode indisponível")), None, None)
+                }
                 crate::model::Provider::Codex => {
                     let items = load_codex_transcript(binary.as_deref(), &cwd, &thread_id, &ctx);
                     let context = crate::sources::codex_tokens::codex_dir().and_then(|dir| {

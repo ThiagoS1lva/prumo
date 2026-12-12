@@ -252,7 +252,7 @@ impl PrumoApp {
             other => other.label_for(lang).to_string(),
         };
         // Oferece cópia aos provedores que ainda não têm um servidor com este nome.
-        let missing: Vec<_> = Provider::ALL
+        let missing: Vec<_> = Provider::ENABLED
             .into_iter()
             .filter(|p| {
                 *p != s.provider

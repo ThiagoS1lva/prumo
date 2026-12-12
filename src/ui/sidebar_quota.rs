@@ -124,6 +124,7 @@ pub fn sidebar_quota_rows<'a>(
             [(Provider::Antigravity, agy), (Provider::Codex, codex)],
         ),
         Provider::Antigravity => (agy, [(Provider::Claude, claude), (Provider::Codex, codex)]),
+        Provider::Opencode => return vec![],
         Provider::Codex => (
             codex,
             [(Provider::Claude, claude), (Provider::Antigravity, agy)],
@@ -197,6 +198,7 @@ fn main_windows<'a>(
         Provider::Antigravity => agy_group(usage, agy_model)
             .map(|group| group.windows.iter().collect())
             .unwrap_or_default(),
+        Provider::Opencode => vec![],
         Provider::Codex => usage
             .groups
             .iter()

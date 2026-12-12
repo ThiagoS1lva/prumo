@@ -528,7 +528,7 @@ fn item_ui(
                 lang.t("parecem o mesmo servidor", "look like the same server"),
             );
             for name in [first, second] {
-                for p in Provider::ALL {
+                for p in Provider::ENABLED {
                     if transport_of(&view.read, p, name).is_some() {
                         note(ui, format!("`{name}`"), style::TEXT_SECONDARY);
                         version_line(ui, view, p, name);

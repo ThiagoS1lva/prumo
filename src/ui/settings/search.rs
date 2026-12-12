@@ -71,6 +71,7 @@ const ENTRIES: &[(SettingsPage, Label)] = &[
     (SettingsPage::Antigravity, |l| {
         l.t("Permissões padrão", "Default permissions")
     }),
+    (SettingsPage::Opencode, i18n::settings::opencode_path),
     (SettingsPage::Codex, i18n::settings::account_group),
     (SettingsPage::Codex, |l| {
         l.t("Caminho do codex", "Codex path")

@@ -104,7 +104,7 @@ pub(super) fn empty_new_chat(
         ui.label(RichText::new(sub).size(12.5).color(style::TEXT_SECONDARY));
         ui.add_space(16.0);
 
-        let providers = Provider::ALL;
+        let providers = Provider::ENABLED;
         let count = providers.len() as f32;
         let seg_h = 34.0;
         let gap = 4.0;

@@ -89,7 +89,7 @@ impl Providers for Fake {
             let (_, server) = self.appears.take().unwrap();
             self.servers.push(server);
         }
-        Provider::ALL
+        Provider::ENABLED
             .into_iter()
             .map(|provider| ProviderMcps {
                 provider,
@@ -426,7 +426,7 @@ fn test_transport(last: &str) -> McpTransport {
 fn all_have(providers: &mut Only, state: &SyncState, expected: Option<&McpTransport>) {
     let read = providers.read(state);
     assert_eq!(read.len(), 3, "os três precisam ser lidos");
-    for p in Provider::ALL {
+    for p in Provider::ENABLED {
         assert_eq!(
             server_in(&read, p, TEST_SERVER).map(|s| &s.transport),
             expected,
@@ -528,7 +528,7 @@ fn ponta_a_ponta_real() {
     let mut system = SystemProviders::discover(None).unwrap();
     std::fs::create_dir_all(&system.cwd).unwrap();
     // Os passos manuais do cenário não passam pelo executor: copiar os três antes de tudo.
-    for provider in Provider::ALL {
+    for provider in Provider::ENABLED {
         system.backup(provider).unwrap();
     }
     println!("cópias de segurança em {}", system.backup_dir.display());

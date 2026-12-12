@@ -48,7 +48,7 @@ impl EditorTarget {
     fn providers(self) -> Vec<Provider> {
         match self {
             Self::One(provider) => vec![provider],
-            Self::All => Provider::ALL.to_vec(),
+            Self::All => Provider::ENABLED.to_vec(),
         }
     }
 
@@ -297,7 +297,7 @@ impl PrumoApp {
                 .show(ui, |ui| {
                     ui.label("Provider");
                     ui.horizontal(|ui| {
-                        for t in Provider::ALL
+                        for t in Provider::ENABLED
                             .into_iter()
                             .map(EditorTarget::One)
                             .chain([EditorTarget::All])
@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     fn editor_target_lista_e_filtra_providers() {
-        assert_eq!(EditorTarget::All.providers(), Provider::ALL.to_vec());
+        assert_eq!(EditorTarget::All.providers(), Provider::ENABLED.to_vec());
         assert!(EditorTarget::All.includes(Provider::Claude));
         assert!(EditorTarget::All.includes(Provider::Antigravity));
         assert!(EditorTarget::All.includes(Provider::Codex));

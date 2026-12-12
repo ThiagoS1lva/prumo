@@ -21,7 +21,7 @@ fn http(url: &str) -> McpTransport {
 
 /// Os três providers lidos e vazios.
 fn world() -> Vec<ProviderMcps> {
-    Provider::ALL
+    Provider::ENABLED
         .into_iter()
         .map(|provider| ProviderMcps {
             provider,
@@ -88,7 +88,7 @@ fn settle(world: &[ProviderMcps], state: &mut SyncState) {
 /// `a` igual nos três, já aprovado e registrado.
 fn synced() -> (Vec<ProviderMcps>, SyncState) {
     let mut w = world();
-    for p in Provider::ALL {
+    for p in Provider::ENABLED {
         put(&mut w, p, "a", stdio("v1"));
     }
     let mut state = SyncState {
@@ -227,7 +227,7 @@ fn remocao_sempre_pergunta_e_pode_ficar_nos_outros() {
 #[test]
 fn removido_de_todos_sai_do_historico() {
     let (mut w, mut state) = synced();
-    for p in Provider::ALL {
+    for p in Provider::ENABLED {
         drop_server(&mut w, p, "a");
     }
     assert!(plan(&w, &state).is_empty());

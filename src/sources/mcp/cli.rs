@@ -224,6 +224,7 @@ pub fn add_server(
             run_cli("agy", &args, cwd, CLI_TIMEOUT)?;
             Ok(())
         }
+        Provider::Opencode => Err(super::opencode_unavailable()),
         Provider::Codex => CodexCli::discover(None)?
             .add(name, transport, cwd)
             .map(|_| ()),
@@ -247,6 +248,7 @@ pub fn remove_server(
             run_cli("agy", &args, cwd, CLI_TIMEOUT)?;
             Ok(())
         }
+        Provider::Opencode => Err(super::opencode_unavailable()),
         Provider::Codex => CodexCli::discover(None)?.remove(name, cwd),
     }
 }

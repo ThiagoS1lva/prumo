@@ -37,6 +37,7 @@ pub const PRUMO: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
 // Assinatura por agente: nos widgets use `accent(ui)`, nunca as constantes direto.
 pub const ACCENT_CLAUDE: Color32 = Color32::from_rgb(0xCF, 0x6B, 0x47);
 pub const ACCENT_ANTIGRAVITY: Color32 = Color32::from_rgb(0x3F, 0x88, 0xFC);
+pub const ACCENT_OPENCODE: Color32 = Color32::from_rgb(0x2D, 0xD4, 0xBF);
 pub const ACCENT_CODEX: Color32 = Color32::from_rgb(0x9B, 0x87, 0xF5);
 
 // Botão primário e enviar
@@ -61,6 +62,7 @@ pub fn accent_of(provider: Provider) -> Color32 {
         Provider::Claude => ACCENT_CLAUDE,
         Provider::Antigravity => ACCENT_ANTIGRAVITY,
         Provider::Codex => ACCENT_CODEX,
+        Provider::Opencode => ACCENT_OPENCODE,
     }
 }
 

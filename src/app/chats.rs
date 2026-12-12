@@ -337,6 +337,7 @@ impl PrumoApp {
                     self.config.effort.clone(),
                     self.config.permission_mode.clone(),
                 ),
+                Provider::Opencode => return,
                 Provider::Codex => ChatSession::new_codex(
                     id.to_string(),
                     cwd.clone(),
@@ -387,10 +388,11 @@ impl PrumoApp {
         provider: Provider,
         cwd: Option<PathBuf>,
     ) {
-        if self
-            .chats
-            .get(id)
-            .is_some_and(|chat| !chat.is_new || chat.running || chat.pending_send.is_some())
+        if !Provider::ENABLED.contains(&provider)
+            || self
+                .chats
+                .get(id)
+                .is_some_and(|chat| !chat.is_new || chat.running || chat.pending_send.is_some())
         {
             return;
         }
@@ -436,6 +438,7 @@ impl PrumoApp {
                     account,
                 )
             }
+            Provider::Opencode => unreachable!("provider filtrado antes de trocar o rascunho"),
             Provider::Codex => ChatSession::new_codex(
                 id.to_owned(),
                 cwd,
@@ -467,8 +470,12 @@ impl PrumoApp {
     }
 
     /// Abre uma conversa nova (ainda sem sessão do provider) no projeto e a seleciona.
+    #[cfg(test)]
     pub(super) fn new_chat(&mut self, provider: Provider, cwd: PathBuf) -> String {
-        self.md_viewer.close();
+        self.try_new_chat(provider, cwd).expect("provider com chat")
+    }
+
+    pub(super) fn try_new_chat(&mut self, provider: Provider, cwd: PathBuf) -> Option<String> {
         let id = uuid::Uuid::new_v4().to_string();
         let mut session = match provider {
             Provider::Claude => ChatSession::new_claude(
@@ -493,6 +500,7 @@ impl PrumoApp {
                     account,
                 )
             }
+            Provider::Opencode => return None,
             Provider::Codex => ChatSession::new_codex(
                 id.clone(),
                 cwd,
@@ -504,6 +512,7 @@ impl PrumoApp {
                 self.config.codex_binary.clone(),
             ),
         };
+        self.md_viewer.close();
         self.apply_project_mcp(&mut session);
         self.chats.insert(id.clone(), session);
         self.set_selected(Some((provider, id.clone())));
@@ -511,7 +520,7 @@ impl PrumoApp {
             self.config.last_provider = provider;
             self.save_config();
         }
-        id
+        Some(id)
     }
 
     pub(super) fn prefill_chat(&mut self, project: PathBuf, text: String, quote: Option<Quote>) {
@@ -520,9 +529,9 @@ impl PrumoApp {
             self.active_cwd(id)
                 .is_some_and(|cwd| projects::is_within(&projects::norm(&cwd), &project_key))
         });
-        let id = match target {
-            Some(id) => id,
-            None => self.new_chat(self.config.last_provider, project),
+        let Some(id) = target.or_else(|| self.try_new_chat(self.config.last_provider, project))
+        else {
+            return;
         };
         let (draft, quotes) = match self.chats.get_mut(&id) {
             Some(c) => (&mut c.draft, &mut c.quotes),
@@ -543,5 +552,34 @@ impl PrumoApp {
         if let Some(q) = quote {
             quotes.push(q);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn opencode_e_reconhecido_mas_nao_substitui_o_rascunho() {
+        use super::*;
+        use crate::app::{Action, Config, Workers};
+        let oc = Provider::Opencode;
+        assert_eq!(Provider::from_slug("opencode"), Some(oc));
+        assert_eq!(oc.label(), "OpenCode");
+        assert!(crate::ui::model_picker::parse_favorite_key("opencode:local/modelo").is_none());
+        let ctx = egui::Context::default();
+        let (workers, _updates) = Workers::with_test_updates();
+        let mut app =
+            PrumoApp::with_workers(&ctx, Config::default(), std::env::temp_dir(), workers);
+        assert!(app.try_new_chat(oc, std::env::temp_dir()).is_none());
+        let provider = app.config.last_provider;
+        let id = app.new_chat(provider, std::env::temp_dir());
+        app.chats.get_mut(&id).unwrap().draft = "preservar".into();
+        app.actions
+            .push(Action::SwitchNewChatProvider(id.clone(), oc));
+        app.actions
+            .push(Action::PickChatModel(id.clone(), oc, None));
+        app.apply_actions(&ctx);
+        assert_eq!(app.chats[&id].provider, provider);
+        assert_eq!(app.chats[&id].draft, "preservar");
+        assert_eq!(app.config.last_provider, provider);
     }
 }

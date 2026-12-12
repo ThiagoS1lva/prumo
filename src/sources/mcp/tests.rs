@@ -299,10 +299,11 @@ fn diz_o_que_nao_da_para_copiar_nem_editar() {
     let get = |name: &str| config.servers.iter().find(|s| s.name == name).unwrap();
     let ok = get("teste-stdio");
     assert!(
-        Provider::ALL
+        Provider::ENABLED
             .iter()
             .all(|p| copy_block_reason(ok, *p).is_none())
     );
+    assert!(copy_block_reason(ok, Provider::Opencode).is_some());
     assert!(edit_block_reason(ok).is_none());
     assert!(copy_block_reason(get("intocado"), Provider::Claude).is_some());
     assert!(edit_block_reason(get("intocado")).is_some());

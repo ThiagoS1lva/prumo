@@ -179,6 +179,7 @@ pub enum Action {
     SetAgyDefaultEffort(Option<String>),
     SetAgyDefaultMode(String),
     SetCodexBinary(Option<PathBuf>),
+    SetOpencodeBinary(Option<PathBuf>),
     SetCodexDefaultModel(Option<String>),
     SetCodexDefaultEffort(Option<String>),
     SetCodexDefaultMode(String),

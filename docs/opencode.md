@@ -4,7 +4,9 @@ Plano para trazer o **OpenCode** como quarto provider, ao lado do Claude, do Ant
 
 ## Revisão de 12/12/2026
 
-**Etapa 0 concluída.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo ainda oferece três providers. A próxima entrega é detectar o executável e testar a configuração sem habilitar o envio.
+**Etapas 0 e 1 concluídas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. A próxima entrega é o cliente ACP compartilhado.
+
+`Provider::ALL` reúne os quatro identificadores. `Provider::ENABLED` mantém as operações implementadas nos três providers atuais. Na etapa 4, separar a lista de chat das listas de cotas e MCPs antes de habilitar envio. Ao adicionar o catálogo na etapa 5, habilitar favoritos do OpenCode apenas quando o executável estiver disponível.
 
 Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 com `loadSession` e a resposta dos catálogos de modelos e agentes. A rota de limites continua respondendo 404. Nenhum prompt foi enviado. Os detalhes de banco e as contagens da sondagem de 05/12 são referências para os testes.
 

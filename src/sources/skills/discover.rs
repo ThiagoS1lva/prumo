@@ -52,9 +52,10 @@ impl ProviderSkillRoots {
                 .join(".gemini")
                 .join("config")
                 .join("skills"),
+            Provider::Opencode => return None,
             Provider::Codex => self.codex_home.as_ref()?.join("skills"),
         };
-        let slug = provider_slug(provider);
+        let slug = provider.slug();
         Some(SkillDirs {
             active_root,
             disabled_root: self.prumo_skills_dir.join("disabled").join(slug),
@@ -70,7 +71,7 @@ pub fn discover_provider_skills(
     cwd: Option<&Path>,
 ) -> Vec<SkillEntry> {
     let mut out = Vec::new();
-    let slug = provider_slug(provider);
+    let slug = provider.slug();
     let disabled_root = roots.prumo_skills_dir.join("disabled").join(slug);
 
     match provider {
@@ -165,6 +166,7 @@ pub fn discover_provider_skills(
                 &mut out,
             );
         }
+        Provider::Opencode => return Vec::new(),
         Provider::Codex => {
             if let Some(dir) = cwd {
                 scan_skill_folders(
@@ -220,14 +222,6 @@ pub fn discover_all_skills(roots: &ProviderSkillRoots, cwd: Option<&Path>) -> Ve
         all.extend(discover_provider_skills(roots, provider, cwd));
     }
     all
-}
-
-fn provider_slug(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => "claude",
-        Provider::Antigravity => "antigravity",
-        Provider::Codex => "codex",
-    }
 }
 
 fn scan_skill_folders(

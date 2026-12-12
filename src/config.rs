@@ -94,6 +94,15 @@ pub struct Config {
     /// Esforço padrão do Codex.
     #[serde(default)]
     pub codex_effort: Option<String>,
+    /// Executável e padrões opcionais do OpenCode. Ausência usa a descoberta e o catálogo do projeto.
+    #[serde(default)]
+    pub opencode_binary: Option<PathBuf>,
+    #[serde(default)]
+    pub opencode_model: Option<String>,
+    #[serde(default)]
+    pub opencode_agent: Option<String>,
+    #[serde(default)]
+    pub opencode_effort: Option<String>,
     /// Mostrar os blocos de raciocínio (thinking) na transcrição.
     #[serde(default = "default_true")]
     pub show_thinking: bool,
@@ -241,6 +250,10 @@ impl Default for Config {
             agy_effort: None,
             agy_default_account: None,
             codex_binary: None,
+            opencode_binary: None,
+            opencode_model: None,
+            opencode_agent: None,
+            opencode_effort: None,
             codex_permission_mode: default_permission_mode(),
             codex_model: None,
             codex_effort: None,
@@ -523,6 +536,10 @@ mod tests {
         cfg.codex_permission_mode = "plan".into();
         cfg.codex_model = Some("gpt-6.2-sol".into());
         cfg.codex_effort = Some("low".into());
+        cfg.opencode_binary = Some(PathBuf::from("D:/Apps/OpenCode/opencode.exe"));
+        cfg.opencode_model = Some("local/modelo".into());
+        cfg.opencode_agent = Some("plan".into());
+        cfg.opencode_effort = Some("high".into());
         Config::toggle(&mut cfg.archived, "antigravity:b");
         assert_eq!(cfg.archived, ["antigravity:c"]);
         let texto = toml::to_string_pretty(&cfg).unwrap();
@@ -561,6 +578,11 @@ mod tests {
     #[test]
     fn arquivo_vazio_usa_padroes() {
         let cfg: Config = toml::from_str("").unwrap();
+        assert_eq!(cfg.last_provider, default_provider());
+        assert!(cfg.opencode_binary.is_none());
+        assert!(cfg.opencode_model.is_none());
+        assert!(cfg.opencode_agent.is_none());
+        assert!(cfg.opencode_effort.is_none());
         assert_eq!(cfg, Config::default());
     }
 

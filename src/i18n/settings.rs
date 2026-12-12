@@ -82,3 +82,39 @@ pub const fn complete_login_in_terminal(lang: Language) -> &'static str {
         "Complete sign-in in the terminal window and browser...",
     )
 }
+
+pub const fn opencode_path(lang: Language) -> &'static str {
+    lang.t("Caminho do OpenCode", "OpenCode path")
+}
+
+pub const fn opencode_intro(lang: Language) -> &'static str {
+    lang.t(
+        "Configure o executável do OpenCode. O chat ainda não está disponível.",
+        "Set up the OpenCode executable. Chat is not available yet.",
+    )
+}
+
+pub const fn opencode_hint(lang: Language) -> &'static str {
+    lang.t(
+        "Informe o caminho completo do .exe ou deixe vazio para buscar no PATH e no npm.",
+        "Enter the full .exe path or leave blank to search PATH and npm.",
+    )
+}
+
+pub const fn opencode_missing(lang: Language) -> &'static str {
+    lang.t(
+        "OpenCode não encontrado. Selecione o arquivo .exe, não o atalho .cmd.",
+        "OpenCode not found. Use the .exe file instead of the .cmd shortcut.",
+    )
+}
+
+pub const fn opencode_fallback(lang: Language) -> &'static str {
+    lang.t(
+        "Caminho inválido. Usando a instalação detectada automaticamente.",
+        "Invalid path. Using the auto-detected installation.",
+    )
+}
+
+pub const fn opencode_check(lang: Language) -> &'static str {
+    lang.t("Verificar novamente", "Check again")
+}

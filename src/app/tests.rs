@@ -9,7 +9,7 @@ fn sync_view_with_everything() -> crate::ui::mcp_sync_card::SyncView {
     use crate::sources::mcp_sync::SyncAction;
 
     let name = || "servidor-com-um-nome-bem-comprido-para-a-janela-estreita".to_string();
-    let all = Provider::ALL.to_vec();
+    let all = Provider::ENABLED.to_vec();
     let (from, to) = (Provider::Claude, Provider::Codex);
     crate::ui::mcp_sync_card::SyncView {
         ignored: vec![name(), name()],
@@ -70,7 +70,7 @@ fn pagina_cabe_na_largura_do_modal() {
     app.mcp.sync.view = Some(sync_view_with_everything());
     // O resultado do "Conectar" com o texto mais longo também precisa caber.
     let long = crate::sources::mcp_probe::ProbeResult::NotTested("motivo ".repeat(30));
-    app.mcp.servers = Provider::ALL
+    app.mcp.servers = Provider::ENABLED
         .into_iter()
         .map(|provider| McpServer {
             name: format!("servidor-com-um-nome-bem-comprido-{}", provider.label()),

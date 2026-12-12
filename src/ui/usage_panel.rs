@@ -72,7 +72,7 @@ impl PrumoApp {
                             String,
                             Option<&crate::app::UsageState>,
                         )> = Vec::new();
-                        for provider in Provider::ALL {
+                        for provider in Provider::ENABLED {
                             let title = if provider == Provider::Antigravity && has_extra_agy {
                                 format!(
                                     "{} · {}",
@@ -268,6 +268,7 @@ impl PrumoApp {
                             self.config.is_agy_mcp_enabled_for_project(cwd, &s.name)
                         })
                 }
+                Provider::Opencode => false,
                 Provider::Codex => s.enabled,
             })
             .count();
@@ -341,6 +342,7 @@ impl PrumoApp {
                                     self.config.is_agy_mcp_enabled_for_project(cwd, &s.name)
                                 })
                         }
+                        Provider::Opencode => false,
                         Provider::Codex => s.enabled,
                     };
                     let project_only_agy = s.provider == Provider::Antigravity
@@ -430,7 +432,7 @@ impl PrumoApp {
                                         ));
                                     }
                                 }
-                                Provider::Codex => {}
+                                Provider::Codex | Provider::Opencode => {}
                             }
                         }
 

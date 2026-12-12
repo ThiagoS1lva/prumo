@@ -277,7 +277,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 ### Próxima versão proposta · v0.30.0
 
-[OpenCode como quarto provider](opencode.md). Plano e maquete revisados sobre a v0.29.0. A implementação começa pela descoberta do executável e pela compatibilidade das configurações existentes.
+[OpenCode como quarto provider](opencode.md). Etapas 0 e 1 concluídas sobre a v0.29.0. O app reconhece o provider e localiza o executável nas Configurações. A próxima etapa é compartilhar o cliente ACP com o Antigravity.
 
 ## 9. Depois
 

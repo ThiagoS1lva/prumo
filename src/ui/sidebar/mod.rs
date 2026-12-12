@@ -658,7 +658,7 @@ fn project_menu(
         ui.menu_button(
             lang.t("Nova conversa ao lado", "New conversation beside"),
             |ui| {
-                for provider in crate::model::Provider::ALL {
+                for provider in crate::model::Provider::ENABLED {
                     if ui.button(provider.label()).clicked() {
                         actions.push(Action::NewChatBeside(provider, path.to_path_buf()));
                         ui.close();

@@ -4,6 +4,7 @@
 mod about_page;
 mod agy_page;
 mod archived;
+mod opencode;
 mod pages;
 mod search;
 
@@ -30,6 +31,7 @@ pub enum SettingsPage {
     Claude,
     Antigravity,
     Codex,
+    Opencode,
     Mcp,
     Skills,
     Github,
@@ -49,6 +51,7 @@ impl SettingsPage {
             Provider::Claude => SettingsPage::Claude,
             Provider::Antigravity => SettingsPage::Antigravity,
             Provider::Codex => SettingsPage::Codex,
+            Provider::Opencode => SettingsPage::Opencode,
         }
     }
 
@@ -60,6 +63,7 @@ impl SettingsPage {
             SettingsPage::Claude => "Claude",
             SettingsPage::Antigravity => "Antigravity",
             SettingsPage::Codex => "Codex",
+            SettingsPage::Opencode => "OpenCode",
             SettingsPage::Mcp => lang.t("Servidores MCP", "MCP Servers"),
             SettingsPage::Skills => lang.t("Skills", "Skills"),
             SettingsPage::Github => "GitHub",
@@ -75,6 +79,7 @@ impl SettingsPage {
             SettingsPage::Claude => NavIcon::Logo(Provider::Claude),
             SettingsPage::Antigravity => NavIcon::Logo(Provider::Antigravity),
             SettingsPage::Codex => NavIcon::Logo(Provider::Codex),
+            SettingsPage::Opencode => NavIcon::Logo(Provider::Opencode),
             SettingsPage::Mcp => NavIcon::Solar(SolarIcon::Plug),
             SettingsPage::Skills => NavIcon::Solar(SolarIcon::Read),
             SettingsPage::Github => NavIcon::Solar(SolarIcon::Github),
@@ -101,6 +106,7 @@ const NAV: [(&str, &str, &[SettingsPage]); 4] = [
             SettingsPage::Claude,
             SettingsPage::Antigravity,
             SettingsPage::Codex,
+            SettingsPage::Opencode,
             SettingsPage::Mcp,
             SettingsPage::Skills,
         ],
@@ -407,6 +413,7 @@ impl PrumoApp {
             SettingsPage::Claude => self.page_claude(ui),
             SettingsPage::Antigravity => self.page_agy(ui),
             SettingsPage::Codex => self.page_codex(ui),
+            SettingsPage::Opencode => self.page_opencode(ui),
             SettingsPage::Github => self.page_github(ui),
             SettingsPage::Sobre => self.page_about(ui),
             // A página de MCP tem rolagem própria (veja `settings`).
@@ -637,6 +644,7 @@ mod tests {
             SettingsPage::Claude,
             SettingsPage::Antigravity,
             SettingsPage::Codex,
+            SettingsPage::Opencode,
             SettingsPage::Mcp,
             SettingsPage::Github,
             SettingsPage::Sobre,

@@ -34,6 +34,7 @@ pub mod mcp;
 pub mod mcp_apply;
 pub mod mcp_probe;
 pub mod mcp_sync;
+pub mod opencode_bin;
 pub mod probe;
 mod protobuf;
 pub mod skills;

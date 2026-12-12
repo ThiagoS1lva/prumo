@@ -44,6 +44,9 @@ pub(super) fn spawn_usage(
                 Provider::Antigravity => {
                     agy_usage::fetch_for_account(&dir, key.account_id.as_deref())
                 }
+                Provider::Opencode => {
+                    Err(crate::sources::SourceError::new("OpenCode indisponível"))
+                }
                 Provider::Codex => Err(crate::sources::SourceError::new(
                     "Falha interna ao sondar a cota do Codex",
                 )),

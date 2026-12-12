@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use eframe::egui;
 
 use crate::chat::attachment;
-use crate::chat::session::ChatSession;
 use crate::config::Config;
 use crate::model::Provider;
 use crate::projects;
@@ -100,8 +99,11 @@ impl PrumoApp {
                     self.place_in_pane(provider, id, target, zone)
                 }
                 Action::NewChatBeside(provider, cwd) => {
+                    if !Provider::ENABLED.contains(&provider) {
+                        continue;
+                    }
                     self.workspace.open_empty_beside();
-                    self.new_chat(provider, cwd);
+                    self.try_new_chat(provider, cwd);
                 }
                 Action::Select(provider, id) => {
                     let key = format!("{}:{id}", provider.slug());
@@ -184,7 +186,7 @@ impl PrumoApp {
                 }
                 Action::CancelDeleteThreads => self.confirm_delete = None,
                 Action::NewChat(provider, cwd) => {
-                    self.new_chat(provider, cwd);
+                    self.try_new_chat(provider, cwd);
                 }
                 Action::Worktrees(project, draft) => self.open_worktrees(project, draft),
                 Action::ToggleChanges(project) => {
@@ -311,7 +313,9 @@ impl PrumoApp {
                     prompt,
                     quote,
                 } => {
-                    let id = self.new_chat(self.config.last_provider, project);
+                    let Some(id) = self.try_new_chat(self.config.last_provider, project) else {
+                        continue;
+                    };
                     if let Some(chat) = self.chats.get_mut(&id) {
                         chat.draft = prompt;
                         if let Some(q) = quote {
@@ -330,6 +334,9 @@ impl PrumoApp {
                     self.save_config();
                 }
                 Action::PickChatModel(id, provider, model) => {
+                    if !Provider::ENABLED.contains(&provider) {
+                        continue;
+                    }
                     self.ensure_chat(&id);
                     let can_switch = self.chats.get(&id).is_some_and(|c| {
                         c.is_new && c.items().is_empty() && !c.running && c.pending_send.is_none()
@@ -339,56 +346,17 @@ impl PrumoApp {
                         if !can_switch {
                             continue;
                         }
-                        if let Some(old) = self.chats.remove(&id) {
-                            let mut session = match provider {
-                                Provider::Claude => ChatSession::new_claude(
-                                    id.clone(),
-                                    old.cwd,
-                                    true,
-                                    Vec::new(),
-                                    model.clone(),
-                                    self.config.effort.clone(),
-                                    self.config.permission_mode.clone(),
-                                ),
-                                Provider::Antigravity => {
-                                    let account = self.config.effective_agy_account(&old.cwd);
-                                    ChatSession::new_antigravity(
-                                        id.clone(),
-                                        old.cwd,
-                                        true,
-                                        Vec::new(),
-                                        model.clone(),
-                                        self.config.agy_effort.clone(),
-                                        self.config.agy_permission_mode.clone(),
-                                        account,
-                                    )
-                                }
-                                Provider::Codex => ChatSession::new_codex(
-                                    id.clone(),
-                                    old.cwd,
-                                    true,
-                                    Vec::new(),
-                                    model.clone(),
-                                    self.config.codex_effort.clone(),
-                                    self.config.codex_permission_mode.clone(),
-                                    self.config.codex_binary.clone(),
-                                ),
-                            };
-                            session.draft = old.draft;
-                            session.quotes = old.quotes;
-                            session.attachments = old.attachments;
-                            self.apply_project_mcp(&mut session);
-                            self.chats.insert(id.clone(), session);
-                            self.set_selected(Some((provider, id)));
-                            self.config.last_provider = provider;
-                        }
-                    } else if let Some(c) = self.chats.get_mut(&id) {
-                        let effort = c.effort.clone();
-                        c.set_model_effort(model.clone(), effort);
+                        self.replace_draft_session(&id, provider, None);
                     }
+                    let Some(chat) = self.chats.get_mut(&id).filter(|c| c.provider == provider)
+                    else {
+                        continue;
+                    };
+                    chat.set_model_effort(model.clone(), chat.effort.clone());
                     match provider {
                         Provider::Claude => self.config.model = model,
                         Provider::Antigravity => self.config.agy_model = model,
+                        Provider::Opencode => continue,
                         Provider::Codex => self.config.codex_model = model,
                     }
                     self.save_config();
@@ -482,6 +450,7 @@ impl PrumoApp {
                     match provider {
                         Provider::Claude => self.config.permission_mode = mode,
                         Provider::Antigravity => self.config.agy_permission_mode = mode,
+                        Provider::Opencode => continue,
                         Provider::Codex => self.config.codex_permission_mode = mode,
                     }
                     self.save_config();
@@ -504,6 +473,7 @@ impl PrumoApp {
                             self.config.agy_model = model;
                             self.config.agy_effort = effort;
                         }
+                        Provider::Opencode => continue,
                         Provider::Codex => {
                             self.config.codex_effort = effort;
                         }
@@ -548,6 +518,10 @@ impl PrumoApp {
                 }
                 Action::SetAgyDefaultMode(m) => {
                     self.config.agy_permission_mode = m;
+                    self.save_config();
+                }
+                Action::SetOpencodeBinary(binary) => {
+                    self.config.opencode_binary = binary;
                     self.save_config();
                 }
                 Action::SetCodexBinary(binary) => {

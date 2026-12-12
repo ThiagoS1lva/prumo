@@ -28,7 +28,7 @@ pub fn favorite_key(provider: Provider, model: Option<&str>) -> String {
 
 pub fn parse_favorite_key(key: &str) -> Option<(Provider, Option<String>)> {
     let (p, m) = key.split_once(':')?;
-    let provider = Provider::from_slug(p)?;
+    let provider = Provider::from_slug(p).filter(|p| Provider::ENABLED.contains(p))?;
     let model = if m.is_empty() {
         None
     } else {
@@ -464,6 +464,7 @@ fn build_entries(
                 let list = match p {
                     Provider::Claude => claude_models,
                     Provider::Antigravity => agy_models,
+                    Provider::Opencode => continue,
                     Provider::Codex => codex_models,
                 };
                 let label = list
@@ -488,6 +489,7 @@ fn build_entries(
             push_list(agy_models, Provider::Antigravity, &mut all);
             all
         }
+        PickerTab::Provider(Provider::Opencode) => Vec::new(),
         PickerTab::Provider(Provider::Codex) => {
             push_list(codex_models, Provider::Codex, &mut all);
             all
@@ -714,7 +716,7 @@ fn default_efforts(lang: Language, provider: Provider) -> Vec<SelectOption> {
             }));
             out
         }
-        Provider::Codex => Vec::new(),
+        Provider::Codex | Provider::Opencode => Vec::new(),
     }
 }
 
@@ -733,7 +735,7 @@ fn default_model_label(lang: Language, provider: Provider, model: Option<&str>) 
             })
             .or_else(|| model.map(str::to_string))
             .unwrap_or_else(|| i18n::common::agy_default_model(lang).into()),
-        Provider::Codex => model
+        Provider::Codex | Provider::Opencode => model
             .unwrap_or(i18n::common::codex_default_model(lang))
             .to_string(),
     }
@@ -754,7 +756,7 @@ fn default_effort_label(lang: Language, provider: Provider, effort: Option<&str>
             })
             .or_else(|| effort.map(str::to_string))
             .unwrap_or_else(|| i18n::common::default_label(lang).into()),
-        Provider::Codex => effort
+        Provider::Codex | Provider::Opencode => effort
             .unwrap_or(i18n::common::default_label(lang))
             .to_string(),
     }

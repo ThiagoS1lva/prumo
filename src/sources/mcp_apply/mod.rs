@@ -300,7 +300,7 @@ impl<'a, P: Providers> Run<'a, P> {
 
     fn holders(&mut self, name: &str) -> Vec<McpServer> {
         let read = self.read();
-        Provider::ALL
+        Provider::ENABLED
             .into_iter()
             .filter_map(|p| server_in(&read, p, name).cloned())
             .collect()

@@ -689,6 +689,7 @@ impl SaveJob {
                     mcp::set_agy_enabled(name, false, &self.cwd)?;
                 }
             }
+            Provider::Opencode => return Err(mcp::opencode_unavailable()),
             Provider::Codex => {
                 let cli = mcp::CodexCli::discover(self.codex_binary.as_deref())?;
                 let outcome = match in_place {

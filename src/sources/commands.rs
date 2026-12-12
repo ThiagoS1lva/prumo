@@ -417,6 +417,7 @@ pub fn local_commands_for(
                 );
             }
         }
+        Provider::Opencode => {}
         Provider::Codex => {
             cmds.extend(
                 codex_builtins(lang).map(|(name, description, hint)| SlashCommand {
@@ -451,6 +452,7 @@ pub fn merge_project_skills(
             scan_skills_dir(&dir.join(".gemini").join("skills"), &mut project);
             scan_skills_dir(&dir.join(".agent").join("skills"), &mut project);
         }
+        Provider::Opencode => {}
         Provider::Codex => {}
     }
     if project.is_empty() {

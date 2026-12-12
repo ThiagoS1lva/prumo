@@ -183,6 +183,7 @@ impl Providers for SystemProviders {
         let (source, extension) = match provider {
             Provider::Claude => (self.claude_json.clone(), "json"),
             Provider::Antigravity => (self.agy_config.clone(), "json"),
+            Provider::Opencode => return Err(mcp::opencode_unavailable()),
             Provider::Codex => (self.codex()?.config.clone(), "toml"),
         };
         if !source.exists() {
@@ -207,6 +208,7 @@ impl Providers for SystemProviders {
         match provider {
             Provider::Claude => self.claude_add(name, transport)?,
             Provider::Antigravity => self.agy_add(name, transport)?,
+            Provider::Opencode => return Err(mcp::opencode_unavailable()),
             Provider::Codex => {
                 let added = self.codex()?.add(name, transport, &self.cwd)?;
                 return Ok(added == CodexAdd::LoginPending);
@@ -235,6 +237,7 @@ impl Providers for SystemProviders {
                     self.run("agy", mcp::agy_toggle_args(name, false))?;
                 }
             }
+            Provider::Opencode => return Err(mcp::opencode_unavailable()),
             Provider::Codex => {
                 let added = self.codex()?.replace(name, transport, &self.cwd)?;
                 return Ok(added == CodexAdd::LoginPending);
@@ -247,6 +250,7 @@ impl Providers for SystemProviders {
         match provider {
             Provider::Claude => self.run("claude", mcp::claude_remove_args(name, McpScope::User)),
             Provider::Antigravity => self.run("agy", mcp::agy_remove_args(name)),
+            Provider::Opencode => Err(mcp::opencode_unavailable()),
             Provider::Codex => self.codex()?.remove(name, &self.cwd),
         }
     }

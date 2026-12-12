@@ -384,6 +384,10 @@ pub fn unsupported_reason_for(
     lang: Language,
 ) -> Option<&'static str> {
     match (transport, target) {
+        (_, Provider::Opencode) => Some(lang.t(
+            "MCPs do OpenCode ainda não estão disponíveis",
+            "OpenCode MCP servers are not available yet",
+        )),
         (McpTransport::Sse { .. }, Provider::Antigravity) => Some(lang.t(
             "O Antigravity não aceita o transporte `sse`",
             "Antigravity does not support the `sse` transport",
@@ -447,4 +451,8 @@ pub fn edit_block_reason_for(server: &McpServer, lang: Language) -> Option<&'sta
     } else {
         None
     }
+}
+
+pub(crate) fn opencode_unavailable() -> crate::sources::SourceError {
+    crate::sources::SourceError::new("MCPs do OpenCode indisponíveis")
 }

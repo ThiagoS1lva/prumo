@@ -87,7 +87,7 @@ fn trabalho_em_duas_pastas_e_vinculo_restaurado_para_os_tres_providers() {
     };
     let mut config = Config::default();
     assert!(config.add_project(&project));
-    for provider in Provider::ALL {
+    for provider in Provider::ENABLED {
         let (workers, _updates) = Workers::with_test_updates();
         let mut app = PrumoApp::with_workers(&ctx, config.clone(), base.clone(), workers);
         app.worktrees
