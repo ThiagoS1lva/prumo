@@ -4,6 +4,9 @@
 //! e nomes de ferramenta, nunca o texto das respostas.
 //!
 //! `PRUMO_OPENCODE_MODELO=opencode/<modelo>-free cargo test dados_reais_opencode_conversa -- --ignored --nocapture`
+//!
+//! Depois do primeiro turno, o processo é encerrado e a conversa reaberta com `session/resume`
+//! e o histórico lido do `opencode.db`, como o app faz: o segundo turno precisa lembrar a cor.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -20,6 +23,8 @@ const PROMPT: &str = "Teste automatizado do cliente. Faça exatamente isto, em o
 1) crie o arquivo ola.txt nesta pasta com o conteúdo oi; \
 2) use a ferramenta question para me perguntar qual cor eu prefiro, com as opções azul e verde; \
 3) responda em uma frase curta qual cor eu escolhi.";
+
+const SECOND: &str = "Qual cor eu escolhi há pouco? Responda só com a cor.";
 
 #[test]
 #[ignore = "conversa real: gasta cota e só roda com PRUMO_OPENCODE_MODELO"]
@@ -47,8 +52,85 @@ fn dados_reais_opencode_conversa() {
     let mut b: AcpBackend = crate::chat::opencode::backend(&binary, &cfg);
     let ctx = egui::Context::default();
     b.send_turn(PROMPT, &[], &cfg, &ctx).unwrap();
-
     let start = Instant::now();
+    let (outcome, permissions, forms) = run_turn(&mut b, start);
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    for item in b.items() {
+        let key = match item {
+            Item::User { .. } => "usuário".to_string(),
+            Item::Assistant { .. } => "resposta".to_string(),
+            Item::Thinking { .. } => "raciocínio".to_string(),
+            Item::Tool(t) => format!(
+                "ferramenta {}{}",
+                t.name,
+                if t.result.as_ref().is_some_and(|r| r.is_error) {
+                    " (erro)"
+                } else {
+                    ""
+                }
+            ),
+            Item::Notice { .. } => "aviso".to_string(),
+            _ => "outro".to_string(),
+        };
+        *kinds.entry(key).or_default() += 1;
+    }
+    let file = std::fs::read_to_string(dir.join("ola.txt")).ok();
+    // A primeira opção (azul) foi a escolhida: a resposta final deve citá-la.
+    let last = last_answer(&b);
+    println!(
+        "resposta final cita azul: {:?}, verde: {:?}",
+        last.as_ref().map(|t| t.contains("azul")),
+        last.as_ref().map(|t| t.contains("verde"))
+    );
+    println!("turno: falhou={} erro={:?}", outcome.0, outcome.1);
+    println!("itens: {kinds:?}");
+    println!("permissões {permissions}, formulários {forms}");
+    println!("ola.txt: {:?}", file.as_deref().map(str::trim));
+    println!("custo: {:?}", b.live_stats().map(|s| s.cost_usd));
+    println!("{:.0} s", start.elapsed().as_secs_f64());
+    let session_id = b.session_id.clone();
+    b.shutdown();
+    assert!(!outcome.0, "o turno falhou: {:?}", outcome.1);
+
+    // Reabre como o app: histórico do banco local e `session/resume`, sem replay.
+    let db = crate::sources::opencode_sessions::db_path().unwrap();
+    let history =
+        crate::sources::opencode_transcript::load(&db, &session_id, crate::i18n::Language::PtBr)
+            .unwrap();
+    let local = history.len();
+    let cfg = SessionConfig {
+        session_id,
+        is_new: false,
+        model: None,
+        mode: String::new(),
+        ..cfg
+    };
+    let mut b = crate::chat::opencode::backend(&binary, &cfg).resume_with_history(history);
+    b.send_turn(SECOND, &[], &cfg, &ctx).unwrap();
+    let start = Instant::now();
+    let (outcome, _, _) = run_turn(&mut b, start);
+    let last = last_answer(&b);
+    println!(
+        "retomada: sem replay={} itens locais {local}, depois {}; cita azul: {:?}; {:.0} s",
+        b.resume,
+        b.items().len(),
+        last.as_ref().map(|t| t.contains("azul")),
+        start.elapsed().as_secs_f64()
+    );
+    b.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!outcome.0, "o segundo turno falhou: {:?}", outcome.1);
+}
+
+fn last_answer(b: &AcpBackend) -> Option<String> {
+    b.items().iter().rev().find_map(|i| match i {
+        Item::Assistant { text } => Some(text.to_lowercase()),
+        _ => None,
+    })
+}
+
+/// Roda o turno até o fim respondendo formulários (primeira opção) e permissões (Permitir).
+fn run_turn(b: &mut AcpBackend, start: Instant) -> ((bool, Option<String>), usize, usize) {
     let (mut permissions, mut forms) = (0, 0);
     let outcome = 'turn: loop {
         for event in b.poll() {
@@ -112,47 +194,7 @@ fn dados_reais_opencode_conversa() {
         );
         std::thread::sleep(Duration::from_millis(20));
     };
-
-    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
-    for item in b.items() {
-        let key = match item {
-            Item::User { .. } => "usuário".to_string(),
-            Item::Assistant { .. } => "resposta".to_string(),
-            Item::Thinking { .. } => "raciocínio".to_string(),
-            Item::Tool(t) => format!(
-                "ferramenta {}{}",
-                t.name,
-                if t.result.as_ref().is_some_and(|r| r.is_error) {
-                    " (erro)"
-                } else {
-                    ""
-                }
-            ),
-            Item::Notice { .. } => "aviso".to_string(),
-            _ => "outro".to_string(),
-        };
-        *kinds.entry(key).or_default() += 1;
-    }
-    let file = std::fs::read_to_string(dir.join("ola.txt")).ok();
-    // A primeira opção (azul) foi a escolhida: a resposta final deve citá-la.
-    let last = b.items().iter().rev().find_map(|i| match i {
-        Item::Assistant { text } => Some(text.to_lowercase()),
-        _ => None,
-    });
-    println!(
-        "resposta final cita azul: {:?}, verde: {:?}",
-        last.as_ref().map(|t| t.contains("azul")),
-        last.as_ref().map(|t| t.contains("verde"))
-    );
-    println!("turno: falhou={} erro={:?}", outcome.0, outcome.1);
-    println!("itens: {kinds:?}");
-    println!("permissões {permissions}, formulários {forms}");
-    println!("ola.txt: {:?}", file.as_deref().map(str::trim));
-    println!("custo: {:?}", b.live_stats().map(|s| s.cost_usd));
-    println!("{:.0} s", start.elapsed().as_secs_f64());
-    b.shutdown();
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(!outcome.0, "o turno falhou: {:?}", outcome.1);
+    (outcome, permissions, forms)
 }
 
 fn kind_name(field: &crate::chat::form::FormField) -> &'static str {

@@ -59,6 +59,11 @@ impl AcpBackend {
         self.resume &= !self.is_new && caps.resume;
         self.image_support = Some(caps.image);
         self.capabilities = caps;
+        self.send_open()
+    }
+
+    /// Manda o `session/new`, `session/load` ou `session/resume` conforme o estado.
+    pub(super) fn send_open(&mut self) -> anyhow::Result<()> {
         let is_load = !self.is_new;
         let servers = if matches!(self.profile, Profile::Antigravity { .. })
             && !self.mcp_enabled.is_empty()
@@ -90,8 +95,8 @@ impl AcpBackend {
 }
 
 impl AcpBackend {
-    /// Opt-in apenas para histórico local completo. Sem a capacidade, volta ao replay.
-    #[allow(dead_code)] // Cliente da etapa de histórico.
+    /// Retoma sem replay (`session/resume`) mantendo o histórico local, que precisa estar
+    /// completo. Sem a capacidade, ou se o servidor recusar, volta ao `session/load` com replay.
     pub(crate) fn resume_with_history(mut self, items: Vec<super::Item>) -> Self {
         self.resume = matches!(self.profile, Profile::Opencode { .. }) && !items.is_empty();
         self.with_history(items)

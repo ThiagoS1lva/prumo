@@ -83,8 +83,16 @@ fn servidor_acp() {
                     reply(id, json!({}));
                     continue;
                 }
+                if scenario == "resume-recusado" && method == "session/resume" {
+                    let error = json!({"code":-32602,"message":"Session not resumable"});
+                    println!("{}", json!({"jsonrpc":"2.0","id":id,"error":error}));
+                    io::stdout().flush().unwrap();
+                    continue;
+                }
                 let opening = if scenario == "switch" || scenario == "ask" {
                     "new"
+                } else if scenario == "resume-recusado" {
+                    "load"
                 } else {
                     scenario.strip_prefix("chat-").unwrap_or(&scenario)
                 };
@@ -273,13 +281,14 @@ fn novo_turno_com_anexos_e_cancelamento() {
 
 #[test]
 fn load_reproduz_e_resume_preserva_historico() {
-    for scenario in ["load", "resume"] {
+    // `resume-recusado`: o servidor recusa a retomada e o backend reabre com replay.
+    for scenario in ["load", "resume", "resume-recusado"] {
         let mut b = backend(false);
         let items = vec![Item::User {
             text: "local".into(),
             images: vec![],
         }];
-        b = if scenario == "resume" {
+        b = if scenario.starts_with("resume") {
             b.resume_with_history(items)
         } else {
             b.with_history(items)

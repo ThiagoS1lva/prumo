@@ -1,6 +1,8 @@
 //! Entrada do OpenCode para o cliente ACP.
 use super::acp::{AcpBackend, Profile};
 use super::backend::SessionConfig;
+use crate::i18n::chat as chat_i18n;
+use crate::sources::claude_transcript::Item;
 use crate::sources::opencode_bin;
 use anyhow::Context;
 use std::path::Path;
@@ -24,7 +26,7 @@ pub fn session(
     id: &str,
     cwd: std::path::PathBuf,
     is_new: bool,
-    history: Vec<crate::sources::claude_transcript::Item>,
+    history: Vec<Item>,
 ) -> super::session::ChatSession {
     let cfg = SessionConfig {
         cwd,
@@ -42,7 +44,19 @@ pub fn session(
         agy_account: None,
         skill: None,
     };
-    let mut backend = backend(binary, &cfg).with_history(history);
+    // Histórico lido por inteiro do banco local: retoma sem replay, bem mais rápido em
+    // conversas longas. Com trecho ilegível, o replay do `session/load` reconstrói tudo.
+    let complete = !history.is_empty()
+        && !history.iter().any(|item| {
+            matches!(item, Item::Notice { text, .. }
+                if text == chat_i18n::opencode_invalid(config.language))
+        });
+    let backend = backend(binary, &cfg);
+    let mut backend = if complete {
+        backend.resume_with_history(history)
+    } else {
+        backend.with_history(history)
+    };
     backend.language = config.language;
     super::session::ChatSession::new(
         cfg.session_id,

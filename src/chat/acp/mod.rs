@@ -591,6 +591,14 @@ impl AcpBackend {
             }
             Phase::Opening { req_id, is_load } if req_num == Some(req_id) => {
                 self.flush_chunk(out);
+                if error.is_some() && is_load && self.resume && self.capabilities.load {
+                    // Retomada recusada: abre com replay, que reconstrói o histórico.
+                    self.resume = false;
+                    if let Err(err) = self.send_open() {
+                        self.fail_handshake(err.to_string(), out);
+                    }
+                    return;
+                }
                 if let Some(err) = error {
                     let msg = format!("{} falhou: {}", self.open_method(), err.message);
                     if is_load {
