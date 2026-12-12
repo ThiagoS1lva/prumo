@@ -199,6 +199,7 @@ pub fn parse(stdout: &str) -> Result<ProviderUsage, SourceError> {
             windows,
         }],
         details: usage.behaviors.as_ref().and_then(details),
+        spend: None,
     })
 }
 

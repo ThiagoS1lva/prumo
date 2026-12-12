@@ -87,6 +87,7 @@ fn kind_label(kind: WindowKind, lang: Language) -> &'static str {
     match kind {
         WindowKind::Session => lang.t("Sessão", "Session"),
         WindowKind::Weekly => lang.t("Semana", "Week"),
+        WindowKind::Monthly => lang.t("Mês", "Month"),
     }
 }
 
@@ -628,6 +629,7 @@ mod tests {
                 ],
             }],
             details: None,
+            spend: None,
         };
         let w = fullest_window(&usage).unwrap();
         assert_eq!(w.kind, WindowKind::Weekly);

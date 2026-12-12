@@ -23,6 +23,7 @@ pub(super) struct CodexService {
 
 pub(super) type CodexServiceHandle = Arc<Mutex<CodexService>>;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_usage(
     ctx: egui::Context,
     tx: Sender<Update>,
@@ -31,11 +32,16 @@ pub(super) fn spawn_usage(
     probe_dir: PathBuf,
     codex_service: CodexServiceHandle,
     mut agy_accounts: Vec<String>,
+    mut opencode_binary: Option<PathBuf>,
 ) {
     let minutes = |m: u64| Duration::from_secs(m.max(1) * 60);
     let mut interval = minutes(refresh_minutes);
     let agy_cooldown = Duration::from_secs(60);
-    let probe_one = |key: UsageKey, tx: Sender<Update>, ctx: egui::Context, dir: PathBuf| {
+    let probe_one = move |key: UsageKey,
+                          tx: Sender<Update>,
+                          ctx: egui::Context,
+                          dir: PathBuf,
+                          opencode: Option<PathBuf>| {
         std::thread::spawn(move || {
             let _ = tx.send(Update::UsageStarted(key.clone()));
             ctx.request_repaint();
@@ -44,9 +50,10 @@ pub(super) fn spawn_usage(
                 Provider::Antigravity => {
                     agy_usage::fetch_for_account(&dir, key.account_id.as_deref())
                 }
-                Provider::Opencode => {
-                    Err(crate::sources::SourceError::new("OpenCode indisponível"))
-                }
+                Provider::Opencode => match &opencode {
+                    Some(binary) => crate::sources::opencode_usage::fetch(binary, &dir),
+                    None => Err(crate::sources::SourceError::new("OpenCode indisponível")),
+                },
                 Provider::Codex => Err(crate::sources::SourceError::new(
                     "Falha interna ao sondar a cota do Codex",
                 )),
@@ -74,9 +81,22 @@ pub(super) fn spawn_usage(
                     UsageKey::provider(Provider::Antigravity),
                 ];
                 keys.extend(agy_accounts.iter().cloned().map(UsageKey::agy_account));
+                // Só com o executável: sem ele o OpenCode some da interface.
+                let opencode = crate::sources::opencode_bin::find(opencode_binary.as_deref());
+                if opencode.is_some() {
+                    keys.push(UsageKey::provider(Provider::Opencode));
+                }
                 let handles: Vec<_> = keys
                     .into_iter()
-                    .map(|key| probe_one(key, tx.clone(), ctx.clone(), probe_dir.clone()))
+                    .map(|key| {
+                        probe_one(
+                            key,
+                            tx.clone(),
+                            ctx.clone(),
+                            probe_dir.clone(),
+                            opencode.clone(),
+                        )
+                    })
                     .collect();
                 let _ = tx.send(Update::UsageStarted(UsageKey::provider(Provider::Codex)));
                 ctx.request_repaint();
@@ -120,8 +140,18 @@ pub(super) fn spawn_usage(
                                     Some(id) => UsageKey::agy_account(id),
                                     None => UsageKey::provider(Provider::Antigravity),
                                 };
-                                let _ = probe_one(key, tx.clone(), ctx.clone(), probe_dir.clone());
+                                let _ = probe_one(
+                                    key,
+                                    tx.clone(),
+                                    ctx.clone(),
+                                    probe_dir.clone(),
+                                    None,
+                                );
                             }
+                        }
+                        Ok(UsageCmd::SetOpencodeBinary(binary)) => {
+                            opencode_binary = binary;
+                            refresh_now = true;
                         }
                         Ok(UsageCmd::Interval(m)) => {
                             interval = minutes(m);

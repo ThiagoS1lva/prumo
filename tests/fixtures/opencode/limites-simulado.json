@@ -1,0 +1,9 @@
+{
+  "go": {
+    "rolling": {"percent": 42.5, "limited": false, "resetsAt": "2026-12-12T15:00:00Z"},
+    "weekly": {"percent": 70, "limited": true, "resetsAt": 1797436800000},
+    "monthly": {"percent": 12, "limited": false, "resetsAt": null}
+  },
+  "budgets": [],
+  "workspace": {"name": "workspace-exemplo", "url": "https://example.com/workspace"}
+}

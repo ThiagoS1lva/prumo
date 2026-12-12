@@ -105,6 +105,8 @@ pub(super) enum UsageCmd {
     Interval(u64),
     /// Atualiza a lista de contas extras do Antigravity e sonda imediatamente.
     SetAgyAccounts(Vec<String>),
+    /// Caminho configurado do OpenCode (`None` = busca automática); sonda imediatamente.
+    SetOpencodeBinary(Option<PathBuf>),
 }
 
 pub(super) enum CodexCatalogCmd {
@@ -240,6 +242,7 @@ impl Workers {
             probe_dir,
             codex_service,
             agy_account_ids,
+            config.opencode_binary.clone(),
         );
         Self {
             updates,
@@ -256,6 +259,9 @@ impl Workers {
     }
 
     pub fn set_opencode_binary(&self, binary: Option<PathBuf>) {
+        let _ = self
+            .usage_cmds
+            .send(UsageCmd::SetOpencodeBinary(binary.clone()));
         let _ = self.opencode_cmds.send(binary);
     }
 

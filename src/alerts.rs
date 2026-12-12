@@ -238,6 +238,7 @@ mod tests {
                 }],
             }],
             details: None,
+            spend: None,
         }
     }
 

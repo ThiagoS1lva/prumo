@@ -109,8 +109,8 @@ pub fn parse(json: &str, now: DateTime<Local>) -> Result<ProviderUsage, SourceEr
         };
         let label = match (kind, c.get(2).map(|m| m.as_str())) {
             (WindowKind::Session, _) => "Sessão".to_string(),
-            (WindowKind::Weekly, None | Some("all models")) => "Semanal".to_string(),
-            (WindowKind::Weekly, Some(scope)) => format!("Semanal · {scope}"),
+            (_, None | Some("all models")) => "Semanal".to_string(),
+            (_, Some(scope)) => format!("Semanal · {scope}"),
         };
         let used_percent: f64 = c[3].parse().unwrap_or(0.0);
         let resets_at = c.get(4).and_then(|m| parse_reset(m.as_str(), now));
@@ -156,6 +156,7 @@ pub fn parse(json: &str, now: DateTime<Local>) -> Result<ProviderUsage, SourceEr
             windows,
         }],
         details,
+        spend: None,
     })
 }
 

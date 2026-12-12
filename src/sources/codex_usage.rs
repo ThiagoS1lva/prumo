@@ -82,7 +82,7 @@ fn parse_value(value: Value) -> Result<ProviderUsage, SourceError> {
             };
             let label = match kind {
                 WindowKind::Session => "Sessão".to_string(),
-                WindowKind::Weekly => "Semanal".to_string(),
+                WindowKind::Weekly | WindowKind::Monthly => "Semanal".to_string(),
             };
             windows.push(UsageWindow {
                 label,
@@ -120,6 +120,7 @@ fn parse_value(value: Value) -> Result<ProviderUsage, SourceError> {
     Ok(ProviderUsage {
         groups,
         details: (!details.is_empty()).then(|| details.join(" · ")),
+        spend: None,
     })
 }
 

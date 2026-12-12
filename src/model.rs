@@ -132,13 +132,18 @@ pub enum WindowKind {
     Session,
     /// Janela de 7 dias.
     Weekly,
+    /// Janela mensal (OpenCode). Fica só no painel de Cotas, nunca na sidebar.
+    Monthly,
 }
 
 impl WindowKind {
-    pub fn duration(self) -> chrono::Duration {
+    /// Duração fixa da janela. `None` no mês, que varia de tamanho: sem o início conhecido,
+    /// não há ritmo nem projeção.
+    pub fn duration(self) -> Option<chrono::Duration> {
         match self {
-            WindowKind::Session => chrono::Duration::hours(5),
-            WindowKind::Weekly => chrono::Duration::days(7),
+            WindowKind::Session => Some(chrono::Duration::hours(5)),
+            WindowKind::Weekly => Some(chrono::Duration::days(7)),
+            WindowKind::Monthly => None,
         }
     }
 }
@@ -165,7 +170,7 @@ pub fn apply_rate_limit(
         let source = match window.kind {
             WindowKind::Session => five_hour,
             WindowKind::Weekly if window.label == "Semanal" => seven_day,
-            WindowKind::Weekly => None,
+            WindowKind::Weekly | WindowKind::Monthly => None,
         };
         if let Some((utilization, resets)) = source {
             window.used_percent = (utilization * 100.0).clamp(0.0, 100.0);
@@ -209,6 +214,7 @@ pub fn usage_from_rate_limit(
             windows,
         }],
         details: None,
+        spend: None,
     })
 }
 
@@ -244,11 +250,22 @@ impl UsageKey {
 }
 
 /// Resultado de uma sondagem de cota bem-sucedida.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProviderUsage {
     pub groups: Vec<UsageGroup>,
     /// Texto extra para o tooltip (no Claude, "o que está consumindo seu uso").
     pub details: Option<String>,
+    /// Gasto estimado em US$ quando não há cota oficial (OpenCode sem a rota de limites).
+    pub spend: Option<Spend>,
+}
+
+/// Gasto local em US$ (só deste PC). Sem o limite do plano, não vira percentual, ritmo, alerta
+/// nem "janela mais cheia".
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Spend {
+    pub session: f64,
+    pub weekly: f64,
+    pub monthly: f64,
 }
 
 #[cfg(test)]
@@ -274,6 +291,7 @@ mod tests {
                 ],
             }],
             details: None,
+            spend: None,
         };
         apply_rate_limit(
             &mut usage,

@@ -194,7 +194,7 @@ pub fn read_db(path: &Path) -> Result<Vec<Thread>> {
     Ok(threads)
 }
 
-fn columns(db: &Connection, table: &str) -> Result<HashSet<String>> {
+pub(super) fn columns(db: &Connection, table: &str) -> Result<HashSet<String>> {
     Ok(db
         .prepare("SELECT name FROM pragma_table_info(?1)")?
         .query_map([table], |row| row.get(0))?

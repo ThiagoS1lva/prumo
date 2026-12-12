@@ -132,8 +132,9 @@ impl PrumoApp {
                                             let extra = (provider == Provider::Claude)
                                                 .then_some(window.resets_at)
                                                 .flatten()
-                                                .map(|reset| {
-                                                    let since = reset - window.kind.duration();
+                                                .zip(window.kind.duration())
+                                                .map(|(reset, duration)| {
+                                                    let since = reset - duration;
                                                     let usd = cost_since(&self.claude_costs, since);
                                                     match lang {
                                                         Language::PtBr => format!(

@@ -38,6 +38,7 @@ pub mod opencode_api;
 pub mod opencode_bin;
 pub mod opencode_sessions;
 pub mod opencode_transcript;
+pub mod opencode_usage;
 pub mod probe;
 mod protobuf;
 pub mod skills;

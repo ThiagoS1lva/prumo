@@ -131,6 +131,7 @@ pub fn parse(json: &str) -> Result<ProviderUsage, SourceError> {
     Ok(ProviderUsage {
         groups,
         details: None,
+        spend: None,
     })
 }
 

@@ -54,7 +54,7 @@ pub fn compute(window: &UsageWindow, now: DateTime<Utc>) -> Option<Pace> {
         return None;
     }
     let resets_at = window.resets_at?;
-    let duration_ms = window.kind.duration().num_milliseconds() as f64;
+    let duration_ms = window.kind.duration()?.num_milliseconds() as f64;
     let remaining_ms = (resets_at - now).num_milliseconds() as f64;
     let elapsed = ((duration_ms - remaining_ms) / duration_ms).clamp(0.0, 1.0);
     let gap = window.used_percent - elapsed * 100.0;
@@ -93,7 +93,7 @@ pub fn project(window: &UsageWindow, now: DateTime<Utc>) -> Option<Projection> {
         return None;
     }
     let resets_at = window.resets_at?;
-    let duration = window.kind.duration();
+    let duration = window.kind.duration()?;
     let window_start = resets_at - duration;
     let elapsed = ((now - window_start).num_milliseconds() as f64
         / duration.num_milliseconds() as f64)
