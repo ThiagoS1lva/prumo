@@ -324,7 +324,7 @@ Até a etapa 3, usar apenas leituras e testes locais. A partir da 4, os testes m
 
 ## Depois
 
-- Compartilhamento de processos pelo hub após validar isolamento por diretório e conflitos de nomes.
+- Compartilhamento de processos pelo hub após validar isolamento por diretório e conflitos de nomes. Experimento de 12/12 (v2.0.28, MCP stdio falso numa pasta temporária): um servidor em `mcpServers` do `session/new` com o mesmo nome de um da configuração substitui o da configuração, que chega a subir e é fechado logo depois; a ferramenta chamada foi a da sessão. O `initialize` anuncia `mcpCapabilities.http: true`. Falta: injetar `{type: "http", url}` do hub para os stdio ligados e sem campos extras, testar com o hub real e medir o custo da subida passageira.
 
 - Diretórios adicionais/worktrees no `session/new`.
 - Edição de agentes e políticas do OpenCode dentro do Prumo (por enquanto, JSONC).
