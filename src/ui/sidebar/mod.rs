@@ -275,6 +275,7 @@ impl PrumoApp {
             )
             .on_hover_text(&err.message);
         }
+        self.opencode_threads_ui(ui);
         if let Some(err) = &self.antigravity_error {
             let resp = ui.colored_label(crate::ui::style::RED, &err.message);
             if let Some(raw) = &err.raw {

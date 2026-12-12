@@ -7,6 +7,8 @@
 //!
 //! Depois do primeiro turno, o processo é encerrado e a conversa reaberta com `session/resume`
 //! e o histórico lido do `opencode.db`, como o app faz: o segundo turno precisa lembrar a cor.
+//! No fim, bifurca a conversa (`session/fork`), confere a cópia no banco e apaga as duas
+//! (`session/delete`), sem deixar sessões de teste no `opencode.db`.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -117,9 +119,20 @@ fn dados_reais_opencode_conversa() {
         last.as_ref().map(|t| t.contains("azul")),
         start.elapsed().as_secs_f64()
     );
+    let session_id = b.session_id.clone();
     b.shutdown();
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(!outcome.0, "o segundo turno falhou: {:?}", outcome.1);
+
+    let copy = crate::chat::opencode::fork(&binary, &dir, &session_id).unwrap();
+    let copied = crate::sources::opencode_transcript::load(&db, &copy, crate::i18n::Language::PtBr)
+        .map(|items| items.len());
+    crate::chat::opencode::delete(&binary, &dir, &[copy.clone(), session_id.clone()]).unwrap();
+    let gone = [&copy, &session_id].map(|id| {
+        crate::sources::opencode_transcript::load(&db, id, crate::i18n::Language::PtBr).is_err()
+    });
+    println!("bifurcação: itens na cópia {copied:?}; apagadas {gone:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(copied.is_ok_and(|n| n > 0) && gone == [true, true]);
 }
 
 fn last_answer(b: &AcpBackend) -> Option<String> {

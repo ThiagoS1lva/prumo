@@ -5,10 +5,10 @@ use std::collections::HashSet;
 use chrono::{DateTime, Utc};
 use eframe::egui::{self, RichText};
 
-use crate::app::Action;
 use crate::app::panes::ThreadDrag;
+use crate::app::{Action, OpencodeAction};
 use crate::i18n::Language;
-use crate::model::Thread;
+use crate::model::{Provider, Thread};
 use crate::ui::style;
 use crate::ui::widgets::{self, RowStatus, RowStyle};
 
@@ -102,6 +102,18 @@ pub(super) fn thread_entry(
         }
         if ui.button(lang.t("Abrir ao lado", "Open beside")).clicked() {
             actions.push(Action::OpenInPane(thread.provider, thread.id.clone()));
+            ui.close();
+        }
+        if thread.provider == Provider::Opencode
+            && ui
+                .button(lang.t("Bifurcar", "Fork"))
+                .on_hover_text(lang.t(
+                    "Cria uma cópia da conversa até aqui, para seguir por outro caminho",
+                    "Creates a copy of the conversation so far, to take another path",
+                ))
+                .clicked()
+        {
+            actions.push(Action::Opencode(OpencodeAction::Fork(thread.id.clone())));
             ui.close();
         }
         ui.separator();

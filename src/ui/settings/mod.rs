@@ -588,11 +588,26 @@ impl PrumoApp {
             ui.add_space(8.0);
             ui.label(
                 RichText::new(lang.t(
-                    "Elas serão removidas da lista do Prumo. Os arquivos originais do Claude/Antigravity não são alterados.",
-                    "They will be removed from Prumo's list. Original Claude/Antigravity files are not modified.",
+                    "Elas serão removidas da lista do Prumo. Os arquivos originais dos agentes não são alterados.",
+                    "They will be removed from Prumo's list. The agents' original files are not modified.",
                 ))
                 .color(style::TEXT_SECONDARY),
             );
+            let opencode = self
+                .confirm_delete
+                .iter()
+                .flatten()
+                .any(|k| k.starts_with("opencode:"));
+            if opencode && self.opencode_executable.is_some() {
+                ui.add_space(8.0);
+                ui.checkbox(
+                    &mut self.opencode_threads.delete_remote,
+                    lang.t(
+                        "Apagar também no OpenCode (não dá para desfazer)",
+                        "Also delete in OpenCode (cannot be undone)",
+                    ),
+                );
+            }
             ui.add_space(14.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if style::danger_button(ui, i18n::common::delete(lang)).clicked() {

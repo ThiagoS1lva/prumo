@@ -9,6 +9,7 @@ mod git_sync;
 pub mod mcp_login;
 mod opencode_actions;
 mod opencode_catalog;
+mod opencode_threads;
 pub use opencode_actions::OpencodeAction;
 #[cfg(test)]
 mod pane_grid_tests;
@@ -338,6 +339,7 @@ pub struct PrumoApp {
     opencode_catalogs: opencode_catalog::Cache,
     pub opencode_account: crate::ui::opencode_account::OpencodeAccountState,
     pub opencode_executable: Option<PathBuf>,
+    pub opencode_threads: opencode_threads::OpencodeThreads,
     pub opencode_error: Option<SourceError>,
     pub(crate) codex_models: Vec<crate::chat::codex_protocol::ModelInfo>,
     pub threads_loaded: bool,
@@ -517,6 +519,7 @@ impl PrumoApp {
             antigravity_error: None,
             codex_error: None,
             opencode_error: None,
+            opencode_threads: Default::default(),
             codex_models: Vec::new(),
             threads_loaded: false,
             views: Vec::new(),

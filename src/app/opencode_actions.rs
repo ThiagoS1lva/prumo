@@ -1,4 +1,4 @@
-//! Ações do OpenCode: executável, padrões das conversas novas e conta.
+//! Ações do OpenCode: executável, padrões das conversas novas, conta e bifurcação.
 use super::PrumoApp;
 use crate::model::Provider;
 use eframe::egui;
@@ -15,6 +15,8 @@ pub enum OpencodeAction {
     /// Login. Com o id de uma conversa, vem do `auth_required` do chat e reenvia ao concluir.
     Login(Option<String>),
     Logout,
+    /// Bifurca a conversa (`session/fork`) e abre a cópia quando ela aparecer na lista.
+    Fork(String),
 }
 
 impl PrumoApp {
@@ -61,6 +63,7 @@ impl PrumoApp {
                     self.opencode_account.logout(ctx, binary, lang);
                 }
             }
+            OpencodeAction::Fork(id) => self.fork_opencode_thread(id, ctx),
         }
     }
 

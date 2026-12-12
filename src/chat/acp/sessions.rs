@@ -156,7 +156,7 @@ impl AcpBackend {
 
 /// Consulta de histórico sem session/new. Chamar fora da thread de interface.
 impl AcpProcess {
-    fn read_result(&mut self, id: u64, deadline: Instant) -> anyhow::Result<Value> {
+    pub(super) fn read_result(&mut self, id: u64, deadline: Instant) -> anyhow::Result<Value> {
         loop {
             let remaining = deadline
                 .checked_duration_since(Instant::now())

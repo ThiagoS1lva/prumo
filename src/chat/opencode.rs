@@ -83,6 +83,22 @@ pub(super) fn backend(binary: &Path, cfg: &SessionConfig) -> AcpBackend {
     )
 }
 
+/// Bifurca a conversa (`session/fork`) e devolve o id da cópia.
+pub fn fork(binary: &Path, cwd: &Path, id: &str) -> anyhow::Result<String> {
+    Profile::Opencode {
+        binary: binary.to_owned(),
+    }
+    .fork(cwd, id)
+}
+
+/// Apaga as conversas no OpenCode (`session/delete`), sem volta.
+pub fn delete(binary: &Path, cwd: &Path, ids: &[String]) -> anyhow::Result<()> {
+    Profile::Opencode {
+        binary: binary.to_owned(),
+    }
+    .delete(cwd, ids)
+}
+
 pub fn list_all(binary: Option<&Path>) -> anyhow::Result<Vec<serde_json::Value>> {
     profile(binary)?.list_all()
 }

@@ -153,12 +153,14 @@ impl PrumoApp {
                 }
                 Action::ClearMultiSelect => self.multi_selected.clear(),
                 Action::RequestDeleteThreads(keys) => {
+                    self.opencode_threads.delete_remote = false;
                     if !keys.is_empty() {
                         self.confirm_delete = Some(keys);
                     }
                 }
                 Action::ConfirmDeleteThreads => {
                     if let Some(keys) = self.confirm_delete.take() {
+                        self.delete_in_opencode(&keys, ctx);
                         let key_set: HashSet<&str> = keys.iter().map(String::as_str).collect();
                         for k in &keys {
                             if !self.config.deleted.contains(k) {

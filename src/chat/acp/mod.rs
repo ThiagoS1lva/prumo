@@ -5,6 +5,7 @@ mod elicitation;
 mod events;
 #[cfg(test)]
 mod integration;
+mod manage;
 mod process;
 mod profile;
 #[cfg(test)]
