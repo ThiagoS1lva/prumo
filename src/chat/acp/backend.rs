@@ -26,6 +26,10 @@ impl ChatBackend for AcpBackend {
         &self.agents
     }
 
+    fn take_auth_retry(&mut self) -> Option<(String, Vec<Attachment>)> {
+        self.auth_retry.take()
+    }
+
     fn streaming_thought(&self) -> Option<&str> {
         (self.phase == Phase::Ready && self.chunk_kind == Some(super::ChunkKind::Thought))
             .then_some(self.chunk_buf.as_str())
@@ -258,6 +262,7 @@ impl ChatBackend for AcpBackend {
         self.chunk_images.clear();
         self.prompt_id = None;
         self.pending_prompt = None;
+        self.last_prompt = None;
         self.resources.clear();
         self.settings.clear();
         self.pending_approvals.clear();

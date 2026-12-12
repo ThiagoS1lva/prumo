@@ -182,6 +182,10 @@ pub trait ChatBackend {
     fn agents(&self) -> &[(String, String)] {
         &[]
     }
+    /// Prompt recusado por falta de login, para reenviar depois de entrar (OpenCode).
+    fn take_auth_retry(&mut self) -> Option<(String, Vec<Attachment>)> {
+        None
+    }
 
     fn streaming_thought(&self) -> Option<&str> {
         None

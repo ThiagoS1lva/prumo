@@ -112,7 +112,13 @@ pub(super) fn live_ui(
         dashed_rect(ui, resp.response.rect, style::BORDER_STRONG);
     }
 
-    if let Some(error) = &chat.error {
+    if chat.auth_login {
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::Spinner::new().size(12.0));
+            ui.label(crate::i18n::settings::complete_login_in_terminal(lang));
+        });
+    } else if let Some(error) = &chat.error {
         ui.add_space(8.0);
         ui.colored_label(style::RED, error);
         if chat.provider == Provider::Codex
@@ -125,7 +131,19 @@ pub(super) fn live_ui(
         {
             actions.push(Action::SetupCodexSandbox(id.into()));
         }
-        if crate::sources::account::looks_like_auth_error(error) {
+        if chat.provider == Provider::Opencode
+            && crate::sources::account::looks_like_auth_error(error)
+        {
+            // `auth_required` do ACP: `opencode acp --login` num console e reenvio da mensagem.
+            ui.add_space(4.0);
+            ui.label(chat_i18n::opencode_needs_login(lang));
+            let label = chat_i18n::sign_in_to(lang, chat.provider.label());
+            if style::primary_button(ui, &label, true).clicked() {
+                actions.push(Action::Opencode(crate::app::OpencodeAction::Login(Some(
+                    id.into(),
+                ))));
+            }
+        } else if crate::sources::account::looks_like_auth_error(error) {
             ui.add_space(4.0);
             let label = chat_i18n::sign_in_to(lang, chat.provider.label());
             if style::secondary_button(ui, label.as_str()).clicked() {

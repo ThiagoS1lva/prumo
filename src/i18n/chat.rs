@@ -281,3 +281,10 @@ pub fn catalog_status(lang: Language, loading: bool) -> &'static str {
 pub fn opencode_default(lang: Language) -> &'static str {
     lang.t("Padrão do OpenCode", "OpenCode default")
 }
+
+pub fn opencode_needs_login(lang: Language) -> &'static str {
+    lang.t(
+        "O OpenCode precisa de login. Ao concluir, a mensagem é reenviada.",
+        "OpenCode needs you to sign in. Your message is sent again afterwards.",
+    )
+}

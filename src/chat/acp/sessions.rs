@@ -115,6 +115,9 @@ impl AcpBackend {
         text: &str,
         images: &[Attachment],
     ) -> std::io::Result<()> {
+        if matches!(self.profile, Profile::Opencode { .. }) {
+            self.last_prompt = Some((text.to_owned(), images.to_vec()));
+        }
         let resources = std::mem::take(&mut self.resources);
         if (!resources.is_empty() && !self.capabilities.embedded)
             || (!images.is_empty() && !self.capabilities.image)

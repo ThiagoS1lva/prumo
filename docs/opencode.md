@@ -4,7 +4,7 @@ Plano para trazer o **OpenCode** como quarto provider, ao lado do Claude, do Ant
 
 ## Revisão de 12/12/2026
 
-**Etapas 0 a 5 implementadas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. O painel abre o histórico local e permite enviar mensagens. O seletor oferece modelos, variantes e agentes. A próxima entrega é a configuração da conta.
+**Etapas 0 a 6 implementadas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. O painel abre o histórico local e permite enviar mensagens. O seletor oferece modelos, variantes e agentes. Configurações › OpenCode mostra a conta e os padrões das conversas novas, e o chat faz o login quando o ACP pede. A próxima entrega são as cotas e o gasto.
 
 `Provider::ALL` reúne os quatro identificadores. `Provider::ENABLED` mantém as operações implementadas nos três providers atuais. `Provider::chat_providers` acrescenta o OpenCode quando o executável é encontrado, sem alterar cotas e MCPs. Sem executável, o seletor e os atalhos ignoram os favoritos do OpenCode.
 
@@ -40,6 +40,14 @@ Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 
 - Os padrões salvos valem para novas conversas. Reabrir uma conversa respeita o estado do servidor. Uma mudança durante o turno fica para a próxima mensagem, com confirmação sequencial pelo ACP.
 - Em 12/12/2026 a consulta local retornou 162 modelos e dois agentes visíveis no diretório do Prumo. `cargo test dados_reais_opencode_catalogo -- --ignored --nocapture` repete a leitura sem enviar prompts. Os testes automatizados do seletor usam dados simulados.
 
+### Etapa 6 — Conta e configurações
+
+- O status vem de `opencode auth list --format json`: só o nome de cada integração com conta e a quantidade de conexões. Rótulos e IDs de credencial são descartados, e as entradas `mcp_*` (OAuth de MCP) ficam de fora. O `/api/integration` lista todas as integrações conhecidas (335 na sondagem de 12/12), por isso não serve como status.
+- Entrar roda `opencode auth login` e Sair roda `opencode auth logout` num console próprio. O próprio logout pergunta qual conta sair, e fechar o console cancela; essa é a confirmação.
+- Os padrões de modelo, esforço e agente usam o catálogo da pasta selecionada. Trocar o modelo devolve o esforço ao padrão, e um valor salvo fora do catálogo continua na lista.
+- Quando a abertura da sessão ou o prompt volta com `auth_required`, a mensagem já está na transcrição e o backend guarda o prompt recusado. O cartão roda `opencode acp --login` no diretório da conversa; ao concluir, o Prumo reabre o ACP e reenvia a mensagem. Uma falha no login vira o erro da conversa.
+- `cargo test dados_reais_opencode_conta -- --ignored --nocapture` roda só o `auth list` e imprime a contagem.
+
 ### Mudanças desde o plano original
 
 - **Conversa e worktree.** Usar o diretório efetivo do painel em todas as chamadas. Separar o cache por executável e diretório. Testar dois painéis com worktrees diferentes. Trocar modelo, interromper e aceitar uma permissão em um deles deve preservar o outro.
@@ -62,7 +70,7 @@ Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 
 | Quotas | Usar `GET /api/experimental/usage/limits` quando existir. No `opencode v2.0.28` a rota responde **404**, então o fallback soma o `cost` por mensagem no banco local para 5 h, 7 dias e 30 dias, com o rótulo **estimado**. `WindowKind::Monthly` entra no modelo; a sidebar continua com 5 h/semana e o painel completo mostra a janela mensal. |
 | Modelos e agentes | `/api/model` (154 modelos no binário local) e `/api/agent` alimentam o seletor. O ACP expõe `configOptions` com `model`, `effort` e `mode`. **Modo é agente**: `build`, `plan` e agentes customizados. O Prumo não oferece `bypassPermissions` no OpenCode. |
 | MCP | A configuração persistente fica em `mcp.servers` no `opencode.jsonc` (global ou do projeto). **Adicionar** usa `opencode mcp add`; **editar, remover e desabilitar** usam edição JSONC com comentários, backup, escrita atômica, checagem de mtime/hash, validação e rollback. `PUT`/`DELETE` em `/api/experimental/mcp/{server}` só mudam o runtime. |
-| Conta | Status por `/api/integration` ou `opencode auth list`. Login por `opencode auth login` num console próprio. Quando o ACP devolve `auth_required`, o Prumo usa o método `opencode-login` como **terminal auth**: roda `opencode acp --login` e reconecta. |
+| Conta | Status por `opencode auth list --format json` (só nomes; ver etapa 6). Login por `opencode auth login` num console próprio. Quando o ACP devolve `auth_required`, o Prumo usa o método `opencode-login` como **terminal auth**: roda `opencode acp --login` e reconecta. |
 | Cor | `ACCENT_OPENCODE` = **`#2DD4BF`** (verde-água). É assinatura, não status: nunca usar no lugar de `GREEN` em "Conectado", CI ou cota. Entra primeiro em `docs/DESIGN.md` e na maquete. |
 | Versão | **0.30.0**, com tag `v0.30.0` no fim da etapa 10. |
 

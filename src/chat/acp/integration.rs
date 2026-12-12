@@ -71,6 +71,12 @@ fn servidor_acp() {
                 return;
             }
             method @ ("session/new" | "session/load" | "session/resume") => {
+                if scenario == "auth" {
+                    let error = json!({"code":-32000,"message":"Authentication required"});
+                    println!("{}", json!({"jsonrpc":"2.0","id":id,"error":error}));
+                    io::stdout().flush().unwrap();
+                    continue;
+                }
                 if scenario == "agy" {
                     assert_eq!(method, "session/load");
                     reply(id, json!({}));
@@ -558,4 +564,36 @@ fn opencode_muda_modelo_variante_e_agente_no_proximo_turno() {
     wait_for(&mut b, |e| matches!(e, BackendEvent::TurnDone { .. }));
     assert_eq!(b.mode, "plan");
     assert!(!b.settings_dirty);
+}
+
+#[test]
+fn opencode_auth_required_guarda_prompt_para_depois_do_login() {
+    let mut b = backend(true);
+    let ctx = egui::Context::default();
+    b.start_process(command("auth"), &ctx).unwrap();
+    b.send_turn("pergunta", &[], &cfg(true), &ctx).unwrap();
+    let start = Instant::now();
+    let error = loop {
+        if let Some(BackendEvent::TurnDone {
+            failed: true,
+            error,
+        }) = b
+            .poll()
+            .into_iter()
+            .find(|e| matches!(e, BackendEvent::TurnDone { .. }))
+        {
+            break error.unwrap();
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "Sem resposta");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(
+        crate::sources::account::looks_like_auth_error(&error),
+        "{error}"
+    );
+    assert!(b.process.is_none());
+    let (text, images) = b.take_auth_retry().unwrap();
+    assert_eq!(text, "pergunta");
+    assert!(images.is_empty());
+    assert!(b.take_auth_retry().is_none());
 }

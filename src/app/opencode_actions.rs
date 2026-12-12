@@ -51,6 +51,9 @@ impl PrumoApp {
                     return;
                 };
                 let cwd = chat.as_deref().and_then(|id| self.active_cwd(id));
+                if let Some(c) = chat.as_deref().and_then(|id| self.chats.get_mut(id)) {
+                    c.auth_login = true;
+                }
                 self.opencode_account.login(ctx, binary, cwd, chat, lang);
             }
             OpencodeAction::Logout => {
@@ -72,9 +75,10 @@ impl PrumoApp {
             let Some(chat) = self.chats.get_mut(&id) else {
                 continue;
             };
+            chat.auth_login = false;
             chat.error = done.error;
             if chat.error.is_none() && available {
-                chat.retry_send(ctx);
+                chat.retry_after_login(ctx);
             }
         }
     }
@@ -102,9 +106,23 @@ mod tests {
         );
         let a = app.new_chat(Provider::Opencode, std::env::temp_dir());
         app.chats.get_mut(&a).unwrap().error = Some("Authentication required".into());
+        app.chats.get_mut(&a).unwrap().auth_login = true;
         app.opencode_account.inject_done(Ok(()), Some(a.clone()));
         app.poll_opencode_account(&ctx);
-        assert!(app.chats[&a].error.is_none());
+        assert!(app.chats[&a].error.is_none() && !app.chats[&a].auth_login);
+        assert!(!app.chats[&a].running);
+        for (error, login) in [
+            (Some("session/new falhou: Authentication required"), false),
+            (None, true),
+        ] {
+            let chat = app.chats.get_mut(&a).unwrap();
+            chat.error = error.map(Into::into);
+            chat.auth_login = login;
+            app.set_selected(Some((Provider::Opencode, a.clone())));
+            let mut frame = ctx.run_ui(Default::default(), |ui| app.draw_pane(ui, &ctx));
+            frame.textures_delta.clear();
+        }
+        app.chats.get_mut(&a).unwrap().auth_login = false;
         app.opencode_account
             .inject_done(Err(SourceError::new("não concluído")), Some(a.clone()));
         app.poll_opencode_account(&ctx);

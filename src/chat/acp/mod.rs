@@ -101,6 +101,10 @@ pub struct AcpBackend {
     phase: Phase,
     /// Prompt aguardando o fim do handshake (`initialize` + `session/new` ou `session/load`).
     pending_prompt: Option<(String, Vec<Attachment>)>,
+    /// Último prompt enviado ao OpenCode, para reenviar se ele for recusado por falta de login.
+    last_prompt: Option<(String, Vec<Attachment>)>,
+    /// Prompt recusado por `auth_required`; o chat reenvia depois do login.
+    auth_retry: Option<(String, Vec<Attachment>)>,
     /// `promptCapabilities.image` do `initialize`; `None` antes do handshake.
     image_support: Option<bool>,
     /// ID da requisição `session/prompt` em andamento.
@@ -192,6 +196,8 @@ impl AcpBackend {
             process: None,
             phase: Phase::Idle,
             pending_prompt: None,
+            last_prompt: None,
+            auth_retry: None,
             image_support: None,
             prompt_id: None,
             items: Vec::new(),
@@ -647,7 +653,11 @@ impl AcpBackend {
                 });
                 self.pending_approvals.clear();
                 self.flush_chunk(out);
+                let prompt = self.last_prompt.take();
                 if let Some(err) = error {
+                    if self.needs_login(&err.message) {
+                        self.auth_retry = prompt;
+                    }
                     out.push(BackendEvent::TurnDone {
                         failed: true,
                         error: Some(err.message),
@@ -679,8 +689,15 @@ impl AcpBackend {
         }
     }
 
+    /// Erro de `auth_required` (ou equivalente) no OpenCode: o login resolve.
+    fn needs_login(&self, message: &str) -> bool {
+        self.provider() == Provider::Opencode
+            && crate::sources::account::looks_like_auth_error(message)
+    }
+
     fn fail_handshake(&mut self, message: String, out: &mut Vec<BackendEvent>) {
-        let had_prompt = self.pending_prompt.take().is_some();
+        let prompt = self.pending_prompt.take();
+        let had_prompt = prompt.is_some();
         if (!self.is_new && matches!(self.phase, Phase::Initializing { .. }))
             || matches!(self.phase, Phase::Configuring { is_load: true, .. })
         {
@@ -689,6 +706,9 @@ impl AcpBackend {
             });
         }
         self.shutdown();
+        if self.needs_login(&message) {
+            self.auth_retry = prompt;
+        }
         if had_prompt {
             out.push(BackendEvent::TurnDone {
                 failed: true,

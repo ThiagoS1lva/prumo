@@ -97,6 +97,8 @@ pub struct ChatSession {
     pub effort: Option<String>,
     pub mode: String,
     pub previous_agent: Option<String>,
+    /// Login do OpenCode em andamento, pedido por esta conversa.
+    pub auth_login: bool,
     /// Modelo em uso, informado pelo provider no início do turno.
     pub active_model: Option<String>,
     /// Título atualizado ao vivo pelo provider, quando houver.
@@ -161,6 +163,7 @@ impl ChatSession {
             model,
             effort,
             previous_agent: None,
+            auth_login: false,
             mode,
             active_model: None,
             title: None,
@@ -389,6 +392,25 @@ impl ChatSession {
         self.backend.push_user_message(msg.text, msg.images);
         self.running = true;
         self.last_activity = Instant::now();
+    }
+
+    /// Depois do login: reabre o processo e reenvia o prompt recusado por falta de login.
+    pub fn retry_after_login(&mut self, ctx: &egui::Context) {
+        if self.running {
+            return;
+        }
+        let Some((text, images)) = self.backend.take_auth_retry() else {
+            return self.retry_send(ctx);
+        };
+        self.backend.shutdown();
+        let cfg = self.config();
+        match self.backend.send_turn(&text, &images, &cfg, ctx) {
+            Ok(()) => {
+                self.running = true;
+                self.last_activity = Instant::now();
+            }
+            Err(e) => self.error = Some(format!("{e:#}")),
+        }
     }
 
     pub fn retry_send(&mut self, ctx: &egui::Context) {
