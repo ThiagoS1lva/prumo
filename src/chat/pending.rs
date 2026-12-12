@@ -150,7 +150,7 @@ fn load_from(dir: &Path, session_id: &str, last_activity: DateTime<Utc>) -> Opti
 /// Mensagem que leva a resposta a um cartão restaurado.
 pub fn reply_text(approval: &Approval, answer: Answer) -> String {
     match (&approval.kind, answer) {
-        (RequestKind::Questions(_), Answer::Deny) => {
+        (RequestKind::Questions(_), Answer::Deny | Answer::Cancel) => {
             "Prefiro não responder às perguntas agora.".into()
         }
         (RequestKind::Questions(qs), _) => {
@@ -171,7 +171,7 @@ pub fn reply_text(approval: &Approval, answer: Answer) -> String {
         (RequestKind::Plan(_), Answer::AllowAlways) => {
             "Aprovo o plano e aceito as edições. Pode seguir.".into()
         }
-        (RequestKind::Plan(_), Answer::Deny) => {
+        (RequestKind::Plan(_), Answer::Deny | Answer::Cancel) => {
             let reason = approval.reason.trim();
             if reason.is_empty() {
                 "Não aprovo o plano ainda.".into()

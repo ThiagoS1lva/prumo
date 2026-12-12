@@ -86,6 +86,9 @@ pub enum Answer {
     Deny,
     /// Envia as escolhas feitas no cartão (respostas das perguntas).
     Submit,
+    /// Fecha o formulário sem responder nem recusar (`cancel` da elicitação). Nos outros
+    /// pedidos vale como `Deny`.
+    Cancel,
 }
 
 /// Opção de seletor (modelo ou esforço) exibida no compositor.

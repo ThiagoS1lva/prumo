@@ -102,28 +102,30 @@ pub(super) fn request_card(
                     plan_actions(ui, &mut approval.reason, &answer, actions, lang);
                 }
                 RequestKind::Form(form) => {
-                    let ready = request_form::form_body(ui, &approval.summary, form, lang);
+                    let enter = request_form::form_body(ui, &approval.summary, form, lang);
                     ui.add_space(8.0);
-                    reply_actions(
-                        ui,
-                        None,
-                        (lang.t("Enviar", "Submit"), ready),
-                        lang.t("Recusar", "Decline"),
-                        &answer,
-                        actions,
-                    );
+                    let clicked = request_form::form_actions(ui, lang.t("Enviar", "Submit"), lang);
+                    match clicked {
+                        Some(Answer::Submit) | None if clicked.is_some() || enter => {
+                            if form.content_for(lang).is_ok() {
+                                actions.push(answer(Answer::Submit));
+                            } else {
+                                // Com pendências, mostra os erros e foca o primeiro inválido.
+                                form.attempted = true;
+                                form.focus_invalid = true;
+                            }
+                        }
+                        Some(other) => actions.push(answer(other)),
+                        None => {}
+                    }
                 }
                 RequestKind::Link(url) => {
                     request_form::link_body(ui, &approval.summary, url, lang);
                     ui.add_space(8.0);
-                    reply_actions(
-                        ui,
-                        None,
-                        (lang.t("Concluí", "Done"), true),
-                        lang.t("Recusar", "Decline"),
-                        &answer,
-                        actions,
-                    );
+                    if let Some(a) = request_form::form_actions(ui, lang.t("Concluí", "Done"), lang)
+                    {
+                        actions.push(answer(a));
+                    }
                 }
             }
         });
@@ -465,6 +467,23 @@ pub(super) fn option_row(
             },
         )
         .response;
+    if resp.has_focus() {
+        // Anel de foco do teclado (DESIGN.md, seção 7).
+        let rect = resp.rect;
+        let painter = ui.painter();
+        painter.rect_stroke(
+            rect.expand(1.0),
+            7.0,
+            egui::Stroke::new(3.0, style::accent_soft(ui)),
+            egui::StrokeKind::Outside,
+        );
+        painter.rect_stroke(
+            rect,
+            6.0,
+            egui::Stroke::new(1.0, style::accent_line(ui)),
+            egui::StrokeKind::Inside,
+        );
+    }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

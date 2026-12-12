@@ -53,6 +53,7 @@ impl AcpBackend {
         };
         let (action, content) = match (&approval.kind, answer) {
             (_, Answer::Deny) => ("decline", None),
+            (_, Answer::Cancel) => ("cancel", None),
             (RequestKind::Form(form), _) => match form.content() {
                 Ok(content) => ("accept", Some(content)),
                 Err(_) => ("decline", None),

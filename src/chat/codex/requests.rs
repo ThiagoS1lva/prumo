@@ -67,10 +67,11 @@ pub(super) fn response(pending: &PendingRequest, approval: &Approval, answer: An
             Answer::AllowAlways => {
                 json!({ "permissions": pending.params["permissions"], "scope": "session" })
             }
-            Answer::Deny => json!({ "permissions": {} }),
+            Answer::Deny | Answer::Cancel => json!({ "permissions": {} }),
         },
         "mcpServer/elicitation/request" => match (&approval.kind, answer) {
             (_, Answer::Deny) => json!({ "action": "decline" }),
+            (_, Answer::Cancel) => json!({ "action": "cancel" }),
             (RequestKind::Form(form), _) => match form.content() {
                 Ok(content) => json!({ "action": "accept", "content": content }),
                 Err(_) => json!({ "action": "decline" }),
@@ -81,7 +82,7 @@ pub(super) fn response(pending: &PendingRequest, approval: &Approval, answer: An
             let RequestKind::Questions(questions) = &approval.kind else {
                 return json!({ "answers": {} });
             };
-            let refuse = matches!(answer, Answer::Deny);
+            let refuse = matches!(answer, Answer::Deny | Answer::Cancel);
             let answers: serde_json::Map<String, Value> = questions
                 .iter()
                 .map(|q| {
@@ -115,7 +116,7 @@ fn decision(answer: Answer) -> &'static str {
     match answer {
         Answer::Allow | Answer::Submit => "accept",
         Answer::AllowAlways => "acceptForSession",
-        Answer::Deny => "decline",
+        Answer::Deny | Answer::Cancel => "decline",
     }
 }
 

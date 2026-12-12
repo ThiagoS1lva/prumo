@@ -152,7 +152,7 @@ impl ChatBackend for AcpBackend {
             Answer::Allow if self.provider() == Provider::Opencode => pending.allow_once,
             Answer::Allow => pending.allow_once.or(pending.allow_always),
             Answer::AllowAlways => pending.allow_always.or(pending.allow_once),
-            Answer::Deny | Answer::Submit => pending.reject_once,
+            Answer::Deny | Answer::Cancel | Answer::Submit => pending.reject_once,
         };
         let line = match option {
             Some(opt_id) => acp_protocol::permission_selected(&pending.rpc_id, &opt_id),

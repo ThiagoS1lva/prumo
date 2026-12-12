@@ -71,7 +71,7 @@ Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 
 ### Etapa 9 — Perguntas e polimento
 
 - `elicitation/create` com `mode: "form"` vira o mesmo cartão de formulário das elicitações MCP do Claude e do Codex (`chat/form.rs`): texto, número, sim/não, escolha única ou múltipla, obrigatórios e validação. Um campo `<chave>_custom` do schema aparece como o campo de texto que é. Sem nome de servidor, o título é "O OpenCode pede informações".
-- Enviar responde `accept` com o `content` validado; Recusar, `decline`; interromper o turno ou encerrar o processo, `cancel`. Não há botão Cancelar separado: o Esc/Interromper faz esse papel. Outro `mode` recebe `decline`. O cartão não é gravado em `pendentes/` e as respostas não vão para o disco.
+- Enviar responde `accept` com o `content` validado; Recusar, `decline`; Cancelar, interromper o turno ou encerrar o processo, `cancel`. Outro `mode` recebe `decline`. Enviar fica sempre clicável: com pendência, os erros aparecem em vermelho junto a cada campo e o foco vai para o primeiro inválido; Enter num campo de texto envia, e Tab percorre campos e opções, que ganham o anel de foco. O cartão não é gravado em `pendentes/` e as respostas não vão para o disco.
 - `cargo test opencode_pergunta` roda as três respostas contra o servidor ACP simulado.
 - No histórico lido do banco, o `task` (subagente) mostra o tipo e a descrição; o `question`, a primeira pergunta; `webfetch`, `websearch` e `skill`, a URL, a busca ou o nome.
 - **Conversa real em 12/12** (`opencode/deepseek-v4.1-flash-free`, pasta temporária, pelo `AcpBackend` do Prumo): o modelo gravou o arquivo pedido com `write` (sem pedido de permissão no agente `build` padrão), chamou o `question`, que chegou como `elicitation/create` com os campos `q0` (escolha única) e `q0_custom` (texto), ambos opcionais e com título e descrição; o `accept` com a primeira opção chegou ao modelo, que a citou na resposta. Turno em 9 a 13 s, custo US$ 0. Para repetir (gasta cota; sem a variável o teste não faz nada): `PRUMO_OPENCODE_MODELO=opencode/<modelo>-free cargo test dados_reais_opencode_conversa -- --ignored --nocapture`. Cada execução deixa uma sessão no `opencode.db`, ligada a uma pasta temporária que não é projeto do Prumo.
@@ -331,8 +331,7 @@ Até a etapa 3, usar apenas leituras e testes locais. A partir da 4, os testes m
 - Botão "Abrir uso no OpenCode" no "Sem dados de cota": falta saber o endereço do painel de uso (a rota oficial, quando existir, traz `workspace.url`).
 - `opencode stats` detalhado no painel de gasto.
 - MCP por sessão (`mcpServers`) para overrides temporários.
-- Revisão dedicada dos estados vazios e de erro do OpenCode e do foco por teclado no cartão de formulário (a etapa 9 cobriu o cartão, os resumos do histórico e a conversa real).
-- Botão "Cancelar" no cartão de formulário, separado de interromper o turno.
+- Revisão dedicada dos estados vazios e de erro do OpenCode (a etapa 9 cobriu o cartão, os resumos do histórico e a conversa real).
 - MCPs do OpenCode na sincronização automática entre agentes (`mcp_sync`/`mcp_apply`), com prévia e reversão testadas com o quarto destino.
 - "Sair da conta" de MCP do OpenCode (`opencode mcp logout <nome>`) na página de MCPs.
 - Configuração do OpenCode em pastas acima do projeto (até a raiz do Git) e pelas variáveis `OPENCODE_CONFIG`/`OPENCODE_CONFIG_DIR`; hoje o Prumo lê só a pasta do projeto e a global.

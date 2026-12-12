@@ -100,13 +100,13 @@ pub fn answer_line(req: &PermissionRequest, approval: &Approval, answer: Answer)
             req,
             json!([{ "type": "setMode", "mode": "acceptEdits", "destination": "session" }]),
         ),
-        (RequestKind::Plan(_), Answer::Deny) => protocol::deny_with_message(
+        (RequestKind::Plan(_), Answer::Deny | Answer::Cancel) => protocol::deny_with_message(
             req,
             &refusal("O usuário quer continuar planejando", &approval.reason),
         ),
         (_, Answer::Allow | Answer::Submit) => protocol::allow(req, false),
         (_, Answer::AllowAlways) => protocol::allow(req, true),
-        (_, Answer::Deny) => protocol::deny(req, &approval.reason),
+        (_, Answer::Deny | Answer::Cancel) => protocol::deny(req, &approval.reason),
     }
 }
 

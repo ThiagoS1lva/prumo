@@ -8,6 +8,10 @@ use crate::i18n::{Language, sources as i18n};
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Form {
     pub fields: Vec<FormField>,
+    /// O usuário tentou enviar com pendências: os erros aparecem junto a cada campo.
+    pub attempted: bool,
+    /// Pede foco no primeiro campo inválido no próximo quadro (depois de tentar enviar).
+    pub focus_invalid: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -63,7 +67,15 @@ impl Form {
                 FormField::from_schema(name, prop, required.contains(&name.as_str()))
             })
             .collect();
-        Self { fields }
+        Self {
+            fields,
+            ..Self::default()
+        }
+    }
+
+    /// Índice do primeiro campo com pendência (vazio obrigatório ou valor inválido).
+    pub fn first_invalid(&self, lang: Language) -> Option<usize> {
+        self.fields.iter().position(|f| f.error(lang).is_some())
     }
 
     /// `content` da resposta, ou a primeira pendência para mostrar no cartão.
@@ -197,6 +209,15 @@ impl FormField {
         }
     }
 
+    /// Pendência do campo para mostrar junto a ele: obrigatório vazio ou valor inválido.
+    pub fn error(&self, lang: Language) -> Option<String> {
+        match self.value(lang) {
+            Err(e) => Some(e),
+            Ok(None) if self.required => Some(i18n::form_required_field(lang, self.label())),
+            Ok(_) => None,
+        }
+    }
+
     /// Valor para o `content`; `None` quando vazio.
     fn value(&self, lang: Language) -> Result<Option<Value>, String> {
         let label = self.label();
@@ -316,6 +337,12 @@ mod tests {
         let mut form = Form::from_schema(&schema());
         let idx = |form: &Form, n: &str| form.fields.iter().position(|f| f.name == n).unwrap();
         assert_eq!(form.content().unwrap_err(), "Preencha \"Nome do projeto\".");
+        assert_eq!(form.first_invalid(Language::PtBr), Some(idx(&form, "nome")));
+        assert!(
+            form.fields[idx(&form, "replicas")]
+                .error(Language::En)
+                .is_none()
+        );
         let nome = idx(&form, "nome");
         form.fields[nome].text = "x".into();
         assert!(form.content().unwrap_err().contains("tamanho"));
@@ -331,6 +358,7 @@ mod tests {
         form.fields[replicas].text = "3".into();
         let regioes = idx(&form, "regioes");
         form.fields[regioes].toggle(2);
+        assert_eq!(form.first_invalid(Language::PtBr), None);
         assert_eq!(
             form.content().unwrap(),
             json!({"nome": "loja", "replicas": 3, "publico": false, "plano": "pro",

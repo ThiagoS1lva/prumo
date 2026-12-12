@@ -223,6 +223,12 @@ fn formulario_mcp_so_envia_com_o_obrigatorio() {
         h.actions.is_empty(),
         "Enviar não pode valer sem o obrigatório"
     );
+    // A tentativa mostra o erro junto ao campo e põe o foco na primeira opção dele.
+    assert!(h.texts.iter().any(|(t, _)| t == "Preencha \"Projeto\"."));
+    assert!(
+        h.ctx.memory(|m| m.focused()).is_some(),
+        "foco no campo inválido"
+    );
     h.click(&mut approval, "blog");
     h.click(&mut approval, "Público");
     h.click(&mut approval, "Enviar");
@@ -248,6 +254,50 @@ fn formulario_mcp_so_envia_com_o_obrigatorio() {
             .iter()
             .any(|(t, _)| t == "O Claude pede informações")
     );
+}
+
+#[test]
+fn formulario_cancela_e_envia_com_enter() {
+    let schema = serde_json::json!({
+        "type": "object", "required": ["nome"],
+        "properties": {"nome": {"type": "string", "title": "Nome"}},
+    });
+    let new = || {
+        Approval::request(
+            "r1".into(),
+            RequestKind::Form(crate::chat::form::Form::from_schema(&schema)),
+            "Como se chama?".into(),
+        )
+    };
+    let mut approval = new();
+    let mut h = CardHarness::new();
+    h.frame(&mut approval, vec![]);
+    h.click(&mut approval, "Cancelar");
+    assert!(matches!(
+        h.actions.as_slice(),
+        [Action::AnswerApproval(_, 0, Answer::Cancel)]
+    ));
+
+    // Enter no campo de texto envia quando não há pendência.
+    let mut approval = new();
+    let mut h = CardHarness::new();
+    h.frame(&mut approval, vec![]);
+    h.click(&mut approval, "Enviar");
+    assert!(h.actions.is_empty());
+    let key = |pressed| egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.frame(&mut approval, vec![egui::Event::Text("Ana".into())]);
+    h.frame(&mut approval, vec![key(true), key(false)]);
+    h.frame(&mut approval, vec![]);
+    assert!(matches!(
+        h.actions.as_slice(),
+        [Action::AnswerApproval(_, 0, Answer::Submit)]
+    ));
 }
 
 #[test]
