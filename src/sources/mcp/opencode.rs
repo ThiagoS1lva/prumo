@@ -1,4 +1,5 @@
-//! MCPs do OpenCode: leitura de `mcp.servers` na configuração global e na do projeto, status
+//! MCPs do OpenCode: leitura de `mcp.servers` (e do formato antigo, com os nomes direto em
+//! `mcp`) na configuração global e na do projeto, status
 //! pelo `/api/mcp` do serviço local, inclusão pelo `opencode mcp add` e edição do JSONC.
 //!
 //! Remover e desativar não têm subcomando no CLI, então são edições do arquivo: só o trecho do
@@ -83,21 +84,38 @@ pub struct Entry {
     pub transport: McpTransport,
     pub enabled: bool,
     pub extra: Vec<&'static str>,
+    /// Veio do formato antigo (`mcp.<nome>`), não de `mcp.servers`.
+    pub legacy: bool,
 }
 
-/// `mcp.servers` de uma configuração. O formato antigo, com os nomes direto em `mcp`, é
-/// ignorado pelo OpenCode v2 e também fica de fora aqui.
-pub fn parse_servers(root: &Value) -> Vec<Entry> {
-    let Some(servers) = root
-        .get("mcp")
-        .and_then(|m| m.get("servers"))
-        .and_then(Value::as_object)
-    else {
+/// Servidores declarados num arquivo: `mcp.servers.<nome>` e o formato antigo `mcp.<nome>`
+/// (objeto com `type`), que a v2.0.28 ainda lê. No mesmo arquivo, `mcp.servers` ganha num nome
+/// repetido; entre arquivos vale a precedência do arquivo, qualquer que seja o formato
+/// (conferido com `opencode mcp list` em 12/12). O bool diz se é do formato antigo.
+fn declared(root: &Value) -> Vec<(&String, &Value, bool)> {
+    let Some(mcp) = root.get("mcp").and_then(Value::as_object) else {
         return Vec::new();
     };
-    servers
-        .iter()
-        .filter_map(|(name, v)| parse_entry(name, v))
+    let servers = mcp.get("servers").and_then(Value::as_object);
+    let mut out: Vec<(&String, &Value, bool)> = servers
+        .into_iter()
+        .flatten()
+        .map(|(name, v)| (name, v, false))
+        .collect();
+    for (name, v) in mcp {
+        let legacy = name != "servers" && v.get("type").is_some();
+        if legacy && !servers.is_some_and(|s| s.contains_key(name)) {
+            out.push((name, v, true));
+        }
+    }
+    out
+}
+
+/// Servidores válidos de uma configuração, nos dois formatos.
+pub fn parse_servers(root: &Value) -> Vec<Entry> {
+    declared(root)
+        .into_iter()
+        .filter_map(|(name, v, legacy)| parse_entry(name, v, legacy))
         .collect()
 }
 
@@ -111,7 +129,7 @@ fn string_map(v: Option<&Value>) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-fn parse_entry(name: &str, v: &Value) -> Option<Entry> {
+fn parse_entry(name: &str, v: &Value, legacy: bool) -> Option<Entry> {
     let obj = v.as_object()?;
     let transport = match obj.get("type").and_then(Value::as_str)? {
         "local" => {
@@ -143,12 +161,19 @@ fn parse_entry(name: &str, v: &Value) -> Option<Entry> {
     {
         extra.push("…");
     }
+    // Cada formato tem a sua chave: a outra é ignorada pelo OpenCode (`enabled: false` em
+    // `mcp.servers` não desliga, nem `disabled: true` no formato antigo).
+    let enabled = if legacy {
+        obj.get("enabled") != Some(&Value::Bool(false))
+    } else {
+        obj.get("disabled") != Some(&Value::Bool(true))
+    };
     Some(Entry {
         name: name.to_string(),
         transport,
-        enabled: obj.get("disabled") != Some(&Value::Bool(true))
-            && obj.get("enabled") != Some(&Value::Bool(false)),
+        enabled,
         extra,
+        legacy,
     })
 }
 
@@ -214,14 +239,13 @@ pub fn read_global(global: &Path) -> Result<Option<(Vec<McpServer>, Vec<String>)
             continue;
         }
         let root = jsonc::to_value(&text).map_err(|_| ())?;
-        let Some(section) = root.pointer("/mcp/servers") else {
-            continue;
-        };
-        let section = section.as_object().ok_or(())?;
-        for (name, value) in section {
+        if root.pointer("/mcp/servers").is_some_and(|s| !s.is_object()) {
+            return Err(());
+        }
+        for (name, value, legacy) in declared(&root) {
             servers.retain(|s| &s.name != name);
             unreadable.retain(|n| n != name);
-            match parse_entry(name, value) {
+            match parse_entry(name, value, legacy) {
                 Some(e) => servers.push(McpServer {
                     name: e.name,
                     provider: Provider::Opencode,
@@ -343,29 +367,40 @@ pub enum Edit {
     Replace(McpTransport),
 }
 
-/// Aplica a edição ao texto, mexendo só no trecho do servidor.
+/// Aplica a edição ao texto, mexendo só no trecho do servidor. O servidor é procurado onde o
+/// OpenCode o lê: primeiro em `mcp.servers`, depois no formato antigo (`mcp.<nome>`).
 pub fn apply_edit(text: &str, name: &str, edit: &Edit) -> anyhow::Result<String> {
     let root = jsonc::parse(text)?;
-    let servers = root
+    let mcp = root
         .get("mcp")
         .map(|m| &m.value)
-        .and_then(|m| m.get("servers"))
+        .filter(|m| m.is_object())
+        .ok_or_else(|| anyhow::anyhow!("`mcp` não encontrado"))?;
+    let find = |object: &jsonc::Node| object.members().iter().rposition(|m| m.key == name);
+    let servers = mcp
+        .get("servers")
         .map(|s| &s.value)
-        .filter(|s| s.is_object())
-        .ok_or_else(|| anyhow::anyhow!("`mcp.servers` não encontrado"))?;
-    let index = servers
-        .members()
-        .iter()
-        .rposition(|m| m.key == name)
-        .ok_or_else(|| anyhow::anyhow!("servidor `{name}` não encontrado"))?;
-    let member = &servers.members()[index];
+        .filter(|s| s.is_object());
+    let (object, index, legacy) = match servers.and_then(|s| find(s).map(|i| (s, i))) {
+        Some((s, i)) => (s, i, false),
+        None if name != "servers" => find(mcp)
+            .map(|i| (mcp, i, true))
+            .ok_or_else(|| anyhow::anyhow!("servidor `{name}` não encontrado"))?,
+        None => anyhow::bail!("servidor `{name}` não encontrado"),
+    };
+    let member = &object.members()[index];
     match edit {
-        Edit::Remove => jsonc::remove_member(text, servers, index),
+        Edit::Remove => jsonc::remove_member(text, object, index),
         Edit::Replace(transport) => {
             let enabled =
-                parse_entry(name, &member.value.to_value(text)?).is_none_or(|e| e.enabled);
-            let value = to_config_json(transport, enabled)
+                parse_entry(name, &member.value.to_value(text)?, legacy).is_none_or(|e| e.enabled);
+            let mut value = to_config_json(transport, true)
                 .ok_or_else(|| anyhow::anyhow!("O OpenCode não aceita o transporte `sse`"))?;
+            match (enabled, legacy) {
+                (false, true) => value["enabled"] = json!(false),
+                (false, false) => value["disabled"] = json!(true),
+                _ => {}
+            }
             Ok(jsonc::replace_value(text, member, &value))
         }
         Edit::SetEnabled(on) => {
@@ -373,25 +408,19 @@ pub fn apply_edit(text: &str, name: &str, edit: &Edit) -> anyhow::Result<String>
             if !server.is_object() {
                 anyhow::bail!("servidor `{name}` não é um objeto");
             }
-            // `enabled: false` é o formato antigo; quem liga tira os dois bloqueios.
-            let mut out = text.to_string();
-            if let Some(m) = server.get("disabled") {
-                out = jsonc::replace(&out, &m.value, if *on { "false" } else { "true" });
-            } else if !on {
-                out = jsonc::insert_first(&out, server, "disabled", &json!(true));
-            }
-            if *on {
-                let reparsed = jsonc::parse(&out)?;
-                let server = reparsed
-                    .get("mcp")
-                    .and_then(|m| m.value.get("servers"))
-                    .and_then(|s| s.value.members().iter().rfind(|m| m.key == name))
-                    .map(|m| m.value.clone());
-                if let Some(m) = server.as_ref().and_then(|s| s.get("enabled")) {
-                    out = jsonc::replace(&out, &m.value, "true");
-                }
-            }
-            Ok(out)
+            // Cada formato só respeita a própria chave: `disabled` em `mcp.servers`, `enabled`
+            // no formato antigo.
+            let (key, value) = if legacy {
+                ("enabled", *on)
+            } else {
+                ("disabled", !on)
+            };
+            Ok(match server.get(key) {
+                Some(m) => jsonc::replace(text, &m.value, if value { "true" } else { "false" }),
+                // Sem a chave vale o padrão (ligado), e ligar não precisa escrever nada.
+                None if value == legacy => text.to_string(),
+                None => jsonc::insert_first(text, server, key, &json!(value)),
+            })
         }
     }
 }
@@ -403,11 +432,8 @@ pub fn validate(old: &str, new: &str, name: &str, edit: &Edit) -> anyhow::Result
     if before.get("$schema") != after.get("$schema") {
         anyhow::bail!("`$schema` mudou");
     }
-    if !after
-        .get("mcp")
-        .and_then(|m| m.get("servers"))
-        .is_some_and(Value::is_object)
-    {
+    let servers_object = |v: &Value| v.pointer("/mcp/servers").map(Value::is_object);
+    if servers_object(&before) == Some(true) && servers_object(&after) != Some(true) {
         anyhow::bail!("`mcp.servers` deixou de ser um objeto");
     }
     // Um servidor que fica sem `type`, `command` ou `url` válidos não entra na lista.
@@ -423,12 +449,13 @@ pub fn validate(old: &str, new: &str, name: &str, edit: &Edit) -> anyhow::Result
     }
     // O resto da configuração continua igual.
     let strip = |mut v: Value| {
-        if let Some(s) = v
-            .get_mut("mcp")
-            .and_then(|m| m.get_mut("servers"))
-            .and_then(Value::as_object_mut)
-        {
-            s.remove(name);
+        if let Some(mcp) = v.get_mut("mcp").and_then(Value::as_object_mut) {
+            if let Some(s) = mcp.get_mut("servers").and_then(Value::as_object_mut) {
+                s.remove(name);
+            }
+            if name != "servers" {
+                mcp.remove(name);
+            }
         }
         v
     };

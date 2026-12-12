@@ -17,10 +17,15 @@ const CONFIG: &str = r#"{
         "environment": { "API_TOKEN": "{env:API_TOKEN}" },
         "disabled": true,
       },
-      "antigo": { "type": "local", "command": ["node", "srv.js"], "enabled": false },
       "com-extra": { "type": "remote", "url": "https://x.invalid", "oauth": false, "outro": 1 },
       "sem-tipo": { "url": "https://y.invalid" },
+      "ignora-enabled": { "type": "local", "command": ["a"], "enabled": false },
+      "repetido": { "type": "local", "command": ["novo"] },
     },
+    // formato antigo, ainda lido pela v2.0.28
+    "antigo": { "type": "local", "command": ["node", "srv.js"], "enabled": false },
+    "antigo-ignora-disabled": { "type": "local", "command": ["b"], "disabled": true },
+    "repetido": { "type": "local", "command": ["antigo"] },
   },
   "provider": {},
 }
@@ -65,7 +70,15 @@ fn opencode_mcp_le_servidores_validos_e_marca_campos_extras() {
     let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(
         names,
-        ["docs-exemplo", "banco-exemplo", "antigo", "com-extra"]
+        [
+            "docs-exemplo",
+            "banco-exemplo",
+            "com-extra",
+            "ignora-enabled",
+            "repetido",
+            "antigo",
+            "antigo-ignora-disabled"
+        ]
     );
     assert!(entries[0].enabled && entries[0].extra.is_empty());
     let banco = &entries[1];
@@ -75,13 +88,22 @@ fn opencode_mcp_le_servidores_validos_e_marca_campos_extras() {
     };
     assert_eq!((command.as_str(), args.len()), ("npx", 2));
     assert_eq!(env["API_TOKEN"], "{env:API_TOKEN}");
-    assert!(!entries[2].enabled, "enabled: false do formato antigo");
-    assert_eq!(entries[3].extra, ["oauth", "…"]);
-
-    // Nomes direto em `mcp` (formato antigo) o OpenCode v2 ignora.
+    assert_eq!(entries[2].extra, ["oauth", "…"]);
+    // Cada formato só respeita a própria chave, como o `opencode mcp list`.
     assert!(
-        parse_servers(&json!({ "mcp": { "x": { "type": "local", "command": ["a"] } } })).is_empty()
+        entries[3].enabled,
+        "enabled: false não desliga em mcp.servers"
     );
+    let by_name = |n: &str| entries.iter().find(|e| e.name == n).unwrap();
+    assert!(!by_name("antigo").enabled && by_name("antigo").legacy);
+    assert!(by_name("antigo-ignora-disabled").enabled);
+    // No mesmo arquivo, `mcp.servers` ganha do formato antigo.
+    let repetido = by_name("repetido");
+    assert_eq!(
+        (repetido.transport.clone(), repetido.legacy),
+        (stdio("novo", &[]), false)
+    );
+    assert_eq!(names.iter().filter(|n| **n == "repetido").count(), 1);
 }
 
 #[test]
@@ -120,9 +142,14 @@ fn opencode_mcp_descobre_global_e_projeto_com_precedencia() {
     )
     .unwrap();
     std::fs::write(global.join("opencode.jsonc"), CONFIG).unwrap();
+    // O formato antigo de um arquivo mais próximo vale mais que `mcp.servers` de um distante.
     std::fs::write(
         project.join("opencode.json"),
-        one("a", "https://projeto.invalid"),
+        json!({ "mcp": {
+            "servers": { "a": { "type": "remote", "url": "https://projeto.invalid" } },
+            "do-pai": { "type": "remote", "url": "https://projeto-antigo.invalid" },
+        } })
+        .to_string(),
     )
     .unwrap();
     std::fs::write(project.join(".opencode/opencode.jsonc"), "{ quebrado").unwrap();
@@ -133,10 +160,8 @@ fn opencode_mcp_descobre_global_e_projeto_com_precedencia() {
         .filter(|s| s.scope == McpScope::User)
         .map(|s| s.name.as_str())
         .collect();
-    assert_eq!(
-        global_a,
-        ["docs-exemplo", "banco-exemplo", "antigo", "com-extra"]
-    );
+    assert_eq!(global_a.len(), 7);
+    assert!(global_a.contains(&"antigo"));
     let project_one = |name: &str| {
         servers
             .iter()
@@ -146,12 +171,31 @@ fn opencode_mcp_descobre_global_e_projeto_com_precedencia() {
             .clone()
     };
     assert_eq!(project_one("a"), http("https://projeto.invalid"));
-    assert_eq!(project_one("do-pai"), http("https://pai.invalid"));
+    assert_eq!(
+        project_one("do-pai"),
+        http("https://projeto-antigo.invalid")
+    );
     assert_eq!(project_one("b"), http("https://pai-oculto.invalid"));
     assert!(servers.iter().all(|s| s.provider == Provider::Opencode));
     let banco = servers.iter().find(|s| s.name == "banco-exemplo").unwrap();
     assert_eq!(banco.status, McpStatus::Disabled);
     assert!(discover(None, None).is_empty());
+}
+
+#[test]
+fn opencode_mcp_leitura_global_da_sincronizacao_inclui_o_formato_antigo() {
+    let temp = Temp::new("global-sync");
+    assert_eq!(read_global(&temp.0), Ok(None));
+    std::fs::write(temp.0.join("opencode.jsonc"), CONFIG).unwrap();
+    let (servers, unreadable) = read_global(&temp.0).unwrap().unwrap();
+    let names: Vec<&str> = servers.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names.len(), 7);
+    assert!(names.contains(&"antigo") && names.contains(&"repetido"));
+    assert_eq!(unreadable, ["sem-tipo"]);
+    let antigo = servers.iter().find(|s| s.name == "antigo").unwrap();
+    assert!(!antigo.enabled);
+    std::fs::write(temp.0.join("opencode.json"), r#"{"mcp":{"servers":[]}}"#).unwrap();
+    assert_eq!(read_global(&temp.0), Err(()));
 }
 
 #[test]
@@ -233,11 +277,26 @@ fn opencode_mcp_edicoes_preservam_comentarios_e_o_resto() {
 
     let out = check(Edit::SetEnabled(true), "banco-exemplo");
     assert!(out.contains("\"disabled\": false,"));
+    // No formato antigo a chave é `enabled`.
     let out = check(Edit::SetEnabled(true), "antigo");
     assert!(out.contains("\"enabled\": true"));
+    let out = check(Edit::SetEnabled(false), "antigo-ignora-disabled");
+    assert!(out.contains("\"antigo-ignora-disabled\": { \"enabled\": false,"));
+    assert_eq!(check(Edit::SetEnabled(true), "ignora-enabled"), CONFIG);
 
     let out = check(Edit::Remove, "banco-exemplo");
     assert!(!out.contains("pacote-exemplo") && out.contains("\"antigo\""));
+    let out = check(Edit::Remove, "antigo");
+    assert!(!out.contains("srv.js") && out.contains("\"antigo-ignora-disabled\""));
+    let antigo = check(Edit::Replace(stdio("uvx", &["srv-exemplo"])), "antigo");
+    let entry = parse_servers(&jsonc::to_value(&antigo).unwrap())
+        .into_iter()
+        .find(|e| e.name == "antigo")
+        .unwrap();
+    assert!(
+        entry.legacy && !entry.enabled,
+        "continua desligado no formato antigo"
+    );
     let out = check(Edit::Remove, "docs-exemplo");
     assert!(!out.contains("// remoto"));
 
