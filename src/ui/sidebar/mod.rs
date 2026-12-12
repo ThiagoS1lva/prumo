@@ -453,6 +453,7 @@ impl PrumoApp {
                 project_menu(
                     ui,
                     &mut self.actions,
+                    self.opencode_executable.is_some(),
                     &view.path,
                     view.config_index,
                     has_git,
@@ -466,6 +467,7 @@ impl PrumoApp {
                     project_menu(
                         ui,
                         &mut self.actions,
+                        self.opencode_executable.is_some(),
                         &view.path,
                         view.config_index,
                         has_git,
@@ -650,6 +652,7 @@ fn list_action(ui: &mut egui::Ui, text: String, on_click: impl FnOnce()) {
 fn project_menu(
     ui: &mut egui::Ui,
     actions: &mut Vec<Action>,
+    opencode: bool,
     path: &std::path::Path,
     config_index: usize,
     has_git: bool,
@@ -665,7 +668,7 @@ fn project_menu(
         ui.menu_button(
             lang.t("Nova conversa ao lado", "New conversation beside"),
             |ui| {
-                for provider in crate::model::Provider::ENABLED {
+                for &provider in crate::model::Provider::chat_providers(opencode) {
                     if ui.button(provider.label()).clicked() {
                         actions.push(Action::NewChatBeside(provider, path.to_path_buf()));
                         ui.close();

@@ -99,7 +99,9 @@ impl PrumoApp {
                     self.place_in_pane(provider, id, target, zone)
                 }
                 Action::NewChatBeside(provider, cwd) => {
-                    if !Provider::ENABLED.contains(&provider) {
+                    if !Provider::chat_providers(self.opencode_executable.is_some())
+                        .contains(&provider)
+                    {
                         continue;
                     }
                     self.workspace.open_empty_beside();
@@ -521,6 +523,15 @@ impl PrumoApp {
                     self.save_config();
                 }
                 Action::SetOpencodeBinary(binary) => {
+                    self.opencode_executable =
+                        crate::sources::opencode_bin::find(binary.as_deref());
+                    if self.opencode_executable.is_none()
+                        && self.config.last_provider == Provider::Opencode
+                    {
+                        self.config.last_provider = Provider::Claude;
+                    }
+                    self.command_cache
+                        .retain(|(provider, _), _| *provider != Provider::Opencode);
                     self.workers.set_opencode_binary(binary.clone());
                     self.config.opencode_binary = binary;
                     self.save_config();

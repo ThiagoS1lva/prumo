@@ -176,6 +176,13 @@ pub enum BackendEvent {
 /// Adaptador por provider: encapsula processo, protocolo, transcrição ao vivo e detecção de
 /// alteração fora do Prumo.
 pub trait ChatBackend {
+    fn live_stats(&self) -> Option<&super::opencode::LiveStats> {
+        None
+    }
+    fn streaming_thought(&self) -> Option<&str> {
+        None
+    }
+
     fn provider(&self) -> Provider;
 
     /// Está com o processo filho vivo.

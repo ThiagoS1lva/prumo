@@ -50,7 +50,9 @@ const ASSISTANT_FG: Color32 = Color32::from_gray(232);
 impl PrumoApp {
     pub(crate) fn conversation(&mut self, ui: &mut egui::Ui, id: &str, thread: Option<&Thread>) {
         let area = ui.max_rect();
-        let read_only = thread.is_some_and(|t| t.provider == Provider::Opencode);
+        let read_only = self.opencode_executable.is_none()
+            && thread.is_some_and(|t| t.provider == Provider::Opencode)
+            && !self.chats.contains_key(id);
         if !read_only {
             self.drop_target(ui.ctx(), id, area);
         }
@@ -262,7 +264,15 @@ impl PrumoApp {
                         if let Some(chat) = chat.as_deref()
                             && chat.is_new
                         {
-                            empty_new_chat(ui, id, chat, start.as_ref(), actions, lang);
+                            empty_new_chat(
+                                ui,
+                                id,
+                                chat,
+                                start.as_ref(),
+                                self.opencode_executable.is_some(),
+                                actions,
+                                lang,
+                            );
                         } else {
                             ui.add_space(32.0);
                             ui.vertical_centered(|ui| {
@@ -312,6 +322,12 @@ impl PrumoApp {
                         lang,
                     );
                     if let Some(chat) = chat {
+                        if show_thinking
+                            && tool_noise != ToolNoise::Zen
+                            && let Some(thought) = chat.streaming_thought()
+                        {
+                            ui.weak(thought);
+                        }
                         live_ui(ui, id, chat, markdown, actions, cwd.as_deref(), lang);
                     }
                     ui.add_space(16.0);
@@ -395,7 +411,14 @@ impl PrumoApp {
         {
             parts.push(model);
         }
-        if let Some(cost) = thread.and_then(|t| t.cost_usd) {
+        let stats = chat.and_then(|c| c.live_stats());
+        if let Some(tokens) = stats.and_then(|s| s.tokens) {
+            parts.push(chat_i18n::turn_tokens(lang, tokens));
+        }
+        if let Some(cost) = stats
+            .and_then(|s| s.cost_usd)
+            .or_else(|| thread.and_then(|t| t.cost_usd))
+        {
             parts.push(widgets::usd(cost));
         }
         if let Some(thread) = thread {

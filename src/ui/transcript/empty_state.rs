@@ -70,6 +70,7 @@ pub(super) fn empty_new_chat(
     id: &str,
     chat: &ChatSession,
     start: Option<&NewChatStart>,
+    opencode: bool,
     actions: &mut Vec<Action>,
     lang: Language,
 ) {
@@ -104,13 +105,13 @@ pub(super) fn empty_new_chat(
         ui.label(RichText::new(sub).size(12.5).color(style::TEXT_SECONDARY));
         ui.add_space(16.0);
 
-        let providers = Provider::ENABLED;
+        let providers = Provider::chat_providers(opencode);
         let count = providers.len() as f32;
         let seg_h = 34.0;
         let gap = 4.0;
         let margins = 10.0;
         let gaps = gap * (count - 1.0);
-        let seg_w = ((ui.available_width() - gaps - margins) / count).clamp(84.0, 132.0);
+        let seg_w = ((ui.available_width() - gaps - margins) / count).clamp(24.0, 132.0);
         let pill_w = seg_w * count + gaps + margins;
         let pad_x = ((ui.available_width() - pill_w) / 2.0).max(0.0);
         let target = providers
@@ -149,7 +150,7 @@ pub(super) fn empty_new_chat(
                         );
                     }
 
-                    for (index, provider) in providers.into_iter().enumerate() {
+                    for (index, provider) in providers.iter().copied().enumerate() {
                         let rect = egui::Rect::from_min_size(
                             total_rect.min + egui::vec2(index as f32 * (seg_w + gap), 0.0),
                             egui::vec2(seg_w, seg_h),
@@ -185,6 +186,18 @@ pub(super) fn empty_new_chat(
                             egui::FontId::proportional(13.5),
                             color,
                         );
+                        if seg_w < 84.0 {
+                            widgets::paint_logo(
+                                ui,
+                                provider,
+                                egui::Rect::from_center_size(
+                                    rect.center(),
+                                    egui::Vec2::splat(16.0),
+                                ),
+                            );
+                            resp.on_hover_text(provider.label());
+                            continue;
+                        }
                         let show_icon = label.size().x + 32.0 <= seg_w;
                         let icon_space = if show_icon { 24.0 } else { 0.0 };
                         let content_x = rect.center().x - (label.size().x + icon_space) / 2.0;

@@ -19,8 +19,11 @@ pub enum Provider {
 impl Provider {
     pub const ALL: [Self; 4] = [Self::Claude, Self::Antigravity, Self::Codex, Self::Opencode];
 
-    /// Integrações com chat e operações de escrita disponíveis.
+    /// Integrações com suporte a cotas, catálogo e edição de MCPs.
     pub const ENABLED: [Self; 3] = [Self::Claude, Self::Antigravity, Self::Codex];
+    pub fn chat_providers(opencode: bool) -> &'static [Self] {
+        if opencode { &Self::ALL } else { &Self::ENABLED }
+    }
 
     pub fn from_slug(slug: &str) -> Option<Self> {
         Self::ALL

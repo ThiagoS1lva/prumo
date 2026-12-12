@@ -89,8 +89,8 @@ pub const fn opencode_path(lang: Language) -> &'static str {
 
 pub const fn opencode_intro(lang: Language) -> &'static str {
     lang.t(
-        "Configure o executável do OpenCode. O chat ainda não está disponível.",
-        "Set up the OpenCode executable. Chat is not available yet.",
+        "Configure o executável para conversar com o OpenCode.",
+        "Set up the executable to chat with OpenCode.",
     )
 }
 

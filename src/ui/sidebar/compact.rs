@@ -207,6 +207,7 @@ impl PrumoApp {
                                 project_menu(
                                     ui,
                                     &mut self.actions,
+                                    self.opencode_executable.is_some(),
                                     &view.path,
                                     view.config_index,
                                     has_git,
@@ -272,6 +273,7 @@ impl PrumoApp {
                 project_menu(
                     ui,
                     &mut self.actions,
+                    self.opencode_executable.is_some(),
                     &view.path,
                     view.config_index,
                     has_git,

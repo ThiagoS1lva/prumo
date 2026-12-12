@@ -313,6 +313,16 @@ impl AcpBackend {
         }
         self.phase = Phase::Ready;
         if is_load {
+            if self.items.is_empty()
+                && !self.fallback_items.is_empty()
+                && matches!(self.profile, Profile::Opencode { .. })
+            {
+                self.items = std::mem::take(&mut self.fallback_items);
+                // O envio otimista já foi acrescentado ao histórico local.
+                if self.pending_prompt.is_some() {
+                    self.items.pop();
+                }
+            }
             self.fallback_items.clear();
             self.load_history_images();
             out.push(BackendEvent::HistoryLoaded { error: None });

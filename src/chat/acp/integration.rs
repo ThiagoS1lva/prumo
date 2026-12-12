@@ -1,7 +1,7 @@
 //! Servidor ACP simulado em outro processo, sem CLI instalado ou chamadas de modelo.
 use super::*;
 use crate::chat::backend::SessionConfig;
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 use std::process::Command;
 use std::time::Duration;
 
@@ -31,8 +31,12 @@ fn servidor_acp() {
     println!();
     let mut turn = Value::Null;
     let mut options = Vec::new();
-    for line in io::stdin().lock().lines() {
-        let req: Value = serde_json::from_str(&line.unwrap()).unwrap();
+    loop {
+        let mut line = String::new();
+        if io::stdin().read_line(&mut line).unwrap() == 0 {
+            break;
+        }
+        let req: Value = serde_json::from_str(&line).unwrap();
         let id = &req["id"];
         let params = &req["params"];
         match req["method"].as_str().unwrap() {
@@ -72,15 +76,16 @@ fn servidor_acp() {
                     reply(id, json!({}));
                     continue;
                 }
-                assert_eq!(method, format!("session/{scenario}"));
+                let opening = scenario.strip_prefix("chat-").unwrap_or(&scenario);
+                assert_eq!(method, format!("session/{opening}"));
                 assert!(std::path::Path::new(params["cwd"].as_str().unwrap()).is_absolute());
                 assert_eq!(params["mcpServers"], json!([]));
-                if scenario == "new" {
+                if opening == "new" {
                     assert!(params.get("sessionId").is_none());
                 } else {
                     assert_eq!(params["sessionId"], "sessao-teste");
                 }
-                if scenario == "load" {
+                if opening == "load" {
                     println!(
                         "{}",
                         json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sessao-teste","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"replay"}}}})
@@ -122,6 +127,10 @@ fn servidor_acp() {
                     ]
                 );
                 assert_eq!(params["sessionId"], "sessao-teste");
+                if scenario.starts_with("chat-") {
+                    chat_reply(id);
+                    continue;
+                }
                 let blocks = &params["prompt"];
                 assert_eq!(blocks[0]["type"], "image");
                 assert_eq!(blocks[1]["text"], "pergunta");
@@ -162,7 +171,7 @@ fn cfg(new: bool) -> SessionConfig {
 
 fn backend(new: bool) -> AcpBackend {
     let binary = std::env::current_exe().unwrap();
-    crate::chat::opencode::backend(Some(&binary), &cfg(new)).unwrap()
+    crate::chat::opencode::backend(&binary, &cfg(new))
 }
 
 fn wait_for(b: &mut AcpBackend, done: impl Fn(&BackendEvent) -> bool) -> Vec<BackendEvent> {
@@ -346,4 +355,155 @@ fn configuracao_recusada_descarta_prompt_sem_enviar() {
         events.as_slice(),
         [BackendEvent::TurnDone { failed: true, .. }]
     ));
+}
+
+fn chat_reply(id: &Value) {
+    let update = |u: Value| {
+        println!(
+            "{}",
+            json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sessao-teste","update":u}})
+        )
+    };
+    let child = json!({"opencode/child-session":{"id":"filha","title":"Pesquisa"}});
+    update(json!({"sessionUpdate":"session_info_update","title":"Título"}));
+    update(
+        json!({"sessionUpdate":"available_commands_update","availableCommands":[{"name":"compact"},{"name":"revisar"}]}),
+    );
+    update(
+        json!({"sessionUpdate":"session_info_update","_meta":{"opencode/retry":{"attempt":2,"nextRetryAt":"2026-12-12T10:00:00Z"}}}),
+    );
+    update(
+        json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"análise"}}),
+    );
+    for (n, expected) in ["once", "always", "reject"].into_iter().enumerate() {
+        println!(
+            "{}",
+            json!({"jsonrpc":"2.0","id":100+n,"method":"session/request_permission","params":{
+            "sessionId":"sessao-teste","toolCall":{"toolCallId":"filha:f","title":"Editar","_meta":child,
+            "content":[{"type":"diff","path":"teste","oldText":"a","newText":"b"}]},
+            "options":[{"optionId":"once","kind":"allow_once"},{"optionId":"always","kind":"allow_always"},{"optionId":"reject","kind":"reject_once"}]}})
+        );
+        io::stdout().flush().unwrap();
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        let result: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(result["id"], 100 + n);
+        assert_eq!(result["result"]["outcome"]["optionId"], expected);
+    }
+    update(json!({"sessionUpdate":"session_info_update","title":"Filha","_meta":child}));
+    update(
+        json!({"sessionUpdate":"tool_call","toolCallId":"filha:f","title":"Pesquisa: ler","_meta":child}),
+    );
+    update(
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"filha:f","status":"completed","_meta":child}),
+    );
+    for text in ["par", "cial"] {
+        update(
+            json!({"sessionUpdate":"agent_message_chunk","_meta":child,"content":{"type":"text","text":text}}),
+        );
+    }
+    update(json!({"sessionUpdate":"compaction_update","status":"started","compactionId":"c"}));
+    update(
+        json!({"sessionUpdate":"compaction_summary_chunk","compactionId":"c","content":{"type":"text","text":"resumo"}}),
+    );
+    update(json!({"sessionUpdate":"compaction_update","status":"completed","compactionId":"c"}));
+    update(
+        json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"resposta"}}),
+    );
+    update(
+        json!({"sessionUpdate":"usage_update","used":100,"size":2000,"cost":{"currency":"USD","amount":0.015}}),
+    );
+    update(json!({"sessionUpdate":"usage_update","used":1,"size":10,"_meta":child}));
+    reply(
+        id,
+        json!({"stopReason":"end_turn","usage":{"inputTokens":20,"outputTokens":10,"totalTokens":30}}),
+    );
+}
+
+#[test]
+fn opencode_chat_completo_novo_e_reaberto() {
+    use crate::chat::{
+        backend::Answer,
+        session::{ChatSession, Outgoing},
+    };
+    for new in [true, false] {
+        let ctx = egui::Context::default();
+        let mut b = backend(new);
+        if !new {
+            b = b.with_history(vec![Item::Assistant {
+                text: "local".into(),
+            }]);
+        }
+        b.start_process(command(if new { "chat-new" } else { "chat-load" }), &ctx)
+            .unwrap();
+        let c = cfg(new);
+        let mut chat = ChatSession::new(
+            if new { "rascunho".into() } else { c.session_id },
+            c.cwd,
+            new,
+            Box::new(b),
+            c.model,
+            c.effort,
+            c.mode,
+        );
+        chat.send(
+            Outgoing {
+                text: "pergunta".into(),
+                images: vec![],
+                skill: None,
+            },
+            &ctx,
+        );
+        let mut answers = [Answer::Allow, Answer::AllowAlways, Answer::Deny].into_iter();
+        let start = Instant::now();
+        while chat.running {
+            chat.poll(&ctx);
+            assert!(chat.error.is_none(), "{:?}", chat.error);
+            if !chat.approvals.is_empty() {
+                assert_eq!(chat.live_stats().unwrap().retry.as_ref().unwrap().0, 2);
+                assert_eq!(chat.streaming_thought(), Some("análise"));
+                chat.answer(0, answers.next().unwrap(), &ctx);
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(answers.len(), 0);
+        assert_eq!(chat.id, "sessao-teste");
+        assert_eq!(chat.title.as_deref(), Some("Título"));
+        assert_eq!(chat.context, Some((100, 2000)));
+        let stats = chat.live_stats().unwrap();
+        assert_eq!(stats.tokens, Some((20, 10, 30)));
+        assert_eq!(stats.cost_usd, Some(0.015));
+        assert!(stats.retry.is_none());
+        assert_eq!(chat.available_commands().len(), 2);
+        let items = chat.items();
+        assert_eq!(
+            items
+                .iter()
+                .filter(|i| matches!(i, Item::User { .. }))
+                .count(),
+            if new { 1 } else { 2 }
+        );
+        if !new {
+            assert!(matches!(&items[0],Item::User{text,..} if text=="replay"));
+        }
+        assert!(
+            items
+                .iter()
+                .any(|i| matches!(i,Item::Tool(t) if t.result.is_some()))
+        );
+        assert!(
+            items
+                .iter()
+                .any(|i| matches!(i,Item::Notice{detail:Some(d),..} if d=="resumo"))
+        );
+        assert!(
+            items
+                .iter()
+                .any(|i| matches!(i,Item::Notice{detail:Some(d),..} if d=="parcial"))
+        );
+        assert!(matches!(items.last(),Some(Item::Assistant{text}) if text=="resposta"));
+        chat.reap_idle(Duration::ZERO);
+        assert!(!chat.uses_working_directory());
+    }
 }

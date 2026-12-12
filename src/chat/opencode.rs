@@ -1,26 +1,67 @@
-//! Entrada do OpenCode para o cliente ACP. O seletor de chat só entra na etapa 4.
+//! Entrada do OpenCode para o cliente ACP.
 use super::acp::{AcpBackend, Profile};
 use super::backend::SessionConfig;
 use crate::sources::opencode_bin;
 use anyhow::Context;
 use std::path::Path;
 
+#[derive(Default)]
+pub struct LiveStats {
+    pub cost_usd: Option<f64>,
+    pub tokens: Option<(u64, u64, u64)>,
+    pub retry: Option<(u64, String)>,
+}
+
 fn profile(binary: Option<&Path>) -> anyhow::Result<Profile> {
     let binary = opencode_bin::find(binary).context("Executável do OpenCode não encontrado")?;
     Ok(Profile::Opencode { binary })
 }
 
-#[allow(dead_code)] // Integração com ChatSession na etapa 4.
-pub fn backend(binary: Option<&Path>, cfg: &SessionConfig) -> anyhow::Result<AcpBackend> {
-    Ok(AcpBackend::with_profile(
+pub fn session(
+    binary: &Path,
+    config: &crate::config::Config,
+    id: &str,
+    cwd: std::path::PathBuf,
+    is_new: bool,
+    history: Vec<crate::sources::claude_transcript::Item>,
+) -> super::session::ChatSession {
+    let cfg = SessionConfig {
+        cwd,
+        session_id: id.into(),
+        is_new,
+        model: config.opencode_model.clone(),
+        effort: config.opencode_effort.clone(),
+        mode: config.opencode_agent.clone().unwrap_or_default(),
+        mcp_disabled: vec![],
+        mcp_enabled: vec![],
+        agy_account: None,
+        skill: None,
+    };
+    let mut backend = backend(binary, &cfg).with_history(history);
+    backend.language = config.language;
+    super::session::ChatSession::new(
+        cfg.session_id,
+        cfg.cwd,
+        is_new,
+        Box::new(backend),
+        cfg.model,
+        cfg.effort,
+        cfg.mode,
+    )
+}
+
+pub(super) fn backend(binary: &Path, cfg: &SessionConfig) -> AcpBackend {
+    AcpBackend::with_profile(
         cfg.session_id.clone(),
         cfg.cwd.clone(),
         cfg.is_new,
         cfg.model.clone(),
         cfg.effort.clone(),
         cfg.mode.clone(),
-        profile(binary)?,
-    ))
+        Profile::Opencode {
+            binary: binary.to_owned(),
+        },
+    )
 }
 
 pub fn list_all(binary: Option<&Path>) -> anyhow::Result<Vec<serde_json::Value>> {

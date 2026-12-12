@@ -332,6 +332,7 @@ pub struct PrumoApp {
     pub processes_modal: crate::ui::processes_modal::ProcessesModal,
     pub antigravity_error: Option<SourceError>,
     pub codex_error: Option<SourceError>,
+    pub opencode_executable: Option<PathBuf>,
     pub opencode_error: Option<SourceError>,
     pub(crate) codex_models: Vec<crate::chat::codex_protocol::ModelInfo>,
     pub threads_loaded: bool,
@@ -490,7 +491,14 @@ impl PrumoApp {
         let (gh_log_tx, gh_log_rx) = crossbeam_channel::unbounded();
         let (gh_open_tx, gh_open_rx) = crossbeam_channel::unbounded();
         let (file_index_tx, file_index_rx) = crossbeam_channel::unbounded();
+        let opencode_executable =
+            crate::sources::opencode_bin::find(config.opencode_binary.as_deref());
+        let mut config = config;
+        if opencode_executable.is_none() && config.last_provider == Provider::Opencode {
+            config.last_provider = Provider::Claude;
+        }
         Self {
+            opencode_executable,
             config,
             workers,
             threads: Vec::new(),

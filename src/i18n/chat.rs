@@ -246,3 +246,23 @@ pub fn opencode_unavailable(lang: Language) -> &'static str {
         "Could not read OpenCode history.",
     )
 }
+
+pub fn compaction_status(lang: Language, status: &str) -> &'static str {
+    match status {
+        "started" => lang.t("Compactando contexto…", "Compacting context…"),
+        "failed" => lang.t("Falha ao compactar o contexto", "Context compaction failed"),
+        _ => opencode_compaction(lang),
+    }
+}
+
+pub fn retry_at(lang: Language, attempt: u64, next: &str) -> String {
+    format!("{} {attempt} · {next}", lang.t("Nova tentativa", "Retry"))
+}
+
+pub fn turn_tokens(lang: Language, (input, output, total): (u64, u64, u64)) -> String {
+    format!(
+        "{total} tokens · {input} {} · {output} {}",
+        lang.t("entrada", "in"),
+        lang.t("saída", "out")
+    )
+}

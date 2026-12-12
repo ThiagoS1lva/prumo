@@ -4,16 +4,16 @@ Plano para trazer o **OpenCode** como quarto provider, ao lado do Claude, do Ant
 
 ## Revisão de 12/12/2026
 
-**Etapas 0 a 3 implementadas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. O histórico local já pode ser lido pelo painel de conversa. A próxima entrega é habilitar o chat.
+**Etapas 0 a 4 implementadas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. O painel abre o histórico local e permite enviar mensagens. A próxima entrega é o seletor de modelos, esforço e agentes.
 
-`Provider::ALL` reúne os quatro identificadores. `Provider::ENABLED` mantém as operações implementadas nos três providers atuais. Na etapa 4, separar a lista de chat das listas de cotas e MCPs antes de habilitar envio. Ao adicionar o catálogo na etapa 5, habilitar favoritos do OpenCode apenas quando o executável estiver disponível.
+`Provider::ALL` reúne os quatro identificadores. `Provider::ENABLED` mantém as operações implementadas nos três providers atuais. `Provider::chat_providers` acrescenta o OpenCode quando o executável é encontrado, sem alterar cotas e MCPs. Ao adicionar o catálogo na etapa 5, habilitar favoritos do OpenCode apenas quando o executável estiver disponível.
 
 Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 com `loadSession` e a resposta dos catálogos de modelos e agentes. A rota de limites continua respondendo 404. Nenhum prompt foi enviado. Os detalhes de banco e as contagens da sondagem de 05/12 são referências para os testes.
 
 ### Cliente ACP compartilhado · etapa 2
 
 - `chat/opencode.rs` resolve o executável e cria o perfil. `chat/acp/profile.rs` separa argumentos, capacidades, modos e padrões. Contas, bancos, imagens externas e injeção de MCPs do Antigravity ficam restritos ao perfil dele.
-- `chat/acp/sessions.rs` negocia abertura, retomada e listagem paginada. O OpenCode confirma modelo, esforço e agente antes do primeiro prompt. O chat permanece desabilitado na interface até a etapa 4. A retomada sem replay exige histórico local completo e suporte do servidor.
+- `chat/acp/sessions.rs` negocia abertura, retomada e listagem paginada. O OpenCode confirma modelo, esforço e agente antes do primeiro prompt. A retomada sem replay exige histórico local completo e suporte do servidor.
 - O cliente anuncia autenticação em terminal, formulários e compactação. O login interativo, a apresentação de compactação e os cartões de formulário pertencem às etapas seguintes. Até lá, perguntas de formulário recebem `cancel`.
 - `cargo test chat::acp` usa um servidor simulado por stdio e a captura existente do Antigravity. `cargo test dados_reais_opencode -- --ignored` executa apenas `initialize` e `session/list` no CLI local. A fixture de abertura do OpenCode é sintética. Guardar capturas reais depende de autorização.
 
@@ -21,9 +21,16 @@ Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 
 
 - O worker de sessões verifica o executável e acompanha `opencode.db` e `opencode.db-wal`. Mudanças no `time_updated` invalidam a transcrição com precisão de milissegundos. A leitura usa uma transação SQLite somente leitura. Uma falha temporária preserva o índice anterior.
 - O registro de `session_v2` prevalece sobre `session` mesmo quando arquivado, vazio ou filho. Títulos automáticos dão lugar à primeira linha da mensagem inicial. Na sondagem de 12/12 havia 242 IDs compartilhados entre os esquemas. O índice final reuniu 196 conversas atuais e 78 antigas. A reserva ACP cobriu as 196 atuais.
-- O painel abre o histórico sem iniciar ACP. Mostra texto, raciocínio, anexos de imagem incorporados, ferramentas, resultados, diffs e avisos. Referências externas nunca são abertas durante a leitura. O compositor e o destino de arrastar arquivos continuam desativados até a etapa 4.
+- O painel abre o histórico sem iniciar ACP. Mostra texto, raciocínio, anexos de imagem incorporados, ferramentas, resultados, diffs e avisos. Referências externas nunca são abertas durante a leitura.
 - Se o esquema do índice mudar, `session/list` consulta todas as páginas em um processo. Na v2.0.28 local, 86 sessões-filhas vieram sem o marcador `_meta["opencode/child-session"]`. A reserva cruza os IDs com `parent_id` e arquivamento. Se nem o vínculo de parentesco puder ser lido, o app preserva o índice anterior. A reserva cobre a listagem, e a transcrição ainda depende de um esquema local compatível.
 - `cargo test dados_reais_opencode -- --ignored --nocapture` confere a listagem, abre um histórico de cada formato, renderiza o painel e compara o índice com uma projeção temporária anonimizada. A projeção preserva duplicidades e condições de visibilidade usando identificadores e conteúdo fictícios.
+
+### Etapa 4 — Chat integrado
+
+- Nova conversa e Nova conversa ao lado oferecem o OpenCode quando instalado. O seletor usa só os ícones se faltar espaço. A ação de verificar o executável atualiza a disponibilidade. O compositor mostra o modelo e o agente. A escolha interativa entra na etapa 5.
+- Abrir um rascunho ou ler o histórico não inicia processo de chat. O primeiro envio cria a sessão ou chama `session/load` com replay. Cada conversa tem processo próprio, inclusive em worktrees. O encerramento por ociosidade preserva a transcrição.
+- O chat recebe texto, raciocínio, imagens, ferramentas, permissões, título e comandos do diretório. O cabeçalho separa os tokens do turno do custo acumulado em USD. O anel indica o contexto usado. O chat mostra a próxima tentativa e a compactação. Texto e ferramentas de sessões-filhas não alteram os indicadores da sessão-pai.
+- `cargo test opencode` inclui os fluxos de criação e reabertura com servidor simulado, as três respostas de permissão e o painel em PT-BR e EN. Os testes com dados reais permanecem somente leitura. A conversa com modelo real no projeto descartável está prevista na etapa 9.
 
 ### Mudanças desde o plano original
 

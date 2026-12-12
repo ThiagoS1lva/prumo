@@ -1,6 +1,7 @@
 //! Cliente ACP compartilhado por Antigravity e OpenCode.
 
 mod backend;
+mod events;
 #[cfg(test)]
 mod integration;
 mod process;
@@ -82,6 +83,10 @@ pub(super) struct PendingApproval {
 }
 
 pub struct AcpBackend {
+    pub(super) language: crate::i18n::Language,
+    stats: super::opencode::LiveStats,
+    compactions: HashMap<String, usize>,
+    child_text: Option<(String, usize)>,
     cwd: PathBuf,
     session_id: String,
     is_new: bool,
@@ -170,6 +175,10 @@ impl AcpBackend {
         profile: Profile,
     ) -> Self {
         Self {
+            language: crate::i18n::Language::PtBr,
+            stats: Default::default(),
+            compactions: Default::default(),
+            child_text: None,
             cwd,
             session_id: id,
             is_new,
@@ -422,7 +431,15 @@ impl AcpBackend {
     }
 
     fn handle_permission(&mut self, req: PermissionRequest, out: &mut Vec<BackendEvent>) {
-        let allow_once = find_option(&req, "allow_once", "allow");
+        let allow_once = find_option(
+            &req,
+            "allow_once",
+            if self.provider() == Provider::Opencode {
+                ""
+            } else {
+                "allow"
+            },
+        );
         let allow_always = find_option(&req, "allow_always", "");
         let reject_once = find_option(&req, "reject_once", "reject");
         let can_allow_always = allow_always.is_some();
@@ -492,7 +509,17 @@ impl AcpBackend {
                 }
                 self.upsert_tool(tc, true);
             }
-            Update::Usage { used, size } => out.push(BackendEvent::Context(used, size)),
+            Update::Usage {
+                used,
+                size,
+                cost_usd,
+            } => {
+                if cost_usd.is_some() {
+                    self.stats.cost_usd = cost_usd;
+                }
+                out.push(BackendEvent::Context(used, size));
+            }
+            Update::OpenCode(value) => self.opencode_update(&value, out),
             Update::Title(title) => out.push(BackendEvent::Title(title)),
             Update::Mode(mode) if !self.skip_permissions => {
                 let mapped = self.profile.local_mode(&mode);
@@ -501,7 +528,21 @@ impl AcpBackend {
             }
             Update::Mode(_) => {}
             Update::ConfigOptions(opts) => self.apply_config_options(opts, out),
-            Update::AvailableCommands(cmds) => {
+            Update::AvailableCommands(mut cmds) => {
+                if self.provider() == Provider::Antigravity
+                    && !cmds.iter().any(|c| c.name == "artifact")
+                {
+                    use crate::sources::commands::CommandKind;
+                    // `/artifact` é comando local da interface do Antigravity (não vem no ACP), mas o Prumo
+                    // abre os artefatos `.md` da conversa direto no leitor lateral.
+                    cmds.push(SlashCommand {
+                        name: "artifact".into(),
+                        description: "Abrir artefatos .md desta conversa no leitor lateral".into(),
+                        argument_hint: Some("[nome]".into()),
+                        aliases: Vec::new(),
+                        kind: CommandKind::Builtin,
+                    });
+                }
                 self.commands = cmds.clone();
                 out.push(BackendEvent::Commands(cmds));
             }
@@ -585,6 +626,15 @@ impl AcpBackend {
             }
             _ if req_num.is_some() && req_num == self.prompt_id => {
                 self.prompt_id = None;
+                self.stats.retry = None;
+                self.stats.tokens = result.as_ref().and_then(|r| {
+                    let usage = &r["usage"];
+                    Some((
+                        usage["inputTokens"].as_u64()?,
+                        usage["outputTokens"].as_u64()?,
+                        usage["totalTokens"].as_u64()?,
+                    ))
+                });
                 self.pending_approvals.clear();
                 self.flush_chunk(out);
                 if let Some(err) = error {

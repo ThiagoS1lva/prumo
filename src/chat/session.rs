@@ -256,6 +256,14 @@ impl ChatSession {
         }
     }
 
+    pub fn live_stats(&self) -> Option<&super::opencode::LiveStats> {
+        self.backend.live_stats()
+    }
+
+    pub fn streaming_thought(&self) -> Option<&str> {
+        self.backend.streaming_thought()
+    }
+
     pub fn items(&self) -> &[Item] {
         self.backend.items()
     }

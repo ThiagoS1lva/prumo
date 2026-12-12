@@ -86,7 +86,9 @@ pub enum Update {
     Usage {
         used: u64,
         size: u64,
+        cost_usd: Option<f64>,
     },
+    OpenCode(Value),
     Title(String),
     Mode(String),
     ConfigOptions(Vec<ConfigOption>),
@@ -162,13 +164,24 @@ pub fn parse(line: &str) -> Option<Message> {
         // Notificação do servidor.
         (Some("session/update"), None) => {
             let upd = v.pointer("/params/update")?;
+            let meta = &upd["_meta"];
+            if meta.get("opencode/child-session").is_some()
+                || meta.get("opencode/retry").is_some()
+                || meta.get("opencode/compaction").is_some()
+                || matches!(
+                    upd["sessionUpdate"].as_str(),
+                    Some("compaction_update" | "compaction_summary_chunk")
+                )
+            {
+                return Some(Message::Update(Update::OpenCode(upd.clone())));
+            }
             parse_update(upd).map(Message::Update)
         }
         _ => None,
     }
 }
 
-fn parse_update(u: &Value) -> Option<Update> {
+pub(super) fn parse_update(u: &Value) -> Option<Update> {
     match u.get("sessionUpdate")?.as_str()? {
         // O parse roda na thread de leitura: decodificar o base64 aqui poupa a UI.
         "user_message_chunk"
@@ -186,6 +199,9 @@ fn parse_update(u: &Value) -> Option<Update> {
         "usage_update" => Some(Update::Usage {
             used: u.get("used")?.as_u64()?,
             size: u.get("size")?.as_u64()?,
+            cost_usd: u["cost"]["amount"]
+                .as_f64()
+                .filter(|v| *v >= 0. && u["cost"]["currency"] == "USD"),
         }),
         "session_info_update" => u
             .get("title")
@@ -333,7 +349,7 @@ pub fn parse_available_commands(v: &Value) -> Vec<SlashCommand> {
     let Some(arr) = v.as_array() else {
         return Vec::new();
     };
-    let mut parsed: Vec<SlashCommand> = arr
+    let parsed: Vec<SlashCommand> = arr
         .iter()
         .filter_map(|c| {
             let name = c.get("name")?.as_str()?.trim();
@@ -366,15 +382,6 @@ pub fn parse_available_commands(v: &Value) -> Vec<SlashCommand> {
             })
         })
         .collect();
-    // `/artifact` é comando local da interface do Antigravity (não vem no ACP), mas o Prumo
-    // abre os artefatos `.md` da conversa direto no leitor lateral.
-    parsed.push(SlashCommand {
-        name: "artifact".into(),
-        description: "Abrir artefatos .md desta conversa no leitor lateral".into(),
-        argument_hint: Some("[nome]".into()),
-        aliases: Vec::new(),
-        kind: CommandKind::Builtin,
-    });
     dedupe_commands(parsed)
 }
 
@@ -615,7 +622,7 @@ mod tests {
         ));
         assert!(msgs
             .iter()
-            .any(|m| matches!(m, Message::Update(Update::Usage { used, size }) if *used > 0 && *size == 1_048_576)));
+            .any(|m| matches!(m, Message::Update(Update::Usage { used, size, .. }) if *used > 0 && *size == 1_048_576)));
         assert!(
             msgs.iter()
                 .any(|m| matches!(m, Message::Update(Update::Mode(mode)) if mode == "plan"))

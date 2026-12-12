@@ -18,6 +18,15 @@ use crate::sources::agy_sessions;
 use crate::sources::claude_transcript::Item;
 
 impl ChatBackend for AcpBackend {
+    fn live_stats(&self) -> Option<&super::super::opencode::LiveStats> {
+        (self.provider() == Provider::Opencode).then_some(&self.stats)
+    }
+
+    fn streaming_thought(&self) -> Option<&str> {
+        (self.phase == Phase::Ready && self.chunk_kind == Some(super::ChunkKind::Thought))
+            .then_some(self.chunk_buf.as_str())
+    }
+
     fn provider(&self) -> Provider {
         self.profile.provider()
     }
@@ -110,6 +119,7 @@ impl ChatBackend for AcpBackend {
         };
         let option = match answer {
             Answer::Submit if chosen.is_some() => chosen,
+            Answer::Allow if self.provider() == Provider::Opencode => pending.allow_once,
             Answer::Allow => pending.allow_once.or(pending.allow_always),
             Answer::AllowAlways => pending.allow_always.or(pending.allow_once),
             Answer::Deny | Answer::Submit => pending.reject_once,
@@ -200,6 +210,9 @@ impl ChatBackend for AcpBackend {
     }
 
     fn shutdown(&mut self) {
+        self.stats.retry = None;
+        self.compactions.clear();
+        self.child_text = None;
         self.process = None;
         self.phase = Phase::Idle;
         self.capabilities = Default::default();
@@ -213,7 +226,9 @@ impl ChatBackend for AcpBackend {
         self.pending_approvals.clear();
         self.chunk_kind = None;
         self.chunk_buf.clear();
-        if self.items.is_empty() && !self.fallback_items.is_empty() {
+        if (self.provider() == Provider::Opencode || self.items.is_empty())
+            && !self.fallback_items.is_empty()
+        {
             self.items = std::mem::take(&mut self.fallback_items);
         } else {
             self.fallback_items.clear();

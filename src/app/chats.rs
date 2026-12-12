@@ -33,7 +33,14 @@ impl PrumoApp {
         let (command, arguments) = trimmed
             .split_once(char::is_whitespace)
             .unwrap_or((trimmed, ""));
-        if command == "/artifact" {
+        if command == "/artifact"
+            && self
+                .chats
+                .get(id)
+                .map(|c| c.provider)
+                .or_else(|| self.threads.iter().find(|t| t.id == id).map(|t| t.provider))
+                != Some(Provider::Opencode)
+        {
             let filter = Some(arguments.trim()).filter(|arg| !arg.is_empty());
             if let Some(c) = self.chats.get_mut(id) {
                 c.draft.clear();
@@ -337,7 +344,12 @@ impl PrumoApp {
                     self.config.effort.clone(),
                     self.config.permission_mode.clone(),
                 ),
-                Provider::Opencode => return,
+                Provider::Opencode => {
+                    let Some(binary) = &self.opencode_executable else {
+                        return;
+                    };
+                    crate::chat::opencode::session(binary, &self.config, id, cwd, false, history)
+                }
                 Provider::Codex => ChatSession::new_codex(
                     id.to_string(),
                     cwd.clone(),
@@ -388,7 +400,7 @@ impl PrumoApp {
         provider: Provider,
         cwd: Option<PathBuf>,
     ) {
-        if !Provider::ENABLED.contains(&provider)
+        if !Provider::chat_providers(self.opencode_executable.is_some()).contains(&provider)
             || self
                 .chats
                 .get(id)
@@ -438,7 +450,16 @@ impl PrumoApp {
                     account,
                 )
             }
-            Provider::Opencode => unreachable!("provider filtrado antes de trocar o rascunho"),
+            Provider::Opencode => crate::chat::opencode::session(
+                self.opencode_executable
+                    .as_deref()
+                    .expect("executável verificado"),
+                &self.config,
+                id,
+                cwd,
+                true,
+                vec![],
+            ),
             Provider::Codex => ChatSession::new_codex(
                 id.to_owned(),
                 cwd,
@@ -500,7 +521,14 @@ impl PrumoApp {
                     account,
                 )
             }
-            Provider::Opencode => return None,
+            Provider::Opencode => crate::chat::opencode::session(
+                self.opencode_executable.as_deref()?,
+                &self.config,
+                &id,
+                cwd,
+                true,
+                vec![],
+            ),
             Provider::Codex => ChatSession::new_codex(
                 id.clone(),
                 cwd,
@@ -558,7 +586,7 @@ impl PrumoApp {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn opencode_e_reconhecido_mas_nao_substitui_o_rascunho() {
+    fn opencode_ausente_preserva_rascunho_e_instalado_aceita_a_troca() {
         use super::*;
         use crate::app::{Action, Config, Workers};
         let oc = Provider::Opencode;
@@ -569,6 +597,7 @@ mod tests {
         let (workers, _updates) = Workers::with_test_updates();
         let mut app =
             PrumoApp::with_workers(&ctx, Config::default(), std::env::temp_dir(), workers);
+        app.opencode_executable = None;
         assert!(app.try_new_chat(oc, std::env::temp_dir()).is_none());
         let provider = app.config.last_provider;
         let id = app.new_chat(provider, std::env::temp_dir());
@@ -581,5 +610,49 @@ mod tests {
         assert_eq!(app.chats[&id].provider, provider);
         assert_eq!(app.chats[&id].draft, "preservar");
         assert_eq!(app.config.last_provider, provider);
+        app.opencode_executable = Some(std::env::current_exe().unwrap());
+        app.config.last_provider = oc;
+        app.config.opencode_agent = Some("plan".into());
+        app.replace_draft_session(&id, oc, None);
+        let chat = &app.chats[&id];
+        assert_eq!(chat.provider, oc);
+        assert_eq!(chat.mode, "plan");
+        assert_eq!(chat.draft, "preservar");
+        assert!(chat.is_new && !chat.uses_working_directory());
+        let new = app.new_chat(oc, std::env::temp_dir());
+        assert!(!app.chats[&new].uses_working_directory());
+    }
+
+    #[test]
+    fn opencode_painel_novo_sem_iniciar_processo() {
+        use super::*;
+        use crate::app::{Config, Workers};
+        use crate::i18n::Language;
+        for language in [Language::PtBr, Language::En] {
+            let ctx = egui::Context::default();
+            let (workers, _updates) = Workers::with_test_updates();
+            let mut config = Config {
+                language,
+                ..Config::default()
+            };
+            let cwd = std::env::temp_dir();
+            config.add_project(&cwd);
+            let mut app = PrumoApp::with_workers(&ctx, config, cwd.clone(), workers);
+            app.opencode_executable = Some(std::env::current_exe().unwrap());
+            app.config.last_provider = Provider::Opencode;
+            let id = app.new_chat(Provider::Opencode, cwd);
+            for width in [320., 740.] {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 650.),
+                    )),
+                    ..Default::default()
+                };
+                let mut frame = ctx.run_ui(input, |ui| app.draw_pane(ui, &ctx));
+                frame.textures_delta.clear();
+                assert!(!app.chats[&id].uses_working_directory());
+            }
+        }
     }
 }

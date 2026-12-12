@@ -1,7 +1,6 @@
 use super::{group, page_title, row_text};
 use crate::app::{Action, PrumoApp};
 use crate::i18n::settings as text;
-use crate::sources::opencode_bin;
 use eframe::egui::{self, Ui};
 use std::path::PathBuf;
 
@@ -47,16 +46,11 @@ impl PrumoApp {
                         .push(Action::SetOpencodeBinary(current.clone()));
                 }
             }
-            let cache = key.with("found");
-            let found = ui
-                .data_mut(|data| data.get_temp::<(Option<PathBuf>, Option<PathBuf>)>(cache))
-                .filter(|(path, _)| !refresh && path == &current)
-                .map(|(_, found)| found)
-                .unwrap_or_else(|| {
-                    let found = opencode_bin::find(current.as_deref());
-                    ui.data_mut(|data| data.insert_temp(cache, (current.clone(), found.clone())));
-                    found
-                });
+            if refresh && current.as_deref() == configured {
+                self.actions
+                    .push(Action::SetOpencodeBinary(current.clone()));
+            }
+            let found = self.opencode_executable.clone();
             if let Some(path) = found {
                 if current.as_ref().is_some_and(|p| p != &path) {
                     ui.label(text::opencode_fallback(lang));

@@ -47,7 +47,11 @@ pub(super) fn live_ui(
 
     if chat.running && chat.pending_send.is_none() && chat.approvals.is_empty() {
         ui.add_space(10.0);
-        working_indicator(ui, lang);
+        if let Some((attempt, next)) = chat.live_stats().and_then(|s| s.retry.as_ref()) {
+            ui.weak(chat_i18n::retry_at(lang, *attempt, next));
+        } else {
+            working_indicator(ui, lang);
+        }
     }
 
     let pending = chat.pending_send.iter().map(|msg| (None, msg));

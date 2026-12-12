@@ -75,6 +75,14 @@ impl PrumoApp {
                             &[][..],
                             &[][..],
                         )
+                    } else if prov == Provider::Opencode {
+                        (
+                            thread_model.or_else(|| self.config.opencode_model.clone()),
+                            self.config.opencode_effort.clone(),
+                            self.config.opencode_agent.clone().unwrap_or_default(),
+                            &[][..],
+                            &[][..],
+                        )
                     } else {
                         (
                             self.config.model.clone(),
@@ -318,7 +326,7 @@ impl PrumoApp {
                 };
                 let slash_links = slash_links::SlashLinks {
                     commands: &all_commands,
-                    anywhere: provider != Provider::Antigravity,
+                    anywhere: !matches!(provider, Provider::Antigravity | Provider::Opencode),
                 };
                 let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
                     let job = markdown_layout_job(
@@ -417,7 +425,9 @@ impl PrumoApp {
                     if style::icon_button(ui, widgets::SolarIcon::Paperclip, hint).clicked() {
                         self.actions.push(Action::PickImages(id.into()));
                     }
-                    mode_picker(ui, id, provider, &mode, &mut self.actions, lang);
+                    if provider != Provider::Opencode {
+                        mode_picker(ui, id, provider, &mode, &mut self.actions, lang);
+                    }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = if queues_messages {
@@ -447,18 +457,27 @@ impl PrumoApp {
                         {
                             self.actions.push(Action::Interrupt(id.into()));
                         }
-                        self.model_effort_picker(
-                            ui,
-                            crate::ui::model_picker::PickerContext {
-                                id,
-                                provider,
-                                model,
-                                effort,
-                                live_models: &models,
-                                live_efforts: &efforts,
-                                can_switch_provider,
-                            },
-                        );
+                        if provider == Provider::Opencode {
+                            let active = self.chats.get(id)
+                                .and_then(|c| c.active_model.as_deref())
+                                .or(model.as_deref())
+                                .unwrap_or(lang.t("Modelo padrão", "Default model"));
+                            let label = if mode.is_empty() { active.to_owned() } else { format!("{active} · {mode}") };
+                            ui.add(egui::Label::new(&label).truncate()).on_hover_text(&label);
+                        } else {
+                            self.model_effort_picker(
+                                ui,
+                                crate::ui::model_picker::PickerContext {
+                                    id,
+                                    provider,
+                                    model,
+                                    effort,
+                                    live_models: &models,
+                                    live_efforts: &efforts,
+                                    can_switch_provider,
+                                },
+                            );
+                        }
                         if provider == Provider::Antigravity && !self.config.agy_accounts.is_empty()
                         {
                             let chat_acc = self

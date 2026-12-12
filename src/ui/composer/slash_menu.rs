@@ -459,7 +459,7 @@ fn matches_for<'a>(
     trig: &SlashTrigger,
     provider: Provider,
 ) -> Vec<&'a SlashCommand> {
-    if !trig.at_start && provider == Provider::Antigravity {
+    if !trig.at_start && matches!(provider, Provider::Antigravity | Provider::Opencode) {
         return Vec::new();
     }
     let mut found = filter_commands(commands, &trig.query);

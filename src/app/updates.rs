@@ -582,6 +582,11 @@ impl PrumoApp {
         cwd: Option<PathBuf>,
         cmds: Vec<SlashCommand>,
     ) {
+        if provider == Provider::Opencode {
+            // Os comandos e skills são específicos da pasta da sessão.
+            self.command_cache.insert((provider, cwd), cmds);
+            return;
+        }
         if cmds.is_empty() {
             return;
         }
