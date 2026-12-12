@@ -117,14 +117,17 @@ fn alteracao_por_fora_usa_last_modified_time_do_banco() {
     )
     .unwrap();
 
-    let mut backend = AcpBackend::with_db_paths(
+    let mut backend = AcpBackend::with_profile(
         "c1".into(),
         PathBuf::from("."),
         false,
         None,
         None,
         "default".into(),
-        vec![db.clone()],
+        Profile::Antigravity {
+            account: None,
+            databases: vec![db.clone()],
+        },
     );
     backend.last_check = Instant::now() - Duration::from_secs(10);
     assert!(
@@ -327,7 +330,7 @@ fn pedido_desconhecido_vira_aviso() {
     )));
 }
 
-fn png_minimo() -> Attachment {
+pub(super) fn png_minimo() -> Attachment {
     let mut bytes = Vec::new();
     image::RgbaImage::new(2, 2)
         .write_to(

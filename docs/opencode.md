@@ -4,11 +4,18 @@ Plano para trazer o **OpenCode** como quarto provider, ao lado do Claude, do Ant
 
 ## Revisão de 12/12/2026
 
-**Etapas 0 e 1 concluídas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. A próxima entrega é o cliente ACP compartilhado.
+**Etapas 0 a 2 implementadas.** A meta é a v0.30.0. A base é a v0.29.0 (`036f874`). Este plano recupera a proposta de `ba80a21` e mantém a [maquete atual](design/maquete.html). O aplicativo reconhece quatro providers. Configurações › OpenCode permite verificar o caminho, com busca automática pelo PATH e pelo npm. Os campos de modelo, agente e esforço já são preservados no TOML. A próxima entrega é ler histórico e transcrições em modo somente leitura.
 
 `Provider::ALL` reúne os quatro identificadores. `Provider::ENABLED` mantém as operações implementadas nos três providers atuais. Na etapa 4, separar a lista de chat das listas de cotas e MCPs antes de habilitar envio. Ao adicionar o catálogo na etapa 5, habilitar favoritos do OpenCode apenas quando o executável estiver disponível.
 
 Revalidei o executável do npm no Windows, a versão 2.0.28, o handshake ACP v1 com `loadSession` e a resposta dos catálogos de modelos e agentes. A rota de limites continua respondendo 404. Nenhum prompt foi enviado. Os detalhes de banco e as contagens da sondagem de 05/12 são referências para os testes.
+
+### Cliente ACP compartilhado · etapa 2
+
+- `chat/opencode.rs` resolve o executável e cria o perfil. `chat/acp/profile.rs` separa argumentos, capacidades, modos e padrões. Contas, bancos, imagens externas e injeção de MCPs do Antigravity ficam restritos ao perfil dele.
+- `chat/acp/sessions.rs` negocia abertura, retomada e listagem paginada. O OpenCode confirma modelo, esforço e agente antes do primeiro prompt. O chat permanece desabilitado na interface até a etapa 4. A retomada sem replay exige histórico local completo e suporte do servidor.
+- O cliente anuncia autenticação em terminal, formulários e compactação. O login interativo, a apresentação de compactação e os cartões de formulário pertencem às etapas seguintes. Até lá, perguntas de formulário recebem `cancel`.
+- `cargo test chat::acp` usa um servidor simulado por stdio e a captura existente do Antigravity. `cargo test dados_reais_opencode -- --ignored` executa apenas `initialize` e `session/list` no CLI local. A fixture de abertura do OpenCode é sintética. Guardar capturas reais depende de autorização.
 
 ### Mudanças desde o plano original
 

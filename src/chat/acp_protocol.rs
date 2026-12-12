@@ -1,4 +1,4 @@
-//! Protocolo ACP (`agy acp`, JSON-RPC 2.0 por stdio): parser de entrada, construtores de saída
+//! Protocolo ACP (Antigravity e OpenCode, JSON-RPC 2.0 por stdio): parser de entrada, construtores de saída
 //! e tradução de modos/caminhos. Validado contra a captura real em
 //! `tests/fixtures/acp/captura.ndjson`.
 
@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::attachment::Attachment;
 use crate::sources::commands::{CommandKind, SlashCommand, dedupe_commands};
 
-/// Mensagem JSON-RPC recebida do stdout do `agy acp`.
+/// Mensagem JSON-RPC recebida do stdout do servidor ACP.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     Response {
@@ -297,6 +297,12 @@ pub fn parse_config_options(v: &Value) -> Vec<ConfigOption> {
                 .and_then(Value::as_array)
                 .map(|opts| {
                     opts.iter()
+                        .flat_map(|opt| {
+                            opt["options"]
+                                .as_array()
+                                .map(Vec::as_slice)
+                                .unwrap_or_else(|| std::slice::from_ref(opt))
+                        })
                         .filter_map(|opt| {
                             let val = opt.get("value")?.as_str()?.to_string();
                             let name = opt
@@ -433,6 +439,32 @@ pub fn prompt_params(session_id: &str, text: &str, images: &[Attachment]) -> Val
         prompt.push(json!({ "type": "text", "text": text }));
     }
     json!({ "sessionId": session_id, "prompt": prompt })
+}
+
+/// Contexto já fornecido pelo cliente. Nunca abre o arquivo apontado pela URI.
+#[derive(Clone)]
+pub struct TextResource {
+    pub uri: String,
+    pub mime: String,
+    pub text: String,
+}
+
+pub fn prompt_with_resources(
+    session: &str,
+    text: &str,
+    images: &[Attachment],
+    resources: Vec<TextResource>,
+) -> Value {
+    let mut params = prompt_params(session, text, images);
+    if let Some(blocks) = params["prompt"].as_array_mut() {
+        if text.is_empty() && images.is_empty() && !resources.is_empty() {
+            blocks.clear();
+        }
+        blocks.extend(resources.into_iter().map(
+            |r| json!({"type":"resource","resource":{"uri":r.uri,"mimeType":r.mime,"text":r.text}}),
+        ));
+    }
+    params
 }
 
 pub fn initialize_params() -> Value {

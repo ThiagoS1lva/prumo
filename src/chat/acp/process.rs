@@ -1,4 +1,4 @@
-//! Processo filho `agy acp` e transporte JSON-RPC por stdio.
+//! Processo filho ACP e transporte JSON-RPC por stdio.
 
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -30,16 +30,10 @@ pub(super) struct AcpProcess {
 impl AcpProcess {
     pub(super) fn spawn(
         cwd: &Path,
-        skip_permissions: bool,
-        account_id: Option<&str>,
+        mut cmd: Command,
+        name: &'static str,
         ctx: &egui::Context,
     ) -> anyhow::Result<Self> {
-        let mut cmd = Command::new(crate::sources::probe::resolve_binary("agy"));
-        cmd.args(crate::sources::agy_accounts::acp_args(
-            account_id,
-            skip_permissions,
-        ));
-        crate::sources::agy_accounts::configure_acp_env(&mut cmd, account_id);
         cmd.current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -51,15 +45,15 @@ impl AcpProcess {
         }
         let mut child = cmd.spawn().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
-                anyhow::anyhow!("`agy` não encontrado no PATH")
+                anyhow::anyhow!("Executável de {name} não encontrado")
             } else {
-                anyhow::Error::new(e).context("abrir o agy acp")
+                anyhow::Error::new(e).context(format!("abrir ACP de {name}"))
             }
         })?;
         crate::process_job::attach(&child);
-        let stdin = child.stdin.take().context("stdin do agy")?;
-        let stdout = child.stdout.take().context("stdout do agy")?;
-        let stderr = child.stderr.take().context("stderr do agy")?;
+        let stdin = child.stdin.take().context("stdin do ACP")?;
+        let stdout = child.stdout.take().context("stdout do ACP")?;
+        let stderr = child.stderr.take().context("stderr do ACP")?;
 
         let tail = Arc::new(Mutex::new(String::new()));
         {
@@ -81,7 +75,7 @@ impl AcpProcess {
         let (tx, rx) = unbounded();
         let ctx = ctx.clone();
         std::thread::Builder::new()
-            .name("agy-acp".into())
+            .name(format!("{name}-acp"))
             .spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                     if let Some(msg) = acp_protocol::parse(&line) {
@@ -99,7 +93,7 @@ impl AcpProcess {
 
         Ok(Self {
             child,
-            stdin: StdinWriter::spawn(stdin, "agy")?,
+            stdin: StdinWriter::spawn(stdin, name)?,
             rx,
             next_id: 0,
         })

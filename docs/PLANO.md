@@ -277,7 +277,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 ### Próxima versão proposta · v0.30.0
 
-[OpenCode como quarto provider](opencode.md). Etapas 0 e 1 concluídas sobre a v0.29.0. O app reconhece o provider e localiza o executável nas Configurações. A próxima etapa é compartilhar o cliente ACP com o Antigravity.
+[OpenCode como quarto provider](opencode.md). Etapas 0 a 2 implementadas sobre a v0.29.0. O app localiza o executável e o cliente ACP aceita perfis de Antigravity e OpenCode. A próxima etapa é ler o histórico e as transcrições.
 
 ## 9. Depois
 
@@ -293,6 +293,7 @@ Itens conscientemente deixados de fora (conferidos contra o código em 12/12/202
 - **Tema claro.**
 - **Codex:** seguem na seção "Depois" de [`codex.md`](codex.md): `/plan` com modo de colaboração, `turn/steer`, `thread/fork` e outros escopos de `/review`, arquivar e renomear no próprio Codex, status ao vivo dos MCPs (`mcpServerStatus/list`), plano e diff do turno no painel de mudanças, camada "Fast" (`serviceTier`) e subagentes como blocos próprios na transcrição (já aparecem como tarefas em background). A v0.9.0 adicionou comandos `/` e skills, incluindo `/compact` e `/review` das alterações locais.
 - **Botão "Conectar" nos MCPs:** o que ficou fora (SSE, "testar todos", login de MCP no Antigravity) está na seção "Depois" de [`mcp-conectar.md`](mcp-conectar.md).
+- **Testes do OpenCode** — complementar os dados simulados com capturas reais anonimizadas após autorização.
 - **OpenCode após a v0.30.0** — [pendências](opencode.md#depois), incluindo hub, fork e retomada sem replay.
 - **MCPs compartilhados:** o que ficou fora de [`mcp-sync.md`](mcp-sync.md) está na seção "Depois" de lá (controle por projeto no Codex, headers HTTP no Codex e estado ligado/desligado).
 - **MCP por `node` direto** ([`mcp-node-direto.md`](mcp-node-direto.md), v0.25.0): a troca por sessão vale só para o Claude. Ficaram para depois a sugestão de versão HTTP/remota (MCP por URL não sobe processo local), o `agy acp` e o Codex (sobreposição por nome não validada) e a conferência pelo app aberto (modal de processos) além da medição por script.

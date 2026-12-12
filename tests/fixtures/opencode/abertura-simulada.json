@@ -1,0 +1,18 @@
+{
+  "sessionId": "sessao-teste",
+  "configOptions": [
+    {
+      "id": "model",
+      "currentValue": "local/exemplo",
+      "options": [
+        {"group": "local", "name": "Local", "options": [{"value": "local/exemplo", "name": "Exemplo"}]}
+      ]
+    },
+    {
+      "id": "mode",
+      "currentValue": "build",
+      "options": [{"value": "build", "name": "Build"}, {"value": "revisor", "name": "Revisor"}]
+    },
+    {"id": "effort", "currentValue": "default", "options": [{"value": "high", "name": "Alto"}]}
+  ]
+}

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use serde_json::json;
 
-use super::super::acp_protocol::{self, to_acp_mode};
+use super::super::acp_protocol;
 use super::super::attachment::Attachment;
 use super::super::backend::{
     Answer, Approval, BackendEvent, ChatBackend, SelectOption, SessionConfig, SlashCommand,
@@ -19,7 +19,7 @@ use crate::sources::claude_transcript::Item;
 
 impl ChatBackend for AcpBackend {
     fn provider(&self) -> Provider {
-        Provider::Antigravity
+        self.profile.provider()
     }
 
     fn is_alive(&self) -> bool {
@@ -44,14 +44,8 @@ impl ChatBackend for AcpBackend {
 
     fn start_load(&mut self, cfg: &SessionConfig, ctx: &egui::Context) -> anyhow::Result<()> {
         self.session_id = cfg.session_id.clone();
-        self.cwd = cfg.cwd.clone();
         self.is_new = false;
-        self.model = cfg.model.clone();
-        self.effort = cfg.effort.clone();
-        self.mode = cfg.mode.clone();
-        self.mcp_enabled = cfg.mcp_enabled.clone();
-        self.account_id = cfg.agy_account.clone();
-        self.db_paths = agy_sessions::db_paths_for_account(self.account_id.as_deref());
+        self.configure(cfg);
         if self.process.is_none() {
             self.spawn_and_init(ctx)?;
         }
@@ -65,22 +59,18 @@ impl ChatBackend for AcpBackend {
         cfg: &SessionConfig,
         ctx: &egui::Context,
     ) -> anyhow::Result<()> {
-        self.cwd = cfg.cwd.clone();
-        self.model = cfg.model.clone();
-        self.effort = cfg.effort.clone();
-        self.mode = cfg.mode.clone();
-        self.mcp_enabled = cfg.mcp_enabled.clone();
-        if self.account_id != cfg.agy_account {
-            self.account_id = cfg.agy_account.clone();
-            self.db_paths = agy_sessions::db_paths_for_account(self.account_id.as_deref());
-        }
+        anyhow::ensure!(
+            self.prompt_id.is_none() && self.pending_prompt.is_none(),
+            "Já há uma mensagem em andamento"
+        );
+        self.configure(cfg);
         if self.restart_pending {
             self.shutdown();
             self.restart_pending = false;
         }
         if self.process.is_none() {
-            self.pending_prompt = Some((text.to_string(), images.to_vec()));
             self.spawn_and_init(ctx)?;
+            self.pending_prompt = Some((text.to_string(), images.to_vec()));
             return Ok(());
         }
         match self.phase {
@@ -95,6 +85,12 @@ impl ChatBackend for AcpBackend {
     }
 
     fn interrupt(&mut self) {
+        self.pending_approvals.clear();
+        if self.pending_prompt.is_some() {
+            self.shutdown();
+            self.cancelled = true;
+            return;
+        }
         if let Some(p) = &mut self.process
             && self.phase == Phase::Ready
         {
@@ -128,7 +124,10 @@ impl ChatBackend for AcpBackend {
     }
 
     fn set_mode(&mut self, mode: &str, running: bool) {
-        let want_skip = mode == "bypassPermissions";
+        let Some(wire_mode) = self.profile.wire_mode(mode) else {
+            return;
+        };
+        let want_skip = self.profile.skip(mode);
         self.mode = mode.to_string();
         if want_skip != self.skip_permissions {
             // Entrar ou sair de Acesso total exige reabrir o processo com/sem flag.
@@ -149,7 +148,7 @@ impl ChatBackend for AcpBackend {
                 "session/set_mode",
                 json!({
                     "sessionId": self.session_id,
-                    "modeId": to_acp_mode(mode),
+                    "modeId": wire_mode,
                 }),
             );
         }
@@ -179,7 +178,7 @@ impl ChatBackend for AcpBackend {
                 "session/set_config_option",
                 json!({
                     "sessionId": self.session_id,
-                    "configId": "thought_level",
+                    "configId": self.profile.effort_id(),
                     "value": e,
                 }),
             );
@@ -187,7 +186,7 @@ impl ChatBackend for AcpBackend {
     }
 
     fn set_mcp_overrides(&mut self, _disabled: &[String], enabled: &[String], running: bool) {
-        if self.mcp_enabled == enabled {
+        if self.provider() != Provider::Antigravity || self.mcp_enabled == enabled {
             return;
         }
         self.mcp_enabled = enabled.to_vec();
@@ -203,8 +202,14 @@ impl ChatBackend for AcpBackend {
     fn shutdown(&mut self) {
         self.process = None;
         self.phase = Phase::Idle;
+        self.capabilities = Default::default();
+        self.image_support = None;
+        self.history_images = None;
+        self.chunk_images.clear();
         self.prompt_id = None;
         self.pending_prompt = None;
+        self.resources.clear();
+        self.settings.clear();
         self.pending_approvals.clear();
         self.chunk_kind = None;
         self.chunk_buf.clear();
@@ -217,6 +222,12 @@ impl ChatBackend for AcpBackend {
 
     fn poll(&mut self) -> Vec<BackendEvent> {
         let mut out = Vec::new();
+        if std::mem::take(&mut self.cancelled) {
+            out.push(BackendEvent::TurnDone {
+                failed: false,
+                error: None,
+            });
+        }
         if let Some(rx) = &self.history_images {
             match rx.try_recv() {
                 Ok(steps) => {
@@ -247,7 +258,10 @@ impl ChatBackend for AcpBackend {
             return false;
         }
         self.last_check = Instant::now();
-        let Some(modified) = agy_sessions::last_modified_time(&self.db_paths, &self.session_id)
+        let Some(modified) = self
+            .profile
+            .databases()
+            .and_then(|paths| agy_sessions::last_modified_time(paths, &self.session_id))
         else {
             return false;
         };
@@ -262,7 +276,7 @@ impl ChatBackend for AcpBackend {
     fn available_models(&self) -> Vec<SelectOption> {
         let mut out = vec![SelectOption {
             value: None,
-            label: "Padrão do Antigravity".into(),
+            label: format!("Padrão do {}", self.provider().label()),
         }];
         out.extend(self.models.iter().map(|(v, l)| SelectOption {
             value: Some(v.clone()),
@@ -290,5 +304,20 @@ impl ChatBackend for AcpBackend {
 
     fn available_commands(&self) -> &[SlashCommand] {
         &self.commands
+    }
+}
+
+impl AcpBackend {
+    fn configure(&mut self, cfg: &SessionConfig) {
+        self.cwd = cfg.cwd.clone();
+        self.model = cfg.model.clone();
+        self.effort = cfg.effort.clone();
+        self.mode = cfg.mode.clone();
+        if let super::Profile::Antigravity { account, .. } = &self.profile {
+            self.mcp_enabled = cfg.mcp_enabled.clone();
+            if account != &cfg.agy_account {
+                self.profile = super::Profile::agy(cfg.agy_account.clone());
+            }
+        }
     }
 }
