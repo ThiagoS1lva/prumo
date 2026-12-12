@@ -268,6 +268,21 @@ pub struct Spend {
     pub monthly: f64,
 }
 
+impl Spend {
+    pub fn get(&self, kind: WindowKind) -> f64 {
+        match kind {
+            WindowKind::Session => self.session,
+            WindowKind::Weekly => self.weekly,
+            WindowKind::Monthly => self.monthly,
+        }
+    }
+
+    /// Todos os custos zerados (modelos grátis ou plano sem custo por mensagem): "sem dados".
+    pub fn is_empty(&self) -> bool {
+        self.monthly <= 0.0 && self.weekly <= 0.0 && self.session <= 0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

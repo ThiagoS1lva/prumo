@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 
 use crate::i18n::{self, Language};
-use crate::model::{Provider, ProviderUsage, UsageGroup, UsageWindow, WindowKind};
+use crate::model::{Provider, ProviderUsage, Spend, UsageGroup, UsageWindow, WindowKind};
 use crate::pace::{self, PaceStatus};
 use crate::time_fmt;
 use crate::ui::{style, widgets};
@@ -35,6 +35,8 @@ pub struct QuotaRow<'a> {
     pub placeholder: Option<&'static str>,
     /// Terceira linha: a janela mais cheia do outro agente.
     pub other: bool,
+    /// Gasto estimado em US$ no lugar da barra (OpenCode sem cota oficial).
+    pub spend: Option<f64>,
 }
 
 /// A janela com menos cota sobrando, ignorando as não iniciadas. No empate, a semanal (dura
@@ -44,7 +46,8 @@ pub fn fullest_window(usage: &ProviderUsage) -> Option<&UsageWindow> {
         .groups
         .iter()
         .flat_map(|g| &g.windows)
-        .filter(|w| !w.not_started)
+        // A janela mensal fica só no painel de Cotas.
+        .filter(|w| !w.not_started && w.kind != WindowKind::Monthly)
         .max_by(|a, b| {
             a.used_percent
                 .total_cmp(&b.used_percent)
@@ -106,7 +109,33 @@ fn placeholder_row(
             _ => lang.t("Lendo…", "Loading…"),
         }),
         other,
+        spend: None,
     }
+}
+
+/// Gasto estimado: 5 h e semana em US$, sem barra nem ritmo. Tudo zerado vira "Sem dados".
+fn spend_rows(provider: Provider, spend: Spend, lang: Language) -> Vec<QuotaRow<'static>> {
+    if spend.is_empty() {
+        return vec![QuotaRow {
+            provider,
+            label: "",
+            window: None,
+            placeholder: Some(lang.t("Sem dados de cota", "No quota data")),
+            other: false,
+            spend: None,
+        }];
+    }
+    [WindowKind::Session, WindowKind::Weekly]
+        .into_iter()
+        .map(|kind| QuotaRow {
+            provider,
+            label: kind_label(kind, lang),
+            window: None,
+            placeholder: None,
+            other: false,
+            spend: Some(spend.get(kind)),
+        })
+        .collect()
 }
 
 /// As linhas do bloco para o agente ativo. `agy_model` é o modelo da conversa do Antigravity
@@ -114,26 +143,20 @@ fn placeholder_row(
 pub fn sidebar_quota_rows<'a>(
     active: Provider,
     agy_model: Option<&str>,
-    claude: UsageView<'a>,
-    agy: UsageView<'a>,
-    codex: UsageView<'a>,
+    views: &[(Provider, UsageView<'a>)],
     lang: Language,
 ) -> Vec<QuotaRow<'a>> {
-    let (main_view, others) = match active {
-        Provider::Claude => (
-            claude,
-            [(Provider::Antigravity, agy), (Provider::Codex, codex)],
-        ),
-        Provider::Antigravity => (agy, [(Provider::Claude, claude), (Provider::Codex, codex)]),
-        Provider::Opencode => return vec![],
-        Provider::Codex => (
-            codex,
-            [(Provider::Claude, claude), (Provider::Antigravity, agy)],
-        ),
-    };
     let main = active;
+    let main_view = views
+        .iter()
+        .find(|(p, _)| *p == main)
+        .map_or(UsageView::Loading, |(_, v)| *v);
+    let others: Vec<_> = views.iter().copied().filter(|(p, _)| *p != main).collect();
     let mut rows = Vec::with_capacity(3);
     match main_view {
+        UsageView::Ready(usage) if usage.groups.is_empty() && usage.spend.is_some() => {
+            rows.extend(spend_rows(main, usage.spend.unwrap_or_default(), lang));
+        }
         UsageView::Ready(usage) => {
             let windows = main_windows(main, usage, agy_model);
             if windows.is_empty() {
@@ -145,11 +168,14 @@ pub fn sidebar_quota_rows<'a>(
                 window: Some(w),
                 placeholder: None,
                 other: false,
+                spend: None,
             }));
         }
         view => rows.push(placeholder_row(main, view, false, lang)),
     }
-    let (other, other_view) = choose_other(others);
+    let Some((other, other_view)) = choose_other(&others) else {
+        return rows;
+    };
     match other_view {
         UsageView::Ready(usage) => match fullest_window(usage) {
             Some(w) => rows.push(QuotaRow {
@@ -158,6 +184,7 @@ pub fn sidebar_quota_rows<'a>(
                 window: Some(w),
                 placeholder: None,
                 other: true,
+                spend: None,
             }),
             // Todas não iniciadas: nada gasto, mostra a primeira.
             None => {
@@ -168,6 +195,7 @@ pub fn sidebar_quota_rows<'a>(
                         window: Some(w),
                         placeholder: None,
                         other: true,
+                        spend: None,
                     });
                 }
             }
@@ -199,7 +227,17 @@ fn main_windows<'a>(
         Provider::Antigravity => agy_group(usage, agy_model)
             .map(|group| group.windows.iter().collect())
             .unwrap_or_default(),
-        Provider::Opencode => vec![],
+        Provider::Opencode => usage
+            .groups
+            .first()
+            .map(|group| {
+                let pick = |kind| group.windows.iter().find(|w| w.kind == kind);
+                pick(WindowKind::Session)
+                    .into_iter()
+                    .chain(pick(WindowKind::Weekly))
+                    .collect()
+            })
+            .unwrap_or_default(),
         Provider::Codex => usage
             .groups
             .iter()
@@ -210,10 +248,11 @@ fn main_windows<'a>(
     }
 }
 
-fn choose_other<'a>(candidates: [(Provider, UsageView<'a>); 2]) -> (Provider, UsageView<'a>) {
-    let mut selected = candidates[0];
+/// Entre os outros agentes, o que tem a janela percentual mais cheia. Gasto estimado não entra.
+fn choose_other<'a>(candidates: &[(Provider, UsageView<'a>)]) -> Option<(Provider, UsageView<'a>)> {
+    let mut selected = *candidates.first()?;
     let mut fullest = None;
-    for candidate in candidates {
+    for &candidate in candidates {
         if let UsageView::Ready(usage) = candidate.1
             && let Some(window) = fullest_window(usage)
             && fullest.is_none_or(|percent: f64| window.used_percent > percent)
@@ -224,7 +263,7 @@ fn choose_other<'a>(candidates: [(Provider, UsageView<'a>); 2]) -> (Provider, Us
             selected = candidate;
         }
     }
-    selected
+    Some(selected)
 }
 
 /// Tooltip da terceira linha: todas as janelas do outro agente.
@@ -424,6 +463,27 @@ fn paint_row(
     let font = FontId::proportional(11.5);
     let mono = FontId::monospace(11.0);
     let label_left = rect.left() + 18.0;
+    if let Some(usd) = row.spend {
+        painter.text(
+            pos2(label_left, cy),
+            Align2::LEFT_CENTER,
+            row.label,
+            font.clone(),
+            style::TEXT_SECONDARY,
+        );
+        painter.text(
+            pos2(rect.right(), cy),
+            Align2::RIGHT_CENTER,
+            format!(
+                "{} · {}",
+                widgets::usd(usd),
+                lang.t("estimado", "estimated")
+            ),
+            font,
+            style::TEXT_SECONDARY,
+        );
+        return;
+    }
     let Some(window) = row.window else {
         painter.text(
             pos2(label_left, cy),
@@ -590,160 +650,4 @@ pub fn status_line(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use chrono::Local;
-
-    fn claude() -> ProviderUsage {
-        crate::sources::claude_usage::parse(
-            include_str!("../../tests/fixtures/usage/claude-usage.json"),
-            Local::now(),
-        )
-        .unwrap()
-    }
-
-    fn agy() -> ProviderUsage {
-        crate::sources::agy_usage::parse(include_str!("../../tests/fixtures/usage/agy-usage.json"))
-            .unwrap()
-    }
-
-    fn window(kind: WindowKind, used: f64, not_started: bool) -> UsageWindow {
-        UsageWindow {
-            label: kind_label(kind, Language::PtBr).into(),
-            kind,
-            used_percent: used,
-            resets_at: None,
-            not_started,
-        }
-    }
-
-    #[test]
-    fn janela_mais_cheia_ignora_nao_iniciada_e_desempata_pela_semanal() {
-        let usage = ProviderUsage {
-            groups: vec![UsageGroup {
-                name: None,
-                windows: vec![
-                    window(WindowKind::Session, 40.0, false),
-                    window(WindowKind::Weekly, 40.0, false),
-                    window(WindowKind::Session, 95.0, true),
-                ],
-            }],
-            details: None,
-            spend: None,
-        };
-        let w = fullest_window(&usage).unwrap();
-        assert_eq!(w.kind, WindowKind::Weekly);
-        assert_eq!(w.used_percent, 40.0);
-    }
-
-    #[test]
-    fn grupo_do_antigravity_segue_a_familia_do_modelo() {
-        let usage = agy();
-        let name = |m: Option<&str>| agy_group(&usage, m).and_then(|g| g.name.clone());
-        assert_eq!(name(Some("gemini-4-hydrogen")).as_deref(), Some("Gemini"));
-        assert_eq!(
-            name(Some("claude-sonnet-5-5")).as_deref(),
-            Some("Claude/GPT")
-        );
-        assert_eq!(name(Some("gpt-6")).as_deref(), Some("Claude/GPT"));
-        // Sem modelo: o grupo com a janela mais cheia (na fixture, Claude/GPT com 80% na semana).
-        assert_eq!(name(None).as_deref(), Some("Claude/GPT"));
-    }
-
-    #[test]
-    fn linhas_com_claude_ativo() {
-        let (c, a) = (claude(), agy());
-        let rows = sidebar_quota_rows(
-            Provider::Claude,
-            None,
-            UsageView::Ready(&c),
-            UsageView::Ready(&a),
-            UsageView::Failed,
-            Language::PtBr,
-        );
-        assert_eq!(rows.len(), 3);
-        assert_eq!(
-            rows.iter()
-                .map(|r| (r.provider, r.label, r.other))
-                .collect::<Vec<_>>(),
-            vec![
-                (Provider::Claude, "Sessão", false),
-                (Provider::Claude, "Semana", false),
-                (Provider::Antigravity, "Semana", true),
-            ]
-        );
-        // A mais cheia do Antigravity na fixture: semanal do Claude/GPT (80% restante).
-        assert!((rows[2].window.unwrap().used_percent - 20.0).abs() < 1.0);
-    }
-
-    #[test]
-    fn linhas_com_antigravity_ativo_e_janela_nao_iniciada() {
-        let (c, a) = (claude(), agy());
-        let rows = sidebar_quota_rows(
-            Provider::Antigravity,
-            Some("claude-sonnet-5-5"),
-            UsageView::Ready(&c),
-            UsageView::Ready(&a),
-            UsageView::Failed,
-            Language::PtBr,
-        );
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].provider, Provider::Antigravity);
-        assert_eq!(rows[0].label, "Sessão");
-        // A sessão do Claude/GPT na fixture não começou (reset em 1970).
-        assert!(rows[0].window.unwrap().not_started);
-        assert_eq!(rows[1].label, "Semana");
-        assert_eq!(rows[2].provider, Provider::Claude);
-        assert!(rows[2].other);
-    }
-
-    #[test]
-    fn linhas_com_codex_ativo() {
-        let (c, a) = (claude(), agy());
-        let codex = crate::sources::codex_usage::parse(include_str!(
-            "../../tests/fixtures/usage/codex-ratelimits.json"
-        ))
-        .unwrap();
-        let rows = sidebar_quota_rows(
-            Provider::Codex,
-            None,
-            UsageView::Ready(&c),
-            UsageView::Ready(&a),
-            UsageView::Ready(&codex),
-            Language::PtBr,
-        );
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].provider, Provider::Codex);
-        assert_eq!(rows[0].label, "Sessão");
-        assert_eq!(rows[1].label, "Semana");
-        assert!(rows[2].other);
-    }
-
-    #[test]
-    fn dados_ausentes_viram_linha_de_espera() {
-        let c = claude();
-        let rows = sidebar_quota_rows(
-            Provider::Antigravity,
-            None,
-            UsageView::Ready(&c),
-            UsageView::Loading,
-            UsageView::Failed,
-            Language::PtBr,
-        );
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].placeholder, Some("Lendo…"));
-        assert!(!rows[0].other);
-        assert!(rows[1].other);
-
-        let rows = sidebar_quota_rows(
-            Provider::Claude,
-            None,
-            UsageView::Failed,
-            UsageView::Loading,
-            UsageView::Failed,
-            Language::PtBr,
-        );
-        assert_eq!(rows[0].placeholder, Some("Indisponível"));
-        assert_eq!(rows[1].placeholder, Some("Lendo…"));
-    }
-}
+mod tests;

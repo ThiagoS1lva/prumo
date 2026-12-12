@@ -6,7 +6,7 @@ use eframe::egui::{self, Align2, CornerRadius, FontId, Rect, RichText, Sense, St
 
 use crate::app::{Action, PrumoApp};
 use crate::i18n::{self, Language};
-use crate::model::{Provider, cost_since};
+use crate::model::{Provider, Spend, WindowKind, cost_since};
 use crate::sources::mcp::{McpServer, McpStatus};
 use crate::time_fmt;
 use crate::ui::{mcp_page, style, widgets};
@@ -18,6 +18,10 @@ impl PrumoApp {
         let selected_chat = self.selected().and_then(|(_, id)| self.chats.get(id));
         let selected_context = selected_chat.and_then(|c| c.context);
         let selected_breakdown = selected_chat.and_then(|c| c.context_breakdown.clone());
+        // OpenCode: o custo acumulado que o ACP informa (`usage_update`) vale mais que o do banco.
+        let live_cost = selected_chat
+            .and_then(|c| c.live_stats())
+            .and_then(|s| s.cost_usd);
 
         // O cartão é o do painel lateral (`panel_frame` em `App::ui`).
         egui::Frame::new().show(ui, |ui| {
@@ -72,7 +76,8 @@ impl PrumoApp {
                             String,
                             Option<&crate::app::UsageState>,
                         )> = Vec::new();
-                        for provider in Provider::ENABLED {
+                        let providers = Provider::chat_providers(self.opencode_executable.is_some());
+                        for &provider in providers {
                             let title = if provider == Provider::Antigravity && has_extra_agy {
                                 format!(
                                     "{} · {}",
@@ -158,6 +163,9 @@ impl PrumoApp {
                                             );
                                         }
                                     }
+                                    if let Some(spend) = usage.spend {
+                                        spend_rows(ui, spend, lang);
+                                    }
                                 }
                                 Err(err) => {
                                     let resp = ui.add(
@@ -193,10 +201,11 @@ impl PrumoApp {
                         );
                         ui.add_space(8.0);
                         // Contexto num cartão, com o gasto estimado da conversa aberta.
-                        let cost = self
-                            .selected()
-                            .and_then(|(_, id)| self.threads.iter().find(|t| &t.id == id))
-                            .and_then(|t| t.cost_usd);
+                        let cost = live_cost.or_else(|| {
+                            self.selected()
+                                .and_then(|(_, id)| self.threads.iter().find(|t| &t.id == id))
+                                .and_then(|t| t.cost_usd)
+                        });
                         style::card_frame().show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             context_row(ui, selected_context, selected_breakdown.as_ref(), lang);
@@ -473,6 +482,47 @@ impl PrumoApp {
 
 /// Cor do uso da janela de contexto: âmbar a partir de 50% e vermelho a partir de 80%; abaixo
 /// disso, `base`. Vale para a barra do painel de cotas e para o anel do compositor.
+/// Gasto estimado do OpenCode: 5 h, 7 dias e 30 dias em US$, sem barra nem ritmo (não há o
+/// limite do plano para virar percentual).
+fn spend_rows(ui: &mut egui::Ui, spend: Spend, lang: Language) {
+    if spend.is_empty() {
+        ui.label(
+            RichText::new(lang.t("Sem dados de cota", "No quota data"))
+                .size(12.0)
+                .color(style::TEXT_SECONDARY),
+        )
+        .on_hover_text(lang.t(
+            "As mensagens deste PC não registram custo (modelos grátis ou plano sem custo por mensagem).",
+            "Messages on this PC have no cost recorded (free models or a plan without per-message cost).",
+        ));
+        return;
+    }
+    let windows = [
+        (WindowKind::Session, lang.t("Últimas 5 h", "Last 5 h")),
+        (WindowKind::Weekly, lang.t("Últimos 7 dias", "Last 7 days")),
+        (
+            WindowKind::Monthly,
+            lang.t("Últimos 30 dias", "Last 30 days"),
+        ),
+    ];
+    for (kind, label) in windows {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(label).size(12.0).color(style::TEXT_SECONDARY));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(widgets::usd(spend.get(kind)))
+                        .size(12.0)
+                        .color(style::TEXT_PRIMARY),
+                );
+            });
+        });
+    }
+    style::pill(ui, lang.t("estimado", "estimated"), style::TEXT_MUTED).on_hover_text(lang.t(
+        "Soma do custo das mensagens deste PC. Não é a cota do plano.",
+        "Sum of message costs on this PC. Not the plan quota.",
+    ));
+}
+
 pub(crate) fn context_color(frac: f32, base: egui::Color32) -> egui::Color32 {
     if frac >= 0.80 {
         style::RED
@@ -627,6 +677,81 @@ fn thousands(n: u64, lang: Language) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn texts(shapes: &[egui::epaint::ClippedShape]) -> String {
+        fn walk(shape: &egui::Shape, out: &mut String) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push_str(t.galley.text());
+                    out.push('\n');
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = String::new();
+        shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+        out
+    }
+
+    #[test]
+    fn opencode_no_painel_oficial_estimado_e_sem_dados() {
+        use crate::app::UsageState;
+        use crate::model::ProviderUsage;
+        let ctx = egui::Context::default();
+        let (workers, _updates) = crate::worker::Workers::with_test_updates();
+        let mut app = PrumoApp::with_workers(
+            &ctx,
+            crate::config::Config::default(),
+            std::env::temp_dir(),
+            workers,
+        );
+        let official = crate::sources::opencode_usage::parse_limits(
+            &serde_json::from_str(include_str!(
+                "../../tests/fixtures/opencode/limites-simulado.json"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let spend = |weekly: f64| ProviderUsage {
+            spend: Some(Spend {
+                session: 0.0,
+                weekly,
+                monthly: weekly,
+            }),
+            ..ProviderUsage::default()
+        };
+        let cases = [
+            (official, "Mensal", "estimado"),
+            (spend(3.5), "estimado", "Mensal"),
+            (spend(0.0), "Sem dados de cota", "estimado"),
+        ];
+        for (usage, present, absent) in cases {
+            for exe in [true, false] {
+                app.opencode_executable = exe.then(|| std::env::current_exe().unwrap());
+                app.usage.insert(
+                    Provider::Opencode,
+                    UsageState {
+                        loading: false,
+                        result: Some(Ok(usage.clone())),
+                        at: None,
+                    },
+                );
+                let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 2000.0));
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                    app.usage_panel(&mut child);
+                });
+                out.textures_delta.clear();
+                let text = texts(&out.shapes);
+                assert_eq!(text.contains("OpenCode"), exe, "{text}");
+                if exe {
+                    assert!(text.contains(present), "{present}: {text}");
+                    assert!(!text.contains(absent), "{absent}: {text}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn contexto_fica_ambar_a_partir_de_50_e_vermelho_a_partir_de_80() {

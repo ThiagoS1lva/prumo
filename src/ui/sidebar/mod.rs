@@ -175,19 +175,18 @@ impl PrumoApp {
         }
         .or_else(|| self.config.agy_model.clone());
         let lang = self.config.language;
-        let rows = sidebar_quota::sidebar_quota_rows(
-            active,
-            agy_model.as_deref(),
-            claude,
-            agy,
-            codex,
-            lang,
-        );
-        let other_views = [
+        let mut views = vec![
             (Provider::Claude, claude),
             (Provider::Antigravity, agy),
             (Provider::Codex, codex),
         ];
+        if self.opencode_executable.is_some() {
+            views.push((
+                Provider::Opencode,
+                view_state(self.usage.get(&Provider::Opencode)),
+            ));
+        }
+        let rows = sidebar_quota::sidebar_quota_rows(active, agy_model.as_deref(), &views, lang);
         let updated = self.usage.values().filter_map(|s| s.at).max();
         let now = Utc::now();
         self.processes_modal
@@ -205,7 +204,7 @@ impl PrumoApp {
                 bottom: 0,
             }))
             .show(ui, |ui| {
-                click = sidebar_quota::quota_block(ui, &rows, &other_views, updated, now, lang);
+                click = sidebar_quota::quota_block(ui, &rows, &views, updated, now, lang);
                 ui.add_space(6.0);
                 open_processes =
                     sidebar_quota::status_line(ui, claude, agy, codex, &proc_snap, lang);
