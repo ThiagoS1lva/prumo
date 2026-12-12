@@ -225,6 +225,7 @@ Regras:
   - **Agentes:** Claude, Antigravity, Servidores MCP (com o total);
   - **Integrações:** GitHub;
   - **Outros:** Sobre o Prumo.
+- **Busca** ("Buscar configuração"): ao digitar, a navegação mostra só as páginas que batem, cada uma com os títulos encontrados logo abaixo (12 px, `TEXT_MUTED`, recuados até o texto do item); clicar na página ou num título abre a página. Ignora maiúsculas e acentos, cada palavra precisa aparecer, e o nome da página conta para os títulos dela ("claude modelo"). Enter abre a primeira página encontrada; Esc com texto limpa a busca e só o Esc seguinte fecha o modal. Sem resultado: "Nada encontrado." O índice fica em `ui/settings/search.rs`: linha nova numa página entra lá também.
 - **Página:** título Display, frase de apoio em `TEXT_MUTED` e grupos.
   - Cada grupo é um cartão `BG_SURFACE` com linhas: título e descrição à esquerda, controle à direita.
   - Mudanças são salvas na hora, sem botão Salvar.
@@ -350,5 +351,4 @@ Itens que aparecem na maquete só como ilustração e **não** fazem parte da v0
 - "Abrir pasta de dados" em Sobre;
 - "Ligar o GitHub em todos os projetos";
 - "Excluir conversas arquivadas" em lote;
-- busca dentro das configurações;
 - tema claro.

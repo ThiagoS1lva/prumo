@@ -681,6 +681,7 @@ impl PrumoApp {
                 Action::CloseUsage => self.usage_modal.open = false,
                 Action::CloseSettings => {
                     self.settings_open = false;
+                    self.settings_search.clear();
                     self.mcp.editor = None;
                     self.mcp.confirm_remove = None;
                 }

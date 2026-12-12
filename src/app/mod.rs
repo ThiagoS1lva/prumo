@@ -27,6 +27,8 @@ mod quote_menu_tests;
 #[cfg(test)]
 mod real_agents_tests;
 #[cfg(test)]
+mod settings_search_tests;
+#[cfg(test)]
 mod sidebar_mode_tests;
 #[cfg(test)]
 mod tests;
@@ -363,6 +365,8 @@ pub struct PrumoApp {
     pub markdown: egui_commonmark::CommonMarkCache,
     pub settings_open: bool,
     pub settings_page: crate::ui::settings::SettingsPage,
+    /// Texto da busca nas configurações (limpo ao fechar o modal).
+    pub settings_search: String,
     /// Conteúdo do painel lateral da direita (um por vez).
     pub side_pane: Option<crate::ui::side_pane::SidePane>,
     /// `(changes.open, md_viewer.open)` no quadro anterior, para o painel seguir os dois.
@@ -526,6 +530,7 @@ impl PrumoApp {
             markdown: crate::ui::style::markdown_cache(),
             settings_open: false,
             settings_page: Default::default(),
+            settings_search: String::new(),
             side_pane: None,
             files_open_before: (false, false),
             sidebar_anim: None,

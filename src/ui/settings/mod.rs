@@ -4,6 +4,7 @@
 mod about_page;
 mod agy_page;
 mod pages;
+mod search;
 
 use eframe::egui::{
     self, Color32, CornerRadius, CursorIcon, FontId, Margin, Rect, RichText, Sense, Stroke, Ui,
@@ -292,6 +293,7 @@ impl PrumoApp {
         }
     }
 
+    /// Navegação com a busca no topo.
     fn settings_nav(&mut self, ui: &mut Ui) {
         let lang = self.config.language;
         ui.horizontal(|ui| {
@@ -305,6 +307,11 @@ impl PrumoApp {
             });
         });
         ui.add_space(10.0);
+        self.settings_search_box(ui);
+        if !self.settings_search.trim().is_empty() {
+            self.settings_search_results(ui);
+            return;
+        }
         let mcp_total = self.mcp.servers.len();
         for (title_pt, title_en, pages) in NAV {
             ui.add_space(8.0);
@@ -323,6 +330,73 @@ impl PrumoApp {
         }
     }
 
+    /// Campo "Buscar configuração". Esc com texto limpa a busca e é consumido aqui, antes de o
+    /// modal vê-lo (senão fecharia); Enter abre a primeira página encontrada.
+    fn settings_search_box(&mut self, ui: &mut Ui) {
+        let lang = self.config.language;
+        let id = ui.make_persistent_id("busca_config");
+        // O egui tira o foco no começo do quadro em que o Esc chega: vale o foco do quadro
+        // anterior, guardado abaixo.
+        let focus_id = id.with("foco");
+        let had_focus = ui.data(|d| d.get_temp::<bool>(focus_id).unwrap_or(false));
+        let esc = had_focus
+            && !self.settings_search.is_empty()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if esc {
+            self.settings_search.clear();
+        }
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut self.settings_search)
+                .id(id)
+                .hint_text(lang.t("Buscar configuração", "Search settings"))
+                .desired_width(f32::INFINITY),
+        );
+        if esc {
+            resp.request_focus();
+        }
+        let focused = esc || resp.has_focus();
+        ui.data_mut(|d| d.insert_temp(focus_id, focused));
+        if resp.lost_focus()
+            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            && let Some(hit) = search::search(&self.settings_search, lang).first()
+        {
+            self.settings_page = hit.page;
+        }
+        ui.add_space(4.0);
+    }
+
+    /// Páginas encontradas, cada uma com os títulos que bateram logo abaixo.
+    fn settings_search_results(&mut self, ui: &mut Ui) {
+        let lang = self.config.language;
+        let hits = search::search(&self.settings_search, lang);
+        if hits.is_empty() {
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(lang.t("Nada encontrado.", "No results."))
+                    .size(12.5)
+                    .color(style::TEXT_MUTED),
+            );
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("busca_config_resultados")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for hit in &hits {
+                    ui.add_space(4.0);
+                    let active = self.settings_page == hit.page;
+                    if nav_item(ui, lang, hit.page, active, None).clicked() {
+                        self.settings_page = hit.page;
+                    }
+                    for label in &hit.labels {
+                        if search_result_item(ui, label).clicked() {
+                            self.settings_page = hit.page;
+                        }
+                    }
+                }
+            });
+    }
+
     fn settings_page_ui(&mut self, ui: &mut Ui, page: SettingsPage) {
         ui.set_width(ui.available_width());
         match page {
@@ -338,6 +412,37 @@ impl PrumoApp {
             SettingsPage::Mcp | SettingsPage::Skills => {}
         }
     }
+}
+
+/// Título encontrado pela busca, recuado sob o item da página.
+fn search_result_item(ui: &mut Ui, label: &str) -> egui::Response {
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    if ui.is_rect_visible(rect) {
+        if resp.hovered() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(6), style::BG_HOVER);
+        }
+        let color = if resp.hovered() {
+            style::TEXT_PRIMARY
+        } else {
+            style::TEXT_MUTED
+        };
+        let galley = widgets::truncated_galley(
+            ui,
+            label,
+            FontId::proportional(12.0),
+            color,
+            rect.width() - 40.0,
+        );
+        ui.painter().galley(
+            pos2(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            color,
+        );
+    }
+    resp
 }
 
 /// Item da navegação: ícone, nome e contador opcional; ativo em `BG_SURFACE`.
