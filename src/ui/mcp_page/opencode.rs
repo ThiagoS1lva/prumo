@@ -1,5 +1,6 @@
-//! OpenCode na página de MCPs: status do serviço local, ligar e desligar pelo JSONC e login
-//! OAuth num console (`opencode mcp auth`). O Prumo nunca lê o token.
+//! OpenCode na página de MCPs: status do serviço local, ligar e desligar pelo JSONC, login
+//! OAuth num console (`opencode mcp auth`) e saída da conta (`opencode mcp logout`). O Prumo
+//! nunca lê o token.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -123,6 +124,30 @@ impl McpUiState {
                 let res = edit(&bins, &server, &Edit::SetEnabled(enabled), &cwd, lang);
                 let _ = tx.send(McpTaskResult::Mutated {
                     ok_message: i18n::opencode_toggled(lang, &server.name, enabled),
+                    result: res,
+                    refresh_cwd,
+                });
+                ctx.request_repaint();
+            })
+            .ok();
+    }
+
+    /// Roda o `opencode mcp logout <nome>` sem console; o status é relido depois.
+    pub fn spawn_opencode_logout(&mut self, name: String, cwd: PathBuf, ctx: &egui::Context) {
+        let lang = self.language;
+        let bins = self.binaries();
+        self.busy = Some(i18n::disconnecting(lang, &name));
+        self.feedback = None;
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let refresh_cwd = Some(cwd.clone());
+        std::thread::Builder::new()
+            .name("mcp-opencode-logout".into())
+            .spawn(move || {
+                let res =
+                    tool(bins.opencode.as_deref(), &cwd, lang).and_then(|oc| oc.logout(&name));
+                let _ = tx.send(McpTaskResult::Mutated {
+                    ok_message: i18n::credentials_removed(lang, &name),
                     result: res,
                     refresh_cwd,
                 });

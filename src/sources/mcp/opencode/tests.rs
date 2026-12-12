@@ -316,6 +316,18 @@ fn opencode_mcp_add_recusa_nome_existente_sem_chamar_o_cli() {
 }
 
 #[test]
+fn opencode_mcp_logout_recusa_nome_invalido_e_binario_ausente() {
+    let temp = Temp::new("logout");
+    let oc = tool(&temp.0);
+    // Nome que viraria argumento extra: recusado antes de chamar o CLI.
+    assert!(oc.logout("--help").is_err());
+    // Binário inexistente: erro, sem a nova tentativa (que só vale para "not found").
+    let started = std::time::Instant::now();
+    assert!(oc.logout("docs-exemplo").is_err());
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+}
+
+#[test]
 #[ignore = "lê a configuração e o status reais do OpenCode, sem alterar nada"]
 fn dados_reais_opencode_mcp() {
     let bin = crate::sources::opencode_bin::find(None).unwrap();

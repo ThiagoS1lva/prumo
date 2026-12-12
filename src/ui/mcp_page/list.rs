@@ -236,6 +236,9 @@ impl PrumoApp {
             Some(RowAction::AuthOpencode(name)) => {
                 self.mcp.spawn_opencode_auth(name, cwd.to_path_buf(), ctx);
             }
+            Some(RowAction::LogoutOpencode(name)) => {
+                self.mcp.spawn_opencode_logout(name, cwd.to_path_buf(), ctx);
+            }
             Some(RowAction::Remove(prov, scope, name)) => {
                 self.mcp
                     .spawn_remove(prov, scope, name, cwd.to_path_buf(), ctx);
@@ -462,6 +465,18 @@ impl PrumoApp {
                             {
                                 action = Some(RowAction::Logout(s.name.clone()));
                             }
+                            if s.provider == Provider::Opencode
+                                && matches!(s.transport, McpTransport::Http { .. })
+                                && ui
+                                    .button(lang.t("Sair da conta", "Sign out"))
+                                    .on_hover_text(lang.t(
+                                        "Roda `opencode mcp logout`, que apaga as credenciais OAuth deste MCP",
+                                        "Runs `opencode mcp logout`, which clears this MCP's OAuth credentials",
+                                    ))
+                                    .clicked()
+                            {
+                                action = Some(RowAction::LogoutOpencode(s.name.clone()));
+                            }
                             ui.separator();
                             if ui
                                 .button(RichText::new(lang.t("Remover", "Remove")).color(style::RED))
@@ -609,6 +624,7 @@ enum RowAction {
     Login(String),
     LoginCodex(String),
     Logout(String),
+    LogoutOpencode(String),
     Test(McpServer),
     CancelTest(TestKey),
     ToggleExclusive(String),

@@ -469,6 +469,48 @@ impl OpencodeMcp {
         }
     }
 
+    /// Apaga as credenciais OAuth guardadas do servidor (`opencode mcp logout`, sem console).
+    /// Sem credencial o comando também sai com 0. Na primeira consulta de um diretório o
+    /// serviço ainda pode não conhecer o servidor ("not found"): tenta de novo uma vez.
+    pub fn logout(&self, name: &str) -> Result<(), SourceError> {
+        validate_server_name(name).map_err(|e| SourceError::new(e.to_string()))?;
+        if name.starts_with('-') {
+            // Viraria uma opção do CLI.
+            return Err(SourceError::new(format!(
+                "nome de servidor inválido: {name}"
+            )));
+        }
+        let mut raw = String::new();
+        for attempt in 0..2 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_secs(3));
+            }
+            let out = probe::run_with(
+                self.bin(),
+                &["mcp", "logout", name],
+                &self.cwd,
+                &[],
+                CLI_TIMEOUT,
+                probe::OnTimeout::KillTree,
+            )
+            .map_err(|e| e.into_source_error("opencode"))?;
+            if out.success {
+                return Ok(());
+            }
+            raw = format!("{}{}", out.stdout, out.stderr);
+            if !raw.contains("not found") {
+                break;
+            }
+        }
+        Err(SourceError::with_raw(
+            self.lang.t(
+                "O `opencode mcp logout` não apagou as credenciais",
+                "`opencode mcp logout` did not clear the credentials",
+            ),
+            raw,
+        ))
+    }
+
     /// Grava pelo `opencode mcp add`, que sobrescreve um nome existente sem avisar: por isso a
     /// configuração é relida antes e depois.
     pub fn add(
