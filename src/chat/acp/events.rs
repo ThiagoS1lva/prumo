@@ -35,7 +35,8 @@ impl AcpBackend {
                 .unwrap_or_default();
             let key = format!("{}:{id}", child_id.unwrap_or_default());
             let status = data["status"].as_str().unwrap_or("started");
-            let text = chat::compaction_status(self.language, status);
+            let auto = data["reason"] == "auto";
+            let text = chat::compaction_status(self.language, status, auto);
             let text = label.map_or_else(|| text.to_string(), |l| format!("{l} · {text}"));
             let index = *self.compactions.entry(key.clone()).or_insert_with(|| {
                 let index = self.items.len();

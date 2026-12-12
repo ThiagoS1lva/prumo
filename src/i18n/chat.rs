@@ -229,8 +229,16 @@ pub fn opencode_read_only(lang: Language) -> &'static str {
     )
 }
 
-pub fn opencode_compaction(lang: Language) -> &'static str {
-    lang.t("Contexto compactado", "Context compacted")
+/// Aviso de compactação concluída; `auto` quando o OpenCode compactou por falta de contexto.
+pub fn compaction_done(lang: Language, auto: bool) -> &'static str {
+    if auto {
+        lang.t(
+            "Contexto compactado automaticamente",
+            "Context compacted automatically",
+        )
+    } else {
+        lang.t("Contexto compactado", "Context compacted")
+    }
 }
 
 pub fn opencode_invalid(lang: Language) -> &'static str {
@@ -247,11 +255,11 @@ pub fn opencode_unavailable(lang: Language) -> &'static str {
     )
 }
 
-pub fn compaction_status(lang: Language, status: &str) -> &'static str {
+pub fn compaction_status(lang: Language, status: &str, auto: bool) -> &'static str {
     match status {
         "started" => lang.t("Compactando contexto…", "Compacting context…"),
         "failed" => lang.t("Falha ao compactar o contexto", "Context compaction failed"),
-        _ => opencode_compaction(lang),
+        _ => compaction_done(lang, auto),
     }
 }
 

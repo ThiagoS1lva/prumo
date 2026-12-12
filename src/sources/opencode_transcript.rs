@@ -125,6 +125,23 @@ fn message(role: &str, data: &Value, lang: Language, out: &mut Vec<Item>) {
             if !body.is_empty() || !images.is_empty() {
                 out.push(Item::User { text: body, images });
             }
+            // Formato antigo: a compactação é uma mensagem do usuário com a parte `compaction`.
+            if let Some(part) = content.iter().find(|p| p["type"] == "compaction") {
+                compact(part, lang, out);
+            }
+        }
+        // Formato antigo: o resumo é uma resposta com `summary: true`, não uma fala do agente.
+        "assistant" if data["summary"] == true => {
+            let summary = content
+                .iter()
+                .filter(|p| p["type"] == "text")
+                .map(text)
+                .collect::<Vec<_>>()
+                .join(
+                    "
+",
+                );
+            summary_into_notice(summary.trim(), lang, out);
         }
         "assistant" => {
             if content.is_empty()
@@ -164,10 +181,38 @@ fn message(role: &str, data: &Value, lang: Language, out: &mut Vec<Item>) {
     }
 }
 
+/// Aviso de compactação. No formato atual o resumo vem junto (`summary`); `reason: "auto"`
+/// (ou `auto: true` no antigo) marca a compactação automática por falta de contexto.
 fn compact(data: &Value, lang: Language, out: &mut Vec<Item>) {
+    let auto = data["reason"] == "auto" || data["auto"] == true;
     out.push(Item::Notice {
-        text: chat::opencode_compaction(lang).into(),
-        detail: data["summary"].as_str().map(str::to_owned),
+        text: chat::compaction_done(lang, auto).into(),
+        detail: data["summary"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned),
+    });
+}
+
+/// Põe o resumo no aviso de compactação logo antes (sem resumo ainda); senão, um aviso próprio.
+fn summary_into_notice(summary: &str, lang: Language, out: &mut Vec<Item>) {
+    if summary.is_empty() {
+        return;
+    }
+    let labels = [
+        chat::compaction_done(lang, false),
+        chat::compaction_done(lang, true),
+    ];
+    if let Some(Item::Notice { text, detail }) = out.last_mut()
+        && detail.is_none()
+        && labels.contains(&text.as_str())
+    {
+        *detail = Some(summary.to_owned());
+        return;
+    }
+    out.push(Item::Notice {
+        text: labels[0].into(),
+        detail: Some(summary.to_owned()),
     });
 }
 
@@ -290,8 +335,61 @@ fn diff(state: &Value) -> Option<Vec<DiffLine>> {
 
 #[cfg(test)]
 mod tests {
-    use super::tool;
+    use super::{Item, message, tool};
+    use crate::i18n::Language;
     use serde_json::json;
+
+    #[test]
+    fn compactacao_antiga_e_atual_viram_aviso_com_resumo() {
+        let mut out = Vec::new();
+        let lang = Language::PtBr;
+        // Antigo: parte `compaction` no usuário e o resumo numa resposta com `summary: true`.
+        message(
+            "user",
+            &json!({"role":"user","content":[{"type":"compaction","auto":true,"overflow":true}]}),
+            lang,
+            &mut out,
+        );
+        message(
+            "assistant",
+            &json!({"role":"assistant","summary":true,"mode":"compaction",
+                    "content":[{"type":"text","text":"O que foi feito até aqui."}]}),
+            lang,
+            &mut out,
+        );
+        // Atual: linha `compaction` com o resumo e o motivo.
+        message(
+            "compaction",
+            &json!({"status":"completed","reason":"manual","summary":"Resumo novo","recent":""}),
+            lang,
+            &mut out,
+        );
+        // Resumo sem aviso antes: vira um aviso próprio, nunca fala do agente.
+        message(
+            "assistant",
+            &json!({"summary":true,"content":[{"type":"text","text":"Solto"}]}),
+            lang,
+            &mut out,
+        );
+        let notices: Vec<(&str, Option<&str>)> = out
+            .iter()
+            .map(|i| match i {
+                Item::Notice { text, detail } => (text.as_str(), detail.as_deref()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            notices,
+            [
+                (
+                    "Contexto compactado automaticamente",
+                    Some("O que foi feito até aqui.")
+                ),
+                ("Contexto compactado", Some("Resumo novo")),
+                ("Contexto compactado", Some("Solto")),
+            ]
+        );
+    }
 
     #[test]
     fn resumo_de_subagente_pergunta_e_busca() {
