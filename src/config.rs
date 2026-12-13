@@ -127,6 +127,9 @@ pub struct Config {
     /// Modelos favoritados no seletor (`"claude:opus"`, `"antigravity:gemini-4-neon"`, ...).
     #[serde(default)]
     pub favorite_models: Vec<String>,
+    /// Filtro do seletor de modelos (`PickerFilter::key`: `""`, `"favorites"`, `"claude"`, ...).
+    #[serde(default)]
+    pub model_picker_filter: String,
     /// Integração com o GitHub via `gh` (PRs e CI). O Git local fica sempre ligado.
     #[serde(default = "default_true")]
     pub github_enabled: bool,
@@ -265,6 +268,7 @@ impl Default for Config {
             archived: Vec::new(),
             deleted: Vec::new(),
             favorite_models: Vec::new(),
+            model_picker_filter: String::new(),
             github_enabled: true,
             github_refresh_minutes: default_github_refresh_minutes(),
             mcp_node_direct: false,

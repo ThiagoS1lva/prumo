@@ -276,7 +276,7 @@ fn header(
     let options = modal.cache.as_ref().map(|c| c.snapshot.options.clone());
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-        seg_group(ui, |ui| {
+        style::seg_group(ui, |ui| {
             for (g, label) in [
                 (Granularity::Hour, lang.t("Hora", "Hour")),
                 (Granularity::Day, lang.t("Dia", "Day")),
@@ -286,7 +286,7 @@ fn header(
                 }
             }
         });
-        seg_group(ui, |ui| {
+        style::seg_group(ui, |ui| {
             for &(count, label) in Query::periods_for(query.granularity, lang) {
                 if style::segment(ui, label, query.count == count).clicked() {
                     query.count = count;
@@ -363,20 +363,6 @@ fn choices(
 }
 
 /// Caixa dos segmentos (Hora/Dia, períodos), como o `.seg` da maquete.
-pub(super) fn seg_group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    egui::Frame::new()
-        .fill(style::BG_BASE)
-        .stroke(Stroke::new(1.0, style::BORDER))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(2))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                add(ui);
-            });
-        });
-}
-
 fn body(
     ui: &mut Ui,
     s: &Snapshot,
@@ -508,7 +494,7 @@ fn chart_header(
                 .color(style::TEXT_PRIMARY),
         );
         ui.add_space(6.0);
-        seg_group(ui, |ui| {
+        style::seg_group(ui, |ui| {
             for (hide, label) in [
                 (false, lang.t("Tudo", "All")),
                 (true, lang.t("Sem cache lido", "No cache read")),
@@ -521,7 +507,7 @@ fn chart_header(
         let comparing = query.compare_previous && can_compare;
         let resp = ui
             .add_enabled_ui(can_compare, |ui| {
-                seg_group(ui, |ui| {
+                style::seg_group(ui, |ui| {
                     let label = lang.t("Período anterior", "Previous period");
                     if style::segment(ui, label, comparing).clicked() {
                         query.compare_previous = !query.compare_previous;

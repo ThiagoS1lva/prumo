@@ -33,24 +33,141 @@ pub(super) struct Section {
     pub entries: Vec<PickerEntry>,
 }
 
+/// Filtro do seletor (segmentado abaixo da busca). Guardado em `Config::model_picker_filter`
+/// pela chave: `""`, `"favorites"`, o slug do provider ou `"opencode/<origem>"`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum PickerFilter {
+    #[default]
+    All,
+    Favorites,
+    Provider(Provider),
+    /// Uma origem do OpenCode (`"openai"` em `"openai/gpt-x"`).
+    Origin(String),
+}
+
+impl PickerFilter {
+    pub fn key(&self) -> String {
+        match self {
+            Self::All => String::new(),
+            Self::Favorites => "favorites".into(),
+            Self::Provider(p) => p.slug().into(),
+            Self::Origin(o) => format!("{}/{o}", Provider::Opencode.slug()),
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        if key == "favorites" {
+            return Self::Favorites;
+        }
+        if let Some((p, o)) = key.split_once('/')
+            && p == Provider::Opencode.slug()
+            && !o.is_empty()
+        {
+            return Self::Origin(o.into());
+        }
+        Provider::from_slug(key).map_or(Self::All, Self::Provider)
+    }
+
+    /// Provider do filtro (a origem conta como OpenCode).
+    pub fn provider(&self) -> Option<Provider> {
+        match self {
+            Self::Provider(p) => Some(*p),
+            Self::Origin(_) => Some(Provider::Opencode),
+            _ => None,
+        }
+    }
+
+    fn shows(&self, provider: Provider) -> bool {
+        self.provider().is_none_or(|p| p == provider) && *self != Self::Favorites
+    }
+
+    fn accepts(&self, e: &PickerEntry, favorites: &[String]) -> bool {
+        match self {
+            Self::All => true,
+            Self::Favorites => favorites.contains(&e.fav_key),
+            Self::Provider(p) => e.provider == *p,
+            Self::Origin(o) => {
+                e.provider == Provider::Opencode && upstream_of(e.value.as_deref()) == Some(o)
+            }
+        }
+    }
+}
+
+/// Providers que aparecem no seletor: todos numa conversa nova (o OpenCode só com modelos
+/// ou com o catálogo carregando), senão só o da conversa.
+pub(super) fn available_providers(b: &PickerBody<'_>) -> Vec<Provider> {
+    Provider::ALL
+        .into_iter()
+        .filter(|&p| b.can_switch_provider || p == b.provider)
+        .filter(|&p| {
+            p != Provider::Opencode || !b.opencode_models.is_empty() || b.oc_status.is_some()
+        })
+        .collect()
+}
+
+/// Origens do OpenCode em ordem alfabética, sem repetir.
+pub(super) fn origins(b: &PickerBody<'_>) -> Vec<String> {
+    let set: std::collections::BTreeSet<_> = b
+        .opencode_models
+        .iter()
+        .filter_map(|m| upstream_of(m.value.as_deref()))
+        .collect();
+    set.into_iter().map(Into::into).collect()
+}
+
+/// O filtro guardado, trocado por "Todos" quando não se aplica a esta lista (sem a faixa do
+/// filtro, com o provider fora da conversa ou com uma origem que o catálogo não tem mais).
+pub(super) fn effective_filter(saved: &PickerFilter, b: &PickerBody<'_>) -> PickerFilter {
+    let providers = available_providers(b);
+    if providers.len() < 2 {
+        return PickerFilter::All;
+    }
+    match saved {
+        PickerFilter::Origin(o) if !b.opencode_models.is_empty() && !origins(b).contains(o) => {
+            PickerFilter::Provider(Provider::Opencode)
+        }
+        f if f.provider().is_some_and(|p| !providers.contains(&p)) => PickerFilter::All,
+        f => f.clone(),
+    }
+}
+
+/// Quantos modelos cada filtro mostra (com a busca, quantos resultados): o que vai no
+/// segmento e na dica. Em "Todos" os favoritos não contam duas vezes.
+pub(super) fn count(
+    lang: Language,
+    query: &str,
+    favorites: &[String],
+    filter: &PickerFilter,
+    b: &PickerBody<'_>,
+) -> usize {
+    sections(lang, query, favorites, filter, b)
+        .iter()
+        .filter(|s| s.kind != SectionKind::Favorites || *filter == PickerFilter::Favorites)
+        .map(|s| s.entries.len())
+        .sum()
+}
+
 /// As seções na ordem de desenho. Com busca, uma só seção sem título com os resultados.
 pub(super) fn sections(
     lang: Language,
     query: &str,
     favorites: &[String],
+    filter: &PickerFilter,
     b: &PickerBody<'_>,
 ) -> Vec<Section> {
     if !query.is_empty() {
+        let mut entries = build_entries(lang, PickerTab::Favorites, query, &[], b);
+        entries.retain(|e| filter.accepts(e, favorites));
         return vec![Section {
             kind: SectionKind::Results,
             logo: None,
             title: String::new(),
-            entries: build_entries(lang, PickerTab::Favorites, query, &[], b),
+            entries,
         }];
     }
     let mut out = Vec::new();
     let favs = build_entries(lang, PickerTab::Favorites, "", favorites, b);
-    if !favs.is_empty() {
+    if matches!(filter, PickerFilter::All | PickerFilter::Favorites) && !favs.is_empty() {
         out.push(Section {
             kind: SectionKind::Favorites,
             logo: None,
@@ -59,7 +176,7 @@ pub(super) fn sections(
         });
     }
     for p in Provider::ALL {
-        if !b.can_switch_provider && p != b.provider {
+        if !b.can_switch_provider && p != b.provider || !filter.shows(p) {
             continue;
         }
         let models = build_entries(lang, PickerTab::Provider(p), "", &[], b);
@@ -74,7 +191,9 @@ pub(super) fn sections(
         }
         let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
         for entry in models {
-            if let Some(upstream) = upstream_of(entry.value.as_deref()) {
+            if let Some(upstream) = upstream_of(entry.value.as_deref())
+                && !matches!(filter, PickerFilter::Origin(o) if o != upstream)
+            {
                 groups.entry(upstream.to_owned()).or_default().push(entry);
             }
         }

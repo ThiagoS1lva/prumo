@@ -107,7 +107,13 @@ fn secoes_em_conversa_nova_agrupam_por_provider_e_origem() {
         "claude:haiku".to_string(),
         "opencode:zeta/rapido".to_string(),
     ];
-    let s = sections::sections(Language::PtBr, "", &favs, &body(&l, Provider::Claude, true));
+    let s = sections::sections(
+        Language::PtBr,
+        "",
+        &favs,
+        &PickerFilter::All,
+        &body(&l, Provider::Claude, true),
+    );
     assert_eq!(
         titles(&s),
         [
@@ -132,10 +138,17 @@ fn secoes_em_conversa_iniciada_mostram_so_o_provider_atual() {
         Language::PtBr,
         "",
         &favs,
+        &PickerFilter::All,
         &body(&l, Provider::Claude, false),
     );
     assert_eq!(titles(&s), ["Favoritos", "Claude"]);
-    let s = sections::sections(Language::En, "", &[], &body(&l, Provider::Opencode, false));
+    let s = sections::sections(
+        Language::En,
+        "",
+        &[],
+        &PickerFilter::All,
+        &body(&l, Provider::Opencode, false),
+    );
     assert_eq!(titles(&s), ["OpenCode · alfa", "OpenCode · zeta"]);
 }
 
@@ -146,6 +159,7 @@ fn busca_junta_os_resultados_numa_secao_sem_titulo() {
         Language::PtBr,
         "alfa",
         &[],
+        &PickerFilter::All,
         &body(&l, Provider::Claude, true),
     );
     assert_eq!(s.len(), 1);
@@ -153,4 +167,113 @@ fn busca_junta_os_resultados_numa_secao_sem_titulo() {
     assert!(s[0].title.is_empty());
     let labels: Vec<_> = s[0].entries.iter().map(|e| e.label.as_str()).collect();
     assert_eq!(labels, ["alfa · Grande", "alfa · Médio"]);
+}
+
+fn with(
+    l: &Lists,
+    provider: Provider,
+    can_switch: bool,
+    query: &str,
+    f: &PickerFilter,
+) -> Vec<String> {
+    let favs = [
+        "claude:haiku".to_string(),
+        "opencode:zeta/rapido".to_string(),
+    ];
+    let s = sections::sections(
+        Language::PtBr,
+        query,
+        &favs,
+        f,
+        &body(l, provider, can_switch),
+    );
+    s.iter()
+        .flat_map(|s| s.entries.iter().map(|e| e.fav_key.clone()))
+        .collect()
+}
+
+#[test]
+fn filtro_mostra_so_o_grupo_escolhido_com_e_sem_busca() {
+    let l = lists();
+    let f = PickerFilter::Provider(Provider::Antigravity);
+    assert_eq!(
+        with(&l, Provider::Claude, true, "", &f),
+        ["antigravity:", "antigravity:neon"]
+    );
+    assert_eq!(
+        with(&l, Provider::Claude, true, "neon", &f),
+        ["antigravity:neon"]
+    );
+    assert!(with(&l, Provider::Claude, true, "opus", &f).is_empty());
+    let favs = with(&l, Provider::Claude, true, "", &PickerFilter::Favorites);
+    assert_eq!(favs, ["claude:haiku", "opencode:zeta/rapido"]);
+    assert_eq!(
+        with(&l, Provider::Claude, true, "r", &PickerFilter::Favorites),
+        ["opencode:zeta/rapido"]
+    );
+    let origin = PickerFilter::Origin("alfa".into());
+    assert_eq!(
+        with(&l, Provider::Claude, true, "", &origin),
+        ["opencode:alfa/grande", "opencode:alfa/medio"]
+    );
+    assert_eq!(
+        with(&l, Provider::Claude, true, "o", &origin),
+        ["opencode:alfa/grande", "opencode:alfa/medio"]
+    );
+    let s = sections::sections(
+        Language::PtBr,
+        "",
+        &[],
+        &origin,
+        &body(&l, Provider::Claude, true),
+    );
+    assert_eq!(titles(&s), ["OpenCode · alfa"]);
+}
+
+#[test]
+fn filtro_guardado_cai_em_todos_quando_nao_se_aplica() {
+    let l = lists();
+    let codex = PickerFilter::Provider(Provider::Codex);
+    for f in [
+        PickerFilter::All,
+        PickerFilter::Favorites,
+        codex.clone(),
+        PickerFilter::Origin("x".into()),
+    ] {
+        assert_eq!(PickerFilter::from_key(&f.key()), f);
+    }
+    assert_eq!(PickerFilter::from_key("desconhecido"), PickerFilter::All);
+    assert_eq!(PickerFilter::from_key("opencode/"), PickerFilter::All);
+    let started = body(&l, Provider::Claude, false);
+    assert!(filter::filter_options(&started).is_empty());
+    assert_eq!(
+        sections::effective_filter(&codex, &started),
+        PickerFilter::All
+    );
+    let new = body(&l, Provider::Claude, true);
+    assert_eq!(filter::filter_options(&new).len(), 6);
+    assert_eq!(sections::effective_filter(&codex, &new), codex);
+    let gone = PickerFilter::Origin("sumiu".into());
+    assert_eq!(
+        sections::effective_filter(&gone, &new),
+        PickerFilter::Provider(Provider::Opencode)
+    );
+    let mut no_oc = body(&l, Provider::Claude, true);
+    no_oc.opencode_models = &[];
+    assert_eq!(filter::filter_options(&no_oc).len(), 5);
+    let oc = PickerFilter::Provider(Provider::Opencode);
+    assert_eq!(sections::effective_filter(&oc, &no_oc), PickerFilter::All);
+}
+
+#[test]
+fn contagem_por_filtro_nao_repete_favoritos_em_todos() {
+    let l = lists();
+    let b = body(&l, Provider::Claude, true);
+    let favs = ["claude:haiku".to_string()];
+    let n = |q: &str, f: &PickerFilter| sections::count(Language::PtBr, q, &favs, f, &b);
+    assert_eq!(n("", &PickerFilter::All), 10);
+    assert_eq!(n("", &PickerFilter::Favorites), 1);
+    assert_eq!(n("", &PickerFilter::Provider(Provider::Opencode)), 3);
+    assert_eq!(n("alfa", &PickerFilter::All), 2);
+    assert_eq!(n("alfa", &PickerFilter::Provider(Provider::Claude)), 0);
 }

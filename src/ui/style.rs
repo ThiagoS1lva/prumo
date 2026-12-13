@@ -539,6 +539,21 @@ pub fn icon_button_small(ui: &mut Ui, icon: crate::ui::widgets::SolarIcon, tip: 
     .on_hover_text(tip)
 }
 
+/// Trilho de um controle segmentado: `BG_BASE` com borda, para agrupar `segment`s.
+pub fn seg_group(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    egui::Frame::new()
+        .fill(BG_BASE)
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::same(2))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                add(ui);
+            });
+        });
+}
+
 /// Segmento de um controle segmentado (abas pequenas, filtros, modos): o ativo em `BG_ACTIVE`.
 pub fn segment(ui: &mut Ui, label: &str, active: bool) -> Response {
     let text =

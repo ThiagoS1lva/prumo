@@ -7,6 +7,7 @@ use eframe::egui::{
     Stroke, Ui, Vec2, pos2,
 };
 
+mod filter;
 mod paint;
 mod sections;
 use crate::app::{Action, PrumoApp};
@@ -18,9 +19,9 @@ use crate::model::Provider;
 use crate::sources::opencode_api::{Catalog, Model};
 use crate::ui::{style, widgets};
 use paint::{draw_search_icon, model_row, picker_pill_button};
+use sections::{PickerFilter, SectionKind, effective_filter, sections};
 #[cfg(test)]
 use sections::{PickerTab, build_entries};
-use sections::{SectionKind, sections};
 
 /// Chave estável de um modelo nos favoritos (`"claude:opus"`, `"antigravity:gemini-4-neon"`, ...).
 pub fn favorite_key(provider: Provider, model: Option<&str>) -> String {
@@ -232,6 +233,8 @@ impl PrumoApp {
                 && i.pointer
                     .interact_pos()
                     .is_some_and(|p| !rect.contains(p) && !btn.rect.contains(p))
+                // O menu de origens abre fora do popover: o clique nele não fecha o seletor.
+                && !egui::Popup::is_any_open(ui.ctx())
         });
         let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
         if outside || esc {
@@ -268,20 +271,35 @@ impl PrumoApp {
             }
         });
         ui.add_space(8.0);
+        let query = self.picker_search.trim().to_lowercase();
+        // O filtro vai direto para a config: ela é regravada no próximo salvamento ou ao sair.
+        let mut filter = effective_filter(
+            &PickerFilter::from_key(&self.config.model_picker_filter),
+            &b,
+        );
+        let favorites = &self.config.favorite_models;
+        if let Some(f) = filter::filter_row(ui, lang, &b, &query, favorites, &filter) {
+            self.config.model_picker_filter = f.key();
+            filter = f;
+        }
+        if !filter::filter_options(&b).is_empty() {
+            ui.add_space(8.0);
+        }
         let rect = ui.available_rect_before_wrap();
         ui.painter()
             .hline(rect.x_range(), rect.top(), Stroke::new(1.0, style::BORDER));
         ui.add_space(4.0);
 
-        let query = self.picker_search.trim().to_lowercase();
-        let sections = sections(lang, &query, &self.config.favorite_models, &b);
+        let sections = sections(lang, &query, &self.config.favorite_models, &filter, &b);
 
         egui::ScrollArea::vertical()
             .id_salt(("picker_models", b.id))
             .max_height(300.0)
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                if let Some(loading) = b.oc_status {
+                let shows_oc = matches!(filter, PickerFilter::All)
+                    || filter.provider() == Some(Provider::Opencode);
+                if let Some(loading) = b.oc_status.filter(|_| shows_oc) {
                     section_header(ui, Some(Provider::Opencode), "OpenCode");
                     let status = i18n::chat::catalog_status(lang, loading);
                     if ui
@@ -291,14 +309,20 @@ impl PrumoApp {
                         self.retry_opencode_catalog(b.id);
                     }
                 }
-                if b.oc_status.is_none() && sections.iter().all(|s| s.entries.is_empty()) {
+                if (b.oc_status.is_none() || !shows_oc)
+                    && sections.iter().all(|s| s.entries.is_empty())
+                {
+                    let empty = if filter == PickerFilter::Favorites && query.is_empty() {
+                        lang.t(
+                            "Nenhum favorito. Marque modelos com a estrela.",
+                            "No favorites yet. Star a model to add it.",
+                        )
+                    } else {
+                        lang.t("Nenhum modelo encontrado.", "No models found.")
+                    };
                     ui.add_space(20.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(
-                            RichText::new(lang.t("Nenhum modelo encontrado.", "No models found."))
-                                .size(12.0)
-                                .color(style::TEXT_MUTED),
-                        );
+                        ui.label(RichText::new(empty).size(12.0).color(style::TEXT_MUTED));
                     });
                     ui.add_space(20.0);
                     return;

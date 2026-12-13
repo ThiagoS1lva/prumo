@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 
 use super::snapshot::QuotaProjection;
-use super::{card, fmt, seg_group};
+use super::{card, fmt};
 use crate::i18n::Language;
 use crate::model::{Provider, Thread};
 use crate::pace::Projection;
@@ -178,7 +178,7 @@ pub fn breakdown_card(ui: &mut Ui, tab: &mut Dimension, groups: &[(String, Sum)]
         ui.horizontal(|ui| {
             card_title(ui, lang.t("Onde foi o gasto", "Where usage went"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                seg_group(ui, |ui| {
+                style::seg_group(ui, |ui| {
                     for (d, label) in [
                         (Dimension::Provider, lang.t("Agente", "Agent")),
                         (Dimension::Model, lang.t("Modelo", "Model")),
