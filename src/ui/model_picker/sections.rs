@@ -271,12 +271,13 @@ pub(super) fn build_entries(
                 entry.label = origin(&entry.label, entry.value.as_deref());
             }
         }
-        all.retain(|e| {
-            e.label.to_lowercase().contains(query)
-                || e.fav_key.to_lowercase().contains(query)
-                || e.provider.label().to_lowercase().contains(query)
-        });
-        return all;
+        let mut scored: Vec<_> = all
+            .into_iter()
+            .filter_map(|e| Some((score(query, &e)?, e)))
+            .collect();
+        // Estável: no empate vale a ordem dos providers e do catálogo.
+        scored.sort_by_key(|(score, _)| *score);
+        return scored.into_iter().map(|(_, e)| e).collect();
     }
 
     match tab {
@@ -324,6 +325,51 @@ pub(super) fn build_entries(
             all
         }
     }
+}
+
+/// Relevância de um modelo na busca (menor vem antes); `None` se algum termo não casa.
+/// Cada termo vale 0 se o nome começa com ele, 1 se uma palavra começa, 2 se o nome contém,
+/// 3 se só o identificador ou o provider contêm e 4 se as letras aparecem em ordem.
+pub(super) fn score(query: &str, e: &PickerEntry) -> Option<u32> {
+    let label = e.label.to_lowercase();
+    let key = e.fav_key.to_lowercase();
+    let provider = e.provider.label().to_lowercase();
+    query.split_whitespace().try_fold(0, |total, term| {
+        let s = if label.starts_with(term) {
+            0
+        } else if label
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w.starts_with(term))
+        {
+            1
+        } else if label.contains(term) {
+            2
+        } else if key.contains(term) || provider.contains(term) {
+            3
+        } else if in_order(term, &label) {
+            4
+        } else {
+            return None;
+        };
+        Some(total + s)
+    })
+}
+
+/// As letras de `term` aparecem em `text` nessa ordem, a primeira no começo de uma palavra
+/// (`"o55"` acha `"opus 5.5"`, mas não `"sonnet 5.5"`).
+fn in_order(term: &str, text: &str) -> bool {
+    let mut letters = term.chars();
+    let Some(first) = letters.next() else {
+        return true;
+    };
+    let rest: Vec<char> = letters.collect();
+    let text: Vec<char> = text.chars().collect();
+    (0..text.len())
+        .filter(|&i| text[i] == first && (i == 0 || !text[i - 1].is_alphanumeric()))
+        .any(|i| {
+            let mut tail = text[i + 1..].iter();
+            rest.iter().all(|c| tail.any(|t| t == c))
+        })
 }
 
 fn origin(label: &str, value: Option<&str>) -> String {

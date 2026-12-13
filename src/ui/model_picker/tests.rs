@@ -227,7 +227,7 @@ fn filtro_mostra_so_o_grupo_escolhido_com_e_sem_busca() {
     );
     assert_eq!(
         with(&l, Provider::Claude, true, "o", &origin),
-        ["opencode:alfa/grande", "opencode:alfa/medio"]
+        ["opencode:alfa/medio", "opencode:alfa/grande"]
     );
     let s = sections::sections(
         Language::PtBr,
@@ -353,4 +353,29 @@ fn recentes_aparecem_em_todos_sem_repetir_favoritos() {
     }
     let s = sections::sections(Language::PtBr, "o", saved, &PickerFilter::All, &b);
     assert_eq!(s.len(), 1);
+}
+
+#[test]
+fn busca_ordena_por_relevancia_e_aceita_letras_em_ordem() {
+    let mut l = lists();
+    l.claude = vec![
+        opt(Some("sonnet"), "Sonnet 5.5"),
+        opt(Some("opus"), "Opus 5.5"),
+        opt(Some("fable"), "Fable Opus Mini"),
+    ];
+    l.agy = vec![opt(Some("neon"), "Gemini Neon")];
+    let b = body(&l, Provider::Claude, true);
+    let keys = |q: &str| -> Vec<String> {
+        let s = sections::sections(Language::PtBr, q, Saved::default(), &PickerFilter::All, &b);
+        s[0].entries.iter().map(|e| e.fav_key.clone()).collect()
+    };
+    // Começo do nome, começo de palavra e, por fim, as letras em ordem.
+    assert_eq!(keys("opus"), ["claude:opus", "claude:fable"]);
+    assert_eq!(keys("o55"), ["claude:opus"]);
+    // Várias palavras: todas precisam casar.
+    assert_eq!(keys("opus mini"), ["claude:fable"]);
+    assert!(keys("opus neon").is_empty());
+    // O identificador conta depois do nome: "neon" está no nome, "antigravity" só no provider.
+    assert_eq!(keys("antigravity"), ["antigravity:neon"]);
+    assert_eq!(keys("ne"), ["antigravity:neon", "claude:sonnet"]);
 }
