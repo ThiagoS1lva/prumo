@@ -8,6 +8,7 @@ use eframe::egui::{
 };
 
 mod paint;
+mod sections;
 use crate::app::{Action, PrumoApp};
 use crate::chat::acp::{DEFAULT_AGY_EFFORTS, DEFAULT_AGY_MODELS};
 use crate::chat::session::SelectOption;
@@ -17,12 +18,9 @@ use crate::model::Provider;
 use crate::sources::opencode_api::{Catalog, Model};
 use crate::ui::{style, widgets};
 use paint::{draw_search_icon, model_row, picker_pill_button};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PickerTab {
-    Favorites,
-    Provider(Provider),
-}
+#[cfg(test)]
+use sections::{PickerTab, build_entries};
+use sections::{SectionKind, sections};
 
 /// Chave estável de um modelo nos favoritos (`"claude:opus"`, `"antigravity:gemini-4-neon"`, ...).
 pub fn favorite_key(provider: Provider, model: Option<&str>) -> String {
@@ -45,13 +43,6 @@ pub fn parse_favorite_key(key: &str) -> Option<(Provider, Option<String>)> {
         Some(m.to_string())
     };
     Some((provider, model))
-}
-
-struct PickerEntry {
-    provider: Provider,
-    value: Option<String>,
-    label: String,
-    fav_key: String,
 }
 
 pub(crate) struct PickerContext<'a> {
@@ -255,7 +246,6 @@ impl PrumoApp {
     /// Busca, Favoritos, os modelos de cada provider e o esforço no rodapé.
     fn picker_body(&mut self, ui: &mut Ui, b: PickerBody<'_>) {
         let lang = self.config.language;
-        let fav_title = lang.t("Favoritos", "Favorites");
         ui.add_space(8.0);
         let search_id = ui.make_persistent_id(("picker_search", b.id));
         let search_focused = ui.memory(|m| m.has_focus(search_id));
@@ -284,51 +274,7 @@ impl PrumoApp {
         ui.add_space(4.0);
 
         let query = self.picker_search.trim().to_lowercase();
-        let mut sections = Vec::new();
-        if !query.is_empty() {
-            sections.push((
-                None,
-                String::new(),
-                build_entries(lang, PickerTab::Favorites, &query, &[], &b),
-            ));
-        } else {
-            let favorites = build_entries(
-                lang,
-                PickerTab::Favorites,
-                "",
-                &self.config.favorite_models,
-                &b,
-            );
-            if !favorites.is_empty() {
-                sections.push((None, fav_title.to_owned(), favorites));
-            }
-            for p in Provider::ALL {
-                if b.can_switch_provider || p == b.provider {
-                    let models = build_entries(lang, PickerTab::Provider(p), "", &[], &b);
-                    if p == Provider::Opencode {
-                        let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
-                        for entry in models {
-                            let Some((upstream, _)) =
-                                entry.value.as_deref().and_then(|m| m.split_once('/'))
-                            else {
-                                continue;
-                            };
-                            groups
-                                .entry(format!("OpenCode · {upstream}"))
-                                .or_default()
-                                .push(entry);
-                        }
-                        sections.extend(
-                            groups
-                                .into_iter()
-                                .map(|(name, items)| (Some(p), name, items)),
-                        );
-                    } else {
-                        sections.push((Some(p), p.label().to_owned(), models));
-                    }
-                }
-            }
-        }
+        let sections = sections(lang, &query, &self.config.favorite_models, &b);
 
         egui::ScrollArea::vertical()
             .id_salt(("picker_models", b.id))
@@ -345,7 +291,7 @@ impl PrumoApp {
                         self.retry_opencode_catalog(b.id);
                     }
                 }
-                if b.oc_status.is_none() && sections.iter().all(|(_, _, e)| e.is_empty()) {
+                if b.oc_status.is_none() && sections.iter().all(|s| s.entries.is_empty()) {
                     ui.add_space(20.0);
                     ui.vertical_centered(|ui| {
                         ui.label(
@@ -357,12 +303,12 @@ impl PrumoApp {
                     ui.add_space(20.0);
                     return;
                 }
-                for (logo, title, entries) in &sections {
-                    if !title.is_empty() {
-                        section_header(ui, *logo, title);
+                for section in &sections {
+                    if !section.title.is_empty() {
+                        section_header(ui, section.logo, &section.title);
                     }
-                    let favorites = *title == fav_title;
-                    for entry in entries {
+                    let favorites = section.kind == SectionKind::Favorites;
+                    for entry in &section.entries {
                         let fav_idx = self
                             .config
                             .favorite_models
@@ -476,97 +422,6 @@ fn section_header(ui: &mut Ui, logo: Option<Provider>, title: &str) {
     );
 }
 
-fn build_entries(
-    lang: Language,
-    tab: PickerTab,
-    query: &str,
-    favorites: &[String],
-    b: &PickerBody<'_>,
-) -> Vec<PickerEntry> {
-    let (claude_models, agy_models, codex_models) = (b.claude_models, b.agy_models, b.codex_models);
-    let mut all: Vec<PickerEntry> = Vec::new();
-    let push_list = |list: &[SelectOption], provider: Provider, dst: &mut Vec<PickerEntry>| {
-        for opt in list {
-            dst.push(PickerEntry {
-                provider,
-                fav_key: favorite_key(provider, opt.value.as_deref()),
-                value: opt.value.clone(),
-                label: opt.label.clone(),
-            });
-        }
-    };
-
-    if !query.is_empty() {
-        push_list(claude_models, Provider::Claude, &mut all);
-        push_list(agy_models, Provider::Antigravity, &mut all);
-        push_list(codex_models, Provider::Codex, &mut all);
-        push_list(b.opencode_models, Provider::Opencode, &mut all);
-        for entry in &mut all {
-            if entry.provider == Provider::Opencode {
-                entry.label = origin(&entry.label, entry.value.as_deref());
-            }
-        }
-        all.retain(|e| {
-            e.label.to_lowercase().contains(query)
-                || e.fav_key.to_lowercase().contains(query)
-                || e.provider.label().to_lowercase().contains(query)
-        });
-        return all;
-    }
-
-    match tab {
-        PickerTab::Favorites => {
-            for key in favorites {
-                let Some((p, val)) = parse_favorite_key(key) else {
-                    continue;
-                };
-                let list = match p {
-                    Provider::Claude => claude_models,
-                    Provider::Antigravity => agy_models,
-                    Provider::Opencode if b.opencode_models.iter().any(|o| o.value == val) => {
-                        b.opencode_models
-                    }
-                    Provider::Opencode => continue,
-                    Provider::Codex => codex_models,
-                };
-                let label = list
-                    .iter()
-                    .find(|o| o.value == val)
-                    .map(|o| o.label.clone())
-                    .unwrap_or_else(|| default_model_label(lang, p, val.as_deref()));
-                let label = if p == Provider::Opencode {
-                    origin(&label, val.as_deref())
-                } else {
-                    label
-                };
-                all.push(PickerEntry {
-                    provider: p,
-                    value: val,
-                    label,
-                    fav_key: key.clone(),
-                });
-            }
-            all
-        }
-        PickerTab::Provider(Provider::Claude) => {
-            push_list(claude_models, Provider::Claude, &mut all);
-            all
-        }
-        PickerTab::Provider(Provider::Antigravity) => {
-            push_list(agy_models, Provider::Antigravity, &mut all);
-            all
-        }
-        PickerTab::Provider(Provider::Opencode) => {
-            push_list(b.opencode_models, Provider::Opencode, &mut all);
-            all
-        }
-        PickerTab::Provider(Provider::Codex) => {
-            push_list(codex_models, Provider::Codex, &mut all);
-            all
-        }
-    }
-}
-
 fn claude_default_models(lang: Language) -> Vec<SelectOption> {
     MODELS
         .iter()
@@ -661,13 +516,6 @@ fn default_effort_label(lang: Language, provider: Provider, effort: Option<&str>
         Provider::Codex | Provider::Opencode => effort
             .unwrap_or(i18n::common::default_label(lang))
             .to_string(),
-    }
-}
-
-fn origin(label: &str, value: Option<&str>) -> String {
-    match value.and_then(|v| v.split_once('/')) {
-        Some((p, _)) => format!("{p} · {label}"),
-        _ => label.into(),
     }
 }
 
