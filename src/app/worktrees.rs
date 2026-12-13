@@ -19,6 +19,9 @@ use crate::sources::git::worktrees::{self, Inventory, Worktree};
 use super::PrumoApp;
 
 enum Command {
+    Poll {
+        inspect: bool,
+    },
     List,
     Create {
         branch: String,
@@ -34,11 +37,11 @@ enum Command {
 struct Request {
     project: PathBuf,
     command: Command,
-    inspect: bool,
 }
 
 struct Reply {
     project: PathBuf,
+    background: bool,
     inventory: Result<Inventory, SourceError>,
     blocked: HashMap<String, SourceError>,
     outcome: Option<Result<(), SourceError>>,
@@ -51,6 +54,7 @@ pub(super) struct State {
     inventories: HashMap<PathBuf, Result<Inventory, SourceError>>,
     blocked: HashMap<String, SourceError>,
     pending: HashSet<PathBuf>,
+    polling: HashSet<PathBuf>,
     requested_at: Option<Instant>,
     modal: Option<dialog::Dialog>,
     removing: Option<PathBuf>,
@@ -62,14 +66,11 @@ impl State {
         let (tx, requests) = unbounded::<Request>();
         let (replies, rx) = unbounded();
         std::thread::spawn(move || {
-            for Request {
-                project,
-                command,
-                inspect,
-            } in requests
-            {
+            for Request { project, command } in requests {
+                let background = matches!(command, Command::Poll { .. });
+                let inspect = !matches!(command, Command::Poll { inspect: false });
                 let (outcome, created) = match command {
-                    Command::List => (None, None),
+                    Command::Poll { .. } | Command::List => (None, None),
                     Command::Create { branch, base, path } => (
                         Some(worktrees::create(&project, &branch, &base, &path)),
                         Some(path),
@@ -95,6 +96,7 @@ impl State {
                 if replies
                     .send(Reply {
                         project,
+                        background,
                         inventory,
                         outcome,
                         created,
@@ -113,6 +115,7 @@ impl State {
             inventories: Default::default(),
             blocked: Default::default(),
             pending: Default::default(),
+            polling: Default::default(),
             requested_at: None,
             modal: None,
             removing: None,
@@ -120,8 +123,9 @@ impl State {
         }
     }
 
-    fn request(&mut self, project: PathBuf, command: Command, inspect: bool) -> bool {
-        if self.pending.contains(&project) {
+    fn request(&mut self, project: PathBuf, command: Command) -> bool {
+        let background = matches!(command, Command::Poll { .. });
+        if self.pending.contains(&project) || (background && self.polling.contains(&project)) {
             return false;
         }
         if self
@@ -129,11 +133,14 @@ impl State {
             .send(Request {
                 project: project.clone(),
                 command,
-                inspect,
             })
             .is_ok()
         {
-            self.pending.insert(project);
+            if background {
+                self.polling.insert(project);
+            } else {
+                self.pending.insert(project);
+            }
             true
         } else {
             false
@@ -192,7 +199,16 @@ impl PrumoApp {
     pub(super) fn poll_worktrees(&mut self, ctx: &egui::Context) {
         let mut regroup = false;
         while let Ok(reply) = self.worktrees.rx.try_recv() {
-            self.worktrees.pending.remove(&reply.project);
+            if reply.background {
+                self.worktrees.polling.remove(&reply.project);
+                // O worker serializa as ações. A ação manual já enfileirada trará
+                // um inventário mais recente, com a inspeção do diálogo.
+                if self.worktrees.pending.contains(&reply.project) {
+                    continue;
+                }
+            } else {
+                self.worktrees.pending.remove(&reply.project);
+            }
             if reply.outcome.is_some() {
                 self.worktrees.removing = None;
             }
@@ -249,7 +265,7 @@ impl PrumoApp {
             for project in &self.config.projects {
                 let inspect = modal.as_ref() == Some(&project.path);
                 self.worktrees
-                    .request(project.path.clone(), Command::List, inspect);
+                    .request(project.path.clone(), Command::Poll { inspect });
             }
         }
         ctx.request_repaint_after(period);
@@ -258,7 +274,7 @@ impl PrumoApp {
     pub(super) fn open_worktrees(&mut self, project: PathBuf, draft: Option<String>) {
         self.worktrees.blocked.clear();
         self.worktrees.modal = Some(dialog::Dialog::new(project.clone(), draft));
-        self.worktrees.request(project, Command::List, true);
+        self.worktrees.request(project, Command::List);
     }
 
     pub(super) fn worktree_paths(&self) -> impl Iterator<Item = &PathBuf> {

@@ -146,7 +146,7 @@ impl PrumoApp {
             }
             Some(Choice::Refresh) => {
                 self.worktrees
-                    .request(dialog.project.clone(), Command::List, true);
+                    .request(dialog.project.clone(), Command::List);
             }
             Some(Choice::Create) => {
                 dialog.error = None;
@@ -157,18 +157,16 @@ impl PrumoApp {
                         base: dialog.base.trim().into(),
                         path: PathBuf::from(dialog.path.trim()),
                     },
-                    true,
                 );
             }
             Some(Choice::Remove(tree, common)) => {
                 dialog.error = None;
                 if matches!(dialog.page, Page::Remove(_)) {
                     let path = tree.path.clone();
-                    if self.worktrees.request(
-                        dialog.project.clone(),
-                        Command::Remove { tree, common },
-                        true,
-                    ) {
+                    if self
+                        .worktrees
+                        .request(dialog.project.clone(), Command::Remove { tree, common })
+                    {
                         self.worktrees.removing = Some(path);
                     }
                 } else {

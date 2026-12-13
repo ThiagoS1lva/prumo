@@ -3,6 +3,49 @@ use crate::app::Workers;
 use crate::config::Config;
 use crate::model::Provider;
 
+#[test]
+fn consulta_periodica_nao_bloqueia_dialogo_nem_cancela_atualizacao_manual() {
+    let ctx = egui::Context::default();
+    let base = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let project = base.join("projeto");
+    let mut config = Config::default();
+    config.add_project(&project);
+    let (workers, _updates) = Workers::with_test_updates();
+    let mut app = PrumoApp::with_workers(&ctx, config, base, workers);
+    let (tx, requests) = unbounded();
+    let (replies, rx) = unbounded();
+    app.worktrees.tx = tx;
+    app.worktrees.rx = rx;
+    app.worktrees.modal = Some(dialog::Dialog::new(project.clone(), None));
+
+    app.poll_worktrees(&ctx);
+    assert!(matches!(
+        requests.try_recv().unwrap().command,
+        Command::Poll { inspect: true }
+    ));
+    assert!(!app.worktrees.pending.contains(&project));
+    assert!(app.worktrees.request(project.clone(), Command::List));
+    let reply = |background| Reply {
+        project: project.clone(),
+        background,
+        inventory: Ok(Inventory {
+            common: project.join(".git"),
+            trees: vec![],
+        }),
+        blocked: Default::default(),
+        outcome: None,
+        created: None,
+    };
+    replies.send(reply(true)).unwrap();
+    app.poll_worktrees(&ctx);
+    assert!(app.worktrees.pending.contains(&project));
+    assert!(app.worktrees.inventory(&project).is_none());
+    replies.send(reply(false)).unwrap();
+    app.poll_worktrees(&ctx);
+    assert!(!app.worktrees.pending.contains(&project));
+    assert!(app.worktrees.inventory(&project).is_some());
+}
+
 #[cfg(windows)]
 #[test]
 fn terminal_e_alteracoes_usam_o_diretorio_do_painel_em_foco() {
