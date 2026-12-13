@@ -8,6 +8,7 @@ use eframe::egui::{
 };
 
 mod filter;
+mod nav;
 mod paint;
 mod sections;
 use crate::app::{Action, PrumoApp};
@@ -26,6 +27,13 @@ use sections::{PickerTab, build_entries};
 /// Chave estável de um modelo nos favoritos (`"claude:opus"`, `"antigravity:gemini-4-neon"`, ...).
 pub fn favorite_key(provider: Provider, model: Option<&str>) -> String {
     format!("{}:{}", provider.slug(), model.unwrap_or(""))
+}
+
+/// Onde os testes leem o que o seletor da conversa `id` mostrou (`"linhas"`, `"altura"`,
+/// `"segmentos"`), sem depender do caminho de ids da UI.
+#[cfg(test)]
+pub(crate) fn test_id(id: &str, what: &str) -> egui::Id {
+    egui::Id::NULL.with(("model_picker_teste", id, what))
 }
 
 pub fn parse_favorite_key(key: &str) -> Option<(Provider, Option<String>)> {
@@ -145,14 +153,17 @@ impl PrumoApp {
         let btn = picker_pill_button(ui, provider, &pill_text);
         let open_id = ui.make_persistent_id(("model_picker_open", id));
         let mut open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+        let opening = btn.clicked() || self.open_chat_model_picker.as_deref() == Some(id);
         if btn.clicked() {
             open = !open;
-            self.picker_search.clear();
         }
         if self.open_chat_model_picker.as_deref() == Some(id) {
             self.open_chat_model_picker = None;
             open = true;
+        }
+        if opening {
             self.picker_search.clear();
+            ui.data_mut(|d| d.remove_temp::<(Option<usize>, String)>(open_id.with("hl")));
         }
         if !open {
             ui.data_mut(|d| d.insert_temp(open_id, false));
@@ -202,6 +213,7 @@ impl PrumoApp {
         let last_height = ui.data(|d| d.get_temp::<f32>(height_id).unwrap_or(360.0));
         let pos =
             widgets::anchor_above_centered(btn.rect, Vec2::new(width, last_height), bounds, 6.0);
+        let mut picked = false;
         let area = egui::Area::new(open_id.with("area"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
@@ -209,10 +221,11 @@ impl PrumoApp {
                 style::popover_frame().show(ui, |ui| {
                     ui.set_width(width - 2.0);
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    self.picker_body(
+                    picked = self.picker_body(
                         ui,
                         PickerBody {
                             id,
+                            state_id: open_id,
                             provider,
                             model: &model,
                             effort: &effort,
@@ -237,21 +250,29 @@ impl PrumoApp {
                 && !egui::Popup::is_any_open(ui.ctx())
         });
         let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
-        if outside || esc {
+        if outside || esc || picked {
             open = false;
         }
         ui.data_mut(|d| {
             d.insert_temp(open_id, open);
             d.insert_temp(height_id, rect.height());
+            #[cfg(test)]
+            d.insert_temp(test_id(id, "altura"), rect.height());
         });
     }
 
-    /// Busca, Favoritos, os modelos de cada provider e o esforço no rodapé.
-    fn picker_body(&mut self, ui: &mut Ui, b: PickerBody<'_>) {
+    /// Busca, filtro, Favoritos, Recentes, os modelos de cada provider e o esforço no rodapé.
+    /// Devolve `true` quando o Enter escolheu um modelo (aí o seletor fecha).
+    fn picker_body(&mut self, ui: &mut Ui, b: PickerBody<'_>) -> bool {
         let lang = self.config.language;
         ui.add_space(8.0);
         let search_id = ui.make_persistent_id(("picker_search", b.id));
         let search_focused = ui.memory(|m| m.has_focus(search_id));
+        let keys = if search_focused {
+            nav::read_keys(ui)
+        } else {
+            nav::Keys::default()
+        };
         ui.horizontal(|ui| {
             ui.add_space(12.0);
             draw_search_icon(ui);
@@ -285,6 +306,10 @@ impl PrumoApp {
             self.config.model_picker_filter = f.key();
             filter = f;
         }
+        if let Some(f) = nav::step_filter(&filter::filter_options(&b), &filter, keys.filter) {
+            self.config.model_picker_filter = f.key();
+            filter = f;
+        }
         if !filter::filter_options(&b).is_empty() {
             ui.add_space(8.0);
         }
@@ -297,17 +322,69 @@ impl PrumoApp {
             favorites: &self.config.favorite_models,
             recents: &self.config.recent_models,
         };
+        let full = sections(lang, "", saved, &PickerFilter::All, &b);
         let sections = sections(lang, &query, saved, &filter, &b);
+        let searching = !query.is_empty();
+        let collapsed = if searching {
+            Default::default()
+        } else {
+            nav::collapsed(ui.ctx())
+        };
+        let allowed = |p: Provider| b.can_switch_provider || p == b.provider;
+        let rows = nav::rows(&sections, &collapsed, |e| allowed(e.provider));
+        // Destaque do teclado: volta ao começo quando a busca ou o filtro mudam.
+        let hl_id = b.state_id.with("hl");
+        let sig = format!("{query}|{}", filter.key());
+        let (old, old_sig) = ui
+            .data(|d| d.get_temp::<(Option<usize>, String)>(hl_id))
+            .unwrap_or_default();
+        let start = if old_sig == sig {
+            old
+        } else {
+            searching.then_some(0)
+        };
+        let hl = nav::move_highlight(start, keys.vertical, rows.len());
+        ui.data_mut(|d| d.insert_temp(hl_id, (hl, sig)));
+        let target = hl.and_then(|i| rows.get(i)).copied();
+        let mut picked = false;
+        if keys.enter
+            && let Some((si, ei)) = target
+        {
+            let e = &sections[si].entries[ei];
+            let pick = Action::PickChatModel(b.id.into(), e.provider, e.value.clone());
+            self.actions.push(pick);
+            picked = true;
+        }
+        #[cfg(test)]
+        ui.data_mut(|d| {
+            let listed: Vec<String> = sections
+                .iter()
+                .filter(|s| !nav::collapsible(s) || !collapsed.contains(&s.title))
+                .flat_map(|s| s.entries.iter().map(|e| e.fav_key.clone()))
+                .collect();
+            let hl = target.map(|(si, ei)| sections[si].entries[ei].fav_key.clone());
+            d.insert_temp(test_id(b.id, "linhas"), (listed, hl));
+        });
 
+        // Altura fixa pela vista "Todos": filtrar ou buscar não encolhe o popover (que, ancorado
+        // acima do botão, mudaria de posição) nem deixa a lista presa no tamanho menor.
+        let natural: f32 = full
+            .iter()
+            .map(|s| 30.0 * s.entries.len() as f32 + if s.title.is_empty() { 4.0 } else { 30.0 })
+            .sum::<f32>()
+            + if b.oc_status.is_some() { 50.0 } else { 0.0 };
+        let list_height = natural.clamp(90.0, 300.0);
         egui::ScrollArea::vertical()
             .id_salt(("picker_models", b.id))
-            .max_height(300.0)
-            .auto_shrink([false, true])
+            .min_scrolled_height(list_height)
+            .max_height(list_height)
+            .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.set_min_height(list_height);
                 let shows_oc = matches!(filter, PickerFilter::All)
                     || filter.provider() == Some(Provider::Opencode);
                 if let Some(loading) = b.oc_status.filter(|_| shows_oc) {
-                    section_header(ui, Some(Provider::Opencode), "OpenCode");
+                    section_header(ui, Some(Provider::Opencode), "OpenCode", None);
                     let status = i18n::chat::catalog_status(lang, loading);
                     if ui
                         .add_enabled(!loading, egui::Button::new(status).frame(false))
@@ -334,24 +411,33 @@ impl PrumoApp {
                     ui.add_space(20.0);
                     return;
                 }
-                for section in &sections {
+                for (si, section) in sections.iter().enumerate() {
                     if !section.title.is_empty() {
-                        section_header(ui, section.logo, &section.title);
+                        let fold = (!searching && nav::collapsible(section))
+                            .then(|| (collapsed.contains(&section.title), section.entries.len()));
+                        let header = section_header(ui, section.logo, &section.title, fold);
+                        if fold.is_some() && header.clicked() {
+                            nav::toggle_collapsed(ui.ctx(), &section.title);
+                        }
+                        if fold.is_some_and(|(closed, _)| closed) {
+                            continue;
+                        }
                     }
                     let favorites = section.kind == SectionKind::Favorites;
-                    for entry in &section.entries {
+                    for (ei, entry) in section.entries.iter().enumerate() {
                         let fav_idx = self
                             .config
                             .favorite_models
                             .iter()
                             .position(|k| k == &entry.fav_key);
-                        let allowed = b.can_switch_provider || entry.provider == b.provider;
+                        let allowed = allowed(entry.provider);
+                        let highlighted = target == Some((si, ei));
                         let shortcut = favorites
                             .then_some(fav_idx)
                             .flatten()
                             .filter(|&i| i < 9)
                             .map(|i| format!("Ctrl+{}", i + 1));
-                        let (row_clicked, star_clicked) = model_row(
+                        let (row_clicked, star_clicked, rect) = model_row(
                             ui,
                             lang,
                             entry.provider,
@@ -360,7 +446,11 @@ impl PrumoApp {
                             fav_idx.is_some(),
                             shortcut.as_deref(),
                             allowed,
+                            highlighted,
                         );
+                        if highlighted && keys.vertical != 0 {
+                            ui.scroll_to_rect(rect, None);
+                        }
                         if star_clicked {
                             self.actions
                                 .push(Action::ToggleFavoriteModel(entry.fav_key.clone()));
@@ -378,7 +468,7 @@ impl PrumoApp {
             });
 
         if b.efforts.is_empty() {
-            return;
+            return picked;
         }
         let rect = ui.available_rect_before_wrap();
         ui.painter()
@@ -416,6 +506,7 @@ impl PrumoApp {
             }
         });
         ui.add_space(8.0);
+        picked
     }
 }
 
@@ -423,6 +514,8 @@ const PICKER_WIDTH: f32 = 340.0;
 
 struct PickerBody<'a> {
     id: &'a str,
+    /// Id do popover: guarda o destaque do teclado.
+    state_id: egui::Id,
     provider: Provider,
     model: &'a Option<String>,
     effort: &'a Option<String>,
@@ -435,10 +528,41 @@ struct PickerBody<'a> {
     efforts: &'a [SelectOption],
 }
 
-/// Título de grupo do seletor: logo do provider (ou nada) e o nome em `TEXT_MUTED`.
-fn section_header(ui: &mut Ui, logo: Option<Provider>, title: &str) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::hover());
+/// Título de grupo do seletor: logo do provider (ou nada) e o nome em `TEXT_MUTED`. Nos grupos
+/// recolhíveis (`fold` = recolhido, quantidade), uma seta à esquerda e a quantidade à direita
+/// quando recolhido; o clique no título alterna.
+fn section_header(
+    ui: &mut Ui,
+    logo: Option<Provider>,
+    title: &str,
+    fold: Option<(bool, usize)>,
+) -> Response {
+    let sense = if fold.is_some() {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), sense);
     let mut x = rect.left() + 14.0;
+    if let Some((closed, count)) = fold {
+        let icon = if closed {
+            widgets::SolarIcon::ArrowRight
+        } else {
+            widgets::SolarIcon::ArrowDown
+        };
+        let r = Rect::from_center_size(pos2(x + 4.0, rect.center().y + 2.0), Vec2::splat(11.0));
+        widgets::paint_solar_icon(ui, icon, r, style::TEXT_MUTED);
+        x += 14.0;
+        if closed {
+            ui.painter().text(
+                pos2(rect.right() - 16.0, rect.center().y + 2.0),
+                Align2::RIGHT_CENTER,
+                count.to_string(),
+                FontId::proportional(11.0),
+                style::TEXT_MUTED,
+            );
+        }
+    }
     if let Some(p) = logo {
         let icon = Rect::from_center_size(pos2(x + 6.0, rect.center().y + 2.0), Vec2::splat(12.0));
         widgets::paint_logo(ui, p, icon);
@@ -451,6 +575,11 @@ fn section_header(ui: &mut Ui, logo: Option<Provider>, title: &str) {
         FontId::proportional(11.5),
         style::TEXT_MUTED,
     );
+    if fold.is_some() {
+        resp.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        resp
+    }
 }
 
 fn claude_default_models(lang: Language) -> Vec<SelectOption> {

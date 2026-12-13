@@ -30,6 +30,8 @@ pub(super) fn filter_row(
         return None;
     }
     let mut chosen = None;
+    #[cfg(test)]
+    let mut rects = Vec::new();
     ui.horizontal(|ui| {
         ui.add_space(10.0);
         style::seg_group(ui, |ui| {
@@ -44,6 +46,8 @@ pub(super) fn filter_row(
                 let searching = !query.is_empty();
                 let resp = filter_segment(ui, f, lang, active, searching.then_some(n));
                 let resp = resp.on_hover_text(format!("{} · {n}", filter_name(lang, f)));
+                #[cfg(test)]
+                rects.push((f.key(), resp.rect));
                 if resp.clicked() {
                     chosen = Some(f.clone());
                 }
@@ -87,6 +91,8 @@ pub(super) fn filter_row(
             });
         }
     });
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(super::test_id(b.id, "segmentos"), rects));
     chosen
 }
 

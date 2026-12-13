@@ -194,7 +194,8 @@ Regras:
   - Favoritos, com atalho `Ctrl+1..9`;
   - Recentes: os 3 últimos modelos usados que não estão nos Favoritos, só no filtro "Todos" e sem busca;
   - grupos por provider (o outro provider fica desabilitado, com a nota "Troca de provider disponível em conversas novas"). Clicar no título recolhe ou abre o grupo (seta à esquerda), e o estado fica guardado enquanto o app estiver aberto. A busca mostra todos os grupos, inclusive os recolhidos;
-  - teclado: com o foco na busca, ↑↓ movem o destaque (a lista rola até a linha), Enter escolhe, Alt+←/→ trocam o filtro e Esc fecha. A dica "↑↓ Enter · Alt+←→" aparece à direita do filtro;
+  - teclado: com o foco na busca, ↑↓ movem o destaque (a lista rola até a linha; com busca, o primeiro resultado já vem destacado), Enter escolhe e fecha (o clique não fecha, para escolher o esforço em seguida), Alt+←/→ trocam o filtro e Esc fecha. A dica "↑↓ Enter · Alt+←→" aparece à direita do filtro;
+  - a lista tem a altura da vista "Todos" (até 300 px) enquanto o seletor está aberto: filtrar ou buscar não muda o tamanho nem a posição do popover;
   - Esforço em segmentado no rodapé.
 - **Menu `/`:** popover de 380 px **alinhado à borda esquerda do campo de mensagem e logo acima dele**. Cada linha tem o comando em mono, a descrição e a pílula "Skill" quando for o caso. ↑↓ e Enter navegam.
 - **Menu `@`:** popover com a mesma âncora e estilo do menu `/`, acionado por `@` (ignorando emails) para mencionar arquivos do projeto. Cada linha mostra o nome do arquivo em mono (`TEXT_PRIMARY`) e a pasta relativa em `TEXT_MUTED`, ranqueados por nome/caminho e arquivos alterados no Git. ↑↓, Tab, Enter e Esc navegam/dispensam.

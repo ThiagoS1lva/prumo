@@ -43,7 +43,8 @@ pub(super) fn picker_pill_button(ui: &mut Ui, provider: Provider, text: &str) ->
     resp
 }
 
-/// Linha de modelo: `[logo] Nome [✓]` à esquerda e `[Ctrl+N] [★]` à direita.
+/// Linha de modelo: `[logo] Nome [✓]` à esquerda e `[Ctrl+N] [★]` à direita. Devolve os
+/// cliques (linha, estrela) e o retângulo, para rolar até a linha destacada pelo teclado.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn model_row(
     ui: &mut Ui,
@@ -54,7 +55,8 @@ pub(super) fn model_row(
     favorited: bool,
     shortcut: Option<&str>,
     allowed: bool,
-) -> (bool, bool) {
+    highlighted: bool,
+) -> (bool, bool, Rect) {
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), Sense::click());
     let star_rect = Rect::from_center_size(
@@ -71,7 +73,7 @@ pub(super) fn model_row(
 
     let hover_t = ui.ctx().animate_bool_with_time(
         ui.make_persistent_id(("model_row_hover", provider, label)),
-        row_hovered && allowed,
+        row_hovered && allowed || highlighted,
         0.12,
     );
     if ui.is_rect_visible(rect) {
@@ -158,7 +160,7 @@ pub(super) fn model_row(
     let clicked = resp.clicked();
     let star_clicked = clicked && star_hovered;
     let row_clicked = clicked && !star_hovered;
-    (row_clicked, star_clicked)
+    (row_clicked, star_clicked, rect)
 }
 
 pub(super) fn draw_search_icon(ui: &mut Ui) {

@@ -16,6 +16,7 @@ fn opencode_favoritos_busca_e_variantes() {
     }];
     let mut body = PickerBody {
         id: "teste",
+        state_id: egui::Id::NULL,
         provider: Provider::Opencode,
         model: &None,
         effort: &None,
@@ -83,6 +84,7 @@ fn lists() -> Lists {
 fn body<'a>(l: &'a Lists, provider: Provider, can_switch: bool) -> PickerBody<'a> {
     PickerBody {
         id: "teste",
+        state_id: egui::Id::NULL,
         provider,
         model: &None,
         effort: &None,
@@ -378,4 +380,45 @@ fn busca_ordena_por_relevancia_e_aceita_letras_em_ordem() {
     // O identificador conta depois do nome: "neon" está no nome, "antigravity" só no provider.
     assert_eq!(keys("antigravity"), ["antigravity:neon"]);
     assert_eq!(keys("ne"), ["antigravity:neon", "claude:sonnet"]);
+}
+
+#[test]
+fn teclado_percorre_linhas_visiveis_e_filtros_em_volta() {
+    let opts = [
+        PickerFilter::All,
+        PickerFilter::Favorites,
+        PickerFilter::Provider(Provider::Claude),
+        PickerFilter::Provider(Provider::Opencode),
+    ];
+    let step = |f: &PickerFilter, s| nav::step_filter(&opts, f, s);
+    assert_eq!(step(&PickerFilter::All, -1), Some(opts[3].clone()));
+    assert_eq!(step(&opts[3], 1), Some(PickerFilter::All));
+    assert_eq!(
+        step(&PickerFilter::Origin("alfa".into()), -1),
+        Some(opts[2].clone())
+    );
+    assert_eq!(step(&PickerFilter::All, 0), None);
+    assert_eq!(nav::step_filter(&[], &PickerFilter::All, 1), None);
+
+    assert_eq!(nav::move_highlight(None, 1, 3), Some(0));
+    assert_eq!(nav::move_highlight(None, -1, 3), Some(2));
+    assert_eq!(nav::move_highlight(Some(2), 1, 3), Some(2));
+    assert_eq!(nav::move_highlight(Some(0), -1, 3), Some(0));
+    assert_eq!(nav::move_highlight(Some(5), 0, 3), Some(2));
+    assert_eq!(nav::move_highlight(Some(1), 1, 0), None);
+
+    let l = lists();
+    let b = body(&l, Provider::Claude, false);
+    let favs = ["codex:luna".to_string()];
+    let saved = Saved {
+        favorites: &favs,
+        recents: &[],
+    };
+    let s = sections::sections(Language::PtBr, "", saved, &PickerFilter::All, &b);
+    // Conversa iniciada: o favorito do Codex aparece, mas o teclado pula (não dá para escolher).
+    let all = nav::rows(&s, &Default::default(), |e| e.provider == Provider::Claude);
+    assert_eq!(all, [(1, 0), (1, 1), (1, 2)]);
+    let closed = std::collections::BTreeSet::from(["Claude".to_string()]);
+    assert!(nav::rows(&s, &closed, |_| true) == [(0, 0)]);
+    assert!(!nav::collapsible(&s[0]));
 }
