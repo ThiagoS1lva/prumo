@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, Utc};
 
-use crate::i18n::{Language, alerts as i18n_alerts};
+use crate::i18n::{Language, alerts as i18n_alerts, usage as i18n_usage};
 use crate::model::{Provider, ProviderUsage};
 use crate::pace::{self, PaceStatus};
 use crate::sources::github::{GithubSnapshot, ReviewDecision};
@@ -61,13 +61,16 @@ impl AlertTracker {
         let mut alerts = Vec::new();
         for group in &usage.groups {
             for window in group.windows.iter().filter(|w| !w.not_started) {
+                let label = i18n_usage::window_label(lang, &window.label);
                 let name = match &group.name {
-                    Some(g) => format!("{} {g} · {}", provider.label(), window.label),
-                    None => format!("{} · {}", provider.label(), window.label),
+                    Some(g) => format!("{} {g} · {label}", provider.label()),
+                    None => format!("{} · {label}", provider.label()),
                 };
+                // Chave pelo rótulo interno: trocar o idioma não esquece os avisos já dados.
+                let group_name = group.name.as_deref().unwrap_or("");
                 let state = self
                     .windows
-                    .entry(format!("{}|{name}", provider.slug()))
+                    .entry(format!("{}|{group_name}|{}", provider.slug(), window.label))
                     .or_insert(WindowState {
                         resets_at: window.resets_at,
                         ahead_sent: false,
@@ -274,6 +277,16 @@ mod tests {
             t.observe(Provider::Claude, &usage(65.0, 84), now())
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn aviso_em_ingles_traduz_a_janela_e_nao_repete_ao_trocar_idioma() {
+        let mut t = AlertTracker::default();
+        t.observe_for(Language::En, Provider::Claude, &usage(40.0, 84), now());
+        let a = t.observe_for(Language::En, Provider::Claude, &usage(60.0, 84), now());
+        assert_eq!(a[0].title, "Claude · Weekly ahead of pace");
+        let de_novo = t.observe_for(Language::PtBr, Provider::Claude, &usage(61.0, 84), now());
+        assert!(de_novo.is_empty(), "{de_novo:?}");
     }
 
     #[test]

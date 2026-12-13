@@ -25,6 +25,7 @@ pub(crate) mod terminal_panel;
 mod terminal_selection;
 mod titlebar;
 pub mod transcript;
+mod usage_bar;
 pub mod usage_modal;
 mod usage_panel;
 pub(crate) mod widgets;

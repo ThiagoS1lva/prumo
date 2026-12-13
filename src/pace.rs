@@ -19,10 +19,6 @@ pub enum PaceStatus {
 }
 
 impl PaceStatus {
-    pub fn label(self) -> &'static str {
-        self.label_for(Language::PtBr)
-    }
-
     pub fn label_for(self, lang: Language) -> &'static str {
         match self {
             PaceStatus::Ahead => lang.t("Acima do ritmo", "Ahead of pace"),
@@ -122,32 +118,38 @@ pub fn project(window: &UsageWindow, now: DateTime<Utc>) -> Option<Projection> {
 
 /// Previsão em uma linha para os painéis de cota: quando a cota acaba no ritmo médio, ou com
 /// quanto ela chega ao reset. `None` quando `project` não tem base.
-pub fn forecast(window: &UsageWindow, now: DateTime<Utc>) -> Option<String> {
+pub fn forecast(lang: Language, window: &UsageWindow, now: DateTime<Utc>) -> Option<String> {
+    use crate::time_fmt::until_for;
     use chrono::{Datelike, Local};
     let p = project(window, now)?;
     Some(if p.exhausted {
-        format!(
-            "Cota esgotada · reseta em {}",
-            crate::time_fmt::until(p.resets_at, now)
-        )
+        let until = until_for(lang, p.resets_at, now);
+        match lang {
+            Language::PtBr => format!("Cota esgotada · reseta em {until}"),
+            Language::En => format!("Quota used up · resets in {until}"),
+        }
     } else if let Some(at) = p.exhausts_at {
         let local = at.with_timezone(&Local).naive_local();
         let day = match local.weekday() {
-            chrono::Weekday::Mon => "Seg",
-            chrono::Weekday::Tue => "Ter",
-            chrono::Weekday::Wed => "Qua",
-            chrono::Weekday::Thu => "Qui",
-            chrono::Weekday::Fri => "Sex",
-            chrono::Weekday::Sat => "Sáb",
-            chrono::Weekday::Sun => "Dom",
+            chrono::Weekday::Mon => lang.t("Seg", "Mon"),
+            chrono::Weekday::Tue => lang.t("Ter", "Tue"),
+            chrono::Weekday::Wed => lang.t("Qua", "Wed"),
+            chrono::Weekday::Thu => lang.t("Qui", "Thu"),
+            chrono::Weekday::Fri => lang.t("Sex", "Fri"),
+            chrono::Weekday::Sat => lang.t("Sáb", "Sat"),
+            chrono::Weekday::Sun => lang.t("Dom", "Sun"),
         };
-        format!(
-            "Acaba {day} {} · {} antes do reset",
-            local.format("%H:%M"),
-            crate::time_fmt::until(p.resets_at, at)
-        )
+        let time = local.format("%H:%M");
+        let before = until_for(lang, p.resets_at, at);
+        match lang {
+            Language::PtBr => format!("Acaba {day} {time} · {before} antes do reset"),
+            Language::En => format!("Runs out {day} {time} · {before} before reset"),
+        }
     } else {
-        format!("Chega ao reset com ~{:.0}%", p.at_reset_percent)
+        match lang {
+            Language::PtBr => format!("Chega ao reset com ~{:.0}%", p.at_reset_percent),
+            Language::En => format!("Reaches reset at ~{:.0}%", p.at_reset_percent),
+        }
     })
 }
 
@@ -196,14 +198,31 @@ mod tests {
     #[test]
     fn previsao_resumida_cobre_os_tres_casos() {
         let t = now();
-        let acaba = forecast(&weekly(71.0, Duration::days(3)), t).unwrap();
+        let pt = Language::PtBr;
+        let acaba = forecast(pt, &weekly(71.0, Duration::days(3)), t).unwrap();
         assert!(acaba.starts_with("Acaba "), "{acaba}");
         assert!(acaba.ends_with("antes do reset"), "{acaba}");
-        let folga = forecast(&weekly(30.0, Duration::days(3)), t).unwrap();
+        let folga = forecast(pt, &weekly(30.0, Duration::days(3)), t).unwrap();
         assert_eq!(folga, "Chega ao reset com ~52%");
-        let esgotada = forecast(&weekly(100.0, Duration::days(3)), t).unwrap();
+        let esgotada = forecast(pt, &weekly(100.0, Duration::days(3)), t).unwrap();
         assert!(esgotada.starts_with("Cota esgotada"), "{esgotada}");
-        assert_eq!(forecast(&weekly(0.0, Duration::days(3)), t), None);
+        assert_eq!(forecast(pt, &weekly(0.0, Duration::days(3)), t), None);
+    }
+
+    #[test]
+    fn previsao_em_ingles() {
+        let t = now();
+        let en = Language::En;
+        let acaba = forecast(en, &weekly(71.0, Duration::days(3)), t).unwrap();
+        assert!(acaba.starts_with("Runs out "), "{acaba}");
+        assert!(acaba.ends_with("before reset"), "{acaba}");
+        let folga = forecast(en, &weekly(30.0, Duration::days(3)), t).unwrap();
+        assert_eq!(folga, "Reaches reset at ~52%");
+        let esgotada = forecast(en, &weekly(100.0, Duration::days(3)), t).unwrap();
+        assert!(
+            esgotada.starts_with("Quota used up · resets in 3d"),
+            "{esgotada}"
+        );
     }
 
     #[test]

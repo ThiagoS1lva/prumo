@@ -23,12 +23,7 @@ pub fn compact_since_for(lang: Language, then: DateTime<Utc>, now: DateTime<Utc>
     }
 }
 
-/// Duração até um instante futuro: "2d 17h", "3h 25min", "12min", "menos de 1min".
-pub fn until(target: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    until_for(Language::PtBr, target, now)
-}
-
-/// Duração até um instante futuro no idioma escolhido.
+/// Duração até um instante futuro: "2d 17h", "3h 25min", "12min", "menos de 1min" / "< 1 min".
 pub fn until_for(lang: Language, target: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let mins = (target - now).num_minutes();
     if mins < 1 {
@@ -45,12 +40,6 @@ pub fn until_for(lang: Language, target: DateTime<Utc>, now: DateTime<Utc>) -> S
 }
 
 /// Data e hora local curtas: "04/12 14:00" (PT-BR) ou "12/04 14:00" (EN).
-pub fn short_local(at: DateTime<Utc>) -> String {
-    short_local_for(Language::PtBr, at)
-}
-
-/// Data e hora local curtas no idioma escolhido.
-#[allow(dead_code)]
 pub fn short_local_for(lang: Language, at: DateTime<Utc>) -> String {
     let fmt = lang.t("%d/%m %H:%M", "%m/%d %H:%M");
     at.with_timezone(&Local).format(fmt).to_string()
@@ -89,11 +78,12 @@ mod tests {
 
     #[test]
     fn tempo_ate_o_reset() {
+        let until = |alvo| until_for(Language::PtBr, alvo, now());
         let alvo = now() + Duration::days(2) + Duration::hours(17) + Duration::minutes(3);
-        assert_eq!(until(alvo, now()), "2d 17h");
-        assert_eq!(until(now() + Duration::minutes(205), now()), "3h 25min");
-        assert_eq!(until(now() + Duration::minutes(12), now()), "12min");
-        assert_eq!(until(now() - Duration::minutes(1), now()), "menos de 1min");
+        assert_eq!(until(alvo), "2d 17h");
+        assert_eq!(until(now() + Duration::minutes(205)), "3h 25min");
+        assert_eq!(until(now() + Duration::minutes(12)), "12min");
+        assert_eq!(until(now() - Duration::minutes(1)), "menos de 1min");
     }
 
     #[test]

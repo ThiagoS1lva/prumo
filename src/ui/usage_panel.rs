@@ -152,11 +152,14 @@ impl PrumoApp {
                                                         ),
                                                     }
                                                 });
-                                            widgets::usage_bar(
+                                            crate::ui::usage_bar::usage_bar(
                                                 ui,
-                                                provider,
-                                                account_id,
-                                                group.name.as_deref(),
+                                                lang,
+                                                crate::ui::usage_bar::BarPlace {
+                                                    provider,
+                                                    account: account_id,
+                                                    group: group.name.as_deref(),
+                                                },
                                                 window,
                                                 now,
                                                 extra.as_deref(),

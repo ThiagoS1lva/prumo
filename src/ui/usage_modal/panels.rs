@@ -554,9 +554,13 @@ fn projection_row(ui: &mut Ui, q: &QuotaProjection, now: DateTime<Utc>, lang: La
         let (logo, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
         widgets::paint_logo(ui, q.provider, logo);
         ui.label(
-            RichText::new(format!("{} · {}", q.provider.label(), q.label))
-                .size(12.5)
-                .color(style::TEXT_PRIMARY),
+            RichText::new(format!(
+                "{} · {}",
+                q.provider.label(),
+                crate::i18n::usage::window_label(lang, &q.label)
+            ))
+            .size(12.5)
+            .color(style::TEXT_PRIMARY),
         );
     });
     ui.add_space(6.0);

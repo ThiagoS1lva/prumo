@@ -276,9 +276,10 @@ fn other_tooltip(provider: Provider, view: UsageView<'_>, lang: Language) -> Str
     if let UsageView::Ready(usage) = view {
         for g in &usage.groups {
             for w in &g.windows {
+                let label = crate::i18n::usage::window_label(lang, &w.label);
                 let name = match &g.name {
-                    Some(n) => format!("{n} · {}", w.label),
-                    None => w.label.clone(),
+                    Some(n) => format!("{n} · {label}"),
+                    None => label,
                 };
                 let value = if w.not_started {
                     lang.t("não iniciada", "not started").to_string()
