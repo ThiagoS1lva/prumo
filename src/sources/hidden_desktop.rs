@@ -9,7 +9,7 @@ use std::ffi::c_void;
 use std::fs::File;
 use std::io::Read;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::FromRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::Path;
 use std::ptr::null_mut;
 use std::sync::OnceLock;
@@ -68,6 +68,14 @@ struct ProcessInformation {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn PeekNamedPipe(
+        pipe: Handle,
+        buffer: *mut c_void,
+        size: u32,
+        read: *mut u32,
+        available: *mut u32,
+        left: *mut u32,
+    ) -> i32;
     fn CreatePipe(
         read: *mut Handle,
         write: *mut Handle,
@@ -198,6 +206,35 @@ fn close(handle: Handle) {
     }
 }
 
+/// Outro processo iniciado em paralelo pode herdar a escrita e manter o pipe aberto
+/// por toda a sessão. Lê só o que já chegou, sem depender do fim de arquivo.
+fn drain_available(pipe: &mut File, bytes: &mut Vec<u8>) -> std::io::Result<()> {
+    let mut available = 0;
+    // SAFETY: o File mantém o handle vivo e só pedimos a contagem de bytes.
+    let ok = unsafe {
+        PeekNamedPipe(
+            pipe.as_raw_handle(),
+            null_mut(),
+            0,
+            null_mut(),
+            &mut available,
+            null_mut(),
+        )
+    };
+    if ok == 0 {
+        let err = std::io::Error::last_os_error();
+        if err.kind() == std::io::ErrorKind::BrokenPipe {
+            return Ok(());
+        }
+        return Err(err);
+    }
+    // Somos o único leitor desta ponta.
+    if available > 0 {
+        pipe.take(u64::from(available)).read_to_end(bytes)?;
+    }
+    Ok(())
+}
+
 /// `None` quando não deu para criar a desktop ou o processo: quem chama cai no caminho normal.
 pub fn run(
     binary: &str,
@@ -306,21 +343,22 @@ pub fn run(
     // SAFETY: handles de leitura próprios; o `File` passa a ser o dono e os fecha.
     let (mut out_file, mut err_file) =
         unsafe { (File::from_raw_handle(out_r), File::from_raw_handle(err_r)) };
-    let out_reader = std::thread::spawn(move || {
-        let mut b = Vec::new();
-        let _ = out_file.read_to_end(&mut b);
-        String::from_utf8_lossy(&b).into_owned()
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut b = Vec::new();
-        let _ = err_file.read_to_end(&mut b);
-        String::from_utf8_lossy(&b).into_owned()
-    });
-
+    let (mut out, mut err) = (Vec::new(), Vec::new());
     let started = Instant::now();
     loop {
         // SAFETY: handle de processo válido até o `close` abaixo.
-        if unsafe { WaitForSingleObject(info.process, 50) } != WAIT_TIMEOUT {
+        let status = unsafe { WaitForSingleObject(info.process, 10) };
+        // A última leitura precisa acontecer depois de observar a saída do filho.
+        if let Err(e) = drain_available(&mut out_file, &mut out)
+            .and_then(|_| drain_available(&mut err_file, &mut err))
+        {
+            if status == WAIT_TIMEOUT {
+                super::probe::kill_tree_pid(info.pid);
+            }
+            close(info.process);
+            return Some(Err(SpawnError::Other(e.to_string())));
+        }
+        if status != WAIT_TIMEOUT {
             break;
         }
         if started.elapsed() > timeout {
@@ -333,8 +371,8 @@ pub fn run(
     // SAFETY: processo já terminou; `code` é uma variável local.
     let got_code = unsafe { GetExitCodeProcess(info.process, &mut code) } != 0;
     close(info.process);
-    let stdout = out_reader.join().unwrap_or_default();
-    let stderr = err_reader.join().unwrap_or_default();
+    let stdout = String::from_utf8_lossy(&out).into_owned();
+    let stderr = String::from_utf8_lossy(&err).into_owned();
     let code = got_code.then_some(code as i32);
     Some(Ok(ProbeOutput {
         code,
@@ -387,6 +425,45 @@ mod tests {
         .expect("desktop e processo criados")
         .unwrap();
         assert_eq!(out.stdout.trim(), "valor-exemplo");
+    }
+
+    #[test]
+    fn drena_as_duas_saidas_maiores_que_o_pipe() {
+        let out = run(
+            "cmd",
+            &[
+                "/d",
+                "/c",
+                "for /L %i in (1,1,1500) do @(echo linha%i & echo erro%i 1>&2)",
+            ],
+            &std::env::temp_dir(),
+            &[],
+            Duration::from_secs(10),
+        )
+        .expect("processo criado")
+        .unwrap();
+        assert_eq!(out.stdout.lines().count(), 1500);
+        assert_eq!(out.stderr.lines().count(), 1500);
+    }
+
+    #[test]
+    fn entrega_saida_mesmo_com_neto_segurando_os_pipes() {
+        let started = Instant::now();
+        let out = run(
+            "cmd",
+            &[
+                "/d",
+                "/c",
+                "start /b ping -n 7 127.0.0.1 >nul & echo pronto",
+            ],
+            &std::env::temp_dir(),
+            &[],
+            Duration::from_secs(3),
+        )
+        .expect("processo criado")
+        .unwrap();
+        assert_eq!(out.stdout.trim(), "pronto");
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 
     #[test]

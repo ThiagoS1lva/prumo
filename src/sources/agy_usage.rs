@@ -150,6 +150,13 @@ mod tests {
     const FIXTURE: &str = include_str!("../../tests/fixtures/usage/agy-usage.json");
 
     #[test]
+    #[ignore = "consulta a cota da conta padrão pelo agy instalado"]
+    fn dados_reais_cota_agy() {
+        let usage = fetch(&crate::config::probe_dir()).unwrap_or_else(|e| panic!("{}", e.message));
+        assert!(!usage.groups.is_empty());
+    }
+
+    #[test]
     fn fixture_real_tem_dois_grupos_com_sessao_e_semanal() {
         let usage = parse(FIXTURE).unwrap();
         assert_eq!(usage.groups.len(), 2);
