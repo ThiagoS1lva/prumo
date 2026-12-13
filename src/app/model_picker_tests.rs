@@ -198,3 +198,36 @@ fn seletor_filtra_por_clique_e_teclado_e_escolhe_com_enter() {
             .is_none()
     );
 }
+
+#[test]
+fn seletor_abre_e_fecha_sem_panico() {
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx);
+    let id = app.new_chat(
+        Provider::Claude,
+        std::path::PathBuf::from("C:/projeto-exemplo"),
+    );
+    app.workspace.focused_mut().conversation = Some((Provider::Claude, id.clone()));
+    for fechar in [
+        key(egui::Key::Escape, egui::Modifiers::NONE),
+        [true, false]
+            .map(|pressed| egui::Event::PointerButton {
+                pos: egui::pos2(5.0, 5.0),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .to_vec(),
+    ] {
+        app.open_chat_model_picker = Some(id.clone());
+        frame(&ctx, &mut app, vec![]);
+        frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(egui::pos2(5.0, 5.0))],
+        );
+        frame(&ctx, &mut app, fechar);
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![]);
+    }
+}

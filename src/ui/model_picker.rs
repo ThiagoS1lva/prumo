@@ -241,14 +241,16 @@ impl PrumoApp {
                 });
             });
         let rect = area.response.rect;
-        let outside = ui.input(|i| {
-            i.pointer.any_pressed()
-                && i.pointer
-                    .interact_pos()
-                    .is_some_and(|p| !rect.contains(p) && !btn.rect.contains(p))
-                // O menu de origens abre fora do popover: o clique nele não fecha o seletor.
-                && !egui::Popup::is_any_open(ui.ctx())
-        });
+        // O menu de origens abre fora do popover: o clique nele não fecha o seletor. Lido fora
+        // do `ui.input`, que já trava o contexto (consultar a memória lá dentro é deadlock).
+        let popup_open = egui::Popup::is_any_open(ui.ctx());
+        let outside = !popup_open
+            && ui.input(|i| {
+                i.pointer.any_pressed()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| !rect.contains(p) && !btn.rect.contains(p))
+            });
         let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
         if outside || esc || picked {
             open = false;
