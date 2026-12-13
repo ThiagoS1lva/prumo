@@ -107,6 +107,8 @@ mod tests {
             app.opencode_account.feedback,
             Some(("não concluído".into(), true))
         );
+        // O login é simulado e não exige o CLI instalado na máquina de teste.
+        app.opencode_executable = Some(std::env::current_exe().unwrap());
         let a = app.new_chat(Provider::Opencode, std::env::temp_dir());
         app.chats.get_mut(&a).unwrap().error = Some("Authentication required".into());
         app.chats.get_mut(&a).unwrap().auth_login = true;
