@@ -20,6 +20,7 @@ pub(super) struct PickerEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SectionKind {
     Favorites,
+    Recents,
     Provider,
     Results,
 }
@@ -131,18 +132,32 @@ pub(super) fn effective_filter(saved: &PickerFilter, b: &PickerBody<'_>) -> Pick
     }
 }
 
+/// Favoritos e recentes guardados na config (chaves de `favorite_key`).
+#[derive(Clone, Copy, Default)]
+pub(super) struct Saved<'a> {
+    pub favorites: &'a [String],
+    pub recents: &'a [String],
+}
+
+/// Quantos recentes aparecem (os que não estão nos Favoritos).
+const RECENTS: usize = 3;
+
 /// Quantos modelos cada filtro mostra (com a busca, quantos resultados): o que vai no
-/// segmento e na dica. Em "Todos" os favoritos não contam duas vezes.
+/// segmento e na dica. Em "Todos" os favoritos e recentes não contam duas vezes.
 pub(super) fn count(
     lang: Language,
     query: &str,
-    favorites: &[String],
+    saved: Saved<'_>,
     filter: &PickerFilter,
     b: &PickerBody<'_>,
 ) -> usize {
-    sections(lang, query, favorites, filter, b)
+    sections(lang, query, saved, filter, b)
         .iter()
-        .filter(|s| s.kind != SectionKind::Favorites || *filter == PickerFilter::Favorites)
+        .filter(|s| match s.kind {
+            SectionKind::Favorites => *filter == PickerFilter::Favorites,
+            SectionKind::Recents => false,
+            _ => true,
+        })
         .map(|s| s.entries.len())
         .sum()
 }
@@ -151,10 +166,11 @@ pub(super) fn count(
 pub(super) fn sections(
     lang: Language,
     query: &str,
-    favorites: &[String],
+    saved: Saved<'_>,
     filter: &PickerFilter,
     b: &PickerBody<'_>,
 ) -> Vec<Section> {
+    let favorites = saved.favorites;
     if !query.is_empty() {
         let mut entries = build_entries(lang, PickerTab::Favorites, query, &[], b);
         entries.retain(|e| filter.accepts(e, favorites));
@@ -174,6 +190,19 @@ pub(super) fn sections(
             title: lang.t("Favoritos", "Favorites").to_owned(),
             entries: favs,
         });
+    }
+    if *filter == PickerFilter::All {
+        let mut recents = build_entries(lang, PickerTab::Favorites, "", saved.recents, b);
+        recents.retain(|e| !favorites.contains(&e.fav_key));
+        recents.truncate(RECENTS);
+        if !recents.is_empty() {
+            out.push(Section {
+                kind: SectionKind::Recents,
+                logo: None,
+                title: lang.t("Recentes", "Recent").to_owned(),
+                entries: recents,
+            });
+        }
     }
     for p in Provider::ALL {
         if !b.can_switch_provider && p != b.provider || !filter.shows(p) {

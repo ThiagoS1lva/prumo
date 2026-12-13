@@ -130,6 +130,9 @@ pub struct Config {
     /// Filtro do seletor de modelos (`PickerFilter::key`: `""`, `"favorites"`, `"claude"`, ...).
     #[serde(default)]
     pub model_picker_filter: String,
+    /// Últimos modelos escolhidos (chaves de favorito), o mais recente primeiro.
+    #[serde(default)]
+    pub recent_models: Vec<String>,
     /// Integração com o GitHub via `gh` (PRs e CI). O Git local fica sempre ligado.
     #[serde(default = "default_true")]
     pub github_enabled: bool,
@@ -269,6 +272,7 @@ impl Default for Config {
             deleted: Vec::new(),
             favorite_models: Vec::new(),
             model_picker_filter: String::new(),
+            recent_models: Vec::new(),
             github_enabled: true,
             github_refresh_minutes: default_github_refresh_minutes(),
             mcp_node_direct: false,
@@ -385,6 +389,13 @@ impl Config {
         } else {
             list.push(key.to_string());
         }
+    }
+
+    /// Põe o modelo no topo dos recentes do seletor, sem repetir, guardando até 8.
+    pub fn remember_model(&mut self, key: String) {
+        self.recent_models.retain(|k| *k != key);
+        self.recent_models.insert(0, key);
+        self.recent_models.truncate(8);
     }
 
     /// Adiciona um projeto, se ainda não existir. Devolve `true` se adicionou.

@@ -110,7 +110,10 @@ fn secoes_em_conversa_nova_agrupam_por_provider_e_origem() {
     let s = sections::sections(
         Language::PtBr,
         "",
-        &favs,
+        Saved {
+            favorites: &favs,
+            recents: &[],
+        },
         &PickerFilter::All,
         &body(&l, Provider::Claude, true),
     );
@@ -137,7 +140,10 @@ fn secoes_em_conversa_iniciada_mostram_so_o_provider_atual() {
     let s = sections::sections(
         Language::PtBr,
         "",
-        &favs,
+        Saved {
+            favorites: &favs,
+            recents: &[],
+        },
         &PickerFilter::All,
         &body(&l, Provider::Claude, false),
     );
@@ -145,7 +151,7 @@ fn secoes_em_conversa_iniciada_mostram_so_o_provider_atual() {
     let s = sections::sections(
         Language::En,
         "",
-        &[],
+        Saved::default(),
         &PickerFilter::All,
         &body(&l, Provider::Opencode, false),
     );
@@ -158,7 +164,7 @@ fn busca_junta_os_resultados_numa_secao_sem_titulo() {
     let s = sections::sections(
         Language::PtBr,
         "alfa",
-        &[],
+        Saved::default(),
         &PickerFilter::All,
         &body(&l, Provider::Claude, true),
     );
@@ -183,7 +189,10 @@ fn with(
     let s = sections::sections(
         Language::PtBr,
         query,
-        &favs,
+        Saved {
+            favorites: &favs,
+            recents: &[],
+        },
         f,
         &body(l, provider, can_switch),
     );
@@ -223,7 +232,7 @@ fn filtro_mostra_so_o_grupo_escolhido_com_e_sem_busca() {
     let s = sections::sections(
         Language::PtBr,
         "",
-        &[],
+        Saved::default(),
         &origin,
         &body(&l, Provider::Claude, true),
     );
@@ -270,10 +279,78 @@ fn contagem_por_filtro_nao_repete_favoritos_em_todos() {
     let l = lists();
     let b = body(&l, Provider::Claude, true);
     let favs = ["claude:haiku".to_string()];
-    let n = |q: &str, f: &PickerFilter| sections::count(Language::PtBr, q, &favs, f, &b);
+    let n = |q: &str, f: &PickerFilter| {
+        sections::count(
+            Language::PtBr,
+            q,
+            Saved {
+                favorites: &favs,
+                recents: &[],
+            },
+            f,
+            &b,
+        )
+    };
     assert_eq!(n("", &PickerFilter::All), 10);
     assert_eq!(n("", &PickerFilter::Favorites), 1);
     assert_eq!(n("", &PickerFilter::Provider(Provider::Opencode)), 3);
     assert_eq!(n("alfa", &PickerFilter::All), 2);
     assert_eq!(n("alfa", &PickerFilter::Provider(Provider::Claude)), 0);
+}
+
+#[test]
+fn recentes_aparecem_em_todos_sem_repetir_favoritos() {
+    let l = lists();
+    let mut config = crate::config::Config::default();
+    for key in [
+        "claude:opus",
+        "codex:luna",
+        "claude:haiku",
+        "antigravity:neon",
+        "claude:opus",
+    ] {
+        config.remember_model(key.into());
+    }
+    assert_eq!(
+        config.recent_models,
+        [
+            "claude:opus",
+            "antigravity:neon",
+            "claude:haiku",
+            "codex:luna"
+        ]
+    );
+    for n in 0..10 {
+        config.remember_model(format!("claude:m{n}"));
+    }
+    assert_eq!(config.recent_models.len(), 8);
+    let recents = [
+        "claude:opus",
+        "antigravity:neon",
+        "claude:haiku",
+        "codex:luna",
+    ]
+    .map(String::from);
+    let favorites = ["claude:haiku".to_string()];
+    let saved = Saved {
+        favorites: &favorites,
+        recents: &recents,
+    };
+    let b = body(&l, Provider::Claude, true);
+    let s = sections::sections(Language::PtBr, "", saved, &PickerFilter::All, &b);
+    assert_eq!(titles(&s)[..3], ["Favoritos", "Recentes", "Claude"]);
+    let keys: Vec<_> = s[1].entries.iter().map(|e| e.fav_key.as_str()).collect();
+    assert_eq!(keys, ["claude:opus", "antigravity:neon", "codex:luna"]);
+    assert_eq!(s[1].kind, SectionKind::Recents);
+    let n = sections::count(Language::PtBr, "", saved, &PickerFilter::All, &b);
+    assert_eq!(n, 10);
+    for f in [
+        PickerFilter::Favorites,
+        PickerFilter::Provider(Provider::Claude),
+    ] {
+        let s = sections::sections(Language::PtBr, "", saved, &f, &b);
+        assert!(s.iter().all(|s| s.kind != SectionKind::Recents));
+    }
+    let s = sections::sections(Language::PtBr, "o", saved, &PickerFilter::All, &b);
+    assert_eq!(s.len(), 1);
 }

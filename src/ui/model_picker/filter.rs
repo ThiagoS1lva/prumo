@@ -2,7 +2,7 @@
 //! logo de cada provider, a quantidade na dica (e no segmento durante a busca), o menu de
 //! origens do OpenCode e a dica de teclado à direita.
 
-use super::sections::{PickerFilter, available_providers, count, origins};
+use super::sections::{PickerFilter, Saved, available_providers, count, origins};
 use super::*;
 
 /// Segmentos na ordem de desenho (e de Alt+←/→); vazio quando a faixa não aparece.
@@ -22,7 +22,7 @@ pub(super) fn filter_row(
     lang: Language,
     b: &PickerBody<'_>,
     query: &str,
-    favorites: &[String],
+    saved: Saved<'_>,
     current: &PickerFilter,
 ) -> Option<PickerFilter> {
     let options = filter_options(b);
@@ -34,7 +34,7 @@ pub(super) fn filter_row(
         ui.add_space(10.0);
         style::seg_group(ui, |ui| {
             for f in &options {
-                let n = count(lang, query, favorites, f, b);
+                let n = count(lang, query, saved, f, b);
                 let active = match f {
                     PickerFilter::Provider(Provider::Opencode) => {
                         current.provider() == Some(Provider::Opencode)

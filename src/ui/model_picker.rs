@@ -19,7 +19,7 @@ use crate::model::Provider;
 use crate::sources::opencode_api::{Catalog, Model};
 use crate::ui::{style, widgets};
 use paint::{draw_search_icon, model_row, picker_pill_button};
-use sections::{PickerFilter, SectionKind, effective_filter, sections};
+use sections::{PickerFilter, Saved, SectionKind, effective_filter, sections};
 #[cfg(test)]
 use sections::{PickerTab, build_entries};
 
@@ -277,8 +277,11 @@ impl PrumoApp {
             &PickerFilter::from_key(&self.config.model_picker_filter),
             &b,
         );
-        let favorites = &self.config.favorite_models;
-        if let Some(f) = filter::filter_row(ui, lang, &b, &query, favorites, &filter) {
+        let saved = Saved {
+            favorites: &self.config.favorite_models,
+            recents: &self.config.recent_models,
+        };
+        if let Some(f) = filter::filter_row(ui, lang, &b, &query, saved, &filter) {
             self.config.model_picker_filter = f.key();
             filter = f;
         }
@@ -290,7 +293,11 @@ impl PrumoApp {
             .hline(rect.x_range(), rect.top(), Stroke::new(1.0, style::BORDER));
         ui.add_space(4.0);
 
-        let sections = sections(lang, &query, &self.config.favorite_models, &filter, &b);
+        let saved = Saved {
+            favorites: &self.config.favorite_models,
+            recents: &self.config.recent_models,
+        };
+        let sections = sections(lang, &query, saved, &filter, &b);
 
         egui::ScrollArea::vertical()
             .id_salt(("picker_models", b.id))

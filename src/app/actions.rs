@@ -364,6 +364,7 @@ impl PrumoApp {
                         chat.effort.clone()
                     };
                     chat.set_model_effort(model.clone(), effort);
+                    let key = crate::ui::model_picker::favorite_key(provider, model.as_deref());
                     match provider {
                         Provider::Claude => self.config.model = model,
                         Provider::Antigravity => self.config.agy_model = model,
@@ -373,6 +374,7 @@ impl PrumoApp {
                         }
                         Provider::Codex => self.config.codex_model = model,
                     }
+                    self.config.remember_model(key);
                     self.save_config();
                 }
                 Action::SendChat(id) => self.send_chat(&id, ctx),

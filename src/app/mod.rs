@@ -7,6 +7,8 @@ mod archived_delete_tests;
 mod chats;
 mod git_sync;
 pub mod mcp_login;
+#[cfg(test)]
+mod model_picker_tests;
 mod opencode_actions;
 mod opencode_catalog;
 mod opencode_threads;
