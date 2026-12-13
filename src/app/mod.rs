@@ -5,6 +5,7 @@ mod agy_actions;
 #[cfg(test)]
 mod archived_delete_tests;
 mod chats;
+mod config_io;
 mod git_sync;
 pub mod mcp_login;
 #[cfg(test)]
@@ -466,14 +467,18 @@ pub struct PrumoApp {
 
 impl PrumoApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let config = Config::load();
+        let (config, load_problem) = Config::load();
         let probe_dir = crate::config::probe_dir();
         let workers = Workers::start(cc.egui_ctx.clone(), &config, probe_dir.clone());
         crate::sources::mcp::set_node_direct_enabled(config.mcp_node_direct);
         crate::mcp_hub::set_enabled(config.mcp_shared);
         crate::mcp_hub::set_exclusive(config.mcp_exclusive.clone());
         crate::mcp_hub::set_global(config.mcp_global.clone());
-        Self::with_workers(&cc.egui_ctx, config, probe_dir, workers)
+        let mut app = Self::with_workers(&cc.egui_ctx, config, probe_dir, workers);
+        if let Some(problem) = load_problem {
+            app.report_config_problem(&problem);
+        }
+        app
     }
 
     pub(super) fn with_workers(
@@ -657,13 +662,6 @@ impl PrumoApp {
             .collect();
         self.suggestions =
             projects::suggestions(&self.config.projects, &ungrouped, &ignored, |p| p.is_dir());
-    }
-
-    pub(super) fn save_config(&mut self) {
-        if let Err(e) = self.config.save() {
-            self.status = Some(format!("Não foi possível salvar a configuração: {e}"));
-        }
-        self.regroup();
     }
 
     /// Forma atual da sidebar: escondida, compacta ou aberta (derivada do `Config`).

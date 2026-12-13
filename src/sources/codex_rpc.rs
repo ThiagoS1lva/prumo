@@ -539,7 +539,7 @@ mod tests {
     #[test]
     #[ignore = "sonda somente de leitura do codex app-server instalado"]
     fn dados_reais_codex() {
-        let config = crate::config::Config::load();
+        let (config, _) = crate::config::Config::load();
         let cwd = std::env::current_dir().unwrap();
         let mut rpc = CodexRpc::spawn(
             config.codex_binary.as_deref(),

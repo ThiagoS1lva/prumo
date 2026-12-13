@@ -123,9 +123,80 @@ pub const fn opencode_add_account(lang: Language) -> &'static str {
     lang.t("Adicionar conta", "Add account")
 }
 
+/// Aviso de `config.toml` lido só em parte (ou nada). `backup` é a cópia do original; sem ela,
+/// nada é gravado até o arquivo ser corrigido.
+pub fn config_load_problem(
+    lang: Language,
+    error: &str,
+    line: Option<usize>,
+    backup: Option<&str>,
+    dropped: &[String],
+) -> String {
+    let error = match (lang, line) {
+        (Language::PtBr, Some(n)) => format!("linha {n}: {error}"),
+        (Language::En, Some(n)) => format!("line {n}: {error}"),
+        (_, None) => error.to_string(),
+    };
+    let what = match (lang, dropped.is_empty()) {
+        (Language::PtBr, true) => {
+            format!("A configuração não pôde ser lida ({error}) e o Prumo abriu com os padrões.")
+        }
+        (Language::En, true) => {
+            format!("The configuration could not be read ({error}); Prumo started with defaults.")
+        }
+        (Language::PtBr, false) => format!(
+            "Parte da configuração foi ignorada ({}): {error}.",
+            dropped.join(", ")
+        ),
+        (Language::En, false) => format!(
+            "Part of the configuration was ignored ({}): {error}.",
+            dropped.join(", ")
+        ),
+    };
+    let saved = match (lang, backup) {
+        (Language::PtBr, Some(b)) => format!("O arquivo original foi copiado para {b}."),
+        (Language::En, Some(b)) => format!("The original file was copied to {b}."),
+        (Language::PtBr, None) => {
+            "Não deu para copiar o original: nada será gravado até o arquivo ser corrigido."
+                .to_string()
+        }
+        (Language::En, None) => {
+            "The original could not be copied: nothing will be saved until the file is fixed."
+                .to_string()
+        }
+    };
+    format!("{what} {saved}")
+}
+
+pub const fn config_load_problem_title(lang: Language) -> &'static str {
+    lang.t("Configuração do Prumo", "Prumo configuration")
+}
+
 pub const fn opencode_signed_out(lang: Language) -> &'static str {
     lang.t(
         "Entre em um provedor para conversar com o OpenCode.",
         "Sign in to a provider to chat with OpenCode.",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aviso_da_config_diz_o_que_saiu_e_onde_ficou_a_copia() {
+        let campos = vec!["tool_noise".to_string()];
+        let pt = config_load_problem(
+            Language::PtBr,
+            "valor desconhecido",
+            Some(3),
+            Some("C:/cfg/config.invalido.toml"),
+            &campos,
+        );
+        assert!(pt.contains("ignorada (tool_noise): linha 3"), "{pt}");
+        assert!(pt.contains("C:/cfg/config.invalido.toml"), "{pt}");
+        let en = config_load_problem(Language::En, "bad", None, None, &[]);
+        assert!(en.contains("started with defaults"), "{en}");
+        assert!(en.contains("nothing will be saved"), "{en}");
+    }
 }

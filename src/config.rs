@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::Language;
 use crate::model::Provider;
 
+mod store;
+pub use store::LoadProblem;
+
 /// Nível de exibição de chamadas de ferramentas na transcrição.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -336,20 +339,21 @@ pub fn probe_dir() -> PathBuf {
 }
 
 impl Config {
-    pub fn load() -> Self {
-        config_dir()
-            .map(|d| d.join("config.toml"))
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| toml::from_str(&s).ok())
-            .unwrap_or_default()
+    /// Lê o `config.toml`. Com erro, aproveita o que der, guarda uma cópia do original e
+    /// devolve o problema para avisar (veja `store`).
+    pub fn load() -> (Self, Option<LoadProblem>) {
+        let Some(path) = config_dir().map(|d| d.join("config.toml")) else {
+            return (Self::default(), None);
+        };
+        let (config, problem) = store::load_from(&path);
+        store::guard(problem.as_ref());
+        (config, problem)
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
         let dir =
             config_dir().ok_or_else(|| anyhow::anyhow!("pasta de configuração não encontrada"))?;
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join("config.toml"), toml::to_string_pretty(self)?)?;
-        Ok(())
+        store::save_to(self, &dir.join("config.toml"))
     }
 
     /// Move o projeto na posição `pos` (na ordem exibida `order`, com índices de `projects`)
