@@ -256,6 +256,7 @@ Regras:
 
 - **Pergunta centralizada** ("O que vamos fazer em *projeto*?") em Display, com a branch e o número de arquivos alterados embaixo.
 - **Escolha do agente:** segmentado Claude/Antigravity.
+- **Compositor:** o campo cresce de três até cerca de dez linhas. Mensagens maiores rolam dentro do campo, com os controles de envio sempre à vista.
 - **Pasta de trabalho:** seletor acima do compositor com a pasta do projeto como padrão. As worktrees existentes aparecem por branch e mostram o caminho completo ao selecionar. A opção **Nova worktree…** usa o mesmo formulário do gerenciador. Depois de criar, a worktree fica selecionada no rascunho e o usuário envia a primeira mensagem quando quiser. Em caso de erro, o formulário mantém os valores e exibe o motivo junto aos campos.
 - **Campo de mensagem** com os chips.
 - **Atalhos das issues atribuídas:** cartões em duas colunas que começam a conversa com o contexto da issue.

@@ -341,7 +341,7 @@ impl PrumoApp {
                     );
                     ui.fonts_mut(|f| f.layout_job(job))
                 };
-                let mut output = egui::TextEdit::multiline(draft)
+                let editor = egui::TextEdit::multiline(draft)
                     .id(edit_id)
                     .frame(egui::Frame::NONE)
                     .hint_text(RichText::new(hint).color(style::TEXT_MUTED))
@@ -354,8 +354,13 @@ impl PrumoApp {
                             || mention_keys.open_before
                             || mention_keys.handled_enter,
                     )
-                    .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
-                    .show(ui);
+                    .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
+                let mut output = egui::ScrollArea::vertical()
+                    .id_salt(edit_id.with("scroll"))
+                    .max_height(10.0 * ui.text_style_height(&egui::TextStyle::Body))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| editor.show(ui))
+                    .inner;
 
                 if slash_keys.handled_enter || mention_keys.handled_enter {
                     ui.memory_mut(|m| m.request_focus(edit_id));

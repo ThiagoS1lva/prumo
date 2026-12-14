@@ -46,6 +46,31 @@ fn frame(ctx: &egui::Context, app: &mut PrumoApp, events: Vec<egui::Event>) {
     out.textures_delta.clear();
 }
 
+#[test]
+fn compositor_limita_altura_e_encolhe_ao_limpar_rascunho() {
+    let ctx = egui::Context::default();
+    let (mut app, a, b) = app_com(&ctx, Provider::Claude, Provider::Codex, "C:/projeto-b");
+    let mut height = |id: &str, draft: String| {
+        app.chats.get_mut(id).unwrap().draft = draft;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+            ..Default::default()
+        };
+        let mut height = 0.0;
+        let mut out = ctx.run_ui(input, |ui| {
+            height = ui.scope(|ui| app.composer(ui, id)).response.rect.height();
+        });
+        out.textures_delta.clear();
+        height
+    };
+    let compact = height(&a, String::new());
+    let expanded = height(&a, "linha\n".repeat(20));
+    assert!(expanded > compact && expanded < SCREEN.y);
+    assert_eq!(height(&a, "texto longo ".repeat(3000)), expanded);
+    assert!(height(&b, String::new()) < expanded);
+    assert_eq!(height(&a, String::new()), compact);
+}
+
 fn tecla(key: egui::Key) -> egui::Event {
     egui::Event::Key {
         key,
