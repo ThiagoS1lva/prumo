@@ -8,6 +8,7 @@ pub mod composer;
 mod detail;
 pub mod github_panel;
 pub mod images;
+pub(crate) mod login_modal;
 pub mod mcp_page;
 pub mod mcp_sync_card;
 pub mod md_viewer;

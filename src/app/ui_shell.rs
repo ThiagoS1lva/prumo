@@ -97,7 +97,9 @@ impl eframe::App for PrumoApp {
             self.terminal_panel.hide(&ctx);
         }
         self.workspace_width = ui.available_width();
-        self.global_shortcuts(&ctx, self.projects_sidebar_fits(self.workspace_width));
+        if !self.cli_login.capture(ui) {
+            self.global_shortcuts(&ctx, self.projects_sidebar_fits(self.workspace_width));
+        }
 
         self.titlebar(ui);
 
@@ -238,6 +240,7 @@ impl eframe::App for PrumoApp {
         self.quote_popover(&ctx);
 
         self.apply_actions(&ctx);
+        self.cli_login.show(&ctx);
         // Os tempos relativos ("26m", "reseta em 2d 17h") andam sozinhos.
         ui.ctx().request_repaint_after(Duration::from_secs(30));
     }

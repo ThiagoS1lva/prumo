@@ -21,10 +21,6 @@ pub(crate) enum Status {
     Starting,
     Running,
     Stopping,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "consumido pelo modal de login na etapa 5")
-    )]
     Exited(u32),
     Failed(String),
 }
@@ -91,7 +87,9 @@ impl Session {
             .map(PathBuf::from)
             .map(|root| root.join("System32/WindowsPowerShell/v1.0/powershell.exe"))
             .unwrap_or_else(|| PathBuf::from("powershell.exe"));
-        Self::start_command(cwd, &executable, &["-NoLogo".into()], &[], size, ctx, lang)
+        let mut command = CommandBuilder::new(executable);
+        command.arg("-NoLogo");
+        Self::spawn(cwd.to_owned(), command, size, ctx, lang)
     }
 
     pub fn start_command(
@@ -103,24 +101,40 @@ impl Session {
         ctx: egui::Context,
         lang: Language,
     ) -> Self {
-        let mut command = CommandBuilder::new(program);
-        command.args(args);
-        for (key, value) in envs {
-            if let Some(value) = value {
-                command.env(key, value);
-            } else {
-                command.env_remove(key);
+        let program = program.to_owned();
+        let args = args.to_owned();
+        let envs = envs.to_owned();
+        let build = move || {
+            let mut command = CommandBuilder::new(program);
+            command.args(args);
+            for (key, value) in envs {
+                if let Some(value) = value {
+                    command.env(key, value);
+                } else {
+                    command.env_remove(key);
+                }
             }
-        }
-        Self::spawn(cwd.to_path_buf(), command, size, ctx, lang)
+            command
+        };
+        Self::launch(cwd.to_path_buf(), build, size, ctx, lang, false)
     }
 
     fn spawn(
         cwd: PathBuf,
-        mut command: CommandBuilder,
+        command: CommandBuilder,
         size: PtySize,
         ctx: egui::Context,
         lang: Language,
+    ) -> Self {
+        Self::launch(cwd, move || command, size, ctx, lang, true)
+    }
+    fn launch(
+        cwd: PathBuf,
+        build: impl FnOnce() -> CommandBuilder + Send + 'static,
+        size: PtySize,
+        ctx: egui::Context,
+        lang: Language,
+        managed: bool,
     ) -> Self {
         let (input, input_rx) = unbounded();
         let state = Arc::new(Mutex::new(State {
@@ -135,9 +149,10 @@ impl Session {
         let (resize, resize_rx) = unbounded();
         let shared = state.clone();
         let worker = thread::spawn(move || {
+            let mut command = build();
             command.cwd(&cwd);
             let status = match run(
-                &cwd, command, size, &shared, &ctx, input_rx, resize_rx, lang,
+                &cwd, command, size, &shared, &ctx, input_rx, resize_rx, lang, managed,
             ) {
                 Ok(code) => Status::Exited(code),
                 Err(err) => Status::Failed(format!("{err:#}")),
@@ -220,6 +235,10 @@ impl Session {
             .contents_between(start.0, start.1, end.0, end.1.saturating_add(1))
     }
 
+    pub fn contents(&self) -> String {
+        self.state.lock().unwrap().parser.screen().contents()
+    }
+
     pub fn snapshot(&self, scroll: i32) -> Snapshot {
         let mut state = self.state.lock().unwrap();
         let status = state.status.clone();
@@ -275,6 +294,7 @@ fn run(
     input: Receiver<Vec<u8>>,
     resize: Receiver<PtySize>,
     lang: Language,
+    managed: bool,
 ) -> Result<u32> {
     if matches!(state.lock().unwrap().status, Status::Stopping) {
         return Ok(1);
@@ -296,12 +316,17 @@ fn run(
     let mut writer = pty.master.take_writer()?;
     #[cfg(windows)]
     restore_ctrl_c();
+    if matches!(state.lock().unwrap().status, Status::Stopping) {
+        return Ok(1);
+    }
     let mut child = pty.slave.spawn_command(command).context(lang.t(
         "Não foi possível abrir o terminal",
         "Could not open the terminal",
     ))?;
     #[cfg(windows)]
-    if let Some(pid) = child.process_id() {
+    // O navegador iniciado pelo CLI não deve herdar o job global. Fechar a ConPTY
+    // encerra os processos conectados ao terminal, inclusive os filhos do CLI.
+    if managed && let Some(pid) = child.process_id() {
         crate::process_job::attach_pid(pid);
     }
     drop(pty.slave);

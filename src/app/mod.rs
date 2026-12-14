@@ -5,6 +5,7 @@ mod agy_actions;
 #[cfg(test)]
 mod archived_delete_tests;
 mod chats;
+pub mod cli_login;
 mod config_io;
 mod git_sync;
 pub mod mcp_login;
@@ -437,6 +438,7 @@ pub struct PrumoApp {
     /// Estado do gerenciador de MCPs (seção em Cotas + modal completo).
     pub mcp: crate::ui::mcp_page::McpUiState,
     pub skills: crate::ui::skills_page::SkillsUiState,
+    cli_login: cli_login::Logins,
     pub mcp_logins: mcp_login::McpLogins,
     /// Conta do Claude na página de configurações (`claude auth`).
     pub account: crate::ui::account::AccountState,
@@ -590,6 +592,7 @@ impl PrumoApp {
             md_viewer: Default::default(),
             mcp: Default::default(),
             skills: Default::default(),
+            cli_login: Default::default(),
             mcp_logins: Default::default(),
             account,
             agy_account,

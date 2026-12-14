@@ -5,6 +5,7 @@ pub mod alerts;
 pub mod chat;
 pub mod common;
 pub mod git_github;
+pub mod login;
 pub mod mcp;
 pub mod settings;
 pub mod sidebar;
