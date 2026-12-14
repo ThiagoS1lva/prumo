@@ -237,8 +237,8 @@ Regras:
 - **Geral → Conversas apagadas:** linha "Excluir conversas arquivadas" com a descrição "Tira da lista do Prumo as N conversas arquivadas. Os arquivos do agente não são alterados." e o botão "Excluir…" (ghost vermelho), que abre a confirmação "Excluir N conversas?" de sempre. Conta só as arquivadas que ainda estão na lista; sem nenhuma, a descrição vira "Nenhuma conversa arquivada." e o botão fica desativado. (A maquete diz "Remove do disco": o Prumo nunca apaga os arquivos dos agentes.)
 - **Sobre o Prumo:** mostra a versão em uso, o estado da busca e os caminhos de configuração e de dados locais. O indicador âmbar na engrenagem sinaliza uma versão disponível e abre Sobre. "Procurar atualizações" verifica, "Baixar atualização" inicia o download e "Reiniciar para atualizar" aplica o pacote. Uma cópia sem atualizador oferece "Ver versões no GitHub". Cada caminho tem um botão para abrir a pasta no Explorer.
 - **Conta** (primeiro grupo das páginas Claude e Antigravity):
-  - **Claude:** uma linha com o estado (`claude auth status`): "Conectado" com e-mail e plano e o botão Sair (secundário), ou "Desconectado" com Entrar (primário). Se as cotas acusarem falta de login, o título vira "Sessão expirada" e aparece "Entrar de novo" (primário). Entrar abre o `claude auth login` num console próprio; enquanto espera, uma linha com spinner; no fim, o resultado em `GREEN`/`RED`.
-  - **Antigravity:** só a orientação de entrar pelo app Antigravity (o `agy` não tem `auth`).
+  - **Claude:** uma linha com o estado (`claude auth status`): "Conectado" com e-mail e plano e o botão Sair (secundário), ou "Desconectado" com Entrar (primário). Se as cotas acusarem falta de login, o título vira "Sessão expirada" e aparece "Entrar de novo" (primário). Entrar abre o `claude auth login` no modal de login; enquanto espera, uma linha com spinner; no fim, o resultado em `GREEN`/`RED`.
+  - **Antigravity:** Entrar abre o modal na conta selecionada.
 - **Erro de login fora das configurações:** no cartão de cotas e no erro do chat, a mensagem em `RED` ganha embaixo o botão secundário "Entrar no Claude"/"Entrar no Antigravity", que abre a página do provider.
 - **Servidores MCP** é uma página do modal, não mais um modal separado (`mcp_modal.rs` vira página).
   - **Barra:** busca, segmentado Todos/Claude/Antigravity/Codex, Verificar conexões (secundário) e Novo (primário).
@@ -310,6 +310,12 @@ Manter o fundo neutro e a densidade das outras conversas. Usar verde-água no fo
 - A sidebar mostra 5 h e semana. Para gasto estimado, mostrar moeda e “estimado” sem barra ou marcador de ritmo. O detalhe mensal fica em Cotas.
 - O cartão de pergunta segue a largura da transcrição. Exibir rótulos, campos obrigatórios, erros junto ao campo e as ações Responder, Recusar e Cancelar. Ao validar, focar o primeiro campo inválido.
 - Configurações reúne conta, executável e padrões. MCPs usa o filtro existente. Em painéis estreitos, priorizar o campo de mensagem e manter os seletores acessíveis por teclado.
+
+### 6.13 Login no terminal
+
+Na maquete, abra **Login** ou use `#login`. Modal `BG_PANEL` de até 800 px, raio 14, sobre a tela de origem. Título com o nome do destino e, para MCP do Claude, aviso em âmbar e confirmação antes de substituir o login.
+
+A grade em `BG_CODE` recebe o teclado, inclusive Esc, setas e Ctrl+V. São 18 linhas com rolagem para caber em janelas menores. No rodapé, tempo restante em mono e destaque `PRUMO`, **Abrir link de novo** (secundário, enquanto houver URL HTTPS) e **Cancelar** (ghost). Clique fora não fecha. O resultado volta à tela de origem.
 
 ## 7. Interação
 

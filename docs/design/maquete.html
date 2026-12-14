@@ -718,6 +718,14 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
 .wt-context .wt-unavailable{white-space:nowrap}
 .wt-dialog :is(button,input,select):focus-visible,.wt-target select:focus-visible,.project-pop button:focus-visible{outline:2px solid #F59E0B;outline-offset:2px}
 @media(max-width:760px){#scr-empty .empty{padding:20px 12px}}
+.lg-modal{margin:auto;width:min(800px,94vw);padding:18px;border:1px solid var(--border-strong);border-radius:14px;background:var(--bg-panel);color:var(--text);box-shadow:0 24px 70px #0009}
+.lg-modal::backdrop{background:#0009}
+.lg-modal h2{font:600 15px var(--display);margin:0}
+.lg-note{color:var(--amber);margin:8px 0 12px}
+.lg-grid{padding:10px;background:var(--bg-code);font:12px/16px var(--mono);height:min(308px,50vh);overflow:auto;border-radius:6px;white-space:pre-wrap}
+.lg-grid span{border-left:2px solid var(--text)}
+.lg-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+.lg-actions time{margin-right:auto;font:12px var(--mono);color:#f59e0b}
 </style>
 </head>
 <body>
@@ -730,6 +738,7 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
     <button data-screen="tokens">Tokens</button>
     <button data-screen="panes">Painéis com abas</button>
     <button id="demoDrop">Soltar no centro</button>
+    <button onclick="document.getElementById('login').showModal()">Login</button>
     <button id="demoUso">Uso de tokens</button>
   </div>
   <div class="grp"><b>Painel</b>
@@ -2227,5 +2236,19 @@ $$('#uso-per button').forEach(b=>b.onclick=()=>{USO.p=+b.dataset.p;if(USO.g==='h
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#scrim-uso').classList.remove('show')});
 if(location.hash==='#uso'){$('#scrim-uso').classList.add('show');drawUso()}
 </script>
+<dialog class="lg-modal" id="login" oncancel="event.preventDefault()">
+  <h2>Entrar em supabase-app</h2>
+  <p class="lg-note">O Claude vai substituir o login atual deste servidor.</p>
+  <div class="lg-grid">Continue no navegador para autorizar o acesso.
+https://example.com/authorize
+
+Cole a URL de retorno e pressione Enter:
+<span> </span></div>
+  <form class="lg-actions" method="dialog"><time>04:38</time>
+    <button class="btn secondary" type="button" onclick="this.textContent='Link aberto'">Abrir link de novo</button>
+    <button class="btn ghost">Cancelar</button>
+  </form>
+</dialog>
+<script>if(location.hash==='#login')document.getElementById('login').showModal()</script>
 </body>
 </html>
