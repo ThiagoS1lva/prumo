@@ -29,7 +29,8 @@ pub fn claude(
                 return Err(SourceError::new(tr::unavailable(lang)));
             }
             let mut cmd = std::process::Command::new(probe::resolve_binary("claude"));
-            cmd.current_dir(&cwd).args(["mcp", "login", &name]);
+            cmd.current_dir(&cwd)
+                .args(crate::sources::login_args::mcp(&name));
             Ok((
                 cmd,
                 Box::new(move || {

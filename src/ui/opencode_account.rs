@@ -93,7 +93,7 @@ impl OpencodeAccountState {
         let args: &'static [&'static str] = if chat.is_some() {
             &["acp", "--login"]
         } else {
-            &["auth", "login"]
+            &crate::sources::login_args::AUTH
         };
         let ok = lang.t("Login do OpenCode concluído.", "OpenCode sign-in complete.");
         self.console(ctx, binary, cwd, args, ok, chat, lang);

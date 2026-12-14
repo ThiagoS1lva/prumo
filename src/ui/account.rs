@@ -88,8 +88,11 @@ impl AccountState {
             move || {
                 let mut cmd =
                     std::process::Command::new(crate::sources::probe::resolve_binary("claude"));
-                cmd.current_dir(&cwd)
-                    .args(["auth", if logout { "logout" } else { "login" }]);
+                cmd.current_dir(&cwd).args(if logout {
+                    &["auth", "logout"]
+                } else {
+                    &crate::sources::login_args::AUTH
+                });
                 Ok((
                     cmd,
                     Box::new(move || {

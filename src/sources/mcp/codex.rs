@@ -81,7 +81,8 @@ impl CodexCli {
     pub fn login_command(&self, name: &str, cwd: &Path) -> anyhow::Result<std::process::Command> {
         validate_codex_name(name)?;
         let mut cmd = std::process::Command::new(&self.binary);
-        cmd.current_dir(cwd).args(["mcp", "login", name]);
+        cmd.current_dir(cwd)
+            .args(crate::sources::login_args::mcp(name));
         if let Some(dir) = self.config.parent() {
             cmd.env("CODEX_HOME", dir);
         }
