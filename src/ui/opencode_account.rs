@@ -1,4 +1,4 @@
-//! Conta do OpenCode: status por `opencode auth list` e login/logout num console próprio.
+//! Conta do OpenCode: status por `opencode auth list` e login/logout no terminal embutido.
 //! Nada aqui lê credenciais; o OpenCode cuida do login inteiro.
 
 use std::path::{Path, PathBuf};
@@ -99,7 +99,7 @@ impl OpencodeAccountState {
         self.console(ctx, binary, cwd, args, ok, chat, lang);
     }
 
-    /// O próprio `opencode auth logout` pergunta qual conta sair; fechar o console cancela.
+    /// O próprio `opencode auth logout` pergunta qual conta sair; Cancelar encerra a sessão.
     pub fn logout(&mut self, ctx: &egui::Context, binary: PathBuf, lang: Language) {
         if self.busy.is_some() {
             return;
@@ -124,11 +124,49 @@ impl OpencodeAccountState {
         chat: Option<String>,
         lang: Language,
     ) {
-        self.spawn(ctx, "opencode-login", move |default_cwd| {
-            let cwd = cwd.unwrap_or(default_cwd);
-            let result = account::opencode_console(lang, &binary, args, &cwd);
-            Message::Done { result, ok, chat }
-        });
+        let logout = args == ["auth", "logout"];
+        let tx = self.tx.clone();
+        crate::app::cli_login::request(
+            ctx,
+            "OpenCode".into(),
+            logout,
+            false,
+            lang,
+            move || {
+                let cwd = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+                let unverified = || SourceError::new(i18n::login::unverified(lang));
+                let before = if logout {
+                    account::opencode_status(lang, &binary, &cwd).map_err(|_| unverified())?
+                } else {
+                    vec![]
+                };
+                let mut cmd = std::process::Command::new(&binary);
+                cmd.current_dir(&cwd).args(args);
+                Ok((
+                    cmd,
+                    Box::new(move || {
+                        let after = account::opencode_status(lang, &binary, &cwd)
+                            .map_err(|_| SourceError::new(i18n::login::unverified(lang)))?;
+                        let changed = if logout {
+                            before.iter().any(|old| {
+                                after
+                                    .iter()
+                                    .find(|new| new.id == old.id)
+                                    .is_none_or(|new| new.connections < old.connections)
+                            })
+                        } else {
+                            !after.is_empty()
+                        };
+                        changed
+                            .then_some(())
+                            .ok_or_else(|| SourceError::new(i18n::login::unverified(lang)))
+                    }),
+                ))
+            },
+            move |result| {
+                let _ = tx.send(Message::Done { result, ok, chat });
+            },
+        );
     }
 
     fn spawn(

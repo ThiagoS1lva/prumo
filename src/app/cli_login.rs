@@ -285,6 +285,43 @@ mod tests {
         }
     }
     #[test]
+    fn menu_recebe_setas_enter_e_escape() {
+        let ctx = egui::Context::default();
+        let mut state = Logins::default();
+        frame(&ctx, &mut state, vec![]);
+        let result = fake(
+            &ctx,
+            "Write-Host 'MENU'; foreach($key in @('DownArrow','UpArrow','Escape','Enter')) { if ([Console]::ReadKey($true).Key.ToString() -ne $key) {exit 1} };exit 0",
+        );
+        until(&ctx, &mut state, |s| {
+            s.active
+                .as_ref()
+                .and_then(Login::session)
+                .is_some_and(|s| s.test_contains("MENU"))
+        });
+        for key in [
+            egui::Key::ArrowDown,
+            egui::Key::ArrowUp,
+            egui::Key::Escape,
+            egui::Key::Enter,
+        ] {
+            frame(
+                &ctx,
+                &mut state,
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        until(&ctx, &mut state, |s| s.active.is_none());
+        result.try_recv().unwrap().unwrap();
+    }
+
+    #[test]
     fn cli_interativo() {
         let ctx = egui::Context::default();
         let mut state = Logins::default();

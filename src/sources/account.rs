@@ -4,7 +4,6 @@
 //! nem guarda token (regra do `CLAUDE.md`): o OAuth acontece todo dentro do `claude`.
 
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -12,9 +11,6 @@ use serde::Deserialize;
 
 use super::{SourceError, probe};
 use crate::i18n::{Language, sources as i18n};
-
-#[cfg(windows)]
-const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
 /// O texto de um erro indica falta de login (sessão expirada, sem conta, token recusado)?
 pub fn looks_like_auth_error(text: &str) -> bool {
@@ -97,34 +93,6 @@ pub fn claude_status_for(lang: Language, cwd: &Path) -> Result<ClaudeAuthStatus,
         Duration::from_secs(30),
     )?;
     parse_claude_status_for(lang, &out)
-}
-
-/// `agy acp --login` num console próprio: abre o login oficial do Google no navegador e encerra ao
-/// concluir. Bloqueia até o console fechar; chame numa thread.
-#[allow(dead_code)]
-pub fn agy_login_for(lang: Language, cwd: &Path) -> Result<(), SourceError> {
-    let mut cmd = Command::new(probe::resolve_binary("agy"));
-    cmd.args(["acp", "--login"]).current_dir(cwd);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NEW_CONSOLE);
-    }
-    let mut child = cmd.spawn().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            SourceError::new(i18n::agy_not_found_in_path(lang))
-        } else {
-            SourceError::new(i18n::agy_login_spawn_failed(lang, &e))
-        }
-    })?;
-    let status = child
-        .wait()
-        .map_err(|e| SourceError::new(i18n::agy_login_wait_failed(lang, &e)))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(SourceError::new(i18n::agy_login_incomplete(lang)))
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -256,35 +224,6 @@ pub fn opencode_status(
         .check_login(crate::model::Provider::Opencode));
     }
     parse_opencode_status(lang, &out.stdout)
-}
-
-/// Login e logout interativos num console próprio. Bloqueia até o console fechar.
-pub fn opencode_console(
-    lang: Language,
-    binary: &Path,
-    args: &[&str],
-    cwd: &Path,
-) -> Result<(), SourceError> {
-    debug_assert!(!args.contains(&"export"));
-    let mut cmd = Command::new(binary);
-    cmd.args(args).current_dir(cwd);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NEW_CONSOLE);
-    }
-    let action = args.join(" ");
-    let status = cmd
-        .spawn()
-        .and_then(|mut child| child.wait())
-        .map_err(|e| SourceError::new(i18n::opencode_console_failed(lang, &e)))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(SourceError::new(i18n::opencode_action_incomplete(
-            lang, &action,
-        )))
-    }
 }
 
 #[cfg(test)]

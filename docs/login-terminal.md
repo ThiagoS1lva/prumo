@@ -95,6 +95,8 @@ O Prumo continua sem ler tokens: ele só mostra o terminal e repassa o teclado.
 
 - O botão Sair da conta Claude também usa o modal e confere a desconexão, como o do Codex.
 
+- O `opencode mcp auth` também usava o console externo. O modal o substitui e verifica o serviço local. Para contas, o OpenCode precisa listar uma integração após entrar ou perder uma conexão após sair. Reautenticação pode manter a mesma contagem. O agy confirma pelo `usage --json` da conta, sem consultar arquivos de credenciais.
+
 ## Em aberto
 
 - **Correção rápida antes do plano?** O bug quebra o login de MCP hoje. Dá para lançar uma `v0.31.3` só com o `claude mcp login` num console próprio (`CREATE_NEW_CONSOLE`, como o `claude auth login`) e depois seguir as etapas. Ou adiantar as etapas 2, 5 e 6 e lançar a `v0.31.3` com elas.

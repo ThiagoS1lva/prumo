@@ -1,6 +1,6 @@
 //! Estado assíncrono de login das contas do Antigravity (`agy acp --login`).
 //!
-//! Tudo roda em thread dedicada porque o login abre um console e aguarda o navegador.
+//! O modal usa o mesmo ambiente isolado da conversa ACP.
 
 use std::path::PathBuf;
 
@@ -49,16 +49,32 @@ impl AgyAccountState {
         ));
         self.feedback = None;
         let tx = self.tx.clone();
-        let ctx = ctx.clone();
         let cwd = self.cwd.clone();
-        std::thread::Builder::new()
-            .name("agy-conta-login".into())
-            .spawn(move || {
-                let res = agy_accounts::login(lang, account_id.as_deref(), &cwd);
-                let _ = tx.send(AgyAccountMsg::LoginDone(res));
-                ctx.request_repaint();
-            })
-            .ok();
+        crate::app::cli_login::request(
+            ctx,
+            "Antigravity".into(),
+            false,
+            false,
+            lang,
+            move || {
+                let mut cmd =
+                    std::process::Command::new(crate::sources::probe::resolve_binary("agy"));
+                cmd.current_dir(&cwd)
+                    .args(agy_accounts::login_args(account_id.as_deref()));
+                agy_accounts::configure_acp_env(&mut cmd, account_id.as_deref());
+                Ok((
+                    cmd,
+                    Box::new(move || {
+                        crate::sources::agy_usage::fetch_for_account(&cwd, account_id.as_deref())
+                            .map(|_| ())
+                            .map_err(|_| SourceError::new(i18n::login::unverified(lang)))
+                    }),
+                ))
+            },
+            move |result| {
+                let _ = tx.send(AgyAccountMsg::LoginDone(result));
+            },
+        );
     }
 
     /// Lê os resultados. Devolve `true` quando um login terminou com sucesso (para re-sondar cotas).

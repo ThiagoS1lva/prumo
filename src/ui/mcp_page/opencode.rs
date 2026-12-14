@@ -1,5 +1,5 @@
 //! OpenCode na página de MCPs: status do serviço local, ligar e desligar pelo JSONC, login
-//! OAuth num console (`opencode mcp auth`) e saída da conta (`opencode mcp logout`). O Prumo
+//! OAuth no modal (`opencode mcp auth`) e saída da conta (`opencode mcp logout`). O Prumo
 //! nunca lê o token.
 
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use crate::i18n::{Language, mcp as i18n};
 use crate::model::Provider;
 use crate::sources::mcp::opencode::{Edit, OpencodeMcp};
 use crate::sources::mcp::{McpScope, McpServer, McpStatus};
-use crate::sources::{SourceError, account, mcp_apply};
+use crate::sources::{SourceError, mcp_apply};
 
 use super::save::Binaries;
 use super::state::{McpTaskResult, McpUiState};
@@ -156,7 +156,7 @@ impl McpUiState {
             .ok();
     }
 
-    /// Abre o `opencode mcp auth <nome>` num console e espera ele fechar.
+    /// Abre o `opencode mcp auth <nome>` no modal e confere a conexão.
     pub fn spawn_opencode_auth(&mut self, name: String, cwd: PathBuf, ctx: &egui::Context) {
         let lang = self.language;
         let Some(binary) = self.opencode_binary.clone() else {
@@ -165,19 +165,41 @@ impl McpUiState {
         self.busy = Some(i18n::waiting_claude_auth(lang, &name));
         self.feedback = None;
         let tx = self.tx.clone();
-        let ctx = ctx.clone();
         let refresh_cwd = Some(cwd.clone());
-        std::thread::Builder::new()
-            .name("mcp-opencode-auth".into())
-            .spawn(move || {
-                let res = account::opencode_console(lang, &binary, &["mcp", "auth", &name], &cwd);
+        let ok_message = i18n::claude_auth_done(lang, &name);
+        crate::app::cli_login::request(
+            ctx,
+            name.clone(),
+            false,
+            false,
+            lang,
+            move || {
+                if name.starts_with('-') || name.is_empty() {
+                    return Err(SourceError::new(crate::i18n::login::unavailable(lang)));
+                }
+                let mut cmd = std::process::Command::new(&binary);
+                cmd.current_dir(&cwd).args(["mcp", "auth", &name]);
+                Ok((
+                    cmd,
+                    Box::new(move || {
+                        let oc = OpencodeMcp::new(binary, &cwd, lang);
+                        live_status(&oc)
+                            .iter()
+                            .any(|(n, s)| n == &name && *s == McpStatus::Connected)
+                            .then_some(())
+                            .ok_or_else(|| {
+                                SourceError::new(crate::i18n::login::not_connected(lang))
+                            })
+                    }),
+                ))
+            },
+            move |result| {
                 let _ = tx.send(McpTaskResult::Mutated {
-                    ok_message: i18n::claude_auth_done(lang, &name),
-                    result: res,
+                    ok_message,
+                    result,
                     refresh_cwd,
                 });
-                ctx.request_repaint();
-            })
-            .ok();
+            },
+        );
     }
 }

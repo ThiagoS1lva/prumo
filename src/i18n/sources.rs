@@ -129,31 +129,6 @@ pub fn claude_auth_unexpected_response(lang: Language, err: &dyn std::fmt::Displ
     }
 }
 
-pub fn agy_not_found_in_path(lang: Language) -> &'static str {
-    lang.t("`agy` não encontrado no PATH", "`agy` not found in PATH")
-}
-
-pub fn agy_login_spawn_failed(lang: Language, err: &dyn std::fmt::Display) -> String {
-    match lang {
-        Language::PtBr => format!("Falha ao abrir o login do Antigravity: {err}"),
-        Language::En => format!("Failed to open Antigravity login: {err}"),
-    }
-}
-
-pub fn agy_login_wait_failed(lang: Language, err: &dyn std::fmt::Display) -> String {
-    match lang {
-        Language::PtBr => format!("Falha ao aguardar o login do Antigravity: {err}"),
-        Language::En => format!("Failed to wait for Antigravity login: {err}"),
-    }
-}
-
-pub fn agy_login_incomplete(lang: Language) -> &'static str {
-    lang.t(
-        "O login do Antigravity não foi concluído",
-        "Antigravity login was not completed",
-    )
-}
-
 pub fn codex_not_found(lang: Language) -> &'static str {
     lang.t(
         "`codex` não encontrado; informe o caminho do executável nas configurações",
@@ -165,13 +140,6 @@ pub fn opencode_auth_unexpected(lang: Language, err: &dyn std::fmt::Display) -> 
     match lang {
         Language::PtBr => format!("Resposta inesperada de `opencode auth list`: {err}"),
         Language::En => format!("Unexpected `opencode auth list` response: {err}"),
-    }
-}
-
-pub fn opencode_console_failed(lang: Language, err: &dyn std::fmt::Display) -> String {
-    match lang {
-        Language::PtBr => format!("Não foi possível abrir o console do OpenCode: {err}"),
-        Language::En => format!("Could not open OpenCode console: {err}"),
     }
 }
 

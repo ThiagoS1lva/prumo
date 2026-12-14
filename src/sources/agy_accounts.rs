@@ -7,11 +7,8 @@
 //! `agy -p /usage`. O Prumo nunca lê, copia nem manipula tokens OAuth (regra do `CLAUDE.md`).
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
-
-use super::{SourceError, probe};
-use crate::i18n::Language;
 
 /// Valor sintético de `SSH_CONNECTION` que faz o `agy` usar armazenamento isolado por pasta
 /// em vez do slot global do Windows Credential Manager.
@@ -19,9 +16,6 @@ pub const SSH_ISOLATION_VALUE: &str = "127.0.0.1 12345 127.0.0.1 22";
 
 /// Nome do diretório de dados do CLI dentro de `.gemini/`.
 pub const APP_DATA_DIR_NAME: &str = "antigravity-cli";
-
-#[cfg(windows)]
-const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 
 /// Pasta raiz isolada de uma conta extra: `%LOCALAPPDATA%\prumo\agy-accounts\<id>`.
 pub fn account_root(id: &str) -> PathBuf {
@@ -105,40 +99,6 @@ pub fn configure_acp_env(cmd: &mut Command, account_id: Option<&str>) {
     }
 }
 
-/// Abre `agy acp --login` em console próprio para autenticar a conta no fluxo oficial do Google.
-/// Bloqueia até o console fechar; chame em thread dedicada.
-pub fn login(lang: Language, account_id: Option<&str>, cwd: &Path) -> Result<(), SourceError> {
-    if let Some(id) = account_id {
-        let _ = std::fs::create_dir_all(account_gemini_dir(id));
-    }
-    let binary = probe::resolve_binary("agy");
-    let mut cmd = Command::new(&binary);
-    cmd.args(login_args(account_id)).current_dir(cwd);
-    configure_acp_env(&mut cmd, account_id);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NEW_CONSOLE);
-    }
-    let mut child = cmd.spawn().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            SourceError::new(crate::i18n::sources::agy_not_found_in_path(lang))
-        } else {
-            SourceError::new(crate::i18n::sources::agy_login_spawn_failed(lang, &e))
-        }
-    })?;
-    let status = child
-        .wait()
-        .map_err(|e| SourceError::new(crate::i18n::sources::agy_login_wait_failed(lang, &e)))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(SourceError::new(
-            crate::i18n::sources::agy_login_incomplete(lang),
-        ))
-    }
-}
-
 /// Apaga a pasta isolada de uma conta extra (`%LOCALAPPDATA%\prumo\agy-accounts\<id>`).
 pub fn delete_account_dir(id: &str) -> std::io::Result<()> {
     let root = account_root(id);
@@ -192,6 +152,20 @@ pub fn slugify_account_id(label: &str, existing: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_preserva_isolamento() {
+        assert_eq!(login_args(None), ["acp", "--login"]);
+        let args = login_args(Some("projeto-exemplo"));
+        assert_eq!(&args[..3], ["acp", "--login", "--gemini-dir"]);
+        assert_eq!(&args[3..], &acp_args(Some("projeto-exemplo"), false)[2..]);
+        let mut cmd = Command::new("agy");
+        configure_acp_env(&mut cmd, Some("projeto-exemplo"));
+        assert!(
+            cmd.get_envs().any(|(k, v)| k == "SSH_CONNECTION"
+                && v == Some(std::ffi::OsStr::new(SSH_ISOLATION_VALUE)))
+        );
+    }
 
     #[test]
     fn acp_args_padrao_e_isolado() {
