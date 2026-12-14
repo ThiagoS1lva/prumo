@@ -89,6 +89,7 @@ impl CodexCli {
         Ok(cmd)
     }
 
+    /// Sem uma lista legível vale o código de saída, que o modal já conferiu.
     pub fn connected(&self, name: &str, cwd: &Path) -> bool {
         self.run(
             &["mcp".into(), "list".into(), "--json".into()],
@@ -96,7 +97,7 @@ impl CodexCli {
             CLI_TIMEOUT,
             probe::OnTimeout::KillTree,
         )
-        .is_ok_and(|out| confirmed(&out, name))
+        .map_or(true, |out| confirmed(&out, name))
     }
 
     fn run(
@@ -229,13 +230,11 @@ pub(super) fn codex_auth_status(list: &str, name: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// A sessão já conferiu o código de saída. Exige confirmação positiva do CLI.
+/// A sessão já conferiu o código de saída; aqui só recusa quando a lista diz que o login não
+/// entrou. Exigir um nome de estado autenticado recusava logins bons: só `bearer_token` tem
+/// amostra real (`sync-codex-list.json`), e o nome do estado OAuth não foi capturado.
 pub(super) fn confirmed(out: &probe::ProbeOutput, name: &str) -> bool {
-    out.success
-        && matches!(
-            codex_auth_status(&out.stdout, name).as_deref(),
-            Some("o_auth" | "oauth" | "bearer_token")
-        )
+    !(out.success && codex_auth_status(&out.stdout, name).as_deref() == Some("not_logged_in"))
 }
 
 pub(super) fn codex_remove(

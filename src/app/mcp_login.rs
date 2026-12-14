@@ -34,19 +34,25 @@ pub fn claude(
             Ok((
                 cmd,
                 Box::new(move || {
-                    if mcp::check_claude_health(&cwd).is_ok_and(|rows| {
-                        rows.iter()
-                            .any(|(n, state)| n == &name && *state == mcp::McpStatus::Connected)
-                    }) {
-                        Ok(())
-                    } else {
+                    let rows = mcp::check_claude_health(&cwd).unwrap_or_default();
+                    if still_needs_auth(&rows, &name) {
                         Err(SourceError::new(tr::not_connected(lang)))
+                    } else {
+                        Ok(())
                     }
                 }),
             ))
         },
         finish,
     )
+}
+
+/// O `claude mcp login` saiu com 0: só uma lista que ainda pede login prova o contrário.
+/// Exigir "conectado" recusava login bom de servidor desativado ou que caiu por outro motivo,
+/// e uma lista que falhou ou não traz o nome não é prova de nada.
+fn still_needs_auth(rows: &[(String, mcp::McpStatus)], name: &str) -> bool {
+    rows.iter()
+        .any(|(n, status)| n == name && *status == mcp::McpStatus::NeedsAuth)
 }
 
 /// Pasta da conversa e nome do servidor: projetos diferentes podem repetir o nome.
@@ -134,6 +140,26 @@ impl McpLogins {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conferencia_do_claude_so_recusa_quem_ainda_pede_login() {
+        use mcp::McpStatus;
+        let rows = |status| vec![("supabase-app".to_string(), status)];
+        assert!(still_needs_auth(
+            &rows(McpStatus::NeedsAuth),
+            "supabase-app"
+        ));
+        for status in [
+            McpStatus::Connected,
+            McpStatus::Disabled,
+            McpStatus::Error("caiu".into()),
+            McpStatus::Unknown,
+        ] {
+            assert!(!still_needs_auth(&rows(status), "supabase-app"));
+        }
+        assert!(!still_needs_auth(&rows(McpStatus::NeedsAuth), "outro"));
+        assert!(!still_needs_auth(&[], "supabase-app"));
+    }
 
     #[test]
     fn login_roda_falha_com_motivo_e_pode_repetir() {

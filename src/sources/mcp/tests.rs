@@ -156,16 +156,23 @@ fn listed(status: &str) -> Result<probe::ProbeOutput, probe::SpawnError> {
 }
 
 #[test]
-fn login_do_codex_exige_status_confirmado() {
-    for status in ["o_auth", "oauth", "bearer_token"] {
+fn login_do_codex_so_recusa_quem_segue_sem_login() {
+    // Estado desconhecido ou novo não derruba um login que saiu com código 0.
+    for status in [
+        "o_auth",
+        "oauth",
+        "bearer_token",
+        "unsupported",
+        "unknown",
+        "",
+    ] {
         assert!(confirmed(&listed(status).unwrap(), "remoto"));
     }
-    for status in ["not_logged_in", "unsupported", "unknown", ""] {
-        assert!(!confirmed(&listed(status).unwrap(), "remoto"));
-    }
-    let mut failed = listed("o_auth").unwrap();
+    assert!(!confirmed(&listed("not_logged_in").unwrap(), "remoto"));
+    // Lista que falhou não serve de prova: vale o código de saída do login.
+    let mut failed = listed("not_logged_in").unwrap();
     failed.success = false;
-    assert!(!confirmed(&failed, "remoto"));
+    assert!(confirmed(&failed, "remoto"));
     assert_eq!(
         codex_auth_status(&listed("o_auth").unwrap().stdout, "remoto").as_deref(),
         Some("o_auth")
