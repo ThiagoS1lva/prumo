@@ -23,6 +23,7 @@ pub mod skills_page;
 pub mod style;
 pub(crate) mod terminal_panel;
 mod terminal_selection;
+mod terminal_view;
 mod titlebar;
 pub mod transcript;
 mod usage_bar;
