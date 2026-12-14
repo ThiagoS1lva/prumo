@@ -56,3 +56,9 @@ pub fn unavailable(l: Language) -> &'static str {
         "Could not start or verify the operation.",
     )
 }
+pub fn not_connected(l: Language) -> &'static str {
+    l.t(
+        "Não foi possível confirmar a conexão do servidor.",
+        "Could not confirm the server connection.",
+    )
+}

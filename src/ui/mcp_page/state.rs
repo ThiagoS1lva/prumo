@@ -27,6 +27,7 @@ pub enum McpTaskResult {
         cwd: Option<PathBuf>,
         servers: Vec<McpServer>,
     },
+    ClaudeConnected(String),
     HealthChecked(Result<Vec<(String, McpStatus)>, SourceError>),
     /// `GET /api/mcp` do OpenCode, por nome.
     OpencodeStatus(Vec<(String, McpStatus)>),
@@ -89,6 +90,7 @@ pub struct McpUiState {
     pub confirm_remove: Option<(Provider, McpScope, String)>,
     pub editor: Option<McpEditorState>,
     /// Status obtidos pelo último "Verificar conexões" (`claude mcp list`), indexados por nome.
+    pub connected: Vec<String>,
     pub health_overrides: HashMap<String, McpStatus>,
     pub sync: SyncUi,
     /// Testes do botão "Conectar", só na memória. Não bloqueiam a página.
@@ -117,6 +119,7 @@ impl Default for McpUiState {
             feedback: None,
             confirm_remove: None,
             editor: None,
+            connected: Vec::new(),
             health_overrides: HashMap::new(),
             sync: SyncUi {
                 stale: true,
@@ -298,6 +301,10 @@ impl McpUiState {
                     } else {
                         self.tests.insert(key, TestState::Done(result));
                     }
+                }
+                McpTaskResult::ClaudeConnected(name) => {
+                    self.connected.push(name.clone());
+                    self.health_overrides.insert(name, McpStatus::Connected);
                 }
                 McpTaskResult::HealthChecked(res) => {
                     self.busy = None;
@@ -540,20 +547,16 @@ impl McpUiState {
         self.busy = Some(i18n::waiting_claude_auth(lang, &name));
         self.feedback = None;
         let tx = self.tx.clone();
-        let ctx = ctx.clone();
-        let refresh_cwd = Some(cwd.clone());
-        std::thread::Builder::new()
-            .name("mcp-login".into())
-            .spawn(move || {
-                let res = mcp::claude_login(&name, &cwd).map(|_| ());
-                let _ = tx.send(McpTaskResult::Mutated {
-                    ok_message: i18n::claude_auth_done(lang, &name),
-                    result: res,
-                    refresh_cwd,
-                });
-                ctx.request_repaint();
-            })
-            .ok();
+        crate::app::mcp_login::claude(ctx, name.clone(), cwd.clone(), lang, move |result| {
+            if result.is_ok() {
+                let _ = tx.send(McpTaskResult::ClaudeConnected(name.clone()));
+            }
+            let _ = tx.send(McpTaskResult::Mutated {
+                ok_message: i18n::claude_auth_done(lang, &name),
+                result,
+                refresh_cwd: Some(cwd),
+            });
+        });
     }
 
     /// Abre o navegador do Codex e espera o login terminar.

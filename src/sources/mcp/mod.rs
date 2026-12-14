@@ -28,7 +28,7 @@ use crate::model::Provider;
 
 pub use cli::{
     add_server, agy_add_args, agy_remove_args, agy_toggle_args, build_acp_mcp_servers,
-    check_claude_health, claude_add_json_args, claude_login, claude_logout, claude_remove_args,
+    check_claude_health, claude_add_json_args, claude_logout, claude_remove_args,
     cleanup_claude_session_mcp_config, remove_server, replace_claude_server, session_mcp_dir,
     set_agy_enabled, write_claude_session_mcp_config,
 };

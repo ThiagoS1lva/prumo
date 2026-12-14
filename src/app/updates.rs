@@ -521,7 +521,15 @@ impl PrumoApp {
         for list in live_mcp_status {
             self.mcp.apply_live_claude_status(list);
         }
-        for name in self.mcp_logins.poll() {
+        for name in self
+            .mcp_logins
+            .poll()
+            .into_iter()
+            .chain(self.mcp.connected.drain(..))
+        {
+            self.mcp
+                .health_overrides
+                .insert(name.clone(), crate::sources::mcp::McpStatus::Connected);
             for chat in self.chats.values_mut() {
                 chat.mcp_logged_in(&name);
             }

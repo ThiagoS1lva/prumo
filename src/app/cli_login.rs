@@ -30,7 +30,6 @@ fn id() -> egui::Id {
     egui::Id::unique("cli-login-requests")
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "primeiro chamador na etapa 6"))]
 pub fn request(
     ctx: &egui::Context,
     name: String,
@@ -172,6 +171,8 @@ impl Login {
             }
             Phase::Preparing(rx) => match rx.try_recv() {
                 Ok(Ok((cmd, check))) => {
+                    #[cfg(test)]
+                    assert_eq!(cmd.get_program(), std::ffi::OsStr::new("powershell.exe"));
                     let args = cmd
                         .get_args()
                         .map(|a| a.to_string_lossy().into_owned())

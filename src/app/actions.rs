@@ -581,7 +581,8 @@ impl PrumoApp {
                 }
                 Action::LoginChatMcp(id, name) => {
                     if let Some(c) = self.chats.get(&id) {
-                        self.mcp_logins.start(c.cwd.clone(), name, ctx);
+                        self.mcp_logins
+                            .start(c.cwd.clone(), name, ctx, self.config.language);
                     }
                 }
                 Action::IgnoreMcpLogin(name) => {

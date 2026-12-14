@@ -58,6 +58,9 @@ impl eframe::App for PrumoApp {
         self.poll_gh_bridge(&ctx);
         self.poll_file_index(&ctx);
         self.mcp.poll(&ctx);
+        if !self.mcp.connected.is_empty() {
+            ctx.request_repaint();
+        }
         let lang = self.config.language;
         if self.account.poll(&ctx, lang) {
             self.workers.refresh_usage();

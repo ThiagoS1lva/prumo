@@ -13,7 +13,7 @@ use crate::model::Provider;
 
 /// Timeout padrão para comandos locais de CRUD (`add`, `remove`, `enable`, `disable`).
 const CLI_TIMEOUT: Duration = Duration::from_secs(20);
-/// Timeout maior para `claude mcp list` (faz health-check nos servidores) e `login`.
+/// Timeout maior para `claude mcp list` (faz health-check nos servidores).
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(35);
 
 /// Monta os argumentos de `claude mcp add-json`.
@@ -298,28 +298,6 @@ pub fn set_agy_enabled(name: &str, enabled: bool, cwd: &Path) -> Result<(), Sour
 pub fn check_claude_health(cwd: &Path) -> Result<Vec<(String, McpStatus)>, SourceError> {
     let out = probe::run("claude", &["mcp", "list"], cwd, HEALTH_TIMEOUT)?;
     Ok(parse_claude_mcp_list(&out))
-}
-
-/// `claude mcp login`, que abre o navegador. No prazo encerra só o `claude`, não o navegador.
-pub fn claude_login(name: &str, cwd: &Path) -> Result<String, SourceError> {
-    let out = probe::run_with(
-        "claude",
-        &["mcp", "login", name],
-        cwd,
-        &[],
-        Duration::from_secs(120),
-        probe::OnTimeout::KillProcess,
-    )
-    .map_err(|e| e.into_source_error("claude"))?;
-    if !out.success {
-        let detail = if out.stderr.trim().is_empty() {
-            out.stdout
-        } else {
-            out.stderr
-        };
-        return Err(SourceError::with_raw("`claude mcp login` falhou", detail));
-    }
-    Ok(out.stdout)
 }
 
 pub fn claude_logout(name: &str, cwd: &Path) -> Result<(), SourceError> {
