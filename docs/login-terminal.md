@@ -42,7 +42,7 @@ O Prumo continua sem ler tokens: ele só mostra o terminal e repassa o teclado.
 | URL de retorno | Sem campo à parte: o usuário cola no próprio terminal (Ctrl+V, colagem delimitada que já existe). Um botão **Abrir link de novo** aparece quando há uma URL `https://` na tela. |
 | Largura | Colunas largas (200) e quebra lógica do `vt100`, para a URL de autorização não sair cortada na detecção. |
 | Esc | Vai para o terminal (o CLI usa para cancelar menus). O modal só fecha por **Cancelar** ou ao fim do processo. Consumir a tecla como em `settings_search_box`, para o `egui::Modal` e o compositor não reagirem. |
-| Prazo | 5 min, com o tempo restante no rodapé. No prazo ou no Cancelar, encerra a árvore do CLI (`process_job`), nunca o navegador. |
+| Prazo | 5 min, com o tempo restante no rodapé, contados só enquanto o CLI roda (o aviso do Claude e a conferência ficam de fora). No prazo ou no Cancelar, encerra a árvore do CLI (`process_job`), nunca o navegador. |
 | Sucesso | Código de saída **e** conferência por provider: `claude mcp list` (servidor conectado), `auth_status` do Codex (já em `codex_login`), `claude auth status --json`, contas do `agy` e do OpenCode. |
 | Revogação | Antes do `claude mcp login`, o modal avisa em uma linha que o login atual do servidor é substituído. Testes nunca rodam o `claude mcp login` real. |
 | Segredos | A saída fica só na memória do modal. Nada em disco ou log. O erro mostrado é a última linha útil, como hoje em `McpLogins::finish`. |
@@ -89,7 +89,7 @@ O Prumo continua sem ler tokens: ele só mostra o terminal e repassa o teclado.
 ## Ajustes de implementação
 
 - O login usa o fechamento da ConPTY para encerrar a árvore ligada ao console (teste com filho). O job global também incluiria um navegador novo e o encerraria ao sair do Prumo. Processos que se desanexam do console ficam de fora.
-- Para evitar que o aviso chegue depois da revogação, o MCP do Claude aguarda **Continuar**. Em erros, a linha do CLI fica apenas na grade. Fora dela mostramos o código ou o motivo da conferência, pois até a última linha pode conter um código ou uma URL de retorno.
+- Para evitar que o aviso chegue depois da revogação, o MCP do Claude aguarda **Continuar**. Em erros (saída diferente de zero, prazo, conferência negativa), o modal **continua aberto** com a grade e o motivo em vermelho, até o usuário clicar em **Fechar**: a linha do CLI fica apenas na grade. Fora dela mostramos o código ou o motivo da conferência, pois até a última linha pode conter um código ou uma URL de retorno.
 
 - No Codex, a saída zero e um estado autenticado em `auth_status` são obrigatórios. A regra anterior aceitava prazo estourado ou estado desconhecido.
 

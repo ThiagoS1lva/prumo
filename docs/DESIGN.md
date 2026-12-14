@@ -313,9 +313,9 @@ Manter o fundo neutro e a densidade das outras conversas. Usar verde-água no fo
 
 ### 6.13 Login no terminal
 
-Na maquete, abra **Login** ou use `#login`. Modal `BG_PANEL` de até 800 px, raio 14, sobre a tela de origem. Título com o nome do destino e, para MCP do Claude, aviso em âmbar e confirmação antes de substituir o login.
+Na maquete, abra **Login** ou use `#login` (o estado de falha está em `#login-falha`). Modal `BG_PANEL` de até 800 px, raio 14, sobre a tela de origem. Título com o nome do destino e, para MCP do Claude, aviso em âmbar e confirmação antes de substituir o login.
 
-A grade em `BG_CODE` recebe o teclado, inclusive Esc, setas e Ctrl+V. São 18 linhas com rolagem para caber em janelas menores. No rodapé, tempo restante em mono e destaque `PRUMO`, **Abrir link de novo** (secundário, enquanto houver URL HTTPS) e **Cancelar** (ghost). Clique fora não fecha. O resultado volta à tela de origem.
+A grade em `BG_CODE` recebe o teclado, inclusive Esc, setas e Ctrl+V. São 18 linhas com rolagem para caber em janelas menores. No rodapé, tempo restante em mono e destaque `PRUMO`, **Abrir link de novo** (secundário, enquanto houver URL HTTPS) e **Cancelar** (ghost). O tempo só aparece enquanto o CLI roda. Clique fora não fecha. O sucesso fecha o modal e volta à tela de origem; uma falha o mantém aberto com a grade, o motivo em `RED` e **Fechar** (primário) no lugar de Cancelar, para a saída do CLI continuar legível.
 
 ## 7. Interação
 

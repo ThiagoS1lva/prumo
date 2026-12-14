@@ -85,7 +85,7 @@ impl Logins {
                 continue;
             }
             self.active = Some(Login {
-                deadline: Instant::now() + Duration::from_secs(300),
+                deadline: None,
                 phase: Phase::Ready,
                 request,
             });
@@ -99,9 +99,8 @@ impl Logins {
         let result = login.poll(ctx).or_else(|| {
             let action = login_modal::show(ctx, login);
             match action {
-                login_modal::Action::Cancel => {
-                    Some(Err(SourceError::new(tr::cancelled(login.request.lang))))
-                }
+                // Depois de uma falha, o botão fecha o modal e entrega o motivo guardado.
+                login_modal::Action::Cancel => Some(Err(login.take_failure())),
                 login_modal::Action::Continue => {
                     login.request.warn = false;
                     ctx.request_repaint();
@@ -121,24 +120,29 @@ impl Logins {
     }
 }
 
+/// Prazo para o usuário concluir o login, contado só enquanto o CLI roda.
+const LIMIT: Duration = Duration::from_secs(300);
+
 enum Phase {
     Ready,
     Preparing(Receiver<Result<(Command, Check), SourceError>>),
     Running(Session, Check),
-    Checking(Receiver<Outcome>),
+    Checking(Session, Receiver<Outcome>),
+    /// O modal continua aberto com a saída do CLI até o usuário fechar.
+    Failed(Option<Session>, SourceError),
 }
 
 pub struct Login {
     request: Request,
     phase: Phase,
-    deadline: Instant,
+    deadline: Option<Instant>,
 }
 impl Login {
     pub fn session(&self) -> Option<&Session> {
-        if let Phase::Running(session, _) = &self.phase {
-            Some(session)
-        } else {
-            None
+        match &self.phase {
+            Phase::Running(session, _) | Phase::Checking(session, _) => Some(session),
+            Phase::Failed(session, _) => session.as_ref(),
+            Phase::Ready | Phase::Preparing(_) => None,
         }
     }
     pub fn lang(&self) -> Language {
@@ -151,78 +155,106 @@ impl Login {
         self.request.warn
     }
     pub fn checking(&self) -> bool {
-        matches!(self.phase, Phase::Checking(_))
+        matches!(self.phase, Phase::Checking(..))
+    }
+    pub fn running(&self) -> bool {
+        matches!(self.phase, Phase::Running(..))
+    }
+    pub fn failure(&self) -> Option<&SourceError> {
+        match &self.phase {
+            Phase::Failed(_, error) => Some(error),
+            _ => None,
+        }
     }
     pub fn remaining(&self) -> Duration {
-        self.deadline.saturating_duration_since(Instant::now())
+        self.deadline
+            .map_or(LIMIT, |d| d.saturating_duration_since(Instant::now()))
+    }
+
+    /// O motivo da falha mostrada, ou "cancelado" se o usuário desistiu antes do fim.
+    fn take_failure(&mut self) -> SourceError {
+        match std::mem::replace(&mut self.phase, Phase::Ready) {
+            Phase::Failed(_, error) => error,
+            other => {
+                self.phase = other;
+                SourceError::new(tr::cancelled(self.lang()))
+            }
+        }
     }
 
     fn poll(&mut self, ctx: &egui::Context) -> Option<Outcome> {
         let lang = self.lang();
-        if self.remaining().is_zero() {
-            return Some(Err(SourceError::new(tr::timeout(lang))));
-        }
-        let failed = || Some(Err(SourceError::new(tr::unavailable(lang))));
-        match &self.phase {
-            Phase::Ready if self.warning() => {}
-            Phase::Ready => {
-                let prepare = self.request.prepare.take().unwrap();
-                self.phase = Phase::Preparing(background(ctx, prepare));
-            }
+        let unavailable = || SourceError::new(tr::unavailable(lang));
+        self.phase = match std::mem::replace(&mut self.phase, Phase::Ready) {
+            Phase::Ready if self.warning() => Phase::Ready,
+            Phase::Ready => match self.request.prepare.take() {
+                Some(prepare) => Phase::Preparing(background(ctx, prepare)),
+                None => Phase::Failed(None, unavailable()),
+            },
             Phase::Preparing(rx) => match rx.try_recv() {
-                Ok(Ok((cmd, check))) => {
-                    #[cfg(test)]
-                    assert_eq!(cmd.get_program(), std::ffi::OsStr::new("powershell.exe"));
-                    let args = cmd
-                        .get_args()
-                        .map(|a| a.to_string_lossy().into_owned())
-                        .collect::<Vec<_>>();
-                    let envs = cmd
-                        .get_envs()
-                        .map(|(k, v)| (k.to_owned(), v.map(ToOwned::to_owned)))
-                        .collect::<Vec<_>>();
-                    let Some(cwd) = cmd.get_current_dir() else {
-                        return failed();
-                    };
-                    let session = Session::start_command(
-                        cwd,
-                        cmd.get_program().as_ref(),
-                        &args,
-                        &envs,
-                        PtySize {
-                            cols: 200,
-                            rows: 18,
-                            ..Default::default()
-                        },
-                        ctx.clone(),
-                        lang,
-                    );
-                    self.phase = Phase::Running(session, check);
+                Ok(Ok((cmd, check))) => match start(ctx, &cmd, lang) {
+                    Some(session) => {
+                        self.deadline = Some(Instant::now() + LIMIT);
+                        Phase::Running(session, check)
+                    }
+                    None => Phase::Failed(None, unavailable()),
+                },
+                Ok(Err(e)) => Phase::Failed(None, e),
+                Err(TryRecvError::Disconnected) => Phase::Failed(None, unavailable()),
+                Err(TryRecvError::Empty) => Phase::Preparing(rx),
+            },
+            Phase::Running(mut session, check) => {
+                if self.remaining().is_zero() {
+                    session.stop();
+                    Phase::Failed(Some(session), SourceError::new(tr::timeout(lang)))
+                } else {
+                    match session.status() {
+                        Status::Exited(0) => Phase::Checking(session, background(ctx, check)),
+                        Status::Exited(code) => {
+                            Phase::Failed(Some(session), SourceError::new(tr::failed(lang, code)))
+                        }
+                        Status::Failed(_) => Phase::Failed(Some(session), unavailable()),
+                        _ => Phase::Running(session, check),
+                    }
                 }
-                Ok(Err(e)) => return Some(Err(e)),
-                Err(TryRecvError::Disconnected) => return failed(),
-                Err(TryRecvError::Empty) => {}
+            }
+            Phase::Checking(session, rx) => match rx.try_recv() {
+                Ok(Ok(())) => return Some(Ok(())),
+                Ok(Err(e)) => Phase::Failed(Some(session), e),
+                Err(TryRecvError::Disconnected) => Phase::Failed(Some(session), unavailable()),
+                Err(TryRecvError::Empty) => Phase::Checking(session, rx),
             },
-            Phase::Running(session, _) => match session.status() {
-                Status::Exited(0) => {
-                    let Phase::Running(_, check) = std::mem::replace(&mut self.phase, Phase::Ready)
-                    else {
-                        unreachable!()
-                    };
-                    self.phase = Phase::Checking(background(ctx, check));
-                }
-                Status::Exited(code) => return Some(Err(SourceError::new(tr::failed(lang, code)))),
-                Status::Failed(_) => return failed(),
-                _ => {}
-            },
-            Phase::Checking(rx) => match rx.try_recv() {
-                Ok(result) => return Some(result),
-                Err(TryRecvError::Disconnected) => return failed(),
-                Err(TryRecvError::Empty) => {}
-            },
-        }
+            failed @ Phase::Failed(..) => failed,
+        };
         None
     }
+}
+
+fn start(ctx: &egui::Context, cmd: &Command, lang: Language) -> Option<Session> {
+    // Proteção: teste nenhum pode chegar a rodar um CLI de login de verdade.
+    #[cfg(test)]
+    assert_eq!(cmd.get_program(), std::ffi::OsStr::new("powershell.exe"));
+    let args = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let envs = cmd
+        .get_envs()
+        .map(|(k, v)| (k.to_owned(), v.map(ToOwned::to_owned)))
+        .collect::<Vec<_>>();
+    Some(Session::start_command(
+        cmd.get_current_dir()?,
+        cmd.get_program().as_ref(),
+        &args,
+        &envs,
+        PtySize {
+            cols: 200,
+            rows: 18,
+            ..Default::default()
+        },
+        ctx.clone(),
+        lang,
+    ))
 }
 
 fn background<T: Send + 'static>(
@@ -343,42 +375,31 @@ mod tests {
                 tr::busy(Language::PtBr)
             );
             match answer {
-                "prazo" => state.active.as_mut().unwrap().deadline = Instant::now(),
-                "cancelar" => {
-                    let mut output = ctx.run_ui(Default::default(), |ui| {
-                        state.capture(ui);
-                        state.show(&ctx);
-                    });
-                    output.textures_delta.clear();
-                    let pos = output
-                        .shapes
-                        .iter()
-                        .find_map(|s| match &s.shape {
-                            egui::Shape::Text(t) if t.galley.text() == "Cancelar" => {
-                                Some(t.visual_bounding_rect().center())
-                            }
-                            _ => None,
-                        })
-                        .unwrap();
-                    frame(&ctx, &mut state, vec![egui::Event::PointerMoved(pos)]);
-                    for pressed in [true, false] {
-                        frame(
-                            &ctx,
-                            &mut state,
-                            vec![egui::Event::PointerButton {
-                                pos,
-                                button: egui::PointerButton::Primary,
-                                pressed,
-                                modifiers: egui::Modifiers::NONE,
-                            }],
-                        );
-                    }
-                }
+                "prazo" => state.active.as_mut().unwrap().deadline = Some(Instant::now()),
+                "cancelar" => click(&ctx, &mut state, tr::cancel(Language::PtBr)),
                 _ => frame(
                     &ctx,
                     &mut state,
                     vec![egui::Event::Paste(format!("{answer}\r"))],
                 ),
+            }
+            if matches!(answer, "erro" | "prazo") {
+                // A falha não fecha o modal: a saída do CLI continua na tela até Fechar.
+                until(&ctx, &mut state, |s| {
+                    s.active.as_ref().is_some_and(|l| l.failure().is_some())
+                });
+                assert!(result.try_recv().is_err());
+                let login = state.active.as_ref().unwrap();
+                assert!(
+                    login
+                        .session()
+                        .unwrap()
+                        .test_contains("https://example.com")
+                );
+                if answer == "erro" {
+                    assert!(login.session().unwrap().test_contains("erro"));
+                }
+                click(&ctx, &mut state, tr::close(Language::PtBr));
             }
             until(&ctx, &mut state, |s| s.active.is_none());
             let outcome = result.try_recv().unwrap();
@@ -390,6 +411,65 @@ mod tests {
                 }
                 _ => assert_eq!(outcome.unwrap_err().message, tr::failed(Language::PtBr, 1)),
             }
+        }
+    }
+
+    #[test]
+    fn prazo_so_corre_com_o_cli_rodando() {
+        let ctx = egui::Context::default();
+        let mut state = Logins::default();
+        frame(&ctx, &mut state, vec![]);
+        let (tx, rx) = bounded(1);
+        request(
+            &ctx,
+            "supabase-app".into(),
+            false,
+            true,
+            Language::PtBr,
+            || Err(SourceError::new("não deve rodar")),
+            move |result| tx.send(result).unwrap(),
+        );
+        frame(&ctx, &mut state, vec![]);
+        // Parado no aviso: o prazo ainda não começou e nada foi preparado.
+        let login = state.active.as_ref().unwrap();
+        assert!(login.warning() && login.deadline.is_none());
+        assert_eq!(login.remaining(), LIMIT);
+        click(&ctx, &mut state, tr::cancel(Language::PtBr));
+        until(&ctx, &mut state, |s| s.active.is_none());
+        assert_eq!(
+            rx.try_recv().unwrap().unwrap_err().message,
+            tr::cancelled(Language::PtBr)
+        );
+    }
+
+    fn click(ctx: &egui::Context, state: &mut Logins, label: &str) {
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            state.capture(ui);
+            state.show(ctx);
+        });
+        output.textures_delta.clear();
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("botão {label} não apareceu"));
+        frame(ctx, state, vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(
+                ctx,
+                state,
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
         }
     }
 }

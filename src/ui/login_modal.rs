@@ -86,20 +86,29 @@ pub fn show(ctx: &egui::Context, login: &Login) -> Action {
                                 );
                             });
                     });
-            } else if login.checking() {
-                ui.label(tr::checking(lang));
-            } else {
+            } else if login.failure().is_none() && !login.checking() {
                 ui.spinner();
             }
+            if let Some(error) = login.failure() {
+                ui.colored_label(style::RED, &error.message);
+            } else if login.checking() {
+                ui.label(tr::checking(lang));
+            }
             ui.horizontal_wrapped(|ui| {
-                let seconds = login.remaining().as_secs_f32().ceil() as u64;
-                ui.label(
-                    egui::RichText::new(format!("{:02}:{:02}", seconds / 60, seconds % 60))
-                        .monospace()
-                        .color(style::PRUMO),
-                );
+                if login.running() {
+                    let seconds = login.remaining().as_secs_f32().ceil() as u64;
+                    ui.label(
+                        egui::RichText::new(format!("{:02}:{:02}", seconds / 60, seconds % 60))
+                            .monospace()
+                            .color(style::PRUMO),
+                    );
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if style::ghost_button(ui, tr::cancel(lang)).clicked() {
+                    if login.failure().is_some() {
+                        if style::primary_button(ui, tr::close(lang), true).clicked() {
+                            action = Action::Cancel;
+                        }
+                    } else if style::ghost_button(ui, tr::cancel(lang)).clicked() {
                         action = Action::Cancel;
                     }
                     if login.warning()
@@ -107,7 +116,8 @@ pub fn show(ctx: &egui::Context, login: &Login) -> Action {
                     {
                         action = Action::Continue;
                     }
-                    if let Some(session) = login.session()
+                    if login.running()
+                        && let Some(session) = login.session()
                         && let Some(url) = link(&session.contents())
                         && style::secondary_button(ui, tr::reopen(lang)).clicked()
                     {

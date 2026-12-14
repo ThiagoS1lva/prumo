@@ -23,6 +23,9 @@ pub fn busy(l: Language) -> &'static str {
 pub fn cancel(l: Language) -> &'static str {
     l.t("Cancelar", "Cancel")
 }
+pub fn close(l: Language) -> &'static str {
+    l.t("Fechar", "Close")
+}
 pub fn cancelled(l: Language) -> &'static str {
     l.t("Operação cancelada.", "Operation cancelled.")
 }

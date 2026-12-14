@@ -725,6 +725,7 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
 .lg-grid{padding:10px;background:var(--bg-code);font:12px/16px var(--mono);height:min(308px,50vh);overflow:auto;border-radius:6px;white-space:pre-wrap}
 .lg-grid span{border-left:2px solid var(--text)}
 .lg-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+.lg-fail{color:var(--red);margin:10px 0 0}
 .lg-actions time{margin-right:auto;font:12px var(--mono);color:#f59e0b}
 </style>
 </head>
@@ -2249,6 +2250,15 @@ Cole a URL de retorno e pressione Enter:
     <button class="btn ghost">Cancelar</button>
   </form>
 </dialog>
-<script>if(location.hash==='#login')document.getElementById('login').showModal()</script>
+<dialog class="lg-modal" id="login-falha" oncancel="event.preventDefault()">
+  <h2>Entrar em supabase-app</h2>
+  <div class="lg-grid">Starting authentication for "supabase-app"…
+Couldn't complete authentication for "supabase-app".</div>
+  <p class="lg-fail">O comando falhou (código 1).</p>
+  <form class="lg-actions" method="dialog">
+    <button class="btn primary" style="margin-left:auto">Fechar</button>
+  </form>
+</dialog>
+<script>if(location.hash==='#login')document.getElementById('login').showModal();if(location.hash==='#login-falha')document.getElementById('login-falha').showModal()</script>
 </body>
 </html>
