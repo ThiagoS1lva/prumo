@@ -93,6 +93,8 @@ O Prumo continua sem ler tokens: ele só mostra o terminal e repassa o teclado.
 
 - No Codex, a saída zero e um estado autenticado em `auth_status` são obrigatórios. A regra anterior aceitava prazo estourado ou estado desconhecido.
 
+- O botão Sair da conta Claude também usa o modal e confere a desconexão, como o do Codex.
+
 ## Em aberto
 
 - **Correção rápida antes do plano?** O bug quebra o login de MCP hoje. Dá para lançar uma `v0.31.3` só com o `claude mcp login` num console próprio (`CREATE_NEW_CONSOLE`, como o `claude auth login`) e depois seguir as etapas. Ou adiantar as etapas 2, 5 e 6 e lançar a `v0.31.3` com elas.

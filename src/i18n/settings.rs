@@ -78,8 +78,8 @@ pub const fn refresh_every(lang: Language) -> &'static str {
 
 pub const fn complete_login_in_terminal(lang: Language) -> &'static str {
     lang.t(
-        "Conclua o login na janela do terminal e no navegador...",
-        "Complete sign-in in the terminal window and browser...",
+        "Conclua o login no terminal e no navegador...",
+        "Complete sign-in in the terminal and browser...",
     )
 }
 

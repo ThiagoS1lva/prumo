@@ -67,17 +67,47 @@ impl AccountState {
     pub fn login(&mut self, ctx: &egui::Context, lang: Language) {
         self.busy = Some(i18n::settings::complete_login_in_terminal(lang));
         self.feedback = None;
-        self.spawn("conta-login", ctx, |cwd| {
-            AccountMsg::LoginDone(account::claude_login(&cwd))
-        });
+        self.action(ctx, lang, false);
     }
 
     pub fn logout(&mut self, ctx: &egui::Context, lang: Language) {
         self.busy = Some(lang.t("Saindo da conta...", "Signing out..."));
         self.feedback = None;
-        self.spawn("conta-logout", ctx, |cwd| {
-            AccountMsg::LogoutDone(account::claude_logout(&cwd))
-        });
+        self.action(ctx, lang, true);
+    }
+
+    fn action(&self, ctx: &egui::Context, lang: Language, logout: bool) {
+        let tx = self.tx.clone();
+        let cwd = self.cwd.clone();
+        crate::app::cli_login::request(
+            ctx,
+            "Claude".into(),
+            logout,
+            false,
+            lang,
+            move || {
+                let mut cmd =
+                    std::process::Command::new(crate::sources::probe::resolve_binary("claude"));
+                cmd.current_dir(&cwd)
+                    .args(["auth", if logout { "logout" } else { "login" }]);
+                Ok((
+                    cmd,
+                    Box::new(move || {
+                        account::claude_status_for(lang, &cwd)
+                            .is_ok_and(|s| s.logged_in != logout)
+                            .then_some(())
+                            .ok_or_else(|| SourceError::new(i18n::login::unverified(lang)))
+                    }),
+                ))
+            },
+            move |result| {
+                let _ = tx.send(if logout {
+                    AccountMsg::LogoutDone(result)
+                } else {
+                    AccountMsg::LoginDone(result)
+                });
+            },
+        );
     }
 
     fn spawn(

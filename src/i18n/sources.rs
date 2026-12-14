@@ -129,34 +129,6 @@ pub fn claude_auth_unexpected_response(lang: Language, err: &dyn std::fmt::Displ
     }
 }
 
-pub fn claude_not_found_in_path(lang: Language) -> &'static str {
-    lang.t(
-        "`claude` não encontrado no PATH",
-        "`claude` not found in PATH",
-    )
-}
-
-pub fn claude_login_spawn_failed(lang: Language, err: &dyn std::fmt::Display) -> String {
-    match lang {
-        Language::PtBr => format!("Falha ao abrir o login do Claude: {err}"),
-        Language::En => format!("Failed to open Claude login: {err}"),
-    }
-}
-
-pub fn claude_login_wait_failed(lang: Language, err: &dyn std::fmt::Display) -> String {
-    match lang {
-        Language::PtBr => format!("Falha ao aguardar o login do Claude: {err}"),
-        Language::En => format!("Failed to wait for Claude login: {err}"),
-    }
-}
-
-pub fn claude_login_incomplete(lang: Language) -> &'static str {
-    lang.t(
-        "O login do Claude não foi concluído",
-        "Claude login was not completed",
-    )
-}
-
 pub fn agy_not_found_in_path(lang: Language) -> &'static str {
     lang.t("`agy` não encontrado no PATH", "`agy` not found in PATH")
 }
@@ -187,31 +159,6 @@ pub fn codex_not_found(lang: Language) -> &'static str {
         "`codex` não encontrado; informe o caminho do executável nas configurações",
         "`codex` not found; set the executable path in settings",
     )
-}
-
-pub fn codex_console_spawn_failed(lang: Language, err: &dyn std::fmt::Display) -> String {
-    match lang {
-        Language::PtBr => format!("Não foi possível abrir o console do Codex: {err}"),
-        Language::En => format!("Could not open Codex console: {err}"),
-    }
-}
-
-pub fn codex_action_wait_failed(
-    lang: Language,
-    action: &str,
-    err: &dyn std::fmt::Display,
-) -> String {
-    match lang {
-        Language::PtBr => format!("Falha ao aguardar `codex {action}`: {err}"),
-        Language::En => format!("Failed to wait for `codex {action}`: {err}"),
-    }
-}
-
-pub fn codex_action_incomplete(lang: Language, action: &str) -> String {
-    match lang {
-        Language::PtBr => format!("`codex {action}` não foi concluído"),
-        Language::En => format!("`codex {action}` was not completed"),
-    }
 }
 
 pub fn opencode_auth_unexpected(lang: Language, err: &dyn std::fmt::Display) -> String {

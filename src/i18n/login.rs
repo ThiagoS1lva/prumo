@@ -62,3 +62,9 @@ pub fn not_connected(l: Language) -> &'static str {
         "Could not confirm the server connection.",
     )
 }
+pub fn unverified(l: Language) -> &'static str {
+    l.t(
+        "Não foi possível confirmar a alteração da conta.",
+        "Could not verify the account change.",
+    )
+}

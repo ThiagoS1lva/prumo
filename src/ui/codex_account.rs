@@ -69,17 +69,48 @@ impl CodexAccountState {
     pub fn login(&mut self, ctx: &egui::Context, binary: Option<PathBuf>, lang: Language) {
         self.busy = Some(i18n::settings::complete_login_in_terminal(lang));
         self.feedback = None;
-        self.spawn(ctx, "codex-account-login", move |cwd| {
-            Message::Login(account::codex_login(binary.as_deref(), &cwd))
-        });
+        self.action(ctx, binary, lang, false);
     }
 
     pub fn logout(&mut self, ctx: &egui::Context, binary: Option<PathBuf>, lang: Language) {
         self.busy = Some(lang.t("Saindo da conta Codex...", "Signing out of Codex..."));
         self.feedback = None;
-        self.spawn(ctx, "codex-account-logout", move |cwd| {
-            Message::Logout(account::codex_logout(binary.as_deref(), &cwd))
-        });
+        self.action(ctx, binary, lang, true);
+    }
+
+    fn action(&self, ctx: &egui::Context, binary: Option<PathBuf>, lang: Language, logout: bool) {
+        let tx = self.tx.clone();
+        let cwd = self.cwd.clone();
+        crate::app::cli_login::request(
+            ctx,
+            "Codex".into(),
+            logout,
+            false,
+            lang,
+            move || {
+                let path = crate::sources::codex_bin::find(binary.as_deref())
+                    .ok_or_else(|| SourceError::new(i18n::sources::codex_not_found(lang)))?;
+                let mut cmd = std::process::Command::new(&path);
+                cmd.current_dir(&cwd)
+                    .arg(if logout { "logout" } else { "login" });
+                Ok((
+                    cmd,
+                    Box::new(move || {
+                        account::codex_status(Some(&path), &cwd)
+                            .is_ok_and(|s| s.logged_in != logout)
+                            .then_some(())
+                            .ok_or_else(|| SourceError::new(i18n::login::unverified(lang)))
+                    }),
+                ))
+            },
+            move |result| {
+                let _ = tx.send(if logout {
+                    Message::Logout(result)
+                } else {
+                    Message::Login(result)
+                });
+            },
+        );
     }
 
     fn spawn(

@@ -99,43 +99,6 @@ pub fn claude_status_for(lang: Language, cwd: &Path) -> Result<ClaudeAuthStatus,
     parse_claude_status_for(lang, &out)
 }
 
-/// `claude auth login` num console próprio: o login pode pedir Enter ou colar um código, e o
-/// navegador abre a partir dele. Bloqueia até o console fechar; chame numa thread.
-pub fn claude_login(cwd: &Path) -> Result<(), SourceError> {
-    claude_login_for(Language::PtBr, cwd)
-}
-
-pub fn claude_login_for(lang: Language, cwd: &Path) -> Result<(), SourceError> {
-    let mut cmd = Command::new(probe::resolve_binary("claude"));
-    cmd.args(["auth", "login"]).current_dir(cwd);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NEW_CONSOLE);
-    }
-    let mut child = cmd.spawn().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            SourceError::new(i18n::claude_not_found_in_path(lang))
-        } else {
-            SourceError::new(i18n::claude_login_spawn_failed(lang, &e))
-        }
-    })?;
-    let status = child
-        .wait()
-        .map_err(|e| SourceError::new(i18n::claude_login_wait_failed(lang, &e)))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(SourceError::new(i18n::claude_login_incomplete(lang)))
-    }
-}
-
-/// `claude auth logout`.
-pub fn claude_logout(cwd: &Path) -> Result<(), SourceError> {
-    probe::run("claude", &["auth", "logout"], cwd, Duration::from_secs(30))?;
-    Ok(())
-}
-
 /// `agy acp --login` num console próprio: abre o login oficial do Google no navegador e encerra ao
 /// concluir. Bloqueia até o console fechar; chame numa thread.
 #[allow(dead_code)]
@@ -232,60 +195,6 @@ pub fn codex_status(binary: Option<&Path>, cwd: &Path) -> Result<CodexAuthStatus
             SourceError::new(error.to_string()).check_login(crate::model::Provider::Codex)
         })?;
     parse_codex_status(account)
-}
-
-pub fn codex_login(binary: Option<&Path>, cwd: &Path) -> Result<(), SourceError> {
-    codex_login_for(Language::PtBr, binary, cwd)
-}
-
-pub fn codex_login_for(
-    lang: Language,
-    binary: Option<&Path>,
-    cwd: &Path,
-) -> Result<(), SourceError> {
-    codex_cli_action(lang, binary, cwd, "login")
-}
-
-pub fn codex_logout(binary: Option<&Path>, cwd: &Path) -> Result<(), SourceError> {
-    codex_logout_for(Language::PtBr, binary, cwd)
-}
-
-pub fn codex_logout_for(
-    lang: Language,
-    binary: Option<&Path>,
-    cwd: &Path,
-) -> Result<(), SourceError> {
-    codex_cli_action(lang, binary, cwd, "logout")
-}
-
-fn codex_cli_action(
-    lang: Language,
-    binary: Option<&Path>,
-    cwd: &Path,
-    action: &str,
-) -> Result<(), SourceError> {
-    let binary = crate::sources::codex_bin::find(binary)
-        .ok_or_else(|| SourceError::new(i18n::codex_not_found(lang)))?;
-    let mut command = Command::new(binary);
-    command.arg(action).current_dir(cwd);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(CREATE_NEW_CONSOLE);
-    }
-    let mut child = command
-        .spawn()
-        .map_err(|error| SourceError::new(i18n::codex_console_spawn_failed(lang, &error)))?;
-    let status = child
-        .wait()
-        .map_err(|error| SourceError::new(i18n::codex_action_wait_failed(lang, action, &error)))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(SourceError::new(i18n::codex_action_incomplete(
-            lang, action,
-        )))
-    }
 }
 
 /// Integração do OpenCode com conta salva. Só nome e quantidade: rótulos e IDs de credencial
