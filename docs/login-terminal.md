@@ -91,6 +91,8 @@ O Prumo continua sem ler tokens: ele só mostra o terminal e repassa o teclado.
 - O login usa o fechamento da ConPTY para encerrar a árvore ligada ao console (teste com filho). O job global também incluiria um navegador novo e o encerraria ao sair do Prumo. Processos que se desanexam do console ficam de fora.
 - Para evitar que o aviso chegue depois da revogação, o MCP do Claude aguarda **Continuar**. Em erros, a linha do CLI fica apenas na grade. Fora dela mostramos o código ou o motivo da conferência, pois até a última linha pode conter um código ou uma URL de retorno.
 
+- No Codex, a saída zero e um estado autenticado em `auth_status` são obrigatórios. A regra anterior aceitava prazo estourado ou estado desconhecido.
+
 ## Em aberto
 
 - **Correção rápida antes do plano?** O bug quebra o login de MCP hoje. Dá para lançar uma `v0.31.3` só com o `claude mcp login` num console próprio (`CREATE_NEW_CONSOLE`, como o `claude auth login`) e depois seguir as etapas. Ou adiantar as etapas 2, 5 e 6 e lançar a `v0.31.3` com elas.

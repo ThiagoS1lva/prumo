@@ -78,21 +78,24 @@ impl CodexCli {
         })
     }
 
-    /// `codex mcp login`, que abre o navegador e espera o login terminar. Só com clique do
-    /// usuário. No prazo, encerra o `codex` e deixa o navegador em paz.
-    pub fn login(&self, name: &str, cwd: &Path) -> Result<(), SourceError> {
-        codex_login(name, |args| {
-            if args[1] == "login" {
-                self.run(
-                    args,
-                    cwd,
-                    CODEX_LOGIN_TIMEOUT,
-                    probe::OnTimeout::KillProcess,
-                )
-            } else {
-                self.run(args, cwd, CLI_TIMEOUT, probe::OnTimeout::KillTree)
-            }
-        })
+    pub fn login_command(&self, name: &str, cwd: &Path) -> anyhow::Result<std::process::Command> {
+        validate_codex_name(name)?;
+        let mut cmd = std::process::Command::new(&self.binary);
+        cmd.current_dir(cwd).args(["mcp", "login", name]);
+        if let Some(dir) = self.config.parent() {
+            cmd.env("CODEX_HOME", dir);
+        }
+        Ok(cmd)
+    }
+
+    pub fn connected(&self, name: &str, cwd: &Path) -> bool {
+        self.run(
+            &["mcp".into(), "list".into(), "--json".into()],
+            cwd,
+            CLI_TIMEOUT,
+            probe::OnTimeout::KillTree,
+        )
+        .is_ok_and(|out| confirmed(&out, name))
     }
 
     fn run(
@@ -225,28 +228,13 @@ pub(super) fn codex_auth_status(list: &str, name: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Roda o login e confere pelo `auth_status`: o código de saída não basta.
-pub(super) fn codex_login(
-    name: &str,
-    mut run: impl FnMut(&[String]) -> Result<probe::ProbeOutput, probe::SpawnError>,
-) -> Result<(), SourceError> {
-    validate_codex_name(name).map_err(|e| SourceError::new(e.to_string()))?;
-    let login = run(&["mcp".into(), "login".into(), name.into()]);
-    let listed = run(&["mcp".into(), "list".into(), "--json".into()]);
-    let status = listed
-        .as_ref()
-        .ok()
-        .and_then(|out| codex_auth_status(&out.stdout, name));
-    let succeeded = login.as_ref().is_ok_and(|out| out.success);
-    match status.as_deref() {
-        // Sem login, mesmo que o comando tenha saído com código 0.
-        Some("not_logged_in") => Err(codex_failure("O login no Codex não foi concluído", login)),
-        // Já logado: vale mesmo se o `codex` foi encerrado no prazo, depois do login.
-        Some(status) if !matches!(status, "unknown" | "unsupported") => Ok(()),
-        // Sem como saber pelo status: vale o código de saída.
-        _ if succeeded => Ok(()),
-        _ => Err(codex_failure("O login no Codex não foi concluído", login)),
-    }
+/// A sessão já conferiu o código de saída. Exige confirmação positiva do CLI.
+pub(super) fn confirmed(out: &probe::ProbeOutput, name: &str) -> bool {
+    out.success
+        && matches!(
+            codex_auth_status(&out.stdout, name).as_deref(),
+            Some("o_auth" | "oauth" | "bearer_token")
+        )
 }
 
 pub(super) fn codex_remove(

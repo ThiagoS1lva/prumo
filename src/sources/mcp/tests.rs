@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use super::super::{SourceError, codex_bin, probe};
 use super::cli::{add_or_restore, build_claude_strict_config, validate_server_name};
 use super::codex::{
-    CODEX_LOGIN_TIMEOUT, codex_add, codex_add_args, codex_auth_status, codex_login, codex_remove,
+    CODEX_LOGIN_TIMEOUT, codex_add, codex_add_args, codex_auth_status, codex_remove, confirmed,
 };
 use super::discover::{parse_agy_mcp_list, parse_codex_config};
 use super::*;
@@ -156,30 +156,35 @@ fn listed(status: &str) -> Result<probe::ProbeOutput, probe::SpawnError> {
 }
 
 #[test]
-fn login_do_codex_so_vale_se_o_status_deixa_de_ser_not_logged_in() {
-    let run = |login_ok: bool, status: &'static str| {
-        codex_login("remoto", move |args| {
-            if args[1] == "login" {
-                exited(login_ok)
-            } else {
-                listed(status)
-            }
-        })
-    };
-    assert!(run(true, "o_auth").is_ok());
-    assert!(run(true, "not_logged_in").is_err());
-    // O navegador pode ter sido fechado antes do fim: o status é quem decide.
-    assert!(run(false, "o_auth").is_ok());
-    assert!(run(false, "not_logged_in").is_err());
-    assert!(run(false, "unknown").is_err());
+fn login_do_codex_exige_status_confirmado() {
+    for status in ["o_auth", "oauth", "bearer_token"] {
+        assert!(confirmed(&listed(status).unwrap(), "remoto"));
+    }
+    for status in ["not_logged_in", "unsupported", "unknown", ""] {
+        assert!(!confirmed(&listed(status).unwrap(), "remoto"));
+    }
+    let mut failed = listed("o_auth").unwrap();
+    failed.success = false;
+    assert!(!confirmed(&failed, "remoto"));
     assert_eq!(
         codex_auth_status(&listed("o_auth").unwrap().stdout, "remoto").as_deref(),
         Some("o_auth")
     );
     assert_eq!(codex_auth_status("não é json", "remoto"), None);
     assert_eq!(codex_auth_status("[]", "remoto"), None);
-    let invalid = codex_login("-x", |_| panic!("não devia rodar"));
-    assert!(invalid.is_err());
+    let cli = super::CodexCli {
+        binary: "codex.exe".into(),
+        config: "projeto-exemplo/config.toml".into(),
+    };
+    assert!(cli.login_command("-x", std::path::Path::new(".")).is_err());
+    let command = cli
+        .login_command("supabase-app", std::path::Path::new("."))
+        .unwrap();
+    assert!(command.get_args().eq(["mcp", "login", "supabase-app"]));
+    assert_eq!(
+        command.get_envs().next().unwrap().1.unwrap(),
+        "projeto-exemplo"
+    );
 }
 
 #[test]

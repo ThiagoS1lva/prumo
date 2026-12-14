@@ -565,22 +565,36 @@ impl McpUiState {
         self.busy = Some(i18n::waiting_codex_login(lang, &name));
         self.feedback = None;
         let tx = self.tx.clone();
-        let ctx = ctx.clone();
         let refresh_cwd = Some(cwd.clone());
-        let codex_binary = self.codex_binary.clone();
-        std::thread::Builder::new()
-            .name("mcp-codex-login".into())
-            .spawn(move || {
-                let res = mcp::CodexCli::discover(codex_binary.as_deref())
-                    .and_then(|cli| cli.login(&name, &cwd));
+        let binary = self.codex_binary.clone();
+        let ok_message = i18n::codex_login_done(lang, &name);
+        crate::app::cli_login::request(
+            ctx,
+            name.clone(),
+            false,
+            false,
+            lang,
+            move || {
+                let failed = || SourceError::new(crate::i18n::login::unavailable(lang));
+                let cli = mcp::CodexCli::discover(binary.as_deref()).map_err(|_| failed())?;
+                let cmd = cli.login_command(&name, &cwd).map_err(|_| failed())?;
+                Ok((
+                    cmd,
+                    Box::new(move || {
+                        cli.connected(&name, &cwd).then_some(()).ok_or_else(|| {
+                            SourceError::new(crate::i18n::login::not_connected(lang))
+                        })
+                    }),
+                ))
+            },
+            move |result| {
                 let _ = tx.send(McpTaskResult::Mutated {
-                    ok_message: i18n::codex_login_done(lang, &name),
-                    result: res,
+                    ok_message,
+                    result,
                     refresh_cwd,
                 });
-                ctx.request_repaint();
-            })
-            .ok();
+            },
+        );
     }
 
     pub fn spawn_claude_logout(&mut self, name: String, cwd: PathBuf, ctx: &egui::Context) {
