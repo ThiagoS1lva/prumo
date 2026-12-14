@@ -46,12 +46,8 @@ impl RequestKind {
         matches!(self, Self::Permission | Self::Choice { .. })
     }
 
-    /// O que o agente espera, para o aviso do Windows ("Claude tem uma pergunta").
-    pub fn waiting_text(&self) -> &'static str {
-        self.waiting_text_for(Language::PtBr)
-    }
-
-    /// O que o agente espera, traduzido para o idioma da interface.
+    /// O que o agente espera, para o aviso do Windows ("Claude tem uma pergunta"),
+    /// no idioma da interface.
     pub fn waiting_text_for(&self, lang: Language) -> &'static str {
         match self {
             Self::Permission | Self::Choice { .. } => lang.t("pede aprovação", "requests approval"),
@@ -214,18 +210,17 @@ mod tests {
 
     #[test]
     fn aviso_diz_o_que_o_agente_espera() {
-        assert_eq!(RequestKind::Permission.waiting_text(), "pede aprovação");
+        let pt = |kind: RequestKind| kind.waiting_text_for(Language::PtBr);
+        assert_eq!(pt(RequestKind::Permission), "pede aprovação");
         assert_eq!(
-            RequestKind::Questions(vec![question(false)]).waiting_text(),
+            pt(RequestKind::Questions(vec![question(false)])),
             "tem uma pergunta"
         );
+        assert_eq!(pt(RequestKind::Plan("x".into())), "propõe um plano");
+        assert_eq!(pt(RequestKind::Link("u".into())), "pede informações");
         assert_eq!(
-            RequestKind::Plan("x".into()).waiting_text(),
-            "propõe um plano"
-        );
-        assert_eq!(
-            RequestKind::Link("u".into()).waiting_text(),
-            "pede informações"
+            RequestKind::Permission.waiting_text_for(Language::En),
+            "requests approval"
         );
         let choice = RequestKind::Choice {
             options: vec![],

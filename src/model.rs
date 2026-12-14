@@ -126,6 +126,18 @@ impl Thread {
     }
 }
 
+/// Dá às conversas sem título (as fontes deixam o título vazio) o rótulo no idioma da
+/// interface; ao trocar o idioma, troca também o rótulo do idioma anterior.
+pub fn localize_untitled(threads: &mut [Thread], lang: crate::i18n::Language) {
+    use crate::i18n::{Language, common::untitled};
+    let labels = [untitled(Language::PtBr), untitled(Language::En)];
+    for thread in threads {
+        if thread.title.is_empty() || labels.contains(&thread.title.as_str()) {
+            thread.title = untitled(lang).into();
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowKind {
     /// Janela de 5 horas.
@@ -319,6 +331,28 @@ mod tests {
         assert!(!w[0].not_started);
         assert_eq!(w[1].used_percent, 40.0);
         assert_eq!(w[2].used_percent, 10.0);
+    }
+
+    #[test]
+    fn conversa_sem_titulo_segue_o_idioma() {
+        use crate::i18n::Language;
+        let thread = |title: &str| Thread {
+            provider: Provider::Claude,
+            account_id: None,
+            id: "s".into(),
+            title: title.into(),
+            cwd: PathBuf::new(),
+            created_at: None,
+            last_activity: Utc::now(),
+            model: None,
+            cost_usd: None,
+        };
+        let mut threads = vec![thread(""), thread("Título")];
+        localize_untitled(&mut threads, Language::PtBr);
+        assert_eq!(threads[0].title, "(sem título)");
+        localize_untitled(&mut threads, Language::En);
+        assert_eq!(threads[0].title, "(untitled)");
+        assert_eq!(threads[1].title, "Título");
     }
 
     #[test]

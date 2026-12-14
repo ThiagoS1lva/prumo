@@ -16,8 +16,8 @@ use crate::worker::Update;
 use super::{CodexSkillCatalog, FILE_INDEX_TTL, FileIndexEntry, GitEntry, PrumoApp};
 
 fn background_notice_title(
-    notifications: bool,
-    focused: bool,
+    lang: crate::i18n::Language,
+    (notifications, focused): (bool, bool),
     provider: &str,
     notice: &Notice,
 ) -> Option<String> {
@@ -25,9 +25,9 @@ fn background_notice_title(
         return None;
     }
     let event = match notice {
-        Notice::TurnDone { failed: false } => "terminou",
-        Notice::TurnDone { failed: true } => "parou com erro",
-        Notice::NeedsApproval(waiting) => waiting,
+        Notice::TurnDone { failed: false } => lang.t("terminou", "finished"),
+        Notice::TurnDone { failed: true } => lang.t("parou com erro", "stopped with an error"),
+        Notice::NeedsApproval(kind) => kind.waiting_text_for(lang),
         _ => return None,
     };
     Some(format!("{provider} {event}"))
@@ -73,6 +73,7 @@ impl PrumoApp {
                             }
                         }
                     }
+                    crate::model::localize_untitled(&mut self.threads, self.config.language);
                     self.threads_loaded = true;
                     self.restore_panes();
                     regroup = true;
@@ -121,10 +122,11 @@ impl PrumoApp {
                         && let Some((body, failed)) =
                             view.as_deref().and_then(crate::ui::mcp_sync_card::feedback)
                     {
+                        let lang = self.config.language;
                         let title = if failed {
-                            "Falha ao sincronizar os MCPs"
+                            lang.t("Falha ao sincronizar os MCPs", "Could not sync MCPs")
                         } else {
-                            "MCPs sincronizados"
+                            lang.t("MCPs sincronizados", "MCPs synced")
                         };
                         crate::alerts::show(
                             &self.toast_app_id,
@@ -431,8 +433,9 @@ impl PrumoApp {
             let visible = focused && self.workspace.shows(id);
             let provider = chat.provider.label();
             for notice in chat.poll(ctx) {
+                let shown = (self.config.notifications, focused);
                 if let Some(title) =
-                    background_notice_title(self.config.notifications, focused, provider, &notice)
+                    background_notice_title(self.config.language, shown, provider, &notice)
                 {
                     toasts.push((title, chat.id.clone()));
                 }
@@ -501,7 +504,9 @@ impl PrumoApp {
                 .find(|t| t.id == id)
                 .map(|t| t.title.clone())
                 .or_else(|| self.chats.get(&id).and_then(|c| c.title.clone()))
-                .unwrap_or_else(|| "Nova conversa".into());
+                .unwrap_or_else(|| {
+                    crate::i18n::common::new_conversation(self.config.language).into()
+                });
             crate::alerts::show(&self.toast_app_id, crate::alerts::Alert { title, body });
         }
         for rl in rate_limits {
@@ -743,26 +748,34 @@ mod tests {
 
     #[test]
     fn avisa_em_segundo_plano_em_conclusao_erro_ou_aprovacao() {
-        for (notice, expected) in [
-            (Notice::TurnDone { failed: false }, "Claude terminou"),
-            (Notice::TurnDone { failed: true }, "Claude parou com erro"),
+        use crate::chat::request::RequestKind;
+        use crate::i18n::Language::{En, PtBr};
+        for (lang, notice, expected) in [
+            (PtBr, Notice::TurnDone { failed: false }, "Claude terminou"),
             (
-                Notice::NeedsApproval("aguarda aprovação"),
-                "Claude aguarda aprovação",
+                PtBr,
+                Notice::TurnDone { failed: true },
+                "Claude parou com erro",
+            ),
+            (
+                PtBr,
+                Notice::NeedsApproval(RequestKind::Permission),
+                "Claude pede aprovação",
+            ),
+            (En, Notice::TurnDone { failed: false }, "Claude finished"),
+            (
+                En,
+                Notice::NeedsApproval(RequestKind::Plan("x".into())),
+                "Claude proposes a plan",
             ),
         ] {
-            assert_eq!(
-                background_notice_title(true, false, "Claude", &notice).as_deref(),
-                Some(expected)
-            );
-            assert_eq!(background_notice_title(true, true, "Claude", &notice), None);
-            assert_eq!(
-                background_notice_title(false, false, "Claude", &notice),
-                None
-            );
+            let title = |shown| background_notice_title(lang, shown, "Claude", &notice);
+            assert_eq!(title((true, false)).as_deref(), Some(expected));
+            assert_eq!(title((true, true)), None);
+            assert_eq!(title((false, false)), None);
         }
         assert_eq!(
-            background_notice_title(true, false, "Claude", &Notice::Commands(Vec::new())),
+            background_notice_title(PtBr, (true, false), "Claude", &Notice::Commands(Vec::new())),
             None
         );
     }

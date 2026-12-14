@@ -188,12 +188,9 @@ fn pick_title(title: &str, preview: &str) -> String {
     } else {
         title
     };
+    // Vazio quando não há título nem prévia: o app mostra "(sem título)" no idioma da interface.
     let one_line = source.split_whitespace().collect::<Vec<_>>().join(" ");
-    if one_line.is_empty() {
-        "(sem título)".into()
-    } else {
-        one_line.chars().take(120).collect()
-    }
+    one_line.chars().take(120).collect()
 }
 
 /// "2026-11-22 13:48:57.6597463+00:00"

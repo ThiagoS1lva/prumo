@@ -7,7 +7,7 @@ use crate::i18n::settings as i18n;
 impl PrumoApp {
     pub(super) fn save_config(&mut self) {
         if let Err(e) = self.config.save() {
-            self.status = Some(format!("Não foi possível salvar a configuração: {e}"));
+            self.status = Some(i18n::config_save_failed(self.config.language, &e));
         }
         self.regroup();
     }

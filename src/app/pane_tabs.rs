@@ -58,7 +58,7 @@ impl PrumoApp {
                     .find(|t| t.id == id)
                     .map(|t| t.title.clone())
             })
-            .unwrap_or_else(|| "Conversa".into())
+            .unwrap_or_else(|| self.config.language.t("Conversa", "Conversation").into())
     }
 
     /// Estado do agente da conversa: o que mais pede a atenção do usuário vence.
@@ -90,7 +90,7 @@ impl PrumoApp {
                     status: self.tab_status(id),
                 },
                 None => TabInfo {
-                    title: "Nova conversa".into(),
+                    title: crate::i18n::common::new_conversation(self.config.language).into(),
                     provider: None,
                     status: TabStatus::Idle,
                 },
@@ -127,22 +127,26 @@ impl PrumoApp {
         };
         let mut confirm = false;
         let mut cancel = false;
+        let lang = self.config.language;
         let dialog = egui::Modal::new(egui::Id::unique("fechar_aba")).show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.heading("Fechar a aba?");
+            ui.heading(lang.t("Fechar a aba?", "Close the tab?"));
             ui.add_space(8.0);
-            ui.label(
+            ui.label(lang.t(
                 "Esta conversa está rodando. Fechar a aba não encerra o agente: ele continua \
                  em segundo plano e a conversa segue na barra lateral.",
-            );
+                "This conversation is running. Closing the tab does not stop the agent: it \
+                 keeps working in the background and the conversation stays in the sidebar.",
+            ));
             ui.add_space(12.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if style::danger_button(ui, "Fechar aba").clicked() {
+                if style::danger_button(ui, lang.t("Fechar aba", "Close tab")).clicked() {
                     confirm = true;
                 }
                 if style::ghost_button(
                     ui,
-                    egui::RichText::new("Cancelar").color(style::TEXT_SECONDARY),
+                    egui::RichText::new(crate::i18n::common::cancel(lang))
+                        .color(style::TEXT_SECONDARY),
                 )
                 .clicked()
                 {
@@ -163,6 +167,7 @@ impl PrumoApp {
 /// (fora das abas e dos botões) move o painel.
 pub(super) fn pane_bar(
     ui: &mut egui::Ui,
+    lang: crate::i18n::Language,
     bar: egui::Rect,
     idx: usize,
     tabs: &[TabInfo],
@@ -214,7 +219,11 @@ pub(super) fn pane_bar(
     );
     let close = ui
         .scope_builder(egui::UiBuilder::new().max_rect(close_rect), |ui| {
-            style::icon_button_small(ui, widgets::SolarIcon::Close, "Fechar painel")
+            style::icon_button_small(
+                ui,
+                widgets::SolarIcon::Close,
+                lang.t("Fechar painel", "Close pane"),
+            )
         })
         .inner
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -229,9 +238,10 @@ pub(super) fn pane_bar(
         );
         painter.circle_filled(dot.center(), 3.5, style::AMBER);
         ui.interact(dot, base.with("mesma_pasta"), egui::Sense::hover())
-            .on_hover_text(
+            .on_hover_text(lang.t(
                 "Os dois agentes trabalham na mesma pasta e podem editar os mesmos arquivos.",
-            );
+                "Both agents work in the same folder and may edit the same files.",
+            ));
         right = dot.left() - 4.0;
     }
 
@@ -264,10 +274,10 @@ pub(super) fn pane_bar(
         }
         let tab_event = draw_tab(
             ui,
+            lang,
             &tabs_painter,
             base.with(("aba", k)),
-            rect,
-            info,
+            (rect, info),
             is_active,
             tabs.len() > 1,
         );
@@ -286,7 +296,7 @@ pub(super) fn pane_bar(
     let plus_resp = ui
         .interact(plus, base.with("nova_aba"), egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Nova conversa em uma aba");
+        .on_hover_text(lang.t("Nova conversa em uma aba", "New conversation in a tab"));
     if plus_resp.hovered() {
         painter.rect_filled(plus, 6, style::BG_HOVER);
     }
@@ -344,10 +354,10 @@ enum TabEvent {
 /// Uma aba: ponto na cor do agente, título, estado e botão de fechar.
 fn draw_tab(
     ui: &egui::Ui,
+    lang: crate::i18n::Language,
     painter: &egui::Painter,
     id: egui::Id,
-    rect: egui::Rect,
-    info: &TabInfo,
+    (rect, info): (egui::Rect, &TabInfo),
     active: bool,
     closable: bool,
 ) -> TabEvent {
@@ -403,7 +413,7 @@ fn draw_tab(
         let r = ui
             .interact(x, id.with("fechar"), egui::Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("Fechar aba");
+            .on_hover_text(lang.t("Fechar aba", "Close tab"));
         if active || resp.hovered() || r.hovered() {
             if r.hovered() {
                 painter.rect_filled(x, 4, style::BG_ACTIVE);

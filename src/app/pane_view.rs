@@ -85,7 +85,8 @@ impl PrumoApp {
                 egui::Sense::hover(),
             );
             child.spacing_mut().item_spacing.y = gap;
-            let action = match pane_bar(&mut child, bar, idx, &tabs, active, shared_folder) {
+            let lang = self.config.language;
+            let action = match pane_bar(&mut child, lang, bar, idx, &tabs, active, shared_folder) {
                 BarEvent::None => None,
                 BarEvent::ClosePane => Some(Action::ClosePane(idx)),
                 BarEvent::Activate(k) => Some(Action::ActivateTab(idx, k)),

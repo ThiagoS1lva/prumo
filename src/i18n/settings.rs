@@ -168,6 +168,13 @@ pub fn config_load_problem(
     format!("{what} {saved}")
 }
 
+pub fn config_save_failed(lang: Language, error: &impl std::fmt::Display) -> String {
+    match lang {
+        Language::PtBr => format!("Não foi possível salvar a configuração: {error}"),
+        Language::En => format!("Could not save the configuration: {error}"),
+    }
+}
+
 pub const fn config_load_problem_title(lang: Language) -> &'static str {
     lang.t("Configuração do Prumo", "Prumo configuration")
 }

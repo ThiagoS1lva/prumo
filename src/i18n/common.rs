@@ -63,6 +63,11 @@ pub const fn new_conversation(lang: Language) -> &'static str {
     lang.t("Nova conversa", "New conversation")
 }
 
+/// Conversa sem título nem primeira mensagem (as fontes deixam o título vazio).
+pub const fn untitled(lang: Language) -> &'static str {
+    lang.t("(sem título)", "(untitled)")
+}
+
 pub const fn effort(lang: Language) -> &'static str {
     lang.t("Esforço", "Effort")
 }

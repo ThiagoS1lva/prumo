@@ -502,6 +502,7 @@ impl PrumoApp {
                 Action::SetLanguage(lang) => {
                     if self.config.language != lang {
                         self.config.language = lang;
+                        crate::model::localize_untitled(&mut self.threads, lang);
                         self.local_command_cache.clear();
                         self.workspace.clear_layouts();
                         self.save_config();

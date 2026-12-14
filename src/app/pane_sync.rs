@@ -57,7 +57,8 @@ impl PrumoApp {
         }
         self.panes_dirty = false;
         if let Err(e) = self.config.save() {
-            self.status = Some(format!("Não foi possível salvar a configuração: {e}"));
+            let lang = self.config.language;
+            self.status = Some(crate::i18n::settings::config_save_failed(lang, &e));
         }
     }
 }

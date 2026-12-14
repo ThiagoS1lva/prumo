@@ -307,9 +307,8 @@ pub fn parse_file(id: &str, mut reader: impl BufRead, modified: DateTime<Utc>) -
         provider: Provider::Claude,
         account_id: None,
         id: id.to_string(),
-        title: title
-            .or(first_prompt)
-            .unwrap_or_else(|| "(sem título)".into()),
+        // Vazio sem título nem primeira mensagem: o app traduz (`model::localize_untitled`).
+        title: title.or(first_prompt).unwrap_or_default(),
         cwd,
         created_at: first_ts.as_deref().and_then(parse_ts),
         last_activity: last_ts.as_deref().and_then(parse_ts).unwrap_or(modified),

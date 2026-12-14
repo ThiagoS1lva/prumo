@@ -67,12 +67,8 @@ pub fn parse_page(value: Value) -> Result<(Vec<Thread>, Option<String>), SourceE
                 provider: Provider::Codex,
                 account_id: None,
                 id: thread.id,
-                title: if title.is_empty() {
-                    "Conversa Codex"
-                } else {
-                    title
-                }
-                .to_string(),
+                // Vazio sem nome nem prévia: o app traduz (`model::localize_untitled`).
+                title: title.to_string(),
                 cwd,
                 created_at,
                 last_activity,

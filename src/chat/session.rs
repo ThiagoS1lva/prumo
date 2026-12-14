@@ -67,8 +67,9 @@ pub enum Notice {
     TurnDone {
         failed: bool,
     },
-    /// Chegou um pedido; o texto diz o que o agente espera (`RequestKind::waiting_text`).
-    NeedsApproval(&'static str),
+    /// Chegou um pedido; o app diz o que o agente espera no idioma da interface
+    /// (`RequestKind::waiting_text_for`).
+    NeedsApproval(crate::chat::request::RequestKind),
     RateLimit(RateLimit),
     Usage(Provider, crate::model::ProviderUsage),
     Commands(Vec<SlashCommand>),
@@ -566,7 +567,7 @@ impl ChatSession {
                 if self.provider == Provider::Claude {
                     pending::save(&self.id, &approval);
                 }
-                notices.push(Notice::NeedsApproval(approval.kind.waiting_text()));
+                notices.push(Notice::NeedsApproval(approval.kind.clone()));
                 self.approvals.push(approval);
             }
             BackendEvent::Context(used, max) => self.context = Some((used, max)),
