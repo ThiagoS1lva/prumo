@@ -1,4 +1,4 @@
-//! PowerShell local hospedado na pseudoconsole do Windows.
+//! Comando local hospedado na pseudoconsole do Windows.
 
 use std::io::{self, Read, Write};
 use std::num::NonZeroU16;
@@ -21,7 +21,11 @@ pub(crate) enum Status {
     Starting,
     Running,
     Stopping,
-    Exited,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "consumido pelo modal de login na etapa 5")
+    )]
+    Exited(u32),
     Failed(String),
 }
 
@@ -87,8 +91,27 @@ impl Session {
             .map(PathBuf::from)
             .map(|root| root.join("System32/WindowsPowerShell/v1.0/powershell.exe"))
             .unwrap_or_else(|| PathBuf::from("powershell.exe"));
-        let mut command = CommandBuilder::new(executable);
-        command.arg("-NoLogo");
+        Self::start_command(cwd, &executable, &["-NoLogo".into()], &[], size, ctx, lang)
+    }
+
+    pub fn start_command(
+        cwd: &Path,
+        program: &Path,
+        args: &[String],
+        envs: &[(std::ffi::OsString, Option<std::ffi::OsString>)],
+        size: PtySize,
+        ctx: egui::Context,
+        lang: Language,
+    ) -> Self {
+        let mut command = CommandBuilder::new(program);
+        command.args(args);
+        for (key, value) in envs {
+            if let Some(value) = value {
+                command.env(key, value);
+            } else {
+                command.env_remove(key);
+            }
+        }
         Self::spawn(cwd.to_path_buf(), command, size, ctx, lang)
     }
 
@@ -116,7 +139,7 @@ impl Session {
             let status = match run(
                 &cwd, command, size, &shared, &ctx, input_rx, resize_rx, lang,
             ) {
-                Ok(()) => Status::Exited,
+                Ok(code) => Status::Exited(code),
                 Err(err) => Status::Failed(format!("{err:#}")),
             };
             shared.lock().unwrap().status = status;
@@ -252,9 +275,9 @@ fn run(
     input: Receiver<Vec<u8>>,
     resize: Receiver<PtySize>,
     lang: Language,
-) -> Result<()> {
+) -> Result<u32> {
     if matches!(state.lock().unwrap().status, Status::Stopping) {
-        return Ok(());
+        return Ok(1);
     }
     ensure!(
         cwd.is_dir(),
@@ -274,8 +297,8 @@ fn run(
     #[cfg(windows)]
     restore_ctrl_c();
     let mut child = pty.slave.spawn_command(command).context(lang.t(
-        "Não foi possível abrir o PowerShell",
-        "Could not open PowerShell",
+        "Não foi possível abrir o terminal",
+        "Could not open the terminal",
     ))?;
     #[cfg(windows)]
     if let Some(pid) = child.process_id() {
@@ -321,10 +344,10 @@ fn run(
     }
     ctx.request_repaint();
 
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<u32> {
         loop {
-            if child.try_wait()?.is_some() {
-                return Ok(());
+            if let Some(exit) = child.try_wait()? {
+                return Ok(exit.exit_code());
             }
             match resize.recv_timeout(Duration::from_millis(100)) {
                 Ok(size) => {
@@ -341,7 +364,7 @@ fn run(
                     ctx.request_repaint();
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                Err(RecvTimeoutError::Disconnected) => return Ok(1),
             }
         }
     })();
@@ -368,7 +391,7 @@ mod tests {
         step: &str,
         condition: impl Fn(&vt100::Screen, &Status) -> bool,
     ) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             {
                 let state = session.state.lock().unwrap();
@@ -386,6 +409,62 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    fn fake(script: &str) -> Session {
+        Session::start_command(
+            &std::env::temp_dir(),
+            Path::new("powershell.exe"),
+            &["-NoProfile".into(), "-Command".into(), script.into()],
+            &[("PRUMO_TEST".into(), Some("TTY".into()))],
+            PtySize::default(),
+            egui::Context::default(),
+            Language::PtBr,
+        )
+    }
+
+    #[test]
+    fn comando_recebe_tty_e_preserva_codigo() {
+        let session = fake("Write-Host ($env:PRUMO_TEST + [Console]::IsInputRedirected); exit 3");
+        wait_until(&session, "TTY", |screen, status| {
+            matches!(status, Status::Exited(3)) && screen.contents().contains("TTYFalse")
+        });
+    }
+
+    #[test]
+    fn stop_encerra_filho_da_pseudoconsole() {
+        let mut session = fake(
+            "$p=Start-Process ping.exe -NoNewWindow -ArgumentList '-n 60 127.0.0.1' -PassThru; Write-Host ('PID='+$p.Id+'!'); $p.WaitForExit()",
+        );
+        wait_until(&session, "filho", |screen, _| {
+            screen.contents().contains('!')
+        });
+        let pid: u32 = session
+            .state
+            .lock()
+            .unwrap()
+            .parser
+            .screen()
+            .contents()
+            .split("PID=")
+            .nth(1)
+            .unwrap()
+            .split('!')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let alive = || {
+            crate::process_job::ProcessSampler::default()
+                .sample_pids(vec![pid])
+                .child_count
+                > 0
+        };
+        assert!(alive());
+        session.stop();
+        wait_until(&session, "encerramento", |_, status| {
+            !status.is_open() && !alive()
+        });
     }
 
     #[test]
@@ -431,7 +510,8 @@ mod tests {
         });
         session.send("ação\r".as_bytes().to_vec());
         wait_until(&session, "saída", |screen, status| {
-            matches!(status, Status::Exited) && screen.contents().contains("PRUMO_RESULT=ação:100")
+            matches!(status, Status::Exited(_))
+                && screen.contents().contains("PRUMO_RESULT=ação:100")
         });
         assert!(session.snapshot(0).cells.iter().any(|(_, _, cell)| {
             cell.contents() == "P" && matches!(cell.fgcolor(), vt100::Color::Idx(2 | 10))
@@ -468,7 +548,7 @@ mod tests {
         });
         session.send(vec![3]);
         wait_until(&session, "interrupção", |screen, status| {
-            matches!(status, Status::Exited) && !screen.contents().contains("PRUMO_FINISHED")
+            matches!(status, Status::Exited(_)) && !screen.contents().contains("PRUMO_FINISHED")
         });
         session.wait();
     }

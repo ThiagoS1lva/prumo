@@ -176,7 +176,7 @@ impl TerminalPanel {
                             self.confirm_stop = Some(project.clone());
                         }
                     }
-                    Some(Status::Exited | Status::Failed(_)) => {
+                    Some(Status::Exited(_) | Status::Failed(_)) => {
                         restart = style::ghost_button_small(
                             ui,
                             lang.t("Iniciar terminal", "Start terminal"),
@@ -337,7 +337,7 @@ impl TerminalPanel {
                             ui.weak(lang.t("Encerrando terminal…", "Stopping terminal…"));
                         });
                     }
-                    Status::Exited | Status::Failed(_) => {
+                    Status::Exited(_) | Status::Failed(_) => {
                         status_area(ui, rect, |ui| {
                             let message = match &view.status {
                                 Status::Failed(error) => error.as_str(),
@@ -692,12 +692,12 @@ mod tests {
         }
         assert!(matches!(
             panel.sessions["projeto-1"].status(),
-            Status::Stopping | Status::Exited
+            Status::Stopping | Status::Exited(_)
         ));
         panel.sessions.get_mut("projeto-1").unwrap().wait();
         assert!(matches!(
             panel.sessions["projeto-1"].status(),
-            Status::Exited
+            Status::Exited(_)
         ));
         assert_eq!(panel.open_count(), 1);
         panel.shutdown();
