@@ -58,16 +58,28 @@ impl SessionFactory for AppSessionFactory {
     }
 
     fn open(&mut self, provider: Provider, cwd: &Path) -> anyhow::Result<ChatSession> {
+        self.open_with_overrides(provider, cwd, None, None)
+    }
+
+    fn open_with_overrides(
+        &mut self,
+        provider: Provider,
+        cwd: &Path,
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> anyhow::Result<ChatSession> {
         let id = uuid::Uuid::new_v4().to_string();
         let dir = cwd.to_path_buf();
+        let ov_model = model.map(str::to_string);
+        let ov_effort = effort.map(str::to_string);
         match provider {
             Provider::Claude => Ok(ChatSession::new_claude(
                 id,
                 dir,
                 true,
                 Vec::new(),
-                self.config.model.clone(),
-                self.config.effort.clone(),
+                ov_model.or_else(|| self.config.model.clone()),
+                ov_effort.or_else(|| self.config.effort.clone()),
                 "default".into(),
             )),
             Provider::Codex => Ok(ChatSession::new_codex(
@@ -75,8 +87,8 @@ impl SessionFactory for AppSessionFactory {
                 dir,
                 true,
                 Vec::new(),
-                self.config.codex_model.clone(),
-                self.config.codex_effort.clone(),
+                ov_model.or_else(|| self.config.codex_model.clone()),
+                ov_effort.or_else(|| self.config.codex_effort.clone()),
                 "default".into(),
                 self.config.codex_binary.clone(),
             )),
@@ -85,8 +97,8 @@ impl SessionFactory for AppSessionFactory {
                 dir,
                 true,
                 Vec::new(),
-                self.config.agy_model.clone(),
-                self.config.agy_effort.clone(),
+                ov_model.or_else(|| self.config.agy_model.clone()),
+                ov_effort.or_else(|| self.config.agy_effort.clone()),
                 self.config.agy_permission_mode.clone(),
                 self.config.agy_default_account.clone(),
             )),
@@ -95,9 +107,16 @@ impl SessionFactory for AppSessionFactory {
                     .opencode_binary
                     .as_deref()
                     .ok_or_else(|| anyhow::anyhow!("OpenCode não encontrado"))?;
+                let mut cfg = self.config.clone();
+                if let Some(m) = ov_model {
+                    cfg.opencode_model = Some(m);
+                }
+                if let Some(e) = ov_effort {
+                    cfg.opencode_effort = Some(e);
+                }
                 Ok(crate::chat::opencode::session(
                     binary,
-                    &self.config,
+                    &cfg,
                     &id,
                     dir,
                     true,

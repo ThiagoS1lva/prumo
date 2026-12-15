@@ -31,6 +31,12 @@ pub struct RoleSpec {
     pub instructions: String,
     /// Destino preferido (`None` = usa o agente da conversa raiz).
     pub preferred: Option<Provider>,
+    /// Modelo preferido para este papel (`None` = usa o modelo padrão do provider).
+    #[serde(default)]
+    pub preferred_model: Option<String>,
+    /// Esforço/variante preferido para este papel (`None` = usa o padrão do provider).
+    #[serde(default)]
+    pub preferred_effort: Option<String>,
     /// Alternativas pré-autorizadas, em ordem de prioridade.
     #[serde(default)]
     pub fallbacks: Vec<Provider>,
@@ -137,6 +143,8 @@ impl TeamTemplate {
                         "Definir contrato, dividir trabalho, ler resultados e decidir correções."
                             .into(),
                     preferred: None,
+                    preferred_model: None,
+                    preferred_effort: None,
                     fallbacks: vec![],
                     capabilities: vec![Capability::Coordinate],
                     can_delegate: true,
@@ -147,6 +155,8 @@ impl TeamTemplate {
                     name: "Implementação".into(),
                     instructions: "Alterar a parte autorizada e executar os testes locais.".into(),
                     preferred: Some(Provider::Codex),
+                    preferred_model: None,
+                    preferred_effort: None,
                     fallbacks: vec![Provider::Claude],
                     capabilities: vec![Capability::WriteFiles, Capability::RunTests],
                     can_delegate: true,
@@ -157,6 +167,8 @@ impl TeamTemplate {
                     name: "Interface".into(),
                     instructions: "Seguir a maquete e validar os estados da interface.".into(),
                     preferred: Some(Provider::Antigravity),
+                    preferred_model: None,
+                    preferred_effort: None,
                     fallbacks: vec![Provider::Claude],
                     capabilities: vec![Capability::WriteFiles, Capability::UiDesign],
                     can_delegate: false,
@@ -167,6 +179,8 @@ impl TeamTemplate {
                     name: "Testes".into(),
                     instructions: "Criar casos independentes a partir dos critérios.".into(),
                     preferred: Some(Provider::Opencode),
+                    preferred_model: None,
+                    preferred_effort: None,
                     fallbacks: vec![Provider::Codex, Provider::Claude],
                     capabilities: vec![Capability::ReadOnly, Capability::RunTests],
                     can_delegate: false,
@@ -178,6 +192,8 @@ impl TeamTemplate {
                     instructions:
                         "Examinar a entrega combinada e registrar evidência por critério.".into(),
                     preferred: Some(Provider::Claude),
+                    preferred_model: None,
+                    preferred_effort: None,
                     fallbacks: vec![Provider::Codex],
                     capabilities: vec![Capability::ReadOnly, Capability::Review],
                     can_delegate: false,

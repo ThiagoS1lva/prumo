@@ -584,7 +584,7 @@ fn section_header(
     }
 }
 
-fn claude_default_models(lang: Language) -> Vec<SelectOption> {
+pub(crate) fn claude_default_models(lang: Language) -> Vec<SelectOption> {
     MODELS
         .iter()
         .map(|(v, l)| SelectOption {
@@ -598,7 +598,7 @@ fn claude_default_models(lang: Language) -> Vec<SelectOption> {
         .collect()
 }
 
-fn agy_default_models(lang: Language) -> Vec<SelectOption> {
+pub(crate) fn agy_default_models(lang: Language) -> Vec<SelectOption> {
     let mut out = vec![SelectOption {
         value: None,
         label: i18n::common::agy_default_model(lang).into(),
@@ -610,7 +610,7 @@ fn agy_default_models(lang: Language) -> Vec<SelectOption> {
     out
 }
 
-fn default_efforts(lang: Language, provider: Provider) -> Vec<SelectOption> {
+pub(crate) fn default_efforts(lang: Language, provider: Provider) -> Vec<SelectOption> {
     match provider {
         Provider::Claude => EFFORTS
             .iter()
@@ -681,7 +681,7 @@ fn default_effort_label(lang: Language, provider: Provider, effort: Option<&str>
     }
 }
 
-fn oc_models(catalog: Option<&Catalog>, live: &[SelectOption]) -> Vec<SelectOption> {
+pub(crate) fn oc_models(catalog: Option<&Catalog>, live: &[SelectOption]) -> Vec<SelectOption> {
     if live.iter().any(|m| m.value.is_some()) {
         return live.iter().filter(|m| m.value.is_some()).cloned().collect();
     }

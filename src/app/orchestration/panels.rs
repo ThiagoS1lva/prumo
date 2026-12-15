@@ -5,7 +5,7 @@ use eframe::egui;
 use crate::model::Provider;
 use crate::orchestration::domain::AgentInfo;
 use crate::ui::orchestration::{OrchTab, panel_with_body, strip};
-use crate::ui::orchestration_teams::{apply_team_actions, teams_editor};
+use crate::ui::orchestration_teams::{ProviderModelCatalog, apply_team_actions, teams_editor};
 
 use crate::app::PrumoApp;
 
@@ -257,11 +257,13 @@ impl PrumoApp {
         match tab {
             OrchTab::Teams => {
                 let default_id = self.orch.teams.default_for(cwd).map(|t| t.id.clone());
+                let catalog = self.build_provider_model_catalog(ui.ctx(), chat_id, provider, lang);
                 let mut actions = Vec::new();
                 teams_editor(
                     ui,
                     teams,
                     default_id.as_deref(),
+                    &catalog,
                     &mut self.orch.team_editor,
                     &mut actions,
                     lang,
@@ -494,5 +496,98 @@ impl PrumoApp {
                 );
             }
         }
+    }
+
+    fn build_provider_model_catalog(
+        &mut self,
+        ctx: &egui::Context,
+        chat_id: &str,
+        root_provider: Provider,
+        lang: crate::i18n::Language,
+    ) -> ProviderModelCatalog {
+        use crate::chat::backend::SelectOption;
+        use crate::ui::model_picker::{
+            agy_default_models, claude_default_models, default_efforts, oc_models,
+        };
+
+        let mut catalog = ProviderModelCatalog {
+            root_provider: Some(root_provider),
+            ..Default::default()
+        };
+
+        let claude_live = self
+            .chats
+            .values()
+            .find(|c| c.provider == Provider::Claude && !c.available_models().is_empty())
+            .map(|c| c.available_models())
+            .unwrap_or_default();
+        catalog.models.insert(
+            Provider::Claude,
+            if claude_live.is_empty() {
+                claude_default_models(lang)
+            } else {
+                claude_live
+            },
+        );
+        catalog
+            .efforts
+            .insert(Provider::Claude, default_efforts(lang, Provider::Claude));
+
+        let agy_live = self
+            .chats
+            .values()
+            .find(|c| c.provider == Provider::Antigravity && !c.available_models().is_empty())
+            .map(|c| c.available_models())
+            .unwrap_or_default();
+        catalog.models.insert(
+            Provider::Antigravity,
+            if agy_live.is_empty() {
+                agy_default_models(lang)
+            } else {
+                agy_live
+            },
+        );
+        catalog.efforts.insert(
+            Provider::Antigravity,
+            default_efforts(lang, Provider::Antigravity),
+        );
+
+        let codex_opts = crate::chat::codex::model_options(&self.codex_models);
+        for opt in &codex_opts {
+            if let Some(id) = &opt.value {
+                let effs = crate::chat::codex::effort_options(&self.codex_models, Some(id));
+                if !effs.is_empty() {
+                    catalog
+                        .model_efforts
+                        .insert((Provider::Codex, id.clone()), effs);
+                }
+            }
+        }
+        catalog.models.insert(Provider::Codex, codex_opts);
+
+        if self.opencode_executable.is_some() {
+            let (oc_cat, _) = self.opencode_catalog(ctx, chat_id);
+            let oc_opts = oc_models(oc_cat.as_deref(), &[]);
+            if let Some(cat) = oc_cat.as_deref() {
+                for (id, model) in &cat.models {
+                    if !model.variants.is_empty() {
+                        let effs = model
+                            .variants
+                            .iter()
+                            .map(|v| SelectOption {
+                                value: Some(v.clone()),
+                                label: v.clone(),
+                            })
+                            .collect();
+                        catalog
+                            .model_efforts
+                            .insert((Provider::Opencode, id.clone()), effs);
+                    }
+                }
+            }
+            catalog.models.insert(Provider::Opencode, oc_opts);
+        }
+
+        catalog
     }
 }

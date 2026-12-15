@@ -38,6 +38,16 @@ pub trait SessionFactory {
         email.ok_or_else(|| anyhow::anyhow!("conta indisponível para {}", provider.label()))
     }
     fn open(&mut self, provider: Provider, cwd: &Path) -> anyhow::Result<ChatSession>;
+    /// Abre uma sessão aplicando overrides opcionais de modelo e esforço definidos no papel.
+    fn open_with_overrides(
+        &mut self,
+        provider: Provider,
+        cwd: &Path,
+        _model: Option<&str>,
+        _effort: Option<&str>,
+    ) -> anyhow::Result<ChatSession> {
+        self.open(provider, cwd)
+    }
 }
 
 /// Fim de um turno observado pelo condutor.
@@ -560,7 +570,13 @@ impl<F: SessionFactory> Driver<F> {
                 cwd,
             } => {
                 let effective_cwd = self.prepare_session_cwd(session, &cwd);
-                match self.factory.open(provider, &effective_cwd) {
+                let (role_model, role_effort) = self.role_overrides_for_session(session);
+                match self.factory.open_with_overrides(
+                    provider,
+                    &effective_cwd,
+                    role_model.as_deref(),
+                    role_effort.as_deref(),
+                ) {
                     Ok(mut chat) => {
                         if self.should_grant_child_bridge(session) {
                             chat.private_mcp = vec![self.bridge.grant(session)];

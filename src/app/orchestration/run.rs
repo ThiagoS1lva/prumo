@@ -79,7 +79,28 @@ impl PrumoApp {
             default_deadline_ms: frozen.limits.active_budget_ms,
         };
         let base_snapshot = crate::orchestration::workspace::inspect_base(&cwd).ok();
-        let factory = AppSessionFactory::new(self.config.clone(), self.opencode_executable.clone());
+        let mut run_cfg = self.config.clone();
+        if let Some(coord) = frozen.roles.iter().find(|r| {
+            r.id.eq_ignore_ascii_case("coordenacao") || r.name.eq_ignore_ascii_case("coordenação")
+        }) {
+            if let Some(m) = coord.preferred_model.clone() {
+                match root_provider {
+                    Provider::Claude => run_cfg.model = Some(m),
+                    Provider::Codex => run_cfg.codex_model = Some(m),
+                    Provider::Antigravity => run_cfg.agy_model = Some(m),
+                    Provider::Opencode => run_cfg.opencode_model = Some(m),
+                }
+            }
+            if let Some(e) = coord.preferred_effort.clone() {
+                match root_provider {
+                    Provider::Claude => run_cfg.effort = Some(e),
+                    Provider::Codex => run_cfg.codex_effort = Some(e),
+                    Provider::Antigravity => run_cfg.agy_effort = Some(e),
+                    Provider::Opencode => run_cfg.opencode_effort = Some(e),
+                }
+            }
+        }
+        let factory = AppSessionFactory::new(run_cfg, self.opencode_executable.clone());
         match Driver::start(factory, root_provider, cwd, agents, limits, ctx.clone()) {
             Ok(mut driver) => {
                 driver.interactive_approvals = true;

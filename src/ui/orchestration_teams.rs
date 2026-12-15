@@ -1,11 +1,13 @@
 //! Editor interativo de equipes na aba Equipes do painel lateral de Orquestração: criar,
-//! duplicar, editar nome/papéis/destinos/limites, arquivar, definir padrão do projeto e testar
-//! disponibilidade.
+//! duplicar, editar nome/papéis/destinos/modelos/esforços/limites, arquivar, definir padrão do
+//! projeto e testar disponibilidade.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke};
 
+use crate::chat::backend::SelectOption;
 use crate::i18n::Language;
 use crate::model::Provider;
 use crate::orchestration::domain::AgentInfo;
@@ -14,6 +16,48 @@ use crate::orchestration::teams::{
 };
 use crate::ui::style;
 
+/// Papel em edição no formulário de equipe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftRole {
+    pub id: String,
+    pub name: String,
+    pub preferred: Option<Provider>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// Catálogo de modelos e esforços disponíveis por provider para os seletores do editor.
+#[derive(Debug, Clone, Default)]
+pub struct ProviderModelCatalog {
+    pub root_provider: Option<Provider>,
+    pub models: BTreeMap<Provider, Vec<SelectOption>>,
+    pub efforts: BTreeMap<Provider, Vec<SelectOption>>,
+    /// Esforços específicos por `(provider, model_id)` (ex.: Codex e variantes do OpenCode).
+    pub model_efforts: BTreeMap<(Provider, String), Vec<SelectOption>>,
+}
+
+impl ProviderModelCatalog {
+    fn effective_provider(&self, target: Option<Provider>) -> Provider {
+        target.or(self.root_provider).unwrap_or(Provider::Claude)
+    }
+
+    fn models_for(&self, target: Option<Provider>) -> &[SelectOption] {
+        let p = self.effective_provider(target);
+        self.models.get(&p).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    fn efforts_for(&self, target: Option<Provider>, model: Option<&str>) -> &[SelectOption] {
+        let p = self.effective_provider(target);
+        if let Some(m) = model
+            && let Some(list) = self.model_efforts.get(&(p, m.to_string()))
+            && !list.is_empty()
+        {
+            return list;
+        }
+        self.efforts.get(&p).map(Vec::as_slice).unwrap_or(&[])
+    }
+}
+
 /// Estado efêmero do editor de equipes no painel lateral.
 #[derive(Debug, Clone, Default)]
 pub struct TeamEditorState {
@@ -21,9 +65,11 @@ pub struct TeamEditorState {
     pub draft_name: String,
     pub draft_max_tasks: usize,
     pub draft_max_depth: u8,
-    pub draft_roles: Vec<(String, String, Option<Provider>)>,
+    pub draft_roles: Vec<DraftRole>,
     pub new_role_name: String,
     pub new_role_target: Option<Provider>,
+    pub new_role_model: Option<String>,
+    pub new_role_effort: Option<String>,
     pub availability: Option<(String, Vec<RoleAvailability>)>,
     pub feedback: Option<String>,
 }
@@ -41,7 +87,7 @@ pub enum TeamAction {
         name: String,
         max_tasks: usize,
         max_depth: u8,
-        roles: Vec<(String, String, Option<Provider>)>,
+        roles: Vec<DraftRole>,
     },
 }
 
@@ -60,10 +106,23 @@ fn target_label(target: Option<Provider>, lang: Language) -> &'static str {
     }
 }
 
+fn option_label(options: &[SelectOption], current: Option<&str>, default_txt: &str) -> String {
+    match current {
+        None => default_txt.to_string(),
+        Some(val) => options
+            .iter()
+            .find(|o| o.value.as_deref() == Some(val))
+            .map(|o| o.label.clone())
+            .unwrap_or_else(|| val.to_string()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn teams_editor(
     ui: &mut egui::Ui,
     teams: &[TeamTemplate],
     project_default_id: Option<&str>,
+    catalog: &ProviderModelCatalog,
     state: &mut TeamEditorState,
     actions: &mut Vec<TeamAction>,
     lang: Language,
@@ -142,10 +201,18 @@ pub fn teams_editor(
                             state.draft_roles = team
                                 .roles
                                 .iter()
-                                .map(|r| (r.id.clone(), r.name.clone(), r.preferred))
+                                .map(|r| DraftRole {
+                                    id: r.id.clone(),
+                                    name: r.name.clone(),
+                                    preferred: r.preferred,
+                                    model: r.preferred_model.clone(),
+                                    effort: r.preferred_effort.clone(),
+                                })
                                 .collect();
                             state.new_role_name.clear();
                             state.new_role_target = Some(Provider::Codex);
+                            state.new_role_model = None;
+                            state.new_role_effort = None;
                         }
                     }
                     if ui.small_button(lang.t("Duplicar", "Duplicate")).clicked() {
@@ -171,18 +238,24 @@ pub fn teams_editor(
                 });
 
                 if is_editing {
-                    show_edit_form(ui, &team.id, state, actions, lang);
+                    show_edit_form(ui, &team.id, catalog, state, actions, lang);
                 } else {
                     ui.add_space(4.0);
                     for role in &team.roles {
+                        let mut summary =
+                            format!("{} → {}", role.name, target_label(role.preferred, lang));
+                        if let Some(m) = &role.preferred_model {
+                            let label =
+                                option_label(catalog.models_for(role.preferred), Some(m), m);
+                            summary.push_str(&format!(" · {label}"));
+                        }
+                        if let Some(e) = &role.preferred_effort {
+                            summary.push_str(&format!(" ({e})"));
+                        }
                         ui.label(
-                            RichText::new(format!(
-                                "{} → {}",
-                                role.name,
-                                target_label(role.preferred, lang)
-                            ))
-                            .size(11.5)
-                            .color(style::TEXT_SECONDARY),
+                            RichText::new(summary)
+                                .size(11.5)
+                                .color(style::TEXT_SECONDARY),
                         );
                     }
                     ui.label(
@@ -229,9 +302,88 @@ pub fn teams_editor(
     }
 }
 
+fn show_model_effort_pickers(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    target: Option<Provider>,
+    model: &mut Option<String>,
+    effort: &mut Option<String>,
+    catalog: &ProviderModelCatalog,
+    lang: Language,
+) {
+    let models = catalog.models_for(target);
+    let default_model_txt = lang.t("Modelo padrão", "Default model");
+    let model_text = option_label(models, model.as_deref(), default_model_txt);
+
+    ui.horizontal_wrapped(|ui| {
+        let mut model_changed = false;
+        egui::ComboBox::from_id_salt((&id_salt, "model"))
+            .selected_text(RichText::new(model_text).size(11.0))
+            .width(150.0)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(model.is_none(), default_model_txt)
+                    .clicked()
+                {
+                    *model = None;
+                    model_changed = true;
+                }
+                for opt in models {
+                    let Some(val) = &opt.value else {
+                        continue;
+                    };
+                    if ui
+                        .selectable_label(model.as_deref() == Some(val.as_str()), &opt.label)
+                        .clicked()
+                    {
+                        *model = Some(val.clone());
+                        model_changed = true;
+                    }
+                }
+            });
+        if model_changed {
+            *effort = None;
+        }
+
+        let efforts = catalog.efforts_for(target, model.as_deref());
+        let non_default_efforts: Vec<&SelectOption> = efforts
+            .iter()
+            .filter(|o| o.value.as_deref().is_some_and(|v| v != "default"))
+            .collect();
+        if !non_default_efforts.is_empty() {
+            let default_effort_txt = lang.t("Esforço padrão", "Default effort");
+            let effort_text = option_label(efforts, effort.as_deref(), default_effort_txt);
+            egui::ComboBox::from_id_salt((&id_salt, "effort"))
+                .selected_text(RichText::new(effort_text).size(11.0))
+                .width(105.0)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(effort.is_none(), default_effort_txt)
+                        .clicked()
+                    {
+                        *effort = None;
+                    }
+                    for opt in non_default_efforts {
+                        if let Some(val) = &opt.value
+                            && ui
+                                .selectable_label(
+                                    effort.as_deref() == Some(val.as_str()),
+                                    &opt.label,
+                                )
+                                .clicked()
+                        {
+                            *effort = Some(val.clone());
+                        }
+                    }
+                });
+        }
+    });
+}
+
 fn show_edit_form(
     ui: &mut egui::Ui,
     team_id: &str,
+    catalog: &ProviderModelCatalog,
     state: &mut TeamEditorState,
     actions: &mut Vec<TeamAction>,
     lang: Language,
@@ -251,15 +403,20 @@ fn show_edit_form(
     ui.add_space(4.0);
 
     let mut remove_idx: Option<usize> = None;
-    for (idx, (_, role_name, target)) in state.draft_roles.iter_mut().enumerate() {
+    for (idx, role) in state.draft_roles.iter_mut().enumerate() {
+        let prev_target = role.preferred;
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(role_name).desired_width(110.0));
+            ui.add(egui::TextEdit::singleline(&mut role.name).desired_width(110.0));
             egui::ComboBox::from_id_salt(("role_target", team_id, idx))
-                .selected_text(target_label(*target, lang))
-                .width(100.0)
+                .selected_text(target_label(role.preferred, lang))
+                .width(96.0)
                 .show_ui(ui, |ui| {
                     for choice in TARGET_CHOICES {
-                        ui.selectable_value(target, choice, target_label(choice, lang));
+                        ui.selectable_value(
+                            &mut role.preferred,
+                            choice,
+                            target_label(choice, lang),
+                        );
                     }
                 });
             if ui
@@ -269,11 +426,26 @@ fn show_edit_form(
                 remove_idx = Some(idx);
             }
         });
+        if role.preferred != prev_target {
+            role.model = None;
+            role.effort = None;
+        }
+        show_model_effort_pickers(
+            ui,
+            ("role_me", team_id, idx),
+            role.preferred,
+            &mut role.model,
+            &mut role.effort,
+            catalog,
+            lang,
+        );
+        ui.add_space(4.0);
     }
     if let Some(idx) = remove_idx {
         state.draft_roles.remove(idx);
     }
 
+    let prev_new_target = state.new_role_target;
     ui.horizontal(|ui| {
         ui.add(
             egui::TextEdit::singleline(&mut state.new_role_name)
@@ -282,7 +454,7 @@ fn show_edit_form(
         );
         egui::ComboBox::from_id_salt(("new_role_target", team_id))
             .selected_text(target_label(state.new_role_target, lang))
-            .width(100.0)
+            .width(96.0)
             .show_ui(ui, |ui| {
                 for choice in TARGET_CHOICES {
                     ui.selectable_value(
@@ -295,10 +467,29 @@ fn show_edit_form(
         if ui.small_button("+").clicked() && !state.new_role_name.trim().is_empty() {
             let name = state.new_role_name.trim().to_string();
             let id = name.to_lowercase().replace(' ', "-");
-            state.draft_roles.push((id, name, state.new_role_target));
+            state.draft_roles.push(DraftRole {
+                id,
+                name,
+                preferred: state.new_role_target,
+                model: state.new_role_model.take(),
+                effort: state.new_role_effort.take(),
+            });
             state.new_role_name.clear();
         }
     });
+    if state.new_role_target != prev_new_target {
+        state.new_role_model = None;
+        state.new_role_effort = None;
+    }
+    show_model_effort_pickers(
+        ui,
+        ("new_role_me", team_id),
+        state.new_role_target,
+        &mut state.new_role_model,
+        &mut state.new_role_effort,
+        catalog,
+        lang,
+    );
 
     ui.add_space(6.0);
     ui.horizontal(|ui| {
@@ -347,6 +538,8 @@ pub fn apply_team_actions(
                         name: "Coordenação".into(),
                         instructions: String::new(),
                         preferred: None,
+                        preferred_model: None,
+                        preferred_effort: None,
                         fallbacks: vec![],
                         capabilities: vec![],
                         can_delegate: true,
@@ -405,15 +598,17 @@ pub fn apply_team_actions(
                         team.limits.max_depth = max_depth;
                         team.roles = roles
                             .into_iter()
-                            .map(|(rid, rname, preferred)| {
-                                let existing = team.roles.iter().find(|r| r.id == rid);
+                            .map(|draft| {
+                                let existing = team.roles.iter().find(|r| r.id == draft.id);
                                 RoleSpec {
-                                    id: rid,
-                                    name: rname,
+                                    id: draft.id,
+                                    name: draft.name,
                                     instructions: existing
                                         .map(|r| r.instructions.clone())
                                         .unwrap_or_default(),
-                                    preferred,
+                                    preferred: draft.preferred,
+                                    preferred_model: draft.model,
+                                    preferred_effort: draft.effort,
                                     fallbacks: existing
                                         .map(|r| r.fallbacks.clone())
                                         .unwrap_or_default(),
@@ -444,7 +639,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn editor_de_equipes_desenha_nos_dois_idiomas_sem_panico() {
+    fn editor_de_equipes_desenha_e_persiste_modelo_e_esforco_por_papel() {
+        let mut catalog = ProviderModelCatalog {
+            root_provider: Some(Provider::Claude),
+            ..Default::default()
+        };
+        catalog.models.insert(
+            Provider::Codex,
+            vec![SelectOption {
+                value: Some("gpt-5.3-codex".into()),
+                label: "GPT-5.3 Codex".into(),
+            }],
+        );
+        catalog.model_efforts.insert(
+            (Provider::Codex, "gpt-5.3-codex".into()),
+            vec![SelectOption {
+                value: Some("high".into()),
+                label: "High".into(),
+            }],
+        );
+
         for lang in Language::ALL {
             let ctx = egui::Context::default();
             let teams = vec![TeamTemplate::development()];
@@ -453,7 +667,13 @@ mod tests {
                 draft_name: "Desenvolvimento".into(),
                 draft_max_tasks: 12,
                 draft_max_depth: 2,
-                draft_roles: vec![("impl".into(), "Implementação".into(), Some(Provider::Codex))],
+                draft_roles: vec![DraftRole {
+                    id: "implementacao".into(),
+                    name: "Implementação".into(),
+                    preferred: Some(Provider::Codex),
+                    model: Some("gpt-5.3-codex".into()),
+                    effort: Some("high".into()),
+                }],
                 ..Default::default()
             };
             let mut actions = Vec::new();
@@ -469,6 +689,7 @@ mod tests {
                     ui,
                     &teams,
                     Some("desenvolvimento"),
+                    &catalog,
                     &mut state,
                     &mut actions,
                     lang,
@@ -476,5 +697,37 @@ mod tests {
             });
             out.textures_delta.clear();
         }
+
+        // Persiste e recarrega modelo e esforço do papel.
+        let mut reg = TeamRegistry::with_defaults();
+        let mut ed = TeamEditorState::default();
+        let path =
+            std::env::temp_dir().join(format!("prumo_teams_model_{}.json", uuid::Uuid::new_v4()));
+        apply_team_actions(
+            &mut reg,
+            Some(&path),
+            &mut ed,
+            vec![TeamAction::SaveEdit {
+                id: "desenvolvimento".into(),
+                name: "Desenvolvimento".into(),
+                max_tasks: 12,
+                max_depth: 2,
+                roles: vec![DraftRole {
+                    id: "implementacao".into(),
+                    name: "Implementação".into(),
+                    preferred: Some(Provider::Codex),
+                    model: Some("gpt-5.3-codex".into()),
+                    effort: Some("high".into()),
+                }],
+            }],
+            Provider::Claude,
+            &[],
+            Path::new("."),
+        );
+        let reloaded = TeamRegistry::load_or_default(&path);
+        let _ = std::fs::remove_file(&path);
+        let role = &reloaded.get("desenvolvimento").unwrap().roles[0];
+        assert_eq!(role.preferred_model.as_deref(), Some("gpt-5.3-codex"));
+        assert_eq!(role.preferred_effort.as_deref(), Some("high"));
     }
 }

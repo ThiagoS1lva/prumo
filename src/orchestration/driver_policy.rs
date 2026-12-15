@@ -50,6 +50,8 @@ impl<F: SessionFactory> Driver<F> {
                 },
                 instructions: String::new(),
                 preferred: Some(req.target),
+                preferred_model: None,
+                preferred_effort: None,
                 fallbacks: Vec::new(),
                 capabilities: Vec::new(),
                 can_delegate: false,
@@ -143,12 +145,12 @@ impl<F: SessionFactory> Driver<F> {
             }
         };
 
+        let effective_model_label = role.preferred_model.as_deref().unwrap_or(&chosen.model);
         req.target = chosen.provider;
         self.routing_log.push(format!(
-            "Papel '{}' -> {} (modelo {})",
+            "Papel '{}' -> {} (modelo {effective_model_label})",
             role.name,
             chosen.provider.label(),
-            chosen.model
         ));
 
         if let Some(sched) = &mut self.scheduler {
@@ -166,6 +168,35 @@ impl<F: SessionFactory> Driver<F> {
             )?;
         }
         Ok(())
+    }
+
+    /// Retorna `(modelo, esforço)` configurados no papel correspondente a esta sessão.
+    pub(super) fn role_overrides_for_session(
+        &self,
+        session: SessionKey,
+    ) -> (Option<String>, Option<String>) {
+        let Some(team) = &self.team else {
+            return (None, None);
+        };
+        let role_name = if session == self.orch.root() {
+            Some("coordenacao".to_string())
+        } else {
+            self.orch
+                .state
+                .tasks
+                .values()
+                .find(|t| t.child == session)
+                .and_then(|t| parse_role_from_prompt(&t.prompt))
+        };
+        role_name
+            .as_deref()
+            .and_then(|n| {
+                team.roles
+                    .iter()
+                    .find(|r| r.id.eq_ignore_ascii_case(n) || r.name.eq_ignore_ascii_case(n))
+            })
+            .map(|r| (r.preferred_model.clone(), r.preferred_effort.clone()))
+            .unwrap_or((None, None))
     }
 
     /// Indica se uma sessão recém-aberta pode receber ponte MCP privada (recursão até nível 2).
