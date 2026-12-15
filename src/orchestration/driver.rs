@@ -270,6 +270,25 @@ impl<F: SessionFactory> Driver<F> {
         &self.orch
     }
 
+    /// Projeção somente-leitura para a UI (faixa e painel lateral).
+    pub fn view(
+        &self,
+        run_id: impl Into<String>,
+        team_name: impl Into<String>,
+        root_provider: Provider,
+        approvals: Vec<super::projection::ApprovalView>,
+    ) -> super::projection::OrchestrationView {
+        super::projection::OrchestrationView::from_state(
+            run_id,
+            team_name,
+            root_provider,
+            &self.orch.state,
+            approvals,
+            self.storage_error.clone(),
+            (!self.recovery_summary.is_empty()).then(|| self.recovery_summary.clone()),
+        )
+    }
+
     pub fn turns(&self) -> &[TurnRecord] {
         &self.turns
     }
