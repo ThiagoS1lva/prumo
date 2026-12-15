@@ -11,6 +11,8 @@ pub mod domain;
 pub mod driver;
 pub mod journal;
 pub mod mcp;
+pub mod memory;
+pub mod metrics;
 pub mod policy;
 pub mod projection;
 pub mod reconcile;
