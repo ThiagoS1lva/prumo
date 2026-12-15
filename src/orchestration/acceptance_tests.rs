@@ -320,3 +320,87 @@ fn t10_uso_real_simulado_e_desempenho_100_tarefas_1000_eventos() {
     // 20 quadros em debug com 100 tarefas devem concluir rapidamente (< 5 s mesmo em debug).
     assert!(start.elapsed().as_secs() < 5);
 }
+
+#[test]
+#[ignore = "benchmark em --release: mede tempo de quadro p95 com 100 tarefas e 1.000 eventos"]
+fn bench_orquestracao_100_tarefas_1000_eventos() {
+    let tasks: Vec<TaskView> = (1..=100)
+        .map(|i| TaskView {
+            id: TaskId(i),
+            parent: SessionKey(0),
+            depth: 1,
+            role: "Implementação".into(),
+            objective: format!("Tarefa histórica #{i}"),
+            target: Provider::Codex,
+            model: Some("gpt-5".into()),
+            attempt: AttemptId(i),
+            state: TaskState::Done,
+            column: BoardColumn::Done,
+            depends_on: vec![],
+            cwd: PathBuf::from(r"D:\projetos\exemplo"),
+            result_summary: Some("ok".into()),
+        })
+        .collect();
+    let view = OrchestrationView {
+        run_id: "bench-run".into(),
+        team_name: "Desenvolvimento".into(),
+        root_provider: Provider::Claude,
+        cwd: PathBuf::from(r"D:\projetos\exemplo"),
+        status: RunStatus::Completed,
+        tasks,
+        approvals: vec![],
+        storage_error: None,
+        recovery_summary: None,
+    };
+    let mut ui_state = OrchUiState {
+        strip_expanded: false,
+        tab: OrchTab::Tree,
+        selected_task: None,
+    };
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::pos2(0.0, 0.0),
+            egui::vec2(740.0, 700.0),
+        )),
+        ..Default::default()
+    };
+    // Aquecimento
+    for _ in 0..10 {
+        let mut cmds = Vec::new();
+        let mut out = ctx.run_ui(raw.clone(), |ui| {
+            strip(ui, &view, &mut ui_state, &mut cmds, Language::PtBr);
+        });
+        out.textures_delta.clear();
+    }
+    let mut base_us = Vec::with_capacity(200);
+    for _ in 0..200 {
+        let t0 = Instant::now();
+        let mut out = ctx.run_ui(raw.clone(), |ui| {
+            ui.label("chat comum");
+        });
+        out.textures_delta.clear();
+        base_us.push(t0.elapsed().as_micros());
+    }
+    let mut strip_us = Vec::with_capacity(200);
+    for _ in 0..200 {
+        let t0 = Instant::now();
+        let mut cmds = Vec::new();
+        let mut out = ctx.run_ui(raw.clone(), |ui| {
+            ui.label("chat comum");
+            strip(ui, &view, &mut ui_state, &mut cmds, Language::PtBr);
+        });
+        out.textures_delta.clear();
+        strip_us.push(t0.elapsed().as_micros());
+    }
+    base_us.sort_unstable();
+    strip_us.sort_unstable();
+    let base_p95 = base_us[189];
+    let strip_p95 = strip_us[189];
+    println!(
+        "bench_orquestracao_100_tarefas: base_p95={}us strip_recolhida_p95={}us delta={}us",
+        base_p95,
+        strip_p95,
+        strip_p95.saturating_sub(base_p95)
+    );
+}
