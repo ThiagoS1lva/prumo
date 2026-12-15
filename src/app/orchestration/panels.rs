@@ -366,6 +366,23 @@ impl PrumoApp {
                         .color(crate::ui::style::TEXT_MUTED),
                     );
                 }
+                if let Some(run) = self.orch.live.get(&chat_id)
+                    && !run.driver.routing_log().is_empty()
+                {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(lang.t("Decisões de roteamento", "Routing decisions"))
+                            .size(11.5)
+                            .strong(),
+                    );
+                    for entry in run.driver.routing_log().iter().rev().take(6) {
+                        ui.label(
+                            egui::RichText::new(entry)
+                                .size(11.0)
+                                .color(crate::ui::style::TEXT_MUTED),
+                        );
+                    }
+                }
             }
             _ => {}
         }

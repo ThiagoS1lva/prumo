@@ -71,10 +71,13 @@ pub struct Driver<F: SessionFactory> {
     pub previous: Vec<super::reconcile::Link>,
     pub recovery_summary: String,
     bound: HashMap<SessionKey, String>,
-    bridge: Bridge,
-    factory: F,
+    pub(super) bridge: Bridge,
+    pub(super) factory: F,
     pub(super) ctx: egui::Context,
     pub(super) slots: HashMap<SessionKey, Slot>,
+    pub(super) team: Option<super::teams::FrozenTeam>,
+    pub(super) scheduler: Option<super::scheduler::Scheduler>,
+    pub(super) routing_log: Vec<String>,
     /// Sessões que não abriram: o envio seguinte falha com este motivo.
     open_errors: HashMap<SessionKey, String>,
     turns: Vec<TurnRecord>,
@@ -122,6 +125,9 @@ impl<F: SessionFactory> Driver<F> {
             factory,
             ctx,
             slots,
+            team: None,
+            scheduler: None,
+            routing_log: Vec::new(),
             open_errors: HashMap::new(),
             turns: Vec::new(),
             calls: Vec::new(),
@@ -407,10 +413,15 @@ impl<F: SessionFactory> Driver<F> {
         let result = match incoming.call.clone() {
             Err(e) => Err(e),
             Ok(ToolCall::ListAgents) => Ok(mcp::agents_json(&self.orch.list_agents(from))),
-            Ok(ToolCall::Delegate(req)) => self
-                .orch
-                .delegate(from, req)
-                .map(|r| mcp::receipt_json(&r)),
+            Ok(ToolCall::Delegate(mut req)) => {
+                match self.apply_delegation_policy(from, &mut req) {
+                    Ok(()) => self
+                        .orch
+                        .delegate(from, req)
+                        .map(|r| mcp::receipt_json(&r)),
+                    Err(e) => Err(e),
+                }
+            }
             Ok(ToolCall::Status(task)) | Ok(ToolCall::Result(task)) => self
                 .orch
                 .status(Actor::Session(from), task)
@@ -418,11 +429,19 @@ impl<F: SessionFactory> Driver<F> {
             Ok(ToolCall::SendMessage {
                 recipient,
                 topic,
-                ..
+                body,
+                references,
             }) => {
                 if !self.orch.state.sessions.contains_key(&recipient) || recipient == from {
                     Err(ToolError::Forbidden("destinatário não autorizado".into()))
                 } else {
+                    let _ = self.record_lateral_message(
+                        from,
+                        recipient,
+                        topic.clone(),
+                        body,
+                        references,
+                    );
                     Ok(serde_json::json!({
                         "status": "queued",
                         "recipient": recipient.to_string(),
@@ -530,7 +549,10 @@ impl<F: SessionFactory> Driver<F> {
                 provider,
                 cwd,
             } => match self.factory.open(provider, &cwd) {
-                Ok(chat) => {
+                Ok(mut chat) => {
+                    if self.should_grant_child_bridge(session) {
+                        chat.private_mcp = vec![self.bridge.grant(session)];
+                    }
                     self.slots.insert(
                         session,
                         Slot {

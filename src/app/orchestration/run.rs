@@ -82,6 +82,12 @@ impl PrumoApp {
         match Driver::start(factory, root_provider, cwd, agents, limits, ctx.clone()) {
             Ok(mut driver) => {
                 driver.interactive_approvals = true;
+                let root_acc = self
+                    .config
+                    .agy_default_account
+                    .clone()
+                    .unwrap_or_else(|| "padrao".into());
+                driver.attach_team(frozen.clone(), root_acc);
                 let mut db_path = None;
                 let mut persisted = false;
                 let mut notice = None;
@@ -216,6 +222,12 @@ impl PrumoApp {
                         crate::orchestration::teams::TeamRegistry::with_defaults().teams[0].clone()
                     })
                     .freeze(&cwd, &TeamLimits::default());
+                let root_acc = self
+                    .config
+                    .agy_default_account
+                    .clone()
+                    .unwrap_or_else(|| "padrao".into());
+                driver.attach_team(team.clone(), root_acc);
                 let approvals = driver.pending_approvals(chat_id);
                 let view = driver.view(chat_id, &team.team_name, root_provider, approvals);
                 self.orch.views.insert(chat_id.to_string(), view);
