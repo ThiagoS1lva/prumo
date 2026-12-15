@@ -4,6 +4,7 @@
 //! O núcleo não conhece `ChatBackend`: recebe chamadas de ferramenta e sinais do adaptador e
 //! devolve ações (`journal::Action`). Ainda não está ligado ao app (etapa 1 do plano).
 
+pub mod bridge;
 pub mod clock;
 pub mod core;
 pub mod domain;

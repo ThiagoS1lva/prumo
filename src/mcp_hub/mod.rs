@@ -8,7 +8,8 @@
 //! nenhum: MCP novo entra sozinho, e o usuário marca como "instância própria" os que têm estado.
 
 mod bridge;
-mod http;
+/// Também usado pela ponte da orquestração (`orchestration::bridge`).
+pub(crate) mod http;
 mod process;
 mod sessions;
 #[cfg(test)]
