@@ -21,6 +21,7 @@ use crate::orchestration::projection::{
 use crate::orchestration::store;
 use crate::orchestration::teams::{FrozenTeam, TeamLimits, TeamRegistry};
 use crate::ui::orchestration::{OrchUiState, panel, strip};
+use crate::ui::orchestration_teams::{TeamEditorState, apply_team_actions, teams_editor};
 use crate::ui::side_pane::SidePane;
 
 use super::PrumoApp;
@@ -122,6 +123,8 @@ pub(crate) struct LiveRun {
 
 pub(crate) struct OrchController {
     pub teams: TeamRegistry,
+    pub teams_path: Option<PathBuf>,
+    pub team_editor: TeamEditorState,
     pub views: HashMap<String, OrchestrationView>,
     pub live: HashMap<String, LiveRun>,
     pub ui_state: HashMap<String, OrchUiState>,
@@ -137,11 +140,19 @@ pub(crate) struct OrchController {
 
 impl Default for OrchController {
     fn default() -> Self {
-        let memory = crate::config::data_dir()
-            .map(|d| d.join("orchestration").join("memory.sqlite"))
+        let orch_dir = crate::config::data_dir().map(|d| d.join("orchestration"));
+        let teams_path = orch_dir.as_ref().map(|d| d.join("teams.json"));
+        let teams = teams_path
+            .as_deref()
+            .map(TeamRegistry::load_or_default)
+            .unwrap_or_else(TeamRegistry::with_defaults);
+        let memory = orch_dir
+            .map(|d| d.join("memory.sqlite"))
             .and_then(|p| MemoryStore::open(&p).ok());
         Self {
-            teams: TeamRegistry::with_defaults(),
+            teams,
+            teams_path,
+            team_editor: TeamEditorState::default(),
             views: HashMap::new(),
             live: HashMap::new(),
             ui_state: HashMap::new(),
@@ -550,8 +561,39 @@ impl PrumoApp {
             state.tab
         };
 
-        // Complementos interativos ligados ao MemoryStore e MetricsLedger reais.
+        // Complementos interativos ligados ao TeamRegistry, MemoryStore e MetricsLedger reais.
         match tab {
+            crate::ui::orchestration::OrchTab::Teams => {
+                let default_id = self.orch.teams.default_for(&cwd).map(|t| t.id.clone());
+                let mut actions = Vec::new();
+                teams_editor(
+                    ui,
+                    &teams,
+                    default_id.as_deref(),
+                    &mut self.orch.team_editor,
+                    &mut actions,
+                    lang,
+                );
+                if !actions.is_empty() {
+                    let available: Vec<AgentInfo> =
+                        Provider::chat_providers(self.opencode_executable.is_some())
+                            .iter()
+                            .map(|&p| AgentInfo {
+                                provider: p,
+                                model: self.model_for_provider(p),
+                            })
+                            .collect();
+                    apply_team_actions(
+                        &mut self.orch.teams,
+                        self.orch.teams_path.as_deref(),
+                        &mut self.orch.team_editor,
+                        actions,
+                        provider,
+                        &available,
+                        &cwd,
+                    );
+                }
+            }
             crate::ui::orchestration::OrchTab::Memory => {
                 if let Some(store) = &self.orch.memory {
                     let project_id = MemoryStore::project_identity(&cwd);

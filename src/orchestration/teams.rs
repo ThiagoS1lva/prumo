@@ -257,6 +257,29 @@ impl TeamRegistry {
         }
     }
 
+    pub fn load_or_default(path: &Path) -> Self {
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            return Self::with_defaults();
+        };
+        let Ok(mut reg) = serde_json::from_str::<Self>(&raw) else {
+            return Self::with_defaults();
+        };
+        if reg.teams.is_empty() {
+            reg.teams.push(TeamTemplate::development());
+        }
+        reg
+    }
+
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
     pub fn get(&self, id: &str) -> Option<&TeamTemplate> {
         self.teams.iter().find(|t| t.id == id)
     }

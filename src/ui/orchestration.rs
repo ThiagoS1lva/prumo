@@ -251,7 +251,9 @@ pub fn panel(
                 OrchTab::Tree => show_tree(ui, view, state, commands, lang),
                 OrchTab::Board => show_board(ui, view, state, lang),
                 OrchTab::Approvals => show_approvals(ui, view, commands, lang),
-                OrchTab::Teams => show_teams(ui, teams),
+                OrchTab::Teams => {
+                    let _ = teams;
+                }
                 OrchTab::Memory => {
                     ui.label(
                         RichText::new(lang.t(
@@ -502,27 +504,6 @@ fn show_approvals(
                     }
                 });
             });
-        ui.add_space(6.0);
-    }
-}
-
-fn show_teams(ui: &mut egui::Ui, teams: &[TeamTemplate]) {
-    for team in teams {
-        ui.group(|ui| {
-            ui.label(
-                RichText::new(format!("{} · v{}", team.name, team.version))
-                    .size(12.5)
-                    .strong(),
-            );
-            for role in &team.roles {
-                let target = role.preferred.map(|p| p.label()).unwrap_or("Raiz");
-                ui.label(
-                    RichText::new(format!("{} → {target}", role.name))
-                        .size(11.5)
-                        .color(style::TEXT_SECONDARY),
-                );
-            }
-        });
         ui.add_space(6.0);
     }
 }
