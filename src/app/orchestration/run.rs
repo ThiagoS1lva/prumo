@@ -73,7 +73,7 @@ impl PrumoApp {
             self.orch.last_error = Some("Nenhuma equipe ativa encontrada.".into());
             return;
         };
-        let frozen = template.freeze(&cwd, &TeamLimits::default());
+        let frozen = template.freeze(&cwd, &TeamLimits::app_ceiling());
         let agents: Vec<AgentInfo> = Provider::chat_providers(self.opencode_executable.is_some())
             .iter()
             .map(|&provider| AgentInfo {
@@ -347,7 +347,7 @@ impl PrumoApp {
                     .unwrap_or_else(|| {
                         crate::orchestration::teams::TeamRegistry::with_defaults().teams[0].clone()
                     })
-                    .freeze(&cwd, &TeamLimits::default());
+                    .freeze(&cwd, &TeamLimits::app_ceiling());
                 let root_acc = self
                     .config
                     .agy_default_account

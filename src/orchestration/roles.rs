@@ -10,9 +10,12 @@ use crate::i18n::Language;
 use crate::model::Provider;
 
 /// Classe de um papel. Só `Coordination` fica com a conversa raiz; os outros são executores.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
 pub enum RoleArchetype {
     Coordination,
+    #[default]
     Implementation,
     Interface,
     Testing,

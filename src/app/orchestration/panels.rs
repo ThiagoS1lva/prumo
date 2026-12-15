@@ -39,6 +39,15 @@ impl PrumoApp {
         // Conversa comum com o modo habilitado: oferece chip para armar e revisar o escopo antes
         // de iniciar uma execução real.
         let armed_team = self.orch.armed.get(chat_id).cloned();
+        // Equipe usada ao armar: a padrão do projeto desta conversa (nunca uma arquivada).
+        let armed_default = self
+            .chats
+            .get(chat_id)
+            .map(|c| c.cwd.clone())
+            .or_else(|| self.active_cwd(chat_id))
+            .and_then(|cwd| self.orch.teams.default_for(&cwd))
+            .or_else(|| self.orch.teams.active_teams().first().copied())
+            .map(|t| t.id.clone());
         let mut launch: Option<(String, String)> = None;
         let max_outer_w = ui.available_width();
         egui::Frame::new()
@@ -71,15 +80,16 @@ impl PrumoApp {
                     {
                         if is_armed {
                             self.orch.armed.remove(chat_id);
-                        } else {
-                            let default_id = self
-                                .orch
-                                .teams
-                                .active_teams()
-                                .first()
-                                .map(|t| t.id.clone())
-                                .unwrap_or_else(|| "desenvolvimento".into());
+                        } else if let Some(default_id) = armed_default.clone() {
                             self.orch.armed.insert(chat_id.to_string(), default_id);
+                        } else {
+                            self.orch.last_error = Some(
+                                lang.t(
+                                    "Nenhuma equipe ativa: restaure ou crie uma na aba Equipes.",
+                                    "No active team: restore or create one in the Teams tab.",
+                                )
+                                .into(),
+                            );
                         }
                     }
 
@@ -285,6 +295,7 @@ impl PrumoApp {
                         provider,
                         &available,
                         cwd,
+                        lang,
                     );
                 }
             }
