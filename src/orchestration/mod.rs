@@ -5,5 +5,12 @@
 //! devolve ações (`journal::Action`). Ainda não está ligado ao app (etapa 1 do plano).
 
 pub mod clock;
+pub mod core;
 pub mod domain;
 pub mod journal;
+mod signals;
+
+#[cfg(test)]
+pub mod sim;
+#[cfg(test)]
+mod sim_tests;
