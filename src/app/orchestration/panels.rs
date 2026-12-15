@@ -1,0 +1,272 @@
+//! Faixa acima do compositor e painel lateral de Orquestração no `PrumoApp`.
+
+use eframe::egui;
+
+use crate::model::Provider;
+use crate::orchestration::domain::AgentInfo;
+use crate::orchestration::memory::MemoryStore;
+use crate::ui::orchestration::{OrchTab, panel, strip};
+use crate::ui::orchestration_teams::{apply_team_actions, teams_editor};
+
+use crate::app::PrumoApp;
+
+impl PrumoApp {
+    /// Desenha a faixa de orquestração (ou o ativador pré-execução) acima do compositor quando o
+    /// modo está ligado.
+    pub(crate) fn orchestration_strip(&mut self, ui: &mut egui::Ui, chat_id: &str) {
+        if !self.config.orchestration_enabled {
+            return;
+        }
+        let lang = self.config.language;
+        if let Some(view) = self.orch.views.get(chat_id).cloned() {
+            let state = self.orch.ui_state.entry(chat_id.to_string()).or_default();
+            strip(ui, &view, state, &mut self.orch.pending, lang);
+            if let Some(note) = self
+                .orch
+                .live
+                .get(chat_id)
+                .and_then(|r| r.notice.as_deref())
+            {
+                ui.label(
+                    egui::RichText::new(note)
+                        .size(11.0)
+                        .color(crate::ui::style::TEXT_MUTED),
+                );
+            }
+            ui.add_space(6.0);
+            return;
+        }
+
+        // Conversa comum com o modo habilitado: oferece chip para armar e revisar o escopo antes
+        // de iniciar uma execução real.
+        let armed_team = self.orch.armed.get(chat_id).cloned();
+        let mut launch: Option<(String, String)> = None;
+        egui::Frame::new()
+            .fill(crate::ui::style::BG_PANEL)
+            .stroke(egui::Stroke::new(1.0, crate::ui::style::BORDER))
+            .corner_radius(egui::CornerRadius::same(10))
+            .inner_margin(egui::Margin::symmetric(12, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let is_armed = armed_team.is_some();
+                    let label = if is_armed {
+                        lang.t("Orquestração armada", "Orchestration armed")
+                    } else {
+                        lang.t("Orquestrar com equipe", "Orchestrate with team")
+                    };
+                    if ui
+                        .selectable_label(
+                            is_armed,
+                            egui::RichText::new(label).size(12.0).color(if is_armed {
+                                crate::ui::style::PRUMO
+                            } else {
+                                crate::ui::style::TEXT_SECONDARY
+                            }),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        if is_armed {
+                            self.orch.armed.remove(chat_id);
+                        } else {
+                            let default_id = self
+                                .orch
+                                .teams
+                                .active_teams()
+                                .first()
+                                .map(|t| t.id.clone())
+                                .unwrap_or_else(|| "desenvolvimento".into());
+                            self.orch.armed.insert(chat_id.to_string(), default_id);
+                        }
+                    }
+
+                    if let Some(team_id) = self.orch.armed.get(chat_id).cloned() {
+                        let active_teams: Vec<(String, String)> = self
+                            .orch
+                            .teams
+                            .active_teams()
+                            .into_iter()
+                            .map(|t| (t.id.clone(), t.name.clone()))
+                            .collect();
+                        for (tid, tname) in active_teams {
+                            if ui
+                                .selectable_label(
+                                    tid == team_id,
+                                    egui::RichText::new(tname).size(11.5),
+                                )
+                                .clicked()
+                            {
+                                self.orch.armed.insert(chat_id.to_string(), tid);
+                            }
+                        }
+                    }
+                });
+
+                if let Some(team_id) = self.orch.armed.get(chat_id).cloned() {
+                    let cwd = self
+                        .active_cwd(chat_id)
+                        .or_else(|| self.current_working_directory())
+                        .unwrap_or_default();
+                    let limits = self
+                        .orch
+                        .teams
+                        .get(&team_id)
+                        .map(|t| t.limits.clone())
+                        .unwrap_or_default();
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} · max {} tarefas · nível ≤ {}",
+                            cwd.display(),
+                            limits.max_tasks,
+                            limits.max_depth
+                        ))
+                        .size(11.0)
+                        .color(crate::ui::style::TEXT_MUTED),
+                    );
+                    let draft = self
+                        .orch
+                        .draft_objective
+                        .entry(chat_id.to_string())
+                        .or_default();
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(draft)
+                                .desired_width((ui.available_width() - 140.0).max(120.0))
+                                .hint_text(lang.t(
+                                    "Objetivo, issue ou PR para a equipe...",
+                                    "Objective, issue, or PR for the team...",
+                                )),
+                        );
+                        if ui
+                            .button(
+                                egui::RichText::new(lang.t("Iniciar", "Start"))
+                                    .color(crate::ui::style::PRUMO)
+                                    .strong(),
+                            )
+                            .clicked()
+                        {
+                            launch = Some((team_id, draft.clone()));
+                        }
+                    });
+                    if let Some(err) = &self.orch.last_error {
+                        ui.label(
+                            egui::RichText::new(err)
+                                .size(11.0)
+                                .color(crate::ui::style::RED),
+                        );
+                    }
+                }
+            });
+        ui.add_space(6.0);
+        if let Some((team_id, objective)) = launch {
+            let ctx = ui.ctx().clone();
+            self.start_orchestration_run(chat_id, &team_id, &objective, &ctx);
+        }
+    }
+
+    /// Desenha o painel lateral de Orquestração para a conversa em foco.
+    pub(in crate::app) fn orchestration_panel(&mut self, ui: &mut egui::Ui) {
+        let lang = self.config.language;
+        let (provider, chat_id) = self
+            .selected()
+            .map(|(p, id)| (*p, id.clone()))
+            .unwrap_or_else(|| (self.config.last_provider, "nova".to_string()));
+        let cwd = self.current_working_directory().unwrap_or_default();
+        let view = self.orch.view_or_idle(&chat_id, provider, cwd.clone());
+        let teams = self.orch.teams.teams.clone();
+        let tab = {
+            let state = self.orch.ui_state.entry(chat_id.clone()).or_default();
+            panel(ui, &view, &teams, state, &mut self.orch.pending, lang);
+            state.tab
+        };
+
+        // Complementos interativos ligados ao TeamRegistry, MemoryStore e MetricsLedger reais.
+        match tab {
+            OrchTab::Teams => {
+                let default_id = self.orch.teams.default_for(&cwd).map(|t| t.id.clone());
+                let mut actions = Vec::new();
+                teams_editor(
+                    ui,
+                    &teams,
+                    default_id.as_deref(),
+                    &mut self.orch.team_editor,
+                    &mut actions,
+                    lang,
+                );
+                if !actions.is_empty() {
+                    let available: Vec<AgentInfo> =
+                        Provider::chat_providers(self.opencode_executable.is_some())
+                            .iter()
+                            .map(|&p| AgentInfo {
+                                provider: p,
+                                model: self.model_for_provider(p),
+                            })
+                            .collect();
+                    apply_team_actions(
+                        &mut self.orch.teams,
+                        self.orch.teams_path.as_deref(),
+                        &mut self.orch.team_editor,
+                        actions,
+                        provider,
+                        &available,
+                        &cwd,
+                    );
+                }
+            }
+            OrchTab::Memory => {
+                if let Some(store) = &self.orch.memory {
+                    let project_id = MemoryStore::project_identity(&cwd);
+                    if let Ok(entries) = store.list_project(&project_id) {
+                        for entry in entries {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} ({:?}): {}",
+                                        entry.id, entry.status, entry.rationale
+                                    ))
+                                    .size(11.5),
+                                );
+                                if entry.status
+                                    == crate::orchestration::memory::MemoryStatus::Proposed
+                                    && ui.small_button(lang.t("Aprovar", "Approve")).clicked()
+                                {
+                                    let _ = store.approve(&entry.id);
+                                }
+                                if entry.status
+                                    == crate::orchestration::memory::MemoryStatus::Approved
+                                    && ui.small_button(lang.t("Revogar", "Revoke")).clicked()
+                                {
+                                    let _ = store.revoke(&entry.id);
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+            OrchTab::Delivery => {
+                let totals = self.orch.metrics.totals_for_run(&chat_id);
+                if totals.attempts > 0 {
+                    let cost = totals
+                        .equivalent_cost_usd
+                        .map(|c| format!("US$ {c:.4}"))
+                        .unwrap_or_else(|| lang.t("ausente", "missing").into());
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{}: {} · tokens: {} · {}: {cost}",
+                            lang.t("Tentativas", "Attempts"),
+                            totals.attempts,
+                            totals.known_tokens,
+                            lang.t("custo equiv.", "equiv. cost"),
+                        ))
+                        .size(11.5)
+                        .color(crate::ui::style::TEXT_MUTED),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}

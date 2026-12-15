@@ -247,10 +247,8 @@ impl PrumoApp {
                 }
                 Action::ToggleOrchestration => {
                     self.config.orchestration_enabled = !self.config.orchestration_enabled;
-                    if !self.config.orchestration_enabled
-                        && self.side_pane == Some(crate::ui::side_pane::SidePane::Orchestration)
-                    {
-                        self.side_pane = None;
+                    if !self.config.orchestration_enabled {
+                        self.disable_orchestration_safely();
                     }
                     self.save_config();
                 }

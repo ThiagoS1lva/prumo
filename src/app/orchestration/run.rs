@@ -1,0 +1,235 @@
+//! Ciclo de vida de execuções ao vivo do Modo Orquestração no `PrumoApp`.
+
+use eframe::egui;
+
+use crate::model::Provider;
+use crate::orchestration::core::Limits;
+use crate::orchestration::domain::AgentInfo;
+use crate::orchestration::driver::Driver;
+use crate::orchestration::memory::MemoryStore;
+use crate::orchestration::metrics::AttemptMetric;
+use crate::orchestration::projection::{ApprovalView, RunStatus};
+use crate::orchestration::store;
+use crate::orchestration::teams::TeamLimits;
+use crate::ui::side_pane::SidePane;
+
+use super::{AppSessionFactory, LiveRun};
+use crate::app::PrumoApp;
+
+impl PrumoApp {
+    /// Inicia uma execução real de orquestração a partir da conversa aberta.
+    pub(crate) fn start_orchestration_run(
+        &mut self,
+        chat_id: &str,
+        team_id: &str,
+        objective: &str,
+        ctx: &egui::Context,
+    ) {
+        let objective = objective.trim();
+        if objective.is_empty() {
+            self.orch.last_error = Some(
+                self.config
+                    .language
+                    .t(
+                        "Digite o objetivo antes de iniciar a orquestração.",
+                        "Enter an objective before starting orchestration.",
+                    )
+                    .into(),
+            );
+            return;
+        }
+        let cwd = self
+            .active_cwd(chat_id)
+            .or_else(|| self.current_working_directory())
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let root_provider = self
+            .chats
+            .get(chat_id)
+            .map(|c| c.provider)
+            .or_else(|| {
+                self.threads
+                    .iter()
+                    .find(|t| t.id == chat_id)
+                    .map(|t| t.provider)
+            })
+            .unwrap_or(self.config.last_provider);
+        let Some(template) = self
+            .orch
+            .teams
+            .get(team_id)
+            .or_else(|| self.orch.teams.default_for(&cwd))
+            .cloned()
+        else {
+            self.orch.last_error = Some("Nenhuma equipe ativa encontrada.".into());
+            return;
+        };
+        let frozen = template.freeze(&cwd, &TeamLimits::default());
+        let agents: Vec<AgentInfo> = Provider::chat_providers(self.opencode_executable.is_some())
+            .iter()
+            .map(|&provider| AgentInfo {
+                provider,
+                model: self.model_for_provider(provider),
+            })
+            .collect();
+        let limits = Limits {
+            max_tasks: frozen.limits.max_tasks,
+            default_deadline_ms: frozen.limits.active_budget_ms,
+        };
+        let factory = AppSessionFactory::new(self.config.clone(), self.opencode_executable.clone());
+        match Driver::start(factory, root_provider, cwd, agents, limits, ctx.clone()) {
+            Ok(mut driver) => {
+                let mut db_path = None;
+                let mut persisted = false;
+                let mut notice = None;
+                if let Ok(path) = store::new_path() {
+                    match driver.persist(&path) {
+                        Ok(()) => {
+                            db_path = Some(path);
+                            persisted = true;
+                        }
+                        Err(e) => {
+                            notice = Some(format!("Execução em memória ({e})"));
+                        }
+                    }
+                }
+                driver.send_user(objective);
+                let view = driver.view(chat_id, &frozen.team_name, root_provider, Vec::new());
+                self.orch.views.insert(chat_id.to_string(), view);
+                self.orch.live.insert(
+                    chat_id.to_string(),
+                    LiveRun {
+                        driver,
+                        db_path,
+                        team: frozen,
+                        root_provider,
+                        persisted,
+                        turns_recorded: 0,
+                        notice,
+                    },
+                );
+                self.orch.armed.remove(chat_id);
+                self.orch.draft_objective.remove(chat_id);
+                self.orch.last_error = None;
+                self.side_pane = Some(SidePane::Orchestration);
+                ctx.request_repaint();
+            }
+            Err(e) => {
+                self.orch.last_error = Some(format!("{e:#}"));
+            }
+        }
+    }
+
+    pub(super) fn model_for_provider(&self, provider: Provider) -> Option<String> {
+        match provider {
+            Provider::Claude => self.config.model.clone(),
+            Provider::Codex => self.config.codex_model.clone(),
+            Provider::Antigravity => self.config.agy_model.clone(),
+            Provider::Opencode => self.config.opencode_model.clone(),
+        }
+    }
+
+    /// Atualiza todas as execuções de orquestração ao vivo a cada quadro e sincroniza métricas.
+    pub(in crate::app) fn poll_orchestration(&mut self, ctx: &egui::Context) {
+        if self.orch.live.is_empty() {
+            return;
+        }
+        let mut any_active = false;
+        let ids: Vec<String> = self.orch.live.keys().cloned().collect();
+        for chat_id in ids {
+            let Some(run) = self.orch.live.get_mut(&chat_id) else {
+                continue;
+            };
+            run.driver.poll();
+            let new_turns = run.driver.turns().len();
+            if new_turns > run.turns_recorded {
+                let project_id = MemoryStore::project_identity(&run.team.project);
+                for (idx, turn) in run.driver.turns()[run.turns_recorded..].iter().enumerate() {
+                    let seq = run.turns_recorded + idx + 1;
+                    self.orch.metrics.record(AttemptMetric {
+                        event_id: format!("{chat_id}:turn:{seq}"),
+                        run_id: chat_id.clone(),
+                        project_id: project_id.clone(),
+                        team_id: run.team.team_id.clone(),
+                        provider: turn.provider,
+                        effective_model: "padrao".into(),
+                        effort: None,
+                        role: if turn.session.0 == 0 {
+                            "coordenacao".into()
+                        } else {
+                            "executor".into()
+                        },
+                        task_class: "orquestracao".into(),
+                        wait_ms: 0,
+                        active_ms: 0,
+                        approvals: run.driver.denied_approvals as u32,
+                        tokens: None,
+                        equivalent_cost_usd: None,
+                        measurement_source: "local".into(),
+                        already_included_in_parent: false,
+                        failed: turn.outcome.is_err(),
+                        corrections: 0,
+                        accepted_first_review: None,
+                        timestamp_ms: 0,
+                    });
+                }
+                run.turns_recorded = new_turns;
+            }
+            let approvals: Vec<ApprovalView> = self
+                .orch
+                .views
+                .get(&chat_id)
+                .map(|v| v.approvals.clone())
+                .unwrap_or_default();
+            let view = run
+                .driver
+                .view(&chat_id, &run.team.team_name, run.root_provider, approvals);
+            if matches!(
+                view.status,
+                RunStatus::Active | RunStatus::NeedsIntervention
+            ) {
+                any_active = true;
+            }
+            self.orch.views.insert(chat_id, view);
+        }
+        if any_active {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Pausa e salva execuções persistentes ao encerrar o Prumo.
+    pub(in crate::app) fn shutdown_orchestration(&mut self) {
+        for run in self.orch.live.values_mut() {
+            if run.persisted {
+                let _ = run.driver.pause_and_save();
+            } else {
+                run.driver.shutdown();
+            }
+        }
+        self.orch.live.clear();
+    }
+
+    /// Desativa o Modo Orquestração com segurança: pausa e salva execuções persistentes, encerra
+    /// execuções em memória (revogando todas as pontes MCP privadas) e preserva histórico/arquivos.
+    pub(in crate::app) fn disable_orchestration_safely(&mut self) {
+        for (chat_id, run) in self.orch.live.iter_mut() {
+            if run.persisted {
+                let _ = run.driver.pause_and_save();
+                if let Some(v) = self.orch.views.get_mut(chat_id) {
+                    v.status = RunStatus::Paused;
+                }
+            } else {
+                run.driver.shutdown();
+                if let Some(v) = self.orch.views.get_mut(chat_id) {
+                    v.status = RunStatus::Canceled;
+                }
+            }
+        }
+        self.orch.live.clear();
+        self.orch.armed.clear();
+        self.orch.draft_objective.clear();
+        self.orch.pending.clear();
+        if self.side_pane == Some(SidePane::Orchestration) {
+            self.side_pane = None;
+        }
+    }
+}

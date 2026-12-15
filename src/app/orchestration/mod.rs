@@ -1,0 +1,239 @@
+//! Adaptador do Modo Orquestração no `PrumoApp`: gerencia execuções ao vivo (`Driver`),
+//! `AppSessionFactory` com a configuração do usuário, memória durável por projeto, métricas
+//! deduplicadas, catálogo local de equipes, projeções por conversa e despacho de `UiCommand`.
+
+mod commands;
+mod panels;
+mod run;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use crate::chat::session::ChatSession;
+use crate::config::Config;
+use crate::model::Provider;
+use crate::orchestration::driver::{Driver, SessionFactory};
+use crate::orchestration::memory::MemoryStore;
+use crate::orchestration::metrics::MetricsLedger;
+use crate::orchestration::projection::{OrchestrationView, RunStatus, UiCommand};
+use crate::orchestration::teams::{FrozenTeam, TeamRegistry};
+use crate::ui::orchestration::OrchUiState;
+use crate::ui::orchestration_teams::TeamEditorState;
+
+/// Fábrica de sessões reais ligada à configuração do Prumo (modelos, esforços, contas e binários).
+pub(crate) struct AppSessionFactory {
+    config: Config,
+    opencode_binary: Option<PathBuf>,
+}
+
+impl AppSessionFactory {
+    pub fn new(config: Config, opencode_binary: Option<PathBuf>) -> Self {
+        Self {
+            config,
+            opencode_binary,
+        }
+    }
+}
+
+impl SessionFactory for AppSessionFactory {
+    fn account(&self, provider: Provider, cwd: &Path) -> anyhow::Result<String> {
+        match provider {
+            Provider::Claude => crate::sources::account::claude_status(cwd)?
+                .email
+                .ok_or_else(|| anyhow::anyhow!("conta indisponível para Claude")),
+            Provider::Codex => crate::sources::account::codex_status(None, cwd)?
+                .email
+                .ok_or_else(|| anyhow::anyhow!("conta indisponível para Codex")),
+            Provider::Antigravity => Ok(self
+                .config
+                .agy_default_account
+                .clone()
+                .unwrap_or_else(|| "padrao".into())),
+            Provider::Opencode => Ok("local".into()),
+        }
+    }
+
+    fn open(&mut self, provider: Provider, cwd: &Path) -> anyhow::Result<ChatSession> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let dir = cwd.to_path_buf();
+        match provider {
+            Provider::Claude => Ok(ChatSession::new_claude(
+                id,
+                dir,
+                true,
+                Vec::new(),
+                self.config.model.clone(),
+                self.config.effort.clone(),
+                "default".into(),
+            )),
+            Provider::Codex => Ok(ChatSession::new_codex(
+                id,
+                dir,
+                true,
+                Vec::new(),
+                self.config.codex_model.clone(),
+                self.config.codex_effort.clone(),
+                "default".into(),
+                self.config.codex_binary.clone(),
+            )),
+            Provider::Antigravity => Ok(ChatSession::new_antigravity(
+                id,
+                dir,
+                true,
+                Vec::new(),
+                self.config.agy_model.clone(),
+                self.config.agy_effort.clone(),
+                self.config.agy_permission_mode.clone(),
+                self.config.agy_default_account.clone(),
+            )),
+            Provider::Opencode => {
+                let binary = self
+                    .opencode_binary
+                    .as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("OpenCode não encontrado"))?;
+                Ok(crate::chat::opencode::session(
+                    binary,
+                    &self.config,
+                    &id,
+                    dir,
+                    true,
+                    Vec::new(),
+                ))
+            }
+        }
+    }
+}
+
+/// Execução real de orquestração vinculada a uma conversa no `PrumoApp`.
+pub(crate) struct LiveRun {
+    pub driver: Driver<AppSessionFactory>,
+    pub db_path: Option<PathBuf>,
+    pub team: FrozenTeam,
+    pub root_provider: Provider,
+    pub persisted: bool,
+    pub turns_recorded: usize,
+    pub notice: Option<String>,
+}
+
+pub(crate) struct OrchController {
+    pub teams: TeamRegistry,
+    pub teams_path: Option<PathBuf>,
+    pub team_editor: TeamEditorState,
+    pub views: HashMap<String, OrchestrationView>,
+    pub live: HashMap<String, LiveRun>,
+    pub ui_state: HashMap<String, OrchUiState>,
+    /// Conversas armadas no compositor: `chat_id -> team_id`.
+    pub armed: HashMap<String, String>,
+    /// Rascunho do objetivo por conversa quando armado.
+    pub draft_objective: HashMap<String, String>,
+    pub pending: Vec<UiCommand>,
+    pub memory: Option<MemoryStore>,
+    pub metrics: MetricsLedger,
+    pub last_error: Option<String>,
+}
+
+impl Default for OrchController {
+    fn default() -> Self {
+        let orch_dir = crate::config::data_dir().map(|d| d.join("orchestration"));
+        let teams_path = orch_dir.as_ref().map(|d| d.join("teams.json"));
+        let teams = teams_path
+            .as_deref()
+            .map(TeamRegistry::load_or_default)
+            .unwrap_or_else(TeamRegistry::with_defaults);
+        let memory = orch_dir
+            .map(|d| d.join("memory.sqlite"))
+            .and_then(|p| MemoryStore::open(&p).ok());
+        Self {
+            teams,
+            teams_path,
+            team_editor: TeamEditorState::default(),
+            views: HashMap::new(),
+            live: HashMap::new(),
+            ui_state: HashMap::new(),
+            armed: HashMap::new(),
+            draft_objective: HashMap::new(),
+            pending: Vec::new(),
+            memory,
+            metrics: MetricsLedger::default(),
+            last_error: None,
+        }
+    }
+}
+
+impl OrchController {
+    pub fn view_or_idle(
+        &self,
+        chat_id: &str,
+        provider: Provider,
+        cwd: PathBuf,
+    ) -> OrchestrationView {
+        if let Some(v) = self.views.get(chat_id) {
+            return v.clone();
+        }
+        let team_name = self
+            .armed
+            .get(chat_id)
+            .and_then(|tid| self.teams.get(tid))
+            .or_else(|| self.teams.default_for(&cwd))
+            .map(|t| t.name.clone())
+            .unwrap_or_else(|| "Desenvolvimento".into());
+        OrchestrationView {
+            run_id: chat_id.to_string(),
+            team_name,
+            root_provider: provider,
+            cwd,
+            status: RunStatus::Paused,
+            tasks: Vec::new(),
+            approvals: Vec::new(),
+            storage_error: self.last_error.clone(),
+            recovery_summary: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orchestration::domain::{AttemptId, SessionKey, TaskId, TaskState};
+    use crate::orchestration::projection::{BoardColumn, TaskView};
+
+    #[test]
+    fn comandos_de_orquestracao_isolam_execucoes_por_run_id() {
+        let mut ctrl = OrchController::default();
+        let make_view = |id: &str| OrchestrationView {
+            run_id: id.into(),
+            team_name: "Desenvolvimento".into(),
+            root_provider: Provider::Claude,
+            cwd: PathBuf::from(r"D:\projetos\exemplo"),
+            status: RunStatus::Active,
+            tasks: vec![TaskView {
+                id: TaskId(1),
+                parent: SessionKey(0),
+                depth: 1,
+                role: "Implementação".into(),
+                objective: "Tarefa".into(),
+                target: Provider::Codex,
+                model: None,
+                attempt: AttemptId(1),
+                state: TaskState::Running,
+                column: BoardColumn::Running,
+                depends_on: vec![],
+                cwd: PathBuf::from(r"D:\projetos\exemplo"),
+                result_summary: None,
+            }],
+            approvals: vec![],
+            storage_error: None,
+            recovery_summary: None,
+        };
+        ctrl.views.insert("run-1".into(), make_view("run-1"));
+        ctrl.views.insert("run-2".into(), make_view("run-2"));
+        assert_eq!(ctrl.views["run-1"].status, RunStatus::Active);
+        assert_eq!(ctrl.views["run-2"].status, RunStatus::Active);
+
+        if let Some(v) = ctrl.views.get_mut("run-1") {
+            v.status = RunStatus::Paused;
+        }
+        assert_eq!(ctrl.views["run-1"].status, RunStatus::Paused);
+        assert_eq!(ctrl.views["run-2"].status, RunStatus::Active);
+    }
+}
