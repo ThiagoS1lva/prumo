@@ -213,6 +213,17 @@ Cada etapa começa pelo teste que falha pelo motivo esperado e termina em um est
 
 Etapa 1 concluída em 14/12/2026. A ponte (`bridge.rs`) é um servidor MCP HTTP em `127.0.0.1` com credencial por sessão no cabeçalho `Authorization`. Ela entra só no `--mcp-config` temporário da conversa raiz, com as quatro ferramentas liberadas por `--allowedTools`, e é revogada ao encerrar. A credencial fica nesse arquivo temporário, como as URLs do hub, e não na linha de comando. O recibo da delegação pede ao coordenador que encerre o turno. O condutor (`driver.rs`) liga núcleo, ponte e `ChatSession` e, sem interface de aprovação, nega e conta os pedidos de aprovação. O ensaio real (`PRUMO_ORQUESTRACAO_ENSAIO=5 cargo test dados_reais_orquestracao -- --ignored --nocapture`) passou com `claude` 2.1.337 (haiku) e `codex-cli` 0.177.3. Foram 5/5 rodadas consecutivas, de 14,8 s a 18,6 s cada, com uma delegação, três turnos, nenhuma aprovação, nenhuma sessão aberta ao fim e nenhuma violação no diário. Também passaram a recusa (destino indisponível, sem sessão aberta) e o cancelamento (o executor terminou o turno e o resultado não foi entregue). Em 2 das 5 rodadas o haiku recebeu `invalid_request` na primeira chamada e acertou na segunda, sem `get_status` em laço. O condutor ainda não registra o motivo da recusa. A etapa 2 começa por Codex → Claude, que exige a ponte nos overrides do Codex.
 
+Etapa 2 em 14/12/2026. A ponte privada chega aos quatro perfis. No Codex ela entra por overrides `-c mcp_servers.<nome>.*`: a credencial vai em `env_http_headers`, com o valor só no ambiente do processo, e as ferramentas vão em `enabled_tools` com aprovação `approve`. No ACP ela entra em `mcpServers` com `type: "http"`, só quando o agente anuncia `mcpCapabilities.http`. A matriz simulada (`driver_tests::matriz_simulada_dos_16_pares`) passa nos 16 pares, com o condutor e a ponte de verdade e backends falsos. Ela achou um defeito nos pares em que o Codex coordena: sem a confirmação do envio, a entrega caía na fila interna do `ChatSession` e ficava presa. Agora o condutor tira a mensagem da fila e sinaliza `SendFailed`. A descoberta sem cota (`cargo test dados_reais_orquestracao_descoberta -- --ignored --nocapture`) registrou as capacidades:
+
+| Perfil | Versão | Ponte | Restrição |
+| --- | --- | --- | --- |
+| Claude | 2.1.337 | `--mcp-config` + `--allowedTools` | Provado na etapa 1. |
+| Codex | `codex-cli` 0.177.3 | Overrides por processo | `mcpServerStatus/list` mostra `bearerToken` e as quatro ferramentas. Com a credencial revogada, a ponte responde 401. |
+| OpenCode | 2.0.28 | ACP `mcpServers` HTTP | Conecta já no `session/new`. A sessão de teste é apagada com `session/delete`. |
+| Antigravity | `agy` 1.5.27 | ACP `mcpServers` HTTP | Anuncia `mcpCapabilities.http`. Sob harness de agente falha com `Authentication required`, e o `session/new` cria uma conversa que não pode ser apagada. |
+
+O ensaio real escolhe o par com `PRUMO_ORQUESTRACAO_PAR=coordenador:executor`. Pendências: rodar Codex → Claude e os pares com OpenCode (gastam cota), e passar a registrar o motivo do `invalid_request`.
+
 Antes de cada commit de implementação, rodar `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` e `cargo test`. Separar testes reais ignorados, com filtros por par e ativação explícita de gasto. Ao publicar a funcionalidade, seguir a regra de versão minor do [repositório](../CLAUDE.md).
 
 ## 10. Matriz de aceite e saída
@@ -221,12 +232,14 @@ Antes de cada commit de implementação, rodar `cargo fmt --check`, `cargo clipp
 
 | Origem / destino | Claude | Codex | Antigravity | OpenCode |
 | --- | --- | --- | --- | --- |
-| Claude | P | A¹ | P | P |
-| Codex | P | P | P | P |
-| Antigravity | P | P | P | P |
-| OpenCode | P | P | P | P |
+| Claude | P | A¹ | B² | P |
+| Codex | P | P | B² | P |
+| Antigravity | B² | B² | B² | B² |
+| OpenCode | P | P | B² | P |
 
 ¹ 14/12/2026, `claude` 2.1.337 (haiku) → `codex-cli` 0.177.3 (modelo padrão), ponte MCP HTTP privada, 14,8 a 18,6 s por rodada, 5/5 consecutivas mais recusa e cancelamento. Evidência no andamento da seção 9. Revalidar ao trocar o adaptador.
+
+² Bloqueada só no ensaio automático, em 14/12/2026, com `agy` 1.5.27. Sob harness de agente o `agy acp` cai no armazenamento de token em arquivo e responde `Authentication required`. Para reproduzir, rode `PRUMO_ORQUESTRACAO_AGY=1 cargo test dados_reais_orquestracao_descoberta -- --ignored --nocapture` pelo harness. Para desbloquear, rode a descoberta e depois o ensaio (`PRUMO_ORQUESTRACAO_PAR=...:antigravity`) num terminal comum. Cada sessão nova deixa uma conversa no histórico do Antigravity. Nas 16 células a simulação passa.
 
 Para cada par, repetir o ciclo controlado da seção 2 com sessões distintas, validar retorno correlacionado, falha explícita e cancelamento. Exigir cinco sucessos consecutivos por par antes de homologar. Prever pelo menos 240 turnos de modelo para os casos positivos da matriz completa. Executar em lotes com orçamento aprovado e parar ao detectar divergência. Revalidar os pares afetados por troca de adaptador.
 
