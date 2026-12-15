@@ -14,6 +14,8 @@ pub mod mcp;
 mod signals;
 
 #[cfg(test)]
+mod discovery;
+#[cfg(test)]
 mod driver_tests;
 #[cfg(test)]
 mod real;

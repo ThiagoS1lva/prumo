@@ -3,7 +3,7 @@
 //! núcleo pela fila (`try_recv`), que responde pelo `Incoming`. O remetente vem da credencial,
 //! nunca dos argumentos.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::BufReader;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,6 +42,8 @@ struct Shared {
     tx: Sender<Incoming>,
     repaint: Mutex<Option<egui::Context>>,
     closed: AtomicBool,
+    /// Sessões que já pediram a lista de ferramentas: o agente conectou com a credencial.
+    listed: Mutex<HashSet<SessionKey>>,
 }
 
 pub struct Bridge {
@@ -60,6 +62,7 @@ impl Bridge {
             tx,
             repaint: Mutex::new(None),
             closed: AtomicBool::new(false),
+            listed: Mutex::new(HashSet::new()),
         });
         let accept = Arc::clone(&shared);
         std::thread::Builder::new()
@@ -100,6 +103,11 @@ impl Bridge {
 
     pub fn try_recv(&self) -> Option<Incoming> {
         self.rx.try_recv().ok()
+    }
+
+    /// A sessão já conectou e listou as ferramentas da ponte.
+    pub fn has_listed(&self, session: SessionKey) -> bool {
+        self.shared.listed.lock().unwrap().contains(&session)
     }
 }
 
@@ -180,6 +188,9 @@ fn post(shared: &Shared, session: SessionKey, body: &[u8], w: &mut TcpStream) {
     };
     let mut out = Vec::new();
     for msg in &msgs {
+        if msg.get("method").and_then(Value::as_str) == Some("tools/list") {
+            shared.listed.lock().unwrap().insert(session);
+        }
         match mcp::handle(msg) {
             Handled::NoReply => {}
             Handled::Reply(v) => out.push(v),
@@ -254,6 +265,11 @@ mod tests {
 
         let note = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
         assert_eq!(post_json(&mcp, note, &[]).status, 202);
+        assert!(!bridge.has_listed(SessionKey(1)));
+        let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
+        assert_eq!(post_json(&mcp, list, &[]).status, 200);
+        assert!(bridge.has_listed(SessionKey(1)));
+        assert!(!bridge.has_listed(SessionKey(2)));
         assert!(bridge.try_recv().is_none());
     }
 
