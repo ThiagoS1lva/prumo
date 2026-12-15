@@ -247,6 +247,107 @@ impl PrumoApp {
                 }
             }
             OrchTab::Delivery => {
+                // Reconciliação explícita de tarefas/entregas incertas em execução reaberta.
+                let recovery_info = self.orch.live.get(&chat_id).and_then(|run| {
+                    if !run.driver.orchestrator().paused() {
+                        return None;
+                    }
+                    let uncertain = run.driver.orchestrator().uncertain_tasks();
+                    let has_delivery = run.driver.orchestrator().uncertain_delivery().is_some();
+                    if uncertain.is_empty() && !has_delivery {
+                        return None;
+                    }
+                    Some((uncertain, has_delivery))
+                });
+                if let Some((uncertain, has_delivery)) = recovery_info {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(lang.t(
+                            "Reconciliação antes de retomar (escolha o que repetir):",
+                            "Reconciliation before resuming (choose what to retry):",
+                        ))
+                        .size(11.5)
+                        .strong()
+                        .color(crate::ui::style::AMBER),
+                    );
+                    let choices = self
+                        .orch
+                        .recovery_choices
+                        .entry(chat_id.clone())
+                        .or_default();
+                    for tid in uncertain {
+                        let mut retry = choices.retry_tasks.contains(&tid);
+                        if ui
+                            .checkbox(
+                                &mut retry,
+                                format!(
+                                    "{} {tid}",
+                                    lang.t("Repetir tarefa incerta", "Retry uncertain task")
+                                ),
+                            )
+                            .changed()
+                        {
+                            if retry {
+                                choices.retry_tasks.insert(tid);
+                            } else {
+                                choices.retry_tasks.remove(&tid);
+                            }
+                        }
+                    }
+                    if has_delivery {
+                        ui.checkbox(
+                            &mut choices.redeliver,
+                            lang.t(
+                                "Reenviar entrega incerta à raiz (desmarcado = dispensar)",
+                                "Redeliver uncertain delivery to root (unchecked = dismiss)",
+                            ),
+                        );
+                    }
+                    if ui
+                        .button(lang.t("Confirmar retomada", "Confirm resume"))
+                        .clicked()
+                    {
+                        self.confirm_recovery_resume(&chat_id);
+                    }
+                }
+
+                // Lista de execuções `.sqlite` salvas em disco para reabertura após reiniciar o Prumo.
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(
+                            lang.t("Execuções salvas (.sqlite)", "Saved runs (.sqlite)"),
+                        )
+                        .size(11.5)
+                        .strong(),
+                    );
+                    if ui.small_button(lang.t("Atualizar", "Refresh")).clicked() {
+                        self.orch.saved_runs = crate::orchestration::store::list_saved_runs();
+                    }
+                });
+                let mut reopen_path = None;
+                for info in self.orch.saved_runs.iter().take(6) {
+                    ui.horizontal(|ui| {
+                        let short_id = if info.id.len() > 12 {
+                            &info.id[..12]
+                        } else {
+                            &info.id
+                        };
+                        ui.label(
+                            egui::RichText::new(short_id)
+                                .size(11.0)
+                                .color(crate::ui::style::TEXT_MUTED),
+                        );
+                        if ui.small_button(lang.t("Reabrir", "Reopen")).clicked() {
+                            reopen_path = Some(info.path.clone());
+                        }
+                    });
+                }
+                if let Some(path) = reopen_path {
+                    let ctx = ui.ctx().clone();
+                    self.reopen_saved_run(&chat_id, &path, &ctx);
+                }
+
                 let totals = self.orch.metrics.totals_for_run(&chat_id);
                 if totals.attempts > 0 {
                     let cost = totals

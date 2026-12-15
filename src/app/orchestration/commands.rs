@@ -3,11 +3,9 @@
 use eframe::egui;
 
 use crate::orchestration::domain::TaskState;
-use crate::orchestration::driver::Driver;
 use crate::orchestration::projection::{BoardColumn, RunStatus, UiCommand};
 use crate::ui::side_pane::SidePane;
 
-use super::AppSessionFactory;
 use crate::app::PrumoApp;
 
 impl PrumoApp {
@@ -32,25 +30,43 @@ impl PrumoApp {
                     }
                 }
                 UiCommand::ResumeRun { run_id } => {
-                    if let Some(run) = self.orch.live.get_mut(&run_id)
-                        && let Some(path) = run.db_path.clone()
-                        && run.driver.orchestrator().paused()
-                    {
-                        let factory = AppSessionFactory::new(
-                            self.config.clone(),
-                            self.opencode_executable.clone(),
-                        );
-                        if let Ok(mut reopened) = Driver::reopen(factory, &path, ctx.clone()) {
-                            let uncertain = reopened.orchestrator().uncertain_tasks();
-                            let decision = reopened.orchestrator().uncertain_delivery().map(|_| {
-                                crate::orchestration::recovery::DeliveryDecision::Redeliver
-                            });
-                            if reopened.resume(&uncertain, decision).is_ok() {
-                                run.driver = reopened;
+                    let needs_reopen = self.orch.live.get(&run_id).and_then(|r| {
+                        if r.driver.orchestrator().paused() {
+                            r.db_path.clone()
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(path) = needs_reopen {
+                        // Se já estava pausado sem pendências incertas, retoma; caso contrário
+                        // abre a reconciliação explícita antes de despachar qualquer tarefa.
+                        let has_uncertain = self
+                            .orch
+                            .live
+                            .get(&run_id)
+                            .map(|r| {
+                                !r.driver.orchestrator().uncertain_tasks().is_empty()
+                                    || r.driver.orchestrator().uncertain_delivery().is_some()
+                            })
+                            .unwrap_or(false);
+                        if has_uncertain {
+                            self.confirm_recovery_resume(&run_id);
+                        } else {
+                            self.reopen_saved_run(&run_id, &path, ctx);
+                            let still_uncertain = self
+                                .orch
+                                .live
+                                .get(&run_id)
+                                .map(|r| {
+                                    !r.driver.orchestrator().uncertain_tasks().is_empty()
+                                        || r.driver.orchestrator().uncertain_delivery().is_some()
+                                })
+                                .unwrap_or(false);
+                            if !still_uncertain {
+                                self.confirm_recovery_resume(&run_id);
                             }
                         }
-                    }
-                    if let Some(v) = self.orch.views.get_mut(&run_id)
+                    } else if let Some(v) = self.orch.views.get_mut(&run_id)
                         && v.status == RunStatus::Paused
                     {
                         v.status = RunStatus::Active;

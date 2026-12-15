@@ -13,6 +13,11 @@ use super::driver::{Driver, SessionFactory};
 use super::projection::{ApprovalView, OrchestrationView};
 
 impl<F: SessionFactory> Driver<F> {
+    /// Pasta de trabalho da execução.
+    pub fn cwd(&self) -> &std::path::Path {
+        &self.orch.state.cwd
+    }
+
     /// Projeção somente-leitura para a UI (faixa e painel lateral).
     pub fn view(
         &self,

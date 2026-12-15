@@ -1,5 +1,7 @@
 //! Ciclo de vida de execuções ao vivo do Modo Orquestração no `PrumoApp`.
 
+use std::path::Path;
+
 use eframe::egui;
 
 use crate::model::Provider;
@@ -9,11 +11,12 @@ use crate::orchestration::driver::Driver;
 use crate::orchestration::memory::MemoryStore;
 use crate::orchestration::metrics::AttemptMetric;
 use crate::orchestration::projection::{ApprovalView, RunStatus};
+use crate::orchestration::recovery::DeliveryDecision;
 use crate::orchestration::store;
 use crate::orchestration::teams::TeamLimits;
 use crate::ui::side_pane::SidePane;
 
-use super::{AppSessionFactory, LiveRun};
+use super::{AppSessionFactory, LiveRun, RecoveryChoices};
 use crate::app::PrumoApp;
 
 impl PrumoApp {
@@ -189,6 +192,107 @@ impl PrumoApp {
         }
         if any_active {
             ctx.request_repaint();
+        }
+    }
+
+    /// Reabre uma execução `.sqlite` salva em disco em modo pausado, aguardando decisão explícita
+    /// do usuário sobre tarefas ou entregas incertas antes de retomar a fila.
+    pub(super) fn reopen_saved_run(&mut self, chat_id: &str, path: &Path, ctx: &egui::Context) {
+        let factory = AppSessionFactory::new(self.config.clone(), self.opencode_executable.clone());
+        match Driver::reopen_with_history(factory, path, ctx.clone(), &self.threads) {
+            Ok(mut driver) => {
+                driver.interactive_approvals = true;
+                let root_provider = driver
+                    .chat(driver.root())
+                    .map(|c| c.provider)
+                    .unwrap_or(self.config.last_provider);
+                let cwd = driver.cwd().to_path_buf();
+                let team = self
+                    .orch
+                    .teams
+                    .default_for(&cwd)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        crate::orchestration::teams::TeamRegistry::with_defaults().teams[0].clone()
+                    })
+                    .freeze(&cwd, &TeamLimits::default());
+                let approvals = driver.pending_approvals(chat_id);
+                let view = driver.view(chat_id, &team.team_name, root_provider, approvals);
+                self.orch.views.insert(chat_id.to_string(), view);
+                self.orch
+                    .recovery_choices
+                    .insert(chat_id.to_string(), RecoveryChoices::default());
+                self.orch.live.insert(
+                    chat_id.to_string(),
+                    LiveRun {
+                        driver,
+                        db_path: Some(path.to_path_buf()),
+                        team,
+                        root_provider,
+                        persisted: true,
+                        turns_recorded: 0,
+                        notice: Some(
+                            self.config
+                                .language
+                                .t(
+                                    "Execução reaberta pausada. Revise tarefas incertas antes de retomar.",
+                                    "Run reopened paused. Review uncertain tasks before resuming.",
+                                )
+                                .into(),
+                        ),
+                    },
+                );
+                self.orch.last_error = None;
+                self.side_pane = Some(SidePane::Orchestration);
+                ctx.request_repaint();
+            }
+            Err(e) => {
+                self.orch.last_error = Some(format!("{e:#}"));
+            }
+        }
+    }
+
+    /// Aplica as escolhas explícitas do usuário para tarefas/entregas incertas e retoma a fila.
+    pub(super) fn confirm_recovery_resume(&mut self, chat_id: &str) {
+        let choices = self
+            .orch
+            .recovery_choices
+            .get(chat_id)
+            .cloned()
+            .unwrap_or_default();
+        let Some(run) = self.orch.live.get_mut(chat_id) else {
+            return;
+        };
+        let uncertain = run.driver.orchestrator().uncertain_tasks();
+        let mut retry = Vec::new();
+        for tid in uncertain {
+            if choices.retry_tasks.contains(&tid) {
+                retry.push(tid);
+            } else {
+                let _ = run.driver.cancel_task(tid);
+            }
+        }
+        let decision = run.driver.orchestrator().uncertain_delivery().map(|_| {
+            if choices.redeliver {
+                DeliveryDecision::Redeliver
+            } else {
+                DeliveryDecision::Dismiss
+            }
+        });
+        match run.driver.resume(&retry, decision) {
+            Ok(()) => {
+                run.notice = None;
+                self.orch.recovery_choices.remove(chat_id);
+                self.orch.last_error = None;
+                let approvals = run.driver.pending_approvals(chat_id);
+                let view =
+                    run.driver
+                        .view(chat_id, &run.team.team_name, run.root_provider, approvals);
+                self.orch.views.insert(chat_id.to_string(), view);
+            }
+            Err(e) => {
+                self.orch.last_error = Some(format!("{e:#}"));
+            }
         }
     }
 

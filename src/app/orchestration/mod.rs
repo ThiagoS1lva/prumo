@@ -6,7 +6,7 @@ mod commands;
 mod panels;
 mod run;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::chat::session::ChatSession;
@@ -17,6 +17,7 @@ use crate::orchestration::driver::{Driver, SessionFactory};
 use crate::orchestration::memory::MemoryStore;
 use crate::orchestration::metrics::MetricsLedger;
 use crate::orchestration::projection::{OrchestrationView, RunStatus, UiCommand};
+use crate::orchestration::store::{self, SavedRunInfo};
 use crate::orchestration::teams::{FrozenTeam, TeamRegistry};
 use crate::ui::orchestration::OrchUiState;
 use crate::ui::orchestration_teams::TeamEditorState;
@@ -116,10 +117,19 @@ pub(crate) struct LiveRun {
     pub notice: Option<String>,
 }
 
+/// Escolhas explícitas do usuário para reconciliar tarefas/entregas incertas antes de retomar.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RecoveryChoices {
+    pub retry_tasks: BTreeSet<TaskId>,
+    pub redeliver: bool,
+}
+
 pub(crate) struct OrchController {
     pub teams: TeamRegistry,
     pub teams_path: Option<PathBuf>,
     pub team_editor: TeamEditorState,
+    pub saved_runs: Vec<SavedRunInfo>,
+    pub recovery_choices: HashMap<String, RecoveryChoices>,
     pub views: HashMap<String, OrchestrationView>,
     pub live: HashMap<String, LiveRun>,
     pub ui_state: HashMap<String, OrchUiState>,
@@ -151,6 +161,8 @@ impl Default for OrchController {
             teams,
             teams_path,
             team_editor: TeamEditorState::default(),
+            saved_runs: store::list_saved_runs(),
+            recovery_choices: HashMap::new(),
             views: HashMap::new(),
             live: HashMap::new(),
             ui_state: HashMap::new(),

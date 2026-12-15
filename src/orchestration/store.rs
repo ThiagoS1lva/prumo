@@ -9,12 +9,67 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 
 const SCHEMA_VERSION: i64 = 2;
 
+/// Metadados leves de um arquivo `.sqlite` de execução salvo em disco.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedRunInfo {
+    pub id: String,
+    pub path: PathBuf,
+    pub modified_secs: u64,
+}
+
 pub fn new_path() -> Result<PathBuf> {
     let dir = crate::config::data_dir()
         .context("pasta de dados indisponível")?
         .join("orchestration");
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join(format!("{}.sqlite", uuid::Uuid::new_v4())))
+}
+
+/// Lista execuções `.sqlite` salvas na pasta de dados do Prumo (mais recentes primeiro).
+pub fn list_saved_runs() -> Vec<SavedRunInfo> {
+    let Some(dir) = crate::config::data_dir().map(|d| d.join("orchestration")) else {
+        return Vec::new();
+    };
+    list_saved_runs_in(&dir)
+}
+
+/// Lista execuções `.sqlite` em uma pasta específica, ignorando `memory.sqlite`.
+pub fn list_saved_runs_in(dir: &Path) -> Vec<SavedRunInfo> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("sqlite") {
+            continue;
+        }
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if stem.is_empty() || stem.eq_ignore_ascii_case("memory") {
+            continue;
+        }
+        let modified_secs = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        out.push(SavedRunInfo {
+            id: stem.to_string(),
+            path,
+            modified_secs,
+        });
+    }
+    out.sort_by(|a, b| {
+        b.modified_secs
+            .cmp(&a.modified_secs)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out
 }
 
 pub(super) struct Store {
