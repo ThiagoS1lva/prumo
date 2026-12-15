@@ -12,6 +12,7 @@ pub mod driver;
 pub mod journal;
 pub mod mcp;
 mod signals;
+mod state;
 
 #[cfg(test)]
 mod discovery;

@@ -217,7 +217,12 @@ impl Sim {
     }
 
     /// Invariantes do registro, exigindo que todas as sessões filhas tenham sido encerradas.
+    /// Também confere que reler o diário reconstrói o estado vivo.
     pub fn violations(&self) -> Vec<Violation> {
+        assert!(
+            self.orch.replay_matches(),
+            "o diário não reconstrói o estado"
+        );
         journal::check_quiescent(self.orch.journal().records())
     }
 }

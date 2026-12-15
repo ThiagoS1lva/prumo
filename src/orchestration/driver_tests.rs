@@ -370,7 +370,8 @@ fn matriz_simulada_dos_16_pares() {
                 && children.len() == 1
                 && children[0].provider == target
                 && driver.open_children() == 0
-                && journal::check_quiescent(records).is_empty();
+                && journal::check_quiescent(records).is_empty()
+                && driver.orchestrator().replay_matches();
             if !ok {
                 failures.push(format!(
                     "{} -> {}: {:?}",

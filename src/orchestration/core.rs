@@ -3,23 +3,23 @@
 //! quando a sessão dele estiver livre. Tudo que sai daqui é uma `Action` no diário.
 //!
 //! Nesta etapa só a raiz delega (sem recursão), cada tarefa tem uma tentativa e não há
-//! dependências entre tarefas.
+//! dependências entre tarefas. O estado (`RunState`) só muda por `log`, que registra o fato e
+//! o aplica; a mesma dobra reconstrói a execução a partir do diário.
 
-use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
-use super::clock::{Clock, Tick};
+use super::clock::Clock;
 use super::domain::{
     Actor, AgentInfo, AttemptId, DelegateRequest, Outcome, Receipt, SessionKey, TaskId, TaskState,
     TaskStatus, ToolError,
 };
 use super::journal::{Action, Entry, Journal};
-use crate::model::Provider;
+use super::state::{RunState, Task};
 
 /// Tamanho máximo do objetivo e do contexto de um pedido.
 const MAX_REQUEST_CHARS: usize = 16_000;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
     /// Tarefas além da raiz.
     pub max_tasks: usize,
@@ -36,38 +36,9 @@ impl Default for Limits {
     }
 }
 
-pub(super) struct Session {
-    /// Tarefa executada nesta sessão (`None` na raiz).
-    pub(super) task: Option<TaskId>,
-    pub(super) busy: bool,
-    pub(super) open: bool,
-    /// Resultados prontos aguardando a sessão ficar livre.
-    pub(super) inbox: Vec<TaskId>,
-}
-
-pub(super) struct Task {
-    pub(super) parent: SessionKey,
-    pub(super) child: SessionKey,
-    pub(super) attempt: AttemptId,
-    pub(super) target: Provider,
-    pub(super) state: TaskState,
-    pub(super) deadline: Tick,
-    /// Como terminou a tentativa corrente (`None` enquanto roda).
-    pub(super) outcome: Option<Outcome>,
-}
-
 pub struct Orchestrator<C: Clock> {
     pub(super) clock: C,
-    pub(super) limits: Limits,
-    pub(super) agents: Vec<AgentInfo>,
-    pub(super) cwd: PathBuf,
-    pub(super) root: SessionKey,
-    pub(super) sessions: BTreeMap<SessionKey, Session>,
-    pub(super) tasks: BTreeMap<TaskId, Task>,
-    /// `(remetente, request_id)` → conteúdo e recibo, para repetir sem efeito.
-    pub(super) requests: HashMap<(SessionKey, String), (String, TaskId)>,
-    pub(super) next_id: u64,
-    pub(super) canceled: bool,
+    pub(super) state: RunState,
     pub(super) journal: Journal,
     pub(super) outbox: Vec<Action>,
 }
@@ -75,35 +46,23 @@ pub struct Orchestrator<C: Clock> {
 impl<C: Clock> Orchestrator<C> {
     /// Execução nova sobre a conversa raiz já aberta pelo usuário.
     pub fn new(clock: C, limits: Limits, agents: Vec<AgentInfo>, cwd: PathBuf) -> Self {
-        let root = SessionKey(1);
-        let mut sessions = BTreeMap::new();
-        sessions.insert(
-            root,
-            Session {
-                task: None,
-                busy: false,
-                open: true,
-                inbox: Vec::new(),
-            },
-        );
-        Self {
+        let state = RunState::new(agents.clone(), limits.clone(), cwd.clone());
+        let mut orch = Self {
             clock,
-            limits,
-            agents,
-            cwd,
-            root,
-            sessions,
-            tasks: BTreeMap::new(),
-            requests: HashMap::new(),
-            next_id: 2,
-            canceled: false,
+            state,
             journal: Journal::default(),
             outbox: Vec::new(),
-        }
+        };
+        orch.log(Entry::RunStarted {
+            agents,
+            limits,
+            cwd,
+        });
+        orch
     }
 
     pub fn root(&self) -> SessionKey {
-        self.root
+        self.state.root
     }
 
     pub fn journal(&self) -> &Journal {
@@ -115,15 +74,25 @@ impl<C: Clock> Orchestrator<C> {
         std::mem::take(&mut self.outbox)
     }
 
+    /// Reserva um identificador. O `apply` do registro que o usa também avança o contador, para
+    /// que a releitura do diário chegue ao mesmo valor.
     pub(super) fn fresh_id(&mut self) -> u64 {
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = self.state.next_id;
+        self.state.next_id += 1;
         id
     }
 
+    /// Registra o fato e o aplica ao estado. É o único caminho que muda o estado.
     pub(super) fn log(&mut self, entry: Entry) {
         let now = self.clock.now();
+        self.state.apply(&entry);
         self.journal.push(now, entry);
+    }
+
+    /// O estado reconstruído do diário é igual ao estado vivo (conferido nas simulações).
+    #[cfg(test)]
+    pub fn replay_matches(&self) -> bool {
+        RunState::replay(self.journal.records()).as_ref() == Some(&self.state)
     }
 
     pub(super) fn act(&mut self, action: Action) {
@@ -134,7 +103,7 @@ impl<C: Clock> Orchestrator<C> {
     // --- Ferramentas da ponte -------------------------------------------------------------
 
     pub fn list_agents(&self, _from: SessionKey) -> Vec<AgentInfo> {
-        self.agents.clone()
+        self.state.agents.clone()
     }
 
     pub fn delegate(
@@ -144,7 +113,7 @@ impl<C: Clock> Orchestrator<C> {
     ) -> Result<Receipt, ToolError> {
         let key = (from, req.request_id.clone());
         let fingerprint = req.fingerprint();
-        if let Some((seen, task)) = self.requests.get(&key) {
+        if let Some((seen, task)) = self.state.requests.get(&key) {
             return if *seen == fingerprint {
                 Ok(self.receipt(*task))
             } else {
@@ -159,56 +128,40 @@ impl<C: Clock> Orchestrator<C> {
         let task = TaskId(self.fresh_id());
         let child = SessionKey(self.fresh_id());
         let attempt = AttemptId(self.fresh_id());
-        let deadline = self
-            .clock
-            .now()
-            .plus_ms(req.deadline_ms.unwrap_or(self.limits.default_deadline_ms));
-        self.tasks.insert(
-            task,
-            Task {
-                parent: from,
-                child,
-                attempt,
-                target: req.target,
-                state: TaskState::Running,
-                deadline,
-                outcome: None,
-            },
+        let deadline = self.clock.now().plus_ms(
+            req.deadline_ms
+                .unwrap_or(self.state.limits.default_deadline_ms),
         );
-        self.sessions.insert(
-            child,
-            Session {
-                task: Some(task),
-                busy: true,
-                open: true,
-                inbox: Vec::new(),
-            },
-        );
-        self.requests.insert(key, (fingerprint, task));
+        let prompt = task_prompt(task, &req);
         self.log(Entry::TaskCreated {
             task,
             parent: from,
             child,
             attempt,
+            target: req.target,
+            request_id: key.1,
+            fingerprint,
+            deadline,
+            prompt: prompt.clone(),
         });
         self.act(Action::OpenSession {
             session: child,
             provider: req.target,
-            cwd: self.cwd.clone(),
+            cwd: self.state.cwd.clone(),
         });
         self.act(Action::SendTask {
             session: child,
             attempt,
-            text: task_prompt(task, &req),
+            text: prompt,
         });
         Ok(self.receipt(task))
     }
 
     fn validate(&self, from: SessionKey, req: &DelegateRequest) -> Result<(), ToolError> {
-        if self.canceled {
+        if self.state.canceled {
             return Err(ToolError::Forbidden("execução cancelada".into()));
         }
-        if from != self.root {
+        if from != self.state.root {
             return Err(ToolError::Forbidden(
                 "só a conversa raiz delega nesta versão".into(),
             ));
@@ -223,23 +176,23 @@ impl<C: Clock> Orchestrator<C> {
                 "objetivo e contexto passam de {MAX_REQUEST_CHARS} caracteres"
             )));
         }
-        if !self.agents.iter().any(|a| a.provider == req.target) {
+        if !self.state.agents.iter().any(|a| a.provider == req.target) {
             return Err(ToolError::Unavailable(format!(
                 "{} não está disponível nesta execução",
                 req.target.label()
             )));
         }
-        if self.tasks.len() >= self.limits.max_tasks {
+        if self.state.tasks.len() >= self.state.limits.max_tasks {
             return Err(ToolError::LimitReached(format!(
                 "limite de {} tarefas atingido",
-                self.limits.max_tasks
+                self.state.limits.max_tasks
             )));
         }
         Ok(())
     }
 
     fn receipt(&self, task: TaskId) -> Receipt {
-        let t = &self.tasks[&task];
+        let t = &self.state.tasks[&task];
         Receipt {
             task,
             target: t.target,
@@ -263,6 +216,7 @@ impl<C: Clock> Orchestrator<C> {
 
     fn authorized(&self, actor: Actor, task: TaskId) -> Result<&Task, ToolError> {
         let t = self
+            .state
             .tasks
             .get(&task)
             .ok_or_else(|| ToolError::InvalidRequest(format!("tarefa {task} não existe")))?;
@@ -282,30 +236,26 @@ impl<C: Clock> Orchestrator<C> {
         if state.is_final() || state == TaskState::Canceling {
             return Ok(state);
         }
+        // O `apply` tira o resultado da caixa do pai e decide entre `Canceling` (executor em
+        // turno, a interromper) e `Canceled`.
         self.log(Entry::TaskCanceled { task });
-        let (parent, child) = {
-            let t = &self.tasks[&task];
-            (t.parent, t.child)
-        };
-        if let Some(p) = self.sessions.get_mut(&parent) {
-            p.inbox.retain(|t| *t != task);
-        }
-        let busy = self.sessions.get(&child).is_some_and(|s| s.busy);
-        let new_state = if busy {
+        let t = &self.state.tasks[&task];
+        let (child, new_state) = (t.child, t.state.clone());
+        if new_state == TaskState::Canceling {
             self.act(Action::Interrupt { session: child });
-            TaskState::Canceling
         } else {
             self.close(child);
-            TaskState::Canceled
-        };
-        self.tasks.get_mut(&task).expect("tarefa existe").state = new_state.clone();
+        }
         Ok(new_state)
     }
 
     /// Cancela a execução: recusa novas delegações e cancela as tarefas em andamento.
     pub fn cancel_run(&mut self) {
-        self.canceled = true;
+        if !self.state.canceled {
+            self.log(Entry::RunCanceled);
+        }
         let live: Vec<TaskId> = self
+            .state
             .tasks
             .iter()
             .filter(|(_, t)| !t.state.is_final())
@@ -317,14 +267,11 @@ impl<C: Clock> Orchestrator<C> {
     }
 
     pub fn is_canceled(&self) -> bool {
-        self.canceled
+        self.state.canceled
     }
 
     pub(super) fn close(&mut self, session: SessionKey) {
-        if let Some(s) = self.sessions.get_mut(&session)
-            && s.open
-        {
-            s.open = false;
+        if self.state.sessions.get(&session).is_some_and(|s| s.open) {
             self.act(Action::CloseSession { session });
         }
     }

@@ -6,7 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use super::clock::Tick;
-use super::domain::{AttemptId, DeliveryId, Outcome, SessionKey, TaskId};
+use super::core::Limits;
+use super::domain::{AgentInfo, AttemptId, DeliveryId, Outcome, SessionKey, TaskId};
 use crate::model::Provider;
 
 /// Efeito externo que o núcleo pede ao adaptador de chat.
@@ -51,6 +52,12 @@ impl Action {
 /// Fato registrado no diário: uma ação ou um evento que muda o estado.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
+    /// Primeiro registro: o que a execução precisa para ser reconstruída.
+    RunStarted {
+        agents: Vec<AgentInfo>,
+        limits: Limits,
+        cwd: PathBuf,
+    },
     Action(Action),
     /// Turno iniciado pelo usuário na sessão.
     TurnStarted {
@@ -61,6 +68,12 @@ pub enum Entry {
         parent: SessionKey,
         child: SessionKey,
         attempt: AttemptId,
+        target: Provider,
+        request_id: String,
+        /// Conteúdo do pedido, comparado quando o mesmo `request_id` volta.
+        fingerprint: String,
+        deadline: Tick,
+        prompt: String,
     },
     AttemptEnded {
         attempt: AttemptId,
@@ -74,6 +87,8 @@ pub enum Entry {
     TaskCanceled {
         task: TaskId,
     },
+    /// A execução foi cancelada: nenhuma delegação nova é aceita.
+    RunCanceled,
     /// Sinal descartado (sessão encerrada, turno já terminado, tentativa substituída).
     Ignored {
         session: SessionKey,
@@ -168,7 +183,7 @@ impl Checker {
                 self.busy.remove(session);
             }
             Entry::Action(action) => self.action(seq, action),
-            Entry::Ignored { .. } => {}
+            Entry::RunStarted { .. } | Entry::RunCanceled | Entry::Ignored { .. } => {}
         }
     }
 
@@ -267,6 +282,11 @@ mod tests {
                 parent: ROOT,
                 child: CHILD,
                 attempt: ATTEMPT,
+                target: Provider::Codex,
+                request_id: "r1".into(),
+                fingerprint: String::new(),
+                deadline: Tick(1000),
+                prompt: "tarefa".into(),
             },
             Entry::Action(Action::OpenSession {
                 session: CHILD,
