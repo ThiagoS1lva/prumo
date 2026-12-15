@@ -223,6 +223,10 @@ Antes de corrigir cada bloco, criar o teste automatizado que reproduz o defeito 
 - **Limites:** respeitar todas as regras da seção 1 (<= 800 linhas/arquivo, CRLF, zero OAuth, zero cota real sem pedido, zero `git push`/merge sem pedido).
 - **Pronto significa:** cada defeito do escopo tem teste de regressão dedicado; zero fallback silencioso de `role`/worktree/cleanup/commit; zero subprocesso/SQLite por frame na thread da UI; `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` e `cargo test` verdes.
 
+### Andamento
+
+- **Fatia 1 — concluída (15/12/2026):** `c7eb21f` (arquétipos em `orchestration/roles.rs`, migração de `teams.json`, teto do app em `TeamLimits::app_ceiling`), `bdfbe54` (papel e objetivo estruturados em `Entry::TaskCreated`/`Task`, `delegate_task` exige `role` e recusa papel desconhecido, instruções do papel no prompt do executor, troca automática só para alternativas do papel) e `c61917b` (editor com arquétipos, Coordenação fixa, validação ao salvar, `+ Nova equipe` com rascunho preenchido, `default_for(&cwd)` ao armar). Cobre C3, C6 e A1 (o A1.5 continua com candidatos fixos no código, como `account_authorized`, e o `account(...)` síncrono, que ficam para a Fatia 4).
+
 ### Ordem recomendada (começar por 1 caso representativo e expandir só depois de verde)
 
 1. **Fatia 1 (Caso representativo — Escopo 1):** Cargos estruturados (arquétipo + proteção de `Coordenação`), `role` estruturado em `Task` (remove `parse_role_from_prompt`), injeção de `role.instructions` no subagente, erro explícito em `role` desconhecido no MCP, correção de `+ Nova equipe` e `default_for(&cwd)`.
