@@ -128,6 +128,19 @@ impl PrumoApp {
             let files_shown = self.side_pane == Some(SidePane::Files)
                 && self.changes.open
                 && !(self.md_viewer.open && self.changes.show_markdown);
+            if self.config.orchestration_enabled
+                && pane_button(
+                    ui,
+                    size,
+                    SolarIcon::Thinking,
+                    self.side_pane == Some(SidePane::Orchestration),
+                    crate::i18n::orchestration::title(lang),
+                    Badge::None,
+                )
+                .clicked()
+            {
+                self.side_pane = side_pane::toggle(self.side_pane, SidePane::Orchestration);
+            }
             if pane_button(
                 ui,
                 size,

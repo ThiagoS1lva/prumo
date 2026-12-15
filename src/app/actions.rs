@@ -245,6 +245,15 @@ impl PrumoApp {
                     );
                     self.save_config();
                 }
+                Action::ToggleOrchestration => {
+                    self.config.orchestration_enabled = !self.config.orchestration_enabled;
+                    if !self.config.orchestration_enabled
+                        && self.side_pane == Some(crate::ui::side_pane::SidePane::Orchestration)
+                    {
+                        self.side_pane = None;
+                    }
+                    self.save_config();
+                }
                 Action::SetGithubRefreshMinutes(m) => {
                     self.config.github_refresh_minutes = m;
                     self.workers

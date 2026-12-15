@@ -78,6 +78,7 @@ impl PrumoApp {
                             self.config.language,
                         );
                     }
+                    self.orchestration_strip(ui, id);
                     if read_only {
                         ui.weak(chat_i18n::opencode_read_only(self.config.language));
                     } else if self.worktree_available(id) {

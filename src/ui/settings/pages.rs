@@ -121,6 +121,21 @@ impl PrumoApp {
                     }
                 },
             );
+            divider(ui);
+            let mut orch_on = self.config.orchestration_enabled;
+            row(
+                ui,
+                lang.t("Modo Orquestração", "Orchestration mode"),
+                Some(lang.t(
+                    "Ativa o painel e a faixa de orquestração multiagente (experimental).",
+                    "Enables the multi-agent orchestration panel and strip (experimental).",
+                )),
+                |ui| {
+                    if style::toggle(ui, &mut orch_on).changed() {
+                        self.actions.push(Action::ToggleOrchestration);
+                    }
+                },
+            );
         });
         ui.add_space(16.0);
         self.deleted_conversations_group(ui);

@@ -3,7 +3,6 @@
 //!
 //! Todos os comandos emitidos carregam o `run_id` da execução exibida naquele painel, garantindo
 //! isolamento em múltiplos painéis.
-#![allow(dead_code)]
 
 use eframe::egui::{self, CornerRadius, Margin, RichText, Sense, Stroke};
 

@@ -14,6 +14,7 @@ mod model_picker_tests;
 mod opencode_actions;
 mod opencode_catalog;
 mod opencode_threads;
+mod orchestration;
 pub use opencode_actions::OpencodeAction;
 #[cfg(test)]
 mod pane_grid_tests;
@@ -216,6 +217,7 @@ pub enum Action {
     /// Relê PR e CI do projeto agora (botão "Atualizar" no card do GitHub).
     RefreshGithub(PathBuf),
     ToggleGithubEnabled,
+    ToggleOrchestration,
     SetGithubRefreshMinutes(u64),
     ToggleProjectGithub(PathBuf),
     /// Busca `gh run view <id> --log-failed` em thread e insere no compositor (nunca envia sozinho).
@@ -438,6 +440,7 @@ pub struct PrumoApp {
     /// Estado do gerenciador de MCPs (seção em Cotas + modal completo).
     pub mcp: crate::ui::mcp_page::McpUiState,
     pub skills: crate::ui::skills_page::SkillsUiState,
+    pub(crate) orch: orchestration::OrchController,
     cli_login: cli_login::Logins,
     pub mcp_logins: mcp_login::McpLogins,
     /// Conta do Claude na página de configurações (`claude auth`).
@@ -552,6 +555,7 @@ impl PrumoApp {
             search: String::new(),
             status: None,
             actions: Vec::new(),
+            orch: Default::default(),
             app_update: crate::updater::State::Checking,
             keep_awake: crate::keep_awake::KeepAwake::new(),
             markdown: crate::ui::style::markdown_cache(),

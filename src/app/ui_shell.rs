@@ -96,6 +96,11 @@ impl eframe::App for PrumoApp {
             (self.changes.open, self.md_viewer.open),
         );
         self.files_open_before = (self.changes.open, self.md_viewer.open);
+        if !self.config.orchestration_enabled
+            && self.side_pane == Some(crate::ui::side_pane::SidePane::Orchestration)
+        {
+            self.side_pane = None;
+        }
         if self.side_pane != Some(crate::ui::side_pane::SidePane::Terminal) {
             self.terminal_panel.hide(&ctx);
         }
@@ -164,6 +169,7 @@ impl eframe::App for PrumoApp {
                                 }
                                 SidePane::Github => self.github_panel(ui),
                                 SidePane::Usage => self.usage_panel(ui),
+                                SidePane::Orchestration => self.orchestration_panel(ui),
                                 SidePane::Terminal => {
                                     let project = self.current_working_directory();
                                     let interactive = !self.settings_open
@@ -243,6 +249,7 @@ impl eframe::App for PrumoApp {
         self.quote_popover(&ctx);
 
         self.apply_actions(&ctx);
+        self.apply_orchestration_commands();
         self.cli_login.show(&ctx);
         // Os tempos relativos ("26m", "reseta em 2d 17h") andam sozinhos.
         ui.ctx().request_repaint_after(Duration::from_secs(30));

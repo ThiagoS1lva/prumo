@@ -1,5 +1,4 @@
 //! Textos do Modo Orquestração em PT-BR e EN.
-#![allow(dead_code)]
 
 use super::Language;
 
