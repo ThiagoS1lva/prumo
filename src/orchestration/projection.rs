@@ -107,7 +107,7 @@ impl OrchestrationView {
         let mut tasks = Vec::with_capacity(state.tasks.len());
         for (id, t) in &state.tasks {
             let depth = compute_depth(t.parent, state, &session_task);
-            let (role, objective) = parse_role_objective(&t.prompt);
+            let (role, objective) = (t.display_role(), t.display_objective());
             let has_approval = approvals.iter().any(|a| a.task == Some(*id));
             let column = match &t.state {
                 TaskState::Running if has_approval => BoardColumn::Waiting,
@@ -239,22 +239,6 @@ fn compute_depth(
         break;
     }
     depth
-}
-
-fn parse_role_objective(prompt: &str) -> (String, String) {
-    let mut role = String::new();
-    let mut objective = String::new();
-    for line in prompt.lines() {
-        if let Some(r) = line.strip_prefix("Papel: ") {
-            role = r.trim().to_string();
-        } else if let Some(o) = line.strip_prefix("Objetivo: ") {
-            objective = o.trim().to_string();
-        }
-    }
-    if role.is_empty() {
-        role = "executor".into();
-    }
-    (role, objective)
 }
 
 #[cfg(test)]

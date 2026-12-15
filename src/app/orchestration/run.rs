@@ -88,9 +88,8 @@ impl PrumoApp {
         let base_snapshot = crate::orchestration::workspace::inspect_base(&cwd).ok();
         // Aplica overrides explícitos do papel Coordenação diretamente no chat aberto (mantendo o
         // modelo/esforço escolhidos pelo usuário no compositor quando o papel não fixar override).
-        if let Some(coord) = frozen.roles.iter().find(|r| {
-            r.id.eq_ignore_ascii_case("coordenacao") || r.name.eq_ignore_ascii_case("coordenação")
-        }) && (coord.preferred_model.is_some() || coord.preferred_effort.is_some())
+        if let Some(coord) = frozen.coordinator()
+            && (coord.preferred_model.is_some() || coord.preferred_effort.is_some())
             && let Some(chat) = self.chats.get_mut(chat_id)
         {
             let m = coord.preferred_model.clone().or_else(|| chat.model.clone());

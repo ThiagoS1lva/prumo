@@ -83,6 +83,13 @@ pub enum Entry {
         timeout_ms: u64,
         deadline: Tick,
         prompt: String,
+        /// Papel resolvido pela equipe e objetivo, guardados à parte do prompt: o contexto do
+        /// prompt pode trazer texto não confiável (Issue/PR) e nunca é relido para decidir
+        /// privilégios. Vazios em diários gravados antes deste campo.
+        #[serde(default)]
+        role: String,
+        #[serde(default)]
+        objective: String,
     },
     AttemptEnded {
         attempt: AttemptId,
@@ -347,6 +354,8 @@ mod tests {
                 timeout_ms: 1000,
                 deadline: Tick(1000),
                 prompt: "tarefa".into(),
+                role: "Implementação".into(),
+                objective: "tarefa".into(),
             },
             Entry::Action(Action::OpenSession {
                 session: CHILD,

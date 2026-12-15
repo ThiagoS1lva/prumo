@@ -131,11 +131,7 @@ pub fn summary(journal: &Journal) -> String {
     }
     if let Some(state) = super::state::RunState::replay(journal.records()) {
         for (id, t) in state.tasks {
-            let objective = t
-                .prompt
-                .lines()
-                .find_map(|l| l.strip_prefix("Objetivo: "))
-                .unwrap_or("");
+            let objective = t.display_objective();
             let status = match t.state {
                 super::domain::TaskState::Done => "done",
                 super::domain::TaskState::Failed(_) => "failed",

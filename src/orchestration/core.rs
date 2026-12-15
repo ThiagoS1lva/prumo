@@ -153,6 +153,8 @@ impl<C: Clock> Orchestrator<C> {
             timeout_ms,
             deadline,
             prompt: prompt.clone(),
+            role: req.role.trim().to_string(),
+            objective: req.objective.trim().to_string(),
         });
         self.act(Action::OpenSession {
             session: child,
@@ -176,9 +178,12 @@ impl<C: Clock> Orchestrator<C> {
                 "só a conversa raiz delega nesta versão".into(),
             ));
         }
-        if req.request_id.trim().is_empty() || req.objective.trim().is_empty() {
+        if req.request_id.trim().is_empty()
+            || req.role.trim().is_empty()
+            || req.objective.trim().is_empty()
+        {
             return Err(ToolError::InvalidRequest(
-                "request_id e objective são obrigatórios".into(),
+                "request_id, role e objective são obrigatórios".into(),
             ));
         }
         if req.objective.len() + req.context.len() > MAX_REQUEST_CHARS {
@@ -287,12 +292,20 @@ impl<C: Clock> Orchestrator<C> {
     }
 }
 
-/// Pedido enviado ao executor: objetivo, contexto e a forma esperada da resposta.
+/// Pedido enviado ao executor: papel, objetivo, instruções do papel, contexto e a forma esperada
+/// da resposta. O texto é só para o executor: papel e objetivo ficam guardados à parte na tarefa.
 fn task_prompt(task: TaskId, req: &DelegateRequest) -> String {
     let mut text = format!(
         "[Prumo] Tarefa {task} delegada pelo coordenador.\nPapel: {}\nObjetivo: {}\n",
-        req.role, req.objective
+        req.role.trim(),
+        req.objective.trim()
     );
+    if !req.role_instructions.trim().is_empty() {
+        text.push_str(&format!(
+            "Instruções do papel:\n{}\n",
+            req.role_instructions.trim()
+        ));
+    }
     if !req.context.trim().is_empty() {
         text.push_str(&format!("Contexto:\n{}\n", req.context));
     }

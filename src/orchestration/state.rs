@@ -61,9 +61,40 @@ pub(super) struct Task {
     pub(super) outcome: Option<Outcome>,
     /// Pedido enviado ao executor, guardado para uma nova tentativa.
     pub(super) prompt: String,
+    /// Papel resolvido e objetivo, estruturados (vazios em diários antigos).
+    pub(super) role: String,
+    pub(super) objective: String,
     /// Registro do envio da tentativa corrente e se o adaptador o confirmou.
     pub(super) sent: Option<u64>,
     pub(super) send_confirmed: bool,
+}
+
+impl Task {
+    /// Papel para exibição. Em diários antigos (sem o campo) lê só o cabeçalho do prompt, antes
+    /// do contexto, e nunca usa o resultado para decidir privilégios.
+    pub(super) fn display_role(&self) -> String {
+        if !self.role.trim().is_empty() {
+            return self.role.clone();
+        }
+        legacy_header(&self.prompt, "Papel: ").unwrap_or_else(|| "executor".into())
+    }
+
+    pub(super) fn display_objective(&self) -> String {
+        if !self.objective.trim().is_empty() {
+            return self.objective.clone();
+        }
+        legacy_header(&self.prompt, "Objetivo: ").unwrap_or_default()
+    }
+}
+
+/// Campo do cabeçalho de um prompt antigo: só as três primeiras linhas, que o Prumo monta.
+fn legacy_header(prompt: &str, key: &str) -> Option<String> {
+    prompt
+        .lines()
+        .take(3)
+        .find_map(|l| l.strip_prefix(key))
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,6 +222,8 @@ impl RunState {
                 timeout_ms,
                 deadline,
                 prompt,
+                role,
+                objective,
             } => {
                 for id in [task.0, child.0, attempt.0] {
                     self.see_id(id);
@@ -207,6 +240,8 @@ impl RunState {
                         timeout_ms: *timeout_ms,
                         outcome: None,
                         prompt: prompt.clone(),
+                        role: role.clone(),
+                        objective: objective.clone(),
                         sent: None,
                         send_confirmed: false,
                     },

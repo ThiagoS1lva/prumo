@@ -210,13 +210,7 @@ impl<F: SessionFactory> Driver<F> {
             let Some(id) = id else {
                 continue;
             };
-            let role = task
-                .prompt
-                .lines()
-                .find_map(|l| l.strip_prefix("Papel: ").map(str::trim))
-                .filter(|s| !s.is_empty())
-                .unwrap_or("executor")
-                .to_string();
+            let role = task.display_role();
             out.push(super::links::ChildLink {
                 provider: task.target,
                 id,

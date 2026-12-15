@@ -131,6 +131,8 @@ pub struct DelegateRequest {
     pub context: String,
     /// Prazo da tentativa em milissegundos; `None` usa o padrão da execução.
     pub deadline_ms: Option<u64>,
+    /// Instruções do papel resolvidas pela política da equipe (nunca vêm do pedido do agente).
+    pub role_instructions: String,
 }
 
 impl DelegateRequest {

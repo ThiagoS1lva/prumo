@@ -159,12 +159,12 @@ fn tools() -> Value {
                 "properties": {
                     "request_id": { "type": "string", "description": "Chave única deste pedido. Repetir a mesma chave não cria outra tarefa." },
                     "target": { "type": "string", "enum": providers },
-                    "role": { "type": "string", "description": "Papel do executor, ex.: Implementação." },
+                    "role": { "type": "string", "description": "Nome exato de um papel executor da equipe, ex.: Implementação. Papel desconhecido é recusado com a lista dos válidos." },
                     "objective": { "type": "string" },
                     "context": { "type": "string", "description": "Fatos e limites que o executor precisa." },
                     "deadline_seconds": { "type": "integer", "minimum": 1 },
                 },
-                "required": ["request_id", "target", "objective"],
+                "required": ["request_id", "target", "role", "objective"],
                 "additionalProperties": false,
             },
         },
@@ -330,13 +330,20 @@ pub fn parse_call(name: &str, args: &Value) -> Result<ToolCall, ToolError> {
                         .saturating_mul(1000),
                 ),
             };
+            let role = text_arg(args, "role")?;
+            if role.trim().is_empty() {
+                return Err(invalid(
+                    "role é obrigatório (nome de um papel executor da equipe)",
+                ));
+            }
             Ok(ToolCall::Delegate(DelegateRequest {
                 request_id: text_arg(args, "request_id")?,
                 target,
-                role: text_arg(args, "role")?,
+                role,
                 objective: text_arg(args, "objective")?,
                 context: text_arg(args, "context")?,
                 deadline_ms,
+                role_instructions: String::new(),
             }))
         }
         other => Err(invalid(format!("ferramenta desconhecida: {other}"))),
@@ -455,6 +462,7 @@ mod tests {
                 objective: "Ler o valor".into(),
                 context: "pasta descartável".into(),
                 deadline_ms: Some(90_000),
+                role_instructions: String::new(),
             }))
         );
     }

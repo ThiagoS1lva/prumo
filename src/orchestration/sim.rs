@@ -249,5 +249,6 @@ pub fn request(id: &str, target: Provider) -> DelegateRequest {
         objective: "Leia o valor do contexto de teste e devolva-o exatamente.".into(),
         context: String::new(),
         deadline_ms: None,
+        role_instructions: String::new(),
     }
 }
