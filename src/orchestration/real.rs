@@ -1,15 +1,18 @@
-//! Ensaio real da etapa 1 (seção 2 do `docs/orquestracao.md`): o Claude coordena, o Codex
-//! executa, numa pasta temporária, pelo condutor e pela ponte de verdade. **Gasta cota**: só
-//! roda com `PRUMO_ORQUESTRACAO_ENSAIO` (número de rodadas positivas), para que
+//! Ensaio real das etapas 1 e 2 (seção 2 do `docs/orquestracao.md`): um agente coordena e
+//! outro executa, numa pasta temporária, pelo condutor e pela ponte de verdade. **Gasta
+//! cota**: só roda com `PRUMO_ORQUESTRACAO_ENSAIO` (número de rodadas positivas), para que
 //! `cargo test dados_reais -- --ignored` continue sem gastar nada.
 //!
-//! `PRUMO_ORQUESTRACAO_ENSAIO=5 cargo test dados_reais_orquestracao -- --ignored --nocapture`
+//! `PRUMO_ORQUESTRACAO_ENSAIO=5 PRUMO_ORQUESTRACAO_PAR=codex:claude cargo test dados_reais_orquestracao -- --ignored --nocapture`
 //!
-//! Opcionais: `PRUMO_ORQUESTRACAO_CLAUDE_MODELO` (padrão `haiku`) e
-//! `PRUMO_ORQUESTRACAO_CODEX_MODELO` (padrão: o da configuração do Codex). Depois das rodadas
-//! positivas roda uma recusa (destino indisponível) e um cancelamento. Imprime tempos,
-//! chamadas e resultados, nunca o texto das respostas nem o valor. As conversas ficam nos
-//! históricos dos providers (o Prumo só os lê).
+//! `PRUMO_ORQUESTRACAO_PAR` é `coordenador:executor` (padrão `claude:codex`), com os slugs
+//! `claude`, `codex`, `antigravity` e `opencode`. O modelo de cada um sai de
+//! `PRUMO_ORQUESTRACAO_<SLUG>_MODELO` (o Claude usa `haiku` por padrão; os demais, o da
+//! própria configuração). Depois das rodadas positivas roda uma recusa (destino
+//! indisponível) e um cancelamento. Imprime tempos, chamadas e resultados, nunca o texto das
+//! respostas nem o valor. As conversas ficam nos históricos dos providers (o Prumo só os lê).
+//! O `agy acp` precisa de um terminal comum: sob harness de agente falha com
+//! `Authentication required`.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -26,8 +29,16 @@ use crate::model::Provider;
 const ROUND_LIMIT: Duration = Duration::from_secs(180);
 
 struct RealFactory {
-    claude_model: String,
-    codex_model: Option<String>,
+    opencode: Option<PathBuf>,
+}
+
+fn model(provider: Provider) -> Option<String> {
+    let var = format!(
+        "PRUMO_ORQUESTRACAO_{}_MODELO",
+        provider.slug().to_uppercase()
+    );
+    let default = (provider == Provider::Claude).then(|| "haiku".to_string());
+    std::env::var(var).ok().or(default)
 }
 
 impl SessionFactory for RealFactory {
@@ -40,7 +51,7 @@ impl SessionFactory for RealFactory {
                 cwd,
                 true,
                 Vec::new(),
-                Some(self.claude_model.clone()),
+                model(provider),
                 None,
                 "default".into(),
             )),
@@ -49,12 +60,37 @@ impl SessionFactory for RealFactory {
                 cwd,
                 true,
                 Vec::new(),
-                self.codex_model.clone(),
+                model(provider),
                 None,
                 "default".into(),
                 None,
             )),
-            other => anyhow::bail!("{} fora do ensaio", other.label()),
+            Provider::Antigravity => Ok(ChatSession::new_antigravity(
+                id,
+                cwd,
+                true,
+                Vec::new(),
+                model(provider),
+                None,
+                crate::config::Config::default().agy_permission_mode,
+                None,
+            )),
+            Provider::Opencode => {
+                let binary = self.opencode.as_deref();
+                let binary = binary.ok_or_else(|| anyhow::anyhow!("opencode não encontrado"))?;
+                let config = crate::config::Config {
+                    opencode_model: model(provider),
+                    ..Default::default()
+                };
+                Ok(crate::chat::opencode::session(
+                    binary,
+                    &config,
+                    &id,
+                    cwd,
+                    true,
+                    Vec::new(),
+                ))
+            }
         }
     }
 }
@@ -77,19 +113,49 @@ struct Round {
     started: Instant,
 }
 
-fn start(name: &str, secret: Option<String>) -> Round {
+#[derive(Clone, Copy)]
+struct Pair {
+    coordinator: Provider,
+    executor: Provider,
+}
+
+impl Pair {
+    fn from_env() -> Self {
+        let raw = std::env::var("PRUMO_ORQUESTRACAO_PAR").unwrap_or_else(|_| "claude:codex".into());
+        let parse = |slug: &str| {
+            Provider::from_slug(slug.trim()).unwrap_or_else(|| {
+                panic!("provider desconhecido em PRUMO_ORQUESTRACAO_PAR: {slug}")
+            })
+        };
+        let (a, b) = raw
+            .split_once(':')
+            .unwrap_or_else(|| panic!("PRUMO_ORQUESTRACAO_PAR deve ser coordenador:executor"));
+        Self {
+            coordinator: parse(a),
+            executor: parse(b),
+        }
+    }
+
+    /// Um agente fora do par, que a ponte não lista: alvo da recusa.
+    fn absent(self) -> Provider {
+        Provider::ALL
+            .into_iter()
+            .find(|p| *p != self.coordinator && *p != self.executor)
+            .expect("há quatro providers")
+    }
+}
+
+fn start(pair: Pair, name: &str, secret: Option<String>) -> Round {
     let dir =
         std::env::temp_dir().join(format!("prumo-orquestracao-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let factory = RealFactory {
-        claude_model: std::env::var("PRUMO_ORQUESTRACAO_CLAUDE_MODELO")
-            .unwrap_or_else(|_| "haiku".into()),
-        codex_model: std::env::var("PRUMO_ORQUESTRACAO_CODEX_MODELO").ok(),
+        opencode: crate::sources::opencode_bin::find(None),
     };
     let agents = vec![AgentInfo {
-        provider: Provider::Codex,
-        model: None,
+        provider: pair.executor,
+        model: model(pair.executor),
     }];
     let limits = Limits {
         max_tasks: 1,
@@ -97,7 +163,7 @@ fn start(name: &str, secret: Option<String>) -> Round {
     };
     let mut driver = Driver::start(
         factory,
-        Provider::Claude,
+        pair.coordinator,
         dir.clone(),
         agents,
         limits,
@@ -191,6 +257,15 @@ impl Round {
     }
 }
 
+fn binary(provider: Provider) -> Option<PathBuf> {
+    match provider {
+        Provider::Claude => Some(crate::sources::probe::resolve_binary("claude")),
+        Provider::Antigravity => Some(crate::sources::probe::resolve_binary("agy")),
+        Provider::Codex => crate::sources::codex_bin::find(None),
+        Provider::Opencode => crate::sources::opencode_bin::find(None),
+    }
+}
+
 fn version(binary: &Path) -> String {
     std::process::Command::new(binary)
         .arg("--version")
@@ -199,11 +274,12 @@ fn version(binary: &Path) -> String {
         .unwrap_or_else(|e| format!("? ({e})"))
 }
 
-fn positive(n: usize) -> bool {
-    let mut round = start(&format!("r{n}"), None);
+fn positive(pair: Pair, n: usize) -> bool {
+    let mut round = start(pair, &format!("r{n}"), None);
+    let target = pair.executor.slug();
     round
         .driver
-        .send_user(&prompt("codex", &format!("ensaio-{n}")));
+        .send_user(&prompt(target, &format!("ensaio-{n}")));
     round.run_until(|r| r.root_outcomes().len() >= 2);
     let outcomes = round.root_outcomes();
     let answer_ok = outcomes.get(1) == Some(&Ok(round.secret.clone()));
@@ -212,9 +288,10 @@ fn positive(n: usize) -> bool {
     round.finish(&format!("rodada {n}"), ok)
 }
 
-fn refusal() -> bool {
-    let mut round = start("recusa", None);
-    round.driver.send_user(&prompt("opencode", "ensaio-recusa"));
+fn refusal(pair: Pair) -> bool {
+    let mut round = start(pair, "recusa", None);
+    let target = pair.absent().slug();
+    round.driver.send_user(&prompt(target, "ensaio-recusa"));
     round.run_until(|r| !r.root_outcomes().is_empty());
     let refused = round
         .driver
@@ -225,11 +302,12 @@ fn refusal() -> bool {
     round.finish("recusa", ok)
 }
 
-fn cancellation() -> bool {
-    let mut round = start("cancelamento", None);
+fn cancellation(pair: Pair) -> bool {
+    let mut round = start(pair, "cancelamento", None);
+    let target = pair.executor.slug();
     round
         .driver
-        .send_user(&prompt("codex", "ensaio-cancelamento"));
+        .send_user(&prompt(target, "ensaio-cancelamento"));
     // Cancela assim que o executor recebe o pedido.
     let started = round.run_until(|r| !r.tasks().is_empty() && r.driver.open_children() > 0);
     let Some(task) = round.tasks().first().copied().filter(|_| started) else {
@@ -260,7 +338,7 @@ fn cancellation() -> bool {
 
 #[test]
 #[ignore = "orquestração real: gasta cota e só roda com PRUMO_ORQUESTRACAO_ENSAIO"]
-fn dados_reais_orquestracao_claude_codex() {
+fn dados_reais_orquestracao_par() {
     let Some(rounds) = std::env::var("PRUMO_ORQUESTRACAO_ENSAIO")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
@@ -268,15 +346,16 @@ fn dados_reais_orquestracao_claude_codex() {
         println!("defina PRUMO_ORQUESTRACAO_ENSAIO=<rodadas> para rodar");
         return;
     };
-    let claude = crate::sources::probe::resolve_binary("claude");
-    println!("claude: {}", version(&claude));
-    match crate::sources::codex_bin::find(None) {
-        Some(codex) => println!("codex: {}", version(&codex)),
-        None => panic!("codex não encontrado"),
+    let pair = Pair::from_env();
+    for provider in [pair.coordinator, pair.executor] {
+        match binary(provider) {
+            Some(path) => println!("{}: {}", provider.slug(), version(&path)),
+            None => panic!("{} não encontrado", provider.slug()),
+        }
     }
     let mut results = Vec::new();
     for n in 1..=rounds {
-        let pass = positive(n);
+        let pass = positive(pair, n);
         results.push(pass);
         if !pass {
             // O critério pede rodadas consecutivas: parar evita gastar cota à toa.
@@ -284,10 +363,12 @@ fn dados_reais_orquestracao_claude_codex() {
         }
     }
     let consecutive = results.iter().take_while(|p| **p).count();
-    let refused = refusal();
-    let canceled = cancellation();
+    let refused = refusal(pair);
+    let canceled = cancellation(pair);
     println!(
-        "resumo: {consecutive}/{rounds} rodadas consecutivas, recusa {refused}, cancelamento {canceled}"
+        "resumo {} -> {}: {consecutive}/{rounds} rodadas consecutivas, recusa {refused}, cancelamento {canceled}",
+        pair.coordinator.slug(),
+        pair.executor.slug(),
     );
     assert!(consecutive == rounds && refused && canceled);
 }
