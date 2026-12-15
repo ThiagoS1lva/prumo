@@ -133,6 +133,8 @@ pub struct ChatSession {
     pub mcp_needs_auth: Vec<String>,
     /// Tarefas e subagentes em background desta sessão.
     pub tasks: TaskTracker,
+    /// Servidores MCP só desta sessão (ponte da orquestração); valem ao abrir o processo.
+    pub private_mcp: Vec<super::backend::PrivateMcp>,
 }
 
 /// Depois do último evento, escritas no disco ainda são do próprio chat por este tempo.
@@ -185,6 +187,7 @@ impl ChatSession {
             mcp_enabled: Vec::new(),
             mcp_needs_auth: Vec::new(),
             tasks: TaskTracker::default(),
+            private_mcp: Vec::new(),
         }
     }
 
@@ -341,6 +344,7 @@ impl ChatSession {
             mcp_enabled: self.mcp_enabled.clone(),
             agy_account: self.agy_account.clone(),
             skill: None,
+            private_mcp: self.private_mcp.clone(),
         }
     }
 

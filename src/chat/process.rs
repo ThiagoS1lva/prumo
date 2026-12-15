@@ -27,6 +27,58 @@ pub struct Options {
     pub mcp_config: Option<PathBuf>,
     /// Passa `--strict-mcp-config` para usar somente os servidores de `mcp_config`.
     pub strict_mcp_config: bool,
+    /// Ferramentas liberadas sem pedido de aprovação (`--allowedTools`), hoje só as da ponte
+    /// privada da orquestração.
+    pub allowed_tools: Vec<String>,
+}
+
+impl Options {
+    /// Argumentos do `claude` para estas opções.
+    pub fn args(&self) -> Vec<String> {
+        let mut args: Vec<String> = [
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--permission-prompt-tool",
+            "stdio",
+            // Permite trocar para "Acesso total" no meio da conversa.
+            "--allow-dangerously-skip-permissions",
+            "--permission-mode",
+        ]
+        .map(String::from)
+        .into();
+        args.push(self.permission_mode.clone());
+        if let Some(model) = &self.model {
+            args.extend(["--model".into(), model.clone()]);
+        }
+        if let Some(effort) = &self.effort {
+            args.extend(["--effort".into(), effort.clone()]);
+        }
+        if self.strict_mcp_config {
+            args.push("--strict-mcp-config".into());
+        }
+        if let Some(mcp_cfg) = &self.mcp_config {
+            args.extend([
+                "--mcp-config".into(),
+                mcp_cfg.to_string_lossy().into_owned(),
+            ]);
+        }
+        if !self.allowed_tools.is_empty() {
+            // Uma lista só, separada por vírgula: a opção aceita vários valores.
+            args.push(format!("--allowedTools={}", self.allowed_tools.join(",")));
+        }
+        let flag = if self.resume {
+            "--resume"
+        } else {
+            "--session-id"
+        };
+        args.extend([flag.into(), self.session_id.clone()]);
+        args
+    }
 }
 
 pub enum Incoming {
@@ -91,39 +143,7 @@ pub struct ClaudeProcess {
 impl ClaudeProcess {
     pub fn spawn(opts: &Options, ctx: &egui::Context) -> anyhow::Result<Self> {
         let mut cmd = Command::new(crate::sources::probe::resolve_binary("claude"));
-        cmd.args([
-            "-p",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--include-partial-messages",
-            "--permission-prompt-tool",
-            "stdio",
-            // Permite trocar para "Acesso total" no meio da conversa.
-            "--allow-dangerously-skip-permissions",
-            "--permission-mode",
-            &opts.permission_mode,
-        ]);
-        if let Some(model) = &opts.model {
-            cmd.args(["--model", model]);
-        }
-        if let Some(effort) = &opts.effort {
-            cmd.args(["--effort", effort]);
-        }
-        if opts.strict_mcp_config {
-            cmd.arg("--strict-mcp-config");
-        }
-        if let Some(mcp_cfg) = &opts.mcp_config {
-            cmd.args(["--mcp-config", &mcp_cfg.to_string_lossy()]);
-        }
-        let flag = if opts.resume {
-            "--resume"
-        } else {
-            "--session-id"
-        };
-        cmd.args([flag, &opts.session_id]);
+        cmd.args(opts.args());
         cmd.env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1")
             .current_dir(&opts.cwd)
             .stdin(Stdio::piped())
@@ -238,5 +258,46 @@ impl ClaudeProcess {
 impl Drop for ClaudeProcess {
     fn drop(&mut self) {
         self.kill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn options() -> Options {
+        Options {
+            cwd: PathBuf::from("."),
+            session_id: "sessao-1".into(),
+            resume: false,
+            model: None,
+            effort: None,
+            permission_mode: "default".into(),
+            mcp_config: None,
+            strict_mcp_config: false,
+            allowed_tools: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn sem_ferramentas_liberadas_nao_passa_allowed_tools() {
+        let args = options().args();
+        assert!(!args.iter().any(|a| a.starts_with("--allowedTools")));
+        assert_eq!(args[args.len() - 2..], ["--session-id", "sessao-1"]);
+    }
+
+    #[test]
+    fn ferramentas_da_ponte_vao_numa_lista_so_antes_da_sessao() {
+        let opts = Options {
+            allowed_tools: vec!["mcp__a__x".into(), "mcp__a__y".into()],
+            mcp_config: Some(PathBuf::from("cfg.json")),
+            resume: true,
+            ..options()
+        };
+        let args = opts.args();
+        let i = args.iter().position(|a| a == "--mcp-config").unwrap();
+        assert_eq!(args[i + 1], "cfg.json");
+        assert!(args.contains(&"--allowedTools=mcp__a__x,mcp__a__y".to_string()));
+        assert_eq!(args[args.len() - 2..], ["--resume", "sessao-1"]);
     }
 }

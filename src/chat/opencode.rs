@@ -43,6 +43,7 @@ pub fn session(
         mcp_enabled: vec![],
         agy_account: None,
         skill: None,
+        private_mcp: vec![],
     };
     // Histórico lido por inteiro do banco local: retoma sem replay, bem mais rápido em
     // conversas longas. Com trecho ilegível, o replay do `session/load` reconstrói tudo.

@@ -205,6 +205,7 @@ fn cfg(new: bool) -> SessionConfig {
         mcp_enabled: vec!["nao-injetar".into()],
         agy_account: Some("nao-usar".into()),
         skill: None,
+        private_mcp: vec![],
     }
 }
 

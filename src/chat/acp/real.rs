@@ -50,6 +50,7 @@ fn dados_reais_opencode_conversa() {
         mcp_enabled: vec![],
         agy_account: None,
         skill: None,
+        private_mcp: vec![],
     };
     let mut b: AcpBackend = crate::chat::opencode::backend(&binary, &cfg);
     let ctx = egui::Context::default();
