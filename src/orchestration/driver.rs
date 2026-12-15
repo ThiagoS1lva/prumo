@@ -14,7 +14,7 @@ use eframe::egui;
 use super::bridge::{Bridge, Incoming};
 use super::clock::SystemClock;
 use super::core::{Limits, Orchestrator};
-use super::domain::{Actor, AgentInfo, SessionKey, Signal};
+use super::domain::{Actor, AgentInfo, SessionKey, Signal, TaskId, TaskState, ToolError};
 use super::journal::Action;
 use super::mcp::{self, ToolCall};
 use crate::chat::backend::Answer;
@@ -37,6 +37,14 @@ pub struct TurnRecord {
     pub outcome: Result<String, String>,
 }
 
+/// Chamada recebida pela ponte e o código do erro, quando recusada.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCallRecord {
+    pub session: SessionKey,
+    pub tool: &'static str,
+    pub error: Option<String>,
+}
+
 struct Slot {
     chat: ChatSession,
     /// Itens da transcrição no começo do turno corrente (a resposta final vem depois deles).
@@ -52,6 +60,7 @@ pub struct Driver<F: SessionFactory> {
     /// Sessões que não abriram: o envio seguinte falha com este motivo.
     open_errors: HashMap<SessionKey, String>,
     turns: Vec<TurnRecord>,
+    calls: Vec<ToolCallRecord>,
     /// Texto acrescentado ao pedido de cada executor (contexto que só ele recebe).
     pub executor_context: Option<String>,
     pub denied_approvals: usize,
@@ -88,6 +97,7 @@ impl<F: SessionFactory> Driver<F> {
             slots,
             open_errors: HashMap::new(),
             turns: Vec::new(),
+            calls: Vec::new(),
             executor_context: None,
             denied_approvals: 0,
         })
@@ -99,6 +109,11 @@ impl<F: SessionFactory> Driver<F> {
 
     pub fn turns(&self) -> &[TurnRecord] {
         &self.turns
+    }
+
+    /// Chamadas recebidas pela ponte, na ordem.
+    pub fn calls(&self) -> &[ToolCallRecord] {
+        &self.calls
     }
 
     pub fn root(&self) -> SessionKey {
@@ -151,8 +166,22 @@ impl<F: SessionFactory> Driver<F> {
         self.slots.clear();
     }
 
+    /// Cancelamento pedido pelo usuário (fora da ponte).
+    pub fn cancel_task(&mut self, task: TaskId) -> Result<TaskState, ToolError> {
+        let state = self.orch.cancel_task(Actor::User, task);
+        self.drain();
+        state
+    }
+
     fn answer(&mut self, incoming: Incoming) {
         let from = incoming.session;
+        let tool = match &incoming.call {
+            Ok(ToolCall::ListAgents) => "list_agents",
+            Ok(ToolCall::Delegate(_)) => "delegate_task",
+            Ok(ToolCall::Status(_)) => "get_status",
+            Ok(ToolCall::Cancel(_)) => "cancel_task",
+            Err(_) => "invalida",
+        };
         let result = match incoming.call.clone() {
             Err(e) => Err(e),
             Ok(ToolCall::ListAgents) => Ok(mcp::agents_json(&self.orch.list_agents(from))),
@@ -169,6 +198,12 @@ impl<F: SessionFactory> Driver<F> {
                 .cancel_task(Actor::Session(from), task)
                 .map(|state| serde_json::json!({ "task_id": task.to_string(), "state": mcp::state_json(&state) })),
         };
+        let code = result.as_ref().err().map(|e| e.code().to_string());
+        self.calls.push(ToolCallRecord {
+            session: from,
+            tool,
+            error: code,
+        });
         incoming.respond(result);
     }
 

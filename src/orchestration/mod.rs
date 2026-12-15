@@ -16,6 +16,8 @@ mod signals;
 #[cfg(test)]
 mod driver_tests;
 #[cfg(test)]
+mod real;
+#[cfg(test)]
 pub mod sim;
 #[cfg(test)]
 mod sim_tests;
