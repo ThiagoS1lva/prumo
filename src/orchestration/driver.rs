@@ -58,23 +58,23 @@ pub struct ToolCallRecord {
     pub error_reason: Option<String>,
 }
 
-struct Slot {
-    chat: ChatSession,
+pub(super) struct Slot {
+    pub(super) chat: ChatSession,
     /// Itens da transcrição no começo do turno corrente (a resposta final vem depois deles).
-    turn_start: usize,
+    pub(super) turn_start: usize,
 }
 
 pub struct Driver<F: SessionFactory> {
-    orch: Orchestrator<SystemClock>,
+    pub(super) orch: Orchestrator<SystemClock>,
     store: Option<Store>,
-    storage_error: Option<String>,
+    pub(super) storage_error: Option<String>,
     pub previous: Vec<super::reconcile::Link>,
     pub recovery_summary: String,
     bound: HashMap<SessionKey, String>,
     bridge: Bridge,
     factory: F,
-    ctx: egui::Context,
-    slots: HashMap<SessionKey, Slot>,
+    pub(super) ctx: egui::Context,
+    pub(super) slots: HashMap<SessionKey, Slot>,
     /// Sessões que não abriram: o envio seguinte falha com este motivo.
     open_errors: HashMap<SessionKey, String>,
     turns: Vec<TurnRecord>,
@@ -84,6 +84,8 @@ pub struct Driver<F: SessionFactory> {
     /// Texto acrescentado ao pedido de cada executor (contexto que só ele recebe).
     pub executor_context: Option<String>,
     pub denied_approvals: usize,
+    /// Quando `true`, encaminha pedidos de aprovação para a UI em vez de negar automaticamente.
+    pub interactive_approvals: bool,
 }
 
 impl<F: SessionFactory> Driver<F> {
@@ -126,6 +128,7 @@ impl<F: SessionFactory> Driver<F> {
             send_failures: Vec::new(),
             executor_context: None,
             denied_approvals: 0,
+            interactive_approvals: false,
         })
     }
 
@@ -268,25 +271,6 @@ impl<F: SessionFactory> Driver<F> {
 
     pub fn orchestrator(&self) -> &Orchestrator<SystemClock> {
         &self.orch
-    }
-
-    /// Projeção somente-leitura para a UI (faixa e painel lateral).
-    pub fn view(
-        &self,
-        run_id: impl Into<String>,
-        team_name: impl Into<String>,
-        root_provider: Provider,
-        approvals: Vec<super::projection::ApprovalView>,
-    ) -> super::projection::OrchestrationView {
-        super::projection::OrchestrationView::from_state(
-            run_id,
-            team_name,
-            root_provider,
-            &self.orch.state,
-            approvals,
-            self.storage_error.clone(),
-            (!self.recovery_summary.is_empty()).then(|| self.recovery_summary.clone()),
-        )
     }
 
     pub fn turns(&self) -> &[TurnRecord] {
@@ -635,11 +619,13 @@ impl<F: SessionFactory> Driver<F> {
         for notice in slot.chat.poll(&self.ctx) {
             match notice {
                 Notice::NeedsApproval(_) => {
-                    while !slot.chat.approvals.is_empty() {
-                        slot.chat.approvals[0].reason =
-                            "Esta execução da orquestração não aceita aprovações.".into();
-                        slot.chat.answer(0, Answer::Deny, &self.ctx);
-                        self.denied_approvals += 1;
+                    if !self.interactive_approvals {
+                        while !slot.chat.approvals.is_empty() {
+                            slot.chat.approvals[0].reason =
+                                "Esta execução da orquestração não aceita aprovações.".into();
+                            slot.chat.answer(0, Answer::Deny, &self.ctx);
+                            self.denied_approvals += 1;
+                        }
                     }
                 }
                 Notice::TurnDone { failed } => {

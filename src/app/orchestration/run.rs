@@ -78,6 +78,7 @@ impl PrumoApp {
         let factory = AppSessionFactory::new(self.config.clone(), self.opencode_executable.clone());
         match Driver::start(factory, root_provider, cwd, agents, limits, ctx.clone()) {
             Ok(mut driver) => {
+                driver.interactive_approvals = true;
                 let mut db_path = None;
                 let mut persisted = false;
                 let mut notice = None;
@@ -174,12 +175,7 @@ impl PrumoApp {
                 }
                 run.turns_recorded = new_turns;
             }
-            let approvals: Vec<ApprovalView> = self
-                .orch
-                .views
-                .get(&chat_id)
-                .map(|v| v.approvals.clone())
-                .unwrap_or_default();
+            let approvals: Vec<ApprovalView> = run.driver.pending_approvals(&chat_id);
             let view = run
                 .driver
                 .view(&chat_id, &run.team.team_name, run.root_provider, approvals);

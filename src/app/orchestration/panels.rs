@@ -268,5 +268,86 @@ impl PrumoApp {
             }
             _ => {}
         }
+
+        // Conversa da tarefa aberta ao lado (OpenTaskChat) com transcrição viva e envio de orientação.
+        if let Some((ref run_id, task_id)) = self.orch.inspecting_task.clone()
+            && run_id == &chat_id
+        {
+            ui.add_space(8.0);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} {task_id}",
+                        lang.t("Conversa da tarefa", "Task conversation")
+                    ))
+                    .size(12.0)
+                    .strong()
+                    .color(crate::ui::style::PRUMO),
+                );
+                if ui.small_button(lang.t("Fechar", "Close")).clicked() {
+                    self.orch.inspecting_task = None;
+                }
+            });
+            if let Some(run) = self.orch.live.get(run_id)
+                && let Some((prov, task_cwd, lines, running)) = run.driver.task_transcript(task_id)
+            {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} · {} · {}",
+                        prov.label(),
+                        task_cwd.display(),
+                        if running {
+                            lang.t("em andamento", "running")
+                        } else {
+                            lang.t("livre", "idle")
+                        }
+                    ))
+                    .size(11.0)
+                    .color(crate::ui::style::TEXT_MUTED),
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt(("orch_task_chat", run_id, task_id.0))
+                    .max_height(180.0)
+                    .show(ui, |ui| {
+                        if lines.is_empty() {
+                            ui.label(
+                                egui::RichText::new(lang.t(
+                                    "Sem mensagens nesta sessão ainda.",
+                                    "No messages in this session yet.",
+                                ))
+                                .size(11.0)
+                                .color(crate::ui::style::TEXT_MUTED),
+                            );
+                        } else {
+                            for line in lines {
+                                ui.label(egui::RichText::new(line).size(11.5));
+                            }
+                        }
+                    });
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.orch.guidance_draft)
+                            .desired_width((ui.available_width() - 120.0).max(100.0))
+                            .hint_text(lang.t("Enviar orientação...", "Send guidance...")),
+                    );
+                    if ui.small_button(lang.t("Enviar", "Send")).clicked() {
+                        let text = std::mem::take(&mut self.orch.guidance_draft);
+                        if let Some(run_mut) = self.orch.live.get_mut(run_id) {
+                            run_mut.driver.send_task_guidance(task_id, &text);
+                        }
+                    }
+                });
+            } else {
+                ui.label(
+                    egui::RichText::new(lang.t(
+                        "Sessão da tarefa encerrada ou sem transcrição ativa.",
+                        "Task session closed or without active transcript.",
+                    ))
+                    .size(11.0)
+                    .color(crate::ui::style::TEXT_MUTED),
+                );
+            }
+        }
     }
 }

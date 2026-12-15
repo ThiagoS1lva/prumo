@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::chat::session::ChatSession;
 use crate::config::Config;
 use crate::model::Provider;
+use crate::orchestration::domain::TaskId;
 use crate::orchestration::driver::{Driver, SessionFactory};
 use crate::orchestration::memory::MemoryStore;
 use crate::orchestration::metrics::MetricsLedger;
@@ -129,6 +130,9 @@ pub(crate) struct OrchController {
     pub pending: Vec<UiCommand>,
     pub memory: Option<MemoryStore>,
     pub metrics: MetricsLedger,
+    /// Conversa de tarefa aberta para inspeção/orientação no painel lateral.
+    pub inspecting_task: Option<(String, TaskId)>,
+    pub guidance_draft: String,
     pub last_error: Option<String>,
 }
 
@@ -155,6 +159,8 @@ impl Default for OrchController {
             pending: Vec::new(),
             memory,
             metrics: MetricsLedger::default(),
+            inspecting_task: None,
+            guidance_draft: String::new(),
             last_error: None,
         }
     }

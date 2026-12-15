@@ -86,11 +86,24 @@ impl PrumoApp {
                 UiCommand::ApproveItem {
                     run_id,
                     approval_id,
+                } => {
+                    if let Some(run) = self.orch.live.get_mut(&run_id) {
+                        run.driver.answer_approval(&approval_id, true);
+                    }
+                    if let Some(v) = self.orch.views.get_mut(&run_id) {
+                        v.approvals.retain(|a| a.id != approval_id);
+                        if v.approvals.is_empty() && v.status == RunStatus::NeedsIntervention {
+                            v.status = RunStatus::Active;
+                        }
+                    }
                 }
-                | UiCommand::DenyItem {
+                UiCommand::DenyItem {
                     run_id,
                     approval_id,
                 } => {
+                    if let Some(run) = self.orch.live.get_mut(&run_id) {
+                        run.driver.answer_approval(&approval_id, false);
+                    }
                     if let Some(v) = self.orch.views.get_mut(&run_id) {
                         v.approvals.retain(|a| a.id != approval_id);
                         if v.approvals.is_empty() && v.status == RunStatus::NeedsIntervention {
@@ -106,7 +119,12 @@ impl PrumoApp {
                         v.recovery_summary = None;
                     }
                 }
-                UiCommand::OpenTaskChat { .. } => {}
+                UiCommand::OpenTaskChat { run_id, task } => {
+                    self.orch.inspecting_task = Some((run_id, task));
+                    if self.config.orchestration_enabled {
+                        self.side_pane = Some(SidePane::Orchestration);
+                    }
+                }
             }
         }
     }
