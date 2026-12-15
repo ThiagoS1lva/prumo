@@ -7,6 +7,7 @@ pub mod common;
 pub mod git_github;
 pub mod login;
 pub mod mcp;
+pub mod orchestration;
 pub mod settings;
 pub mod sidebar;
 pub mod skills;

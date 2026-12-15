@@ -317,6 +317,15 @@ Na maquete, abra **Login** ou use `#login` (o estado de falha está em `#login-f
 
 A grade em `BG_CODE` recebe o teclado, inclusive Esc, setas e Ctrl+V. São 18 linhas com rolagem para caber em janelas menores. No rodapé, tempo restante em mono e destaque `PRUMO`, **Abrir link de novo** (secundário, enquanto houver URL HTTPS) e **Cancelar** (ghost). O tempo só aparece enquanto o CLI roda. Clique fora não fecha. O sucesso fecha o modal e volta à tela de origem; uma falha o mantém aberto com a grade, o motivo em `RED` e **Fechar** (primário) no lugar de Cancelar, para a saída do CLI continuar legível.
 
+### 6.14 Modo Orquestração
+
+A conversa continua no centro. O modo é optativo por conversa e segue a paleta neutra (`BG_PANEL`, `BG_SURFACE`, `BORDER`), com destaque `PRUMO` para navegação da orquestração, assinatura do provider em cada agente e cores fixas de status (`GREEN`, `AMBER`, `RED`).
+
+- **Compositor:** chip de equipe (ex.: **Desenvolvimento**) ativa o modo na conversa após revisar projeto, base Git, destinos, permissões e teto de trabalho. Permissões do chat comum não se misturam com o modo.
+- **Faixa acima do compositor:** cartão `BG_PANEL` com borda `BORDER` e raio 10. Mostra quem está trabalhando, quantos aguardam e o próximo bloqueio (ou aprovação). Expandir ou recolher mantém a posição de leitura; mudanças de estado atualizam a linha sem roubar o foco.
+- **Painel lateral (Orquestração):** entra no `SidePane` com `ScrollArea` vertical (`auto_shrink([false, false])`) e vistas em segmentado: **Árvore**, **Quadro**, **Aprovações**, **Equipes**, **Memória** e **Entrega**. Selecionar uma tarefa realça pré-requisitos e dependentes, e mostra o detalhe (contrato, modelo efetivo, pasta, mensagens, evidências e tentativas) com ações de pausar, cancelar ou retomar.
+- **Janela estreita e múltiplos painéis:** cada ação atua sobre a execução da conversa/painel em foco; fechar uma aba não cancela tarefas em execução. Todos os estados têm rótulo em texto (sem depender apenas de cor) em PT-BR e EN.
+
 ## 7. Interação
 
 - **Cursor de mão em tudo que é clicável:** linhas, chips, bloco de cotas, abas, toggles, opções de menu e botões. No `egui`, use `on_hover_cursor(CursorIcon::PointingHand)` em respostas de `interact` e `Sense::click()` (o `interact_cursor` global só cobre widgets padrão).

@@ -11,11 +11,13 @@ pub mod domain;
 pub mod driver;
 pub mod journal;
 pub mod mcp;
+pub mod projection;
 pub mod reconcile;
 pub mod recovery;
 mod signals;
 mod state;
 pub mod store;
+pub mod teams;
 
 #[cfg(test)]
 mod discovery;

@@ -1,0 +1,400 @@
+//! Modelos locais versionados de equipes de orquestração.
+//!
+//! Uma execução congela a versão da equipe no início. Editar o modelo depois nunca amplia os
+//! direitos de execuções ativas, e reutilizar em outro projeto exige resolver contas e caminhos
+//! novamente.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::domain::AgentInfo;
+use crate::model::Provider;
+
+/// Capacidades exigidas por um papel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Capability {
+    Coordinate,
+    WriteFiles,
+    RunTests,
+    ReadOnly,
+    Review,
+    UiDesign,
+}
+
+/// Especificação de um papel dentro de uma equipe.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleSpec {
+    pub id: String,
+    pub name: String,
+    pub instructions: String,
+    /// Destino preferido (`None` = usa o agente da conversa raiz).
+    pub preferred: Option<Provider>,
+    /// Alternativas pré-autorizadas, em ordem de prioridade.
+    #[serde(default)]
+    pub fallbacks: Vec<Provider>,
+    #[serde(default)]
+    pub capabilities: Vec<Capability>,
+    /// Permite que o executor deste papel delegue subtarefas (até `max_depth`).
+    #[serde(default)]
+    pub can_delegate: bool,
+    /// Exige sessão nova sem histórico do implementador (ex.: revisão independente).
+    #[serde(default)]
+    pub fresh_session: bool,
+}
+
+/// Tetos configuráveis na equipe (combinados pelo menor valor com app, projeto e ancestral).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamLimits {
+    pub max_concurrent_per_run: usize,
+    pub max_concurrent_per_account: usize,
+    pub max_depth: u8,
+    pub max_tasks: usize,
+    pub max_turns: usize,
+    pub max_attempts_per_task: u8,
+    pub active_budget_ms: u64,
+}
+
+impl Default for TeamLimits {
+    fn default() -> Self {
+        Self {
+            max_concurrent_per_run: 4,
+            max_concurrent_per_account: 2,
+            max_depth: 2,
+            max_tasks: 12,
+            max_turns: 32,
+            max_attempts_per_task: 2,
+            active_budget_ms: 60 * 60 * 1000,
+        }
+    }
+}
+
+impl TeamLimits {
+    /// Aplica o menor teto campo a campo (nunca amplia direitos).
+    pub fn intersect(&self, other: &Self) -> Self {
+        Self {
+            max_concurrent_per_run: self
+                .max_concurrent_per_run
+                .min(other.max_concurrent_per_run),
+            max_concurrent_per_account: self
+                .max_concurrent_per_account
+                .min(other.max_concurrent_per_account),
+            max_depth: self.max_depth.min(other.max_depth),
+            max_tasks: self.max_tasks.min(other.max_tasks),
+            max_turns: self.max_turns.min(other.max_turns),
+            max_attempts_per_task: self.max_attempts_per_task.min(other.max_attempts_per_task),
+            active_budget_ms: self.active_budget_ms.min(other.active_budget_ms),
+        }
+    }
+}
+
+/// Modelo local versionado de uma equipe.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamTemplate {
+    pub id: String,
+    pub name: String,
+    pub version: u32,
+    pub roles: Vec<RoleSpec>,
+    #[serde(default)]
+    pub limits: TeamLimits,
+    #[serde(default)]
+    pub archived: bool,
+}
+
+/// Cópia congelada da equipe vinculada a uma execução específica.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrozenTeam {
+    pub team_id: String,
+    pub team_name: String,
+    pub version: u32,
+    pub project: PathBuf,
+    pub roles: Vec<RoleSpec>,
+    pub limits: TeamLimits,
+}
+
+/// Resultado da verificação de disponibilidade de uma equipe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleAvailability {
+    pub role_id: String,
+    pub resolved: Option<Provider>,
+    pub used_fallback: bool,
+    pub reason: Option<String>,
+}
+
+impl TeamTemplate {
+    /// Equipe padrão ilustrada na seção 4 do plano.
+    pub fn development() -> Self {
+        Self {
+            id: "desenvolvimento".into(),
+            name: "Desenvolvimento".into(),
+            version: 1,
+            roles: vec![
+                RoleSpec {
+                    id: "coordenacao".into(),
+                    name: "Coordenação".into(),
+                    instructions:
+                        "Definir contrato, dividir trabalho, ler resultados e decidir correções."
+                            .into(),
+                    preferred: None,
+                    fallbacks: vec![],
+                    capabilities: vec![Capability::Coordinate],
+                    can_delegate: true,
+                    fresh_session: false,
+                },
+                RoleSpec {
+                    id: "implementacao".into(),
+                    name: "Implementação".into(),
+                    instructions: "Alterar a parte autorizada e executar os testes locais.".into(),
+                    preferred: Some(Provider::Codex),
+                    fallbacks: vec![Provider::Claude],
+                    capabilities: vec![Capability::WriteFiles, Capability::RunTests],
+                    can_delegate: true,
+                    fresh_session: false,
+                },
+                RoleSpec {
+                    id: "interface".into(),
+                    name: "Interface".into(),
+                    instructions: "Seguir a maquete e validar os estados da interface.".into(),
+                    preferred: Some(Provider::Antigravity),
+                    fallbacks: vec![Provider::Claude],
+                    capabilities: vec![Capability::WriteFiles, Capability::UiDesign],
+                    can_delegate: false,
+                    fresh_session: false,
+                },
+                RoleSpec {
+                    id: "testes".into(),
+                    name: "Testes".into(),
+                    instructions: "Criar casos independentes a partir dos critérios.".into(),
+                    preferred: Some(Provider::Opencode),
+                    fallbacks: vec![Provider::Codex, Provider::Claude],
+                    capabilities: vec![Capability::ReadOnly, Capability::RunTests],
+                    can_delegate: false,
+                    fresh_session: false,
+                },
+                RoleSpec {
+                    id: "revisao".into(),
+                    name: "Revisão".into(),
+                    instructions:
+                        "Examinar a entrega combinada e registrar evidência por critério.".into(),
+                    preferred: Some(Provider::Claude),
+                    fallbacks: vec![Provider::Codex],
+                    capabilities: vec![Capability::ReadOnly, Capability::Review],
+                    can_delegate: false,
+                    fresh_session: true,
+                },
+            ],
+            limits: TeamLimits::default(),
+            archived: false,
+        }
+    }
+
+    pub fn freeze(&self, project: &Path, ceiling: &TeamLimits) -> FrozenTeam {
+        FrozenTeam {
+            team_id: self.id.clone(),
+            team_name: self.name.clone(),
+            version: self.version,
+            project: project.to_path_buf(),
+            roles: self.roles.clone(),
+            limits: self.limits.intersect(ceiling),
+        }
+    }
+
+    pub fn check_availability(
+        &self,
+        root_provider: Provider,
+        available: &[AgentInfo],
+    ) -> Vec<RoleAvailability> {
+        let has = |p: Provider| available.iter().any(|a| a.provider == p);
+        self.roles
+            .iter()
+            .map(|role| {
+                let target = role.preferred.unwrap_or(root_provider);
+                if has(target) || (role.preferred.is_none() && target == root_provider) {
+                    return RoleAvailability {
+                        role_id: role.id.clone(),
+                        resolved: Some(target),
+                        used_fallback: false,
+                        reason: None,
+                    };
+                }
+                if let Some(&fb) = role.fallbacks.iter().find(|&&p| has(p)) {
+                    return RoleAvailability {
+                        role_id: role.id.clone(),
+                        resolved: Some(fb),
+                        used_fallback: true,
+                        reason: Some(format!(
+                            "{} indisponível; alternativa pré-autorizada: {}",
+                            target.label(),
+                            fb.label()
+                        )),
+                    };
+                }
+                RoleAvailability {
+                    role_id: role.id.clone(),
+                    resolved: None,
+                    used_fallback: false,
+                    reason: Some(format!("{} e alternativas indisponíveis", target.label())),
+                }
+            })
+            .collect()
+    }
+}
+
+/// Catálogo local de equipes (criação, duplicação, edição versionada, padrão por projeto e arquivo).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TeamRegistry {
+    pub teams: Vec<TeamTemplate>,
+    #[serde(default)]
+    pub project_defaults: BTreeMap<PathBuf, String>,
+}
+
+impl TeamRegistry {
+    pub fn with_defaults() -> Self {
+        Self {
+            teams: vec![TeamTemplate::development()],
+            project_defaults: BTreeMap::new(),
+        }
+    }
+
+    pub fn get(&self, id: &str) -> Option<&TeamTemplate> {
+        self.teams.iter().find(|t| t.id == id)
+    }
+
+    pub fn active_teams(&self) -> Vec<&TeamTemplate> {
+        self.teams.iter().filter(|t| !t.archived).collect()
+    }
+
+    pub fn create(&mut self, mut team: TeamTemplate) -> anyhow::Result<()> {
+        anyhow::ensure!(!team.id.trim().is_empty(), "id da equipe vazio");
+        anyhow::ensure!(!team.name.trim().is_empty(), "nome da equipe vazio");
+        anyhow::ensure!(
+            self.get(&team.id).is_none(),
+            "já existe uma equipe com id {}",
+            team.id
+        );
+        team.version = team.version.max(1);
+        self.teams.push(team);
+        Ok(())
+    }
+
+    pub fn duplicate(&mut self, id: &str, new_id: String, new_name: String) -> anyhow::Result<()> {
+        let mut copy = self
+            .get(id)
+            .ok_or_else(|| anyhow::anyhow!("equipe não encontrada"))?
+            .clone();
+        copy.id = new_id;
+        copy.name = new_name;
+        copy.version = 1;
+        copy.archived = false;
+        self.create(copy)
+    }
+
+    pub fn edit(&mut self, id: &str, f: impl FnOnce(&mut TeamTemplate)) -> anyhow::Result<u32> {
+        let team = self
+            .teams
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or_else(|| anyhow::anyhow!("equipe não encontrada"))?;
+        f(team);
+        team.version += 1;
+        Ok(team.version)
+    }
+
+    pub fn set_archived(&mut self, id: &str, archived: bool) -> anyhow::Result<()> {
+        let team = self
+            .teams
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or_else(|| anyhow::anyhow!("equipe não encontrada"))?;
+        team.archived = archived;
+        Ok(())
+    }
+
+    pub fn set_project_default(&mut self, project: PathBuf, team_id: &str) -> anyhow::Result<()> {
+        let team = self
+            .get(team_id)
+            .ok_or_else(|| anyhow::anyhow!("equipe não encontrada"))?;
+        anyhow::ensure!(!team.archived, "equipe arquivada não pode ser padrão");
+        self.project_defaults.insert(project, team_id.to_string());
+        Ok(())
+    }
+
+    pub fn default_for(&self, project: &Path) -> Option<&TeamTemplate> {
+        self.project_defaults
+            .get(project)
+            .and_then(|id| self.get(id))
+            .filter(|t| !t.archived)
+            .or_else(|| self.teams.iter().find(|t| !t.archived))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edicao_versiona_equipe_sem_alterar_snapshot_congelado() {
+        let mut reg = TeamRegistry::with_defaults();
+        let project = PathBuf::from(r"D:\projetos\exemplo");
+        let frozen = reg
+            .get("desenvolvimento")
+            .unwrap()
+            .freeze(&project, &TeamLimits::default());
+        assert_eq!(frozen.version, 1);
+        assert_eq!(frozen.limits.max_tasks, 12);
+
+        let v2 = reg
+            .edit("desenvolvimento", |t| {
+                t.limits.max_tasks = 99;
+            })
+            .unwrap();
+        assert_eq!(v2, 2);
+        // Execução congelada mantém a versão 1 e o limite 12.
+        assert_eq!(frozen.version, 1);
+        assert_eq!(frozen.limits.max_tasks, 12);
+
+        // Interseção com teto menor reduz, nunca amplia.
+        let strict = TeamLimits {
+            max_tasks: 4,
+            max_depth: 1,
+            ..TeamLimits::default()
+        };
+        let frozen2 = reg
+            .get("desenvolvimento")
+            .unwrap()
+            .freeze(&project, &strict);
+        assert_eq!(frozen2.limits.max_tasks, 4);
+        assert_eq!(frozen2.limits.max_depth, 1);
+    }
+
+    #[test]
+    fn duplicar_arquivar_padrao_e_disponibilidade() {
+        let mut reg = TeamRegistry::with_defaults();
+        reg.duplicate(
+            "desenvolvimento",
+            "revisao-rapida".into(),
+            "Revisão rápida".into(),
+        )
+        .unwrap();
+        let project = PathBuf::from(r"D:\projetos\a");
+        reg.set_project_default(project.clone(), "revisao-rapida")
+            .unwrap();
+        assert_eq!(reg.default_for(&project).unwrap().id, "revisao-rapida");
+
+        reg.set_archived("revisao-rapida", true).unwrap();
+        assert_eq!(reg.default_for(&project).unwrap().id, "desenvolvimento");
+
+        let avail = reg.get("desenvolvimento").unwrap().check_availability(
+            Provider::Claude,
+            &[AgentInfo {
+                provider: Provider::Claude,
+                model: None,
+            }],
+        );
+        // Implementação prefere Codex mas cai no fallback Claude.
+        let impl_role = avail.iter().find(|r| r.role_id == "implementacao").unwrap();
+        assert_eq!(impl_role.resolved, Some(Provider::Claude));
+        assert!(impl_role.used_fallback);
+    }
+}
