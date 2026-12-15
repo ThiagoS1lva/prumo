@@ -99,7 +99,9 @@ pub fn teams_editor(
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::symmetric(10, 8))
             .show(ui, |ui| {
-                ui.set_width(ui.available_width());
+                let card_w = ui.available_width().max(120.0);
+                ui.set_width(card_w);
+                ui.set_max_width(card_w);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(format!("{} · v{}", team.name, team.version))

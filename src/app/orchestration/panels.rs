@@ -40,14 +40,17 @@ impl PrumoApp {
         // de iniciar uma execução real.
         let armed_team = self.orch.armed.get(chat_id).cloned();
         let mut launch: Option<(String, String)> = None;
+        let max_outer_w = ui.available_width();
         egui::Frame::new()
             .fill(crate::ui::style::BG_PANEL)
             .stroke(egui::Stroke::new(1.0, crate::ui::style::BORDER))
             .corner_radius(egui::CornerRadius::same(10))
             .inner_margin(egui::Margin::symmetric(12, 6))
             .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
+                let inner_w = (max_outer_w - 24.0).max(160.0);
+                ui.set_width(inner_w);
+                ui.set_max_width(inner_w);
+                ui.horizontal_wrapped(|ui| {
                     let is_armed = armed_team.is_some();
                     let label = if is_armed {
                         lang.t("Orquestração armada", "Orchestration armed")
@@ -88,17 +91,28 @@ impl PrumoApp {
                             .into_iter()
                             .map(|t| (t.id.clone(), t.name.clone()))
                             .collect();
-                        for (tid, tname) in active_teams {
-                            if ui
-                                .selectable_label(
-                                    tid == team_id,
-                                    egui::RichText::new(tname).size(11.5),
-                                )
-                                .clicked()
-                            {
-                                self.orch.armed.insert(chat_id.to_string(), tid);
-                            }
-                        }
+                        let selected_name = active_teams
+                            .iter()
+                            .find(|(tid, _)| tid == &team_id)
+                            .map(|(_, name)| name.as_str())
+                            .unwrap_or("Desenvolvimento");
+                        let combo_w = (inner_w - 180.0).clamp(110.0, 220.0);
+                        egui::ComboBox::from_id_salt(("orch_team_pick", chat_id))
+                            .width(combo_w)
+                            .selected_text(egui::RichText::new(selected_name).size(11.5))
+                            .show_ui(ui, |ui| {
+                                for (tid, tname) in &active_teams {
+                                    if ui
+                                        .selectable_label(
+                                            tid == &team_id,
+                                            egui::RichText::new(tname).size(11.5),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.orch.armed.insert(chat_id.to_string(), tid.clone());
+                                    }
+                                }
+                            });
                     }
                 });
 
@@ -114,15 +128,18 @@ impl PrumoApp {
                         .map(|t| t.limits.clone())
                         .unwrap_or_default();
                     ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{} · max {} tarefas · nível ≤ {}",
-                            cwd.display(),
-                            limits.max_tasks,
-                            limits.max_depth
-                        ))
-                        .size(11.0)
-                        .color(crate::ui::style::TEXT_MUTED),
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!(
+                                "{} · max {} tarefas · nível ≤ {}",
+                                cwd.display(),
+                                limits.max_tasks,
+                                limits.max_depth
+                            ))
+                            .size(11.0)
+                            .color(crate::ui::style::TEXT_MUTED),
+                        )
+                        .wrap(),
                     );
                     let draft = self
                         .orch
@@ -130,7 +147,7 @@ impl PrumoApp {
                         .entry(chat_id.to_string())
                         .or_default();
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         use super::LaunchSourceKind;
                         for (kind, label) in [
                             (LaunchSourceKind::Objective, lang.t("Objetivo", "Objective")),
@@ -151,9 +168,10 @@ impl PrumoApp {
                     });
                     ui.add_space(2.0);
                     ui.horizontal(|ui| {
+                        let input_w = (inner_w - 86.0).max(80.0);
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.text)
-                                .desired_width((ui.available_width() - 140.0).max(120.0))
+                                .desired_width(input_w)
                                 .hint_text(lang.t(
                                     "Objetivo, resumo da issue ou PR para a equipe...",
                                     "Objective, issue or PR summary for the team...",
@@ -171,10 +189,13 @@ impl PrumoApp {
                         }
                     });
                     if let Some(err) = &self.orch.last_error {
-                        ui.label(
-                            egui::RichText::new(err)
-                                .size(11.0)
-                                .color(crate::ui::style::RED),
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(err)
+                                    .size(11.0)
+                                    .color(crate::ui::style::RED),
+                            )
+                            .wrap(),
                         );
                     }
                 }

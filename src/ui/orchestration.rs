@@ -43,14 +43,17 @@ pub fn strip(
     lang: Language,
 ) {
     let status_color = status_color(view.status);
+    let max_outer_w = ui.available_width();
     egui::Frame::new()
         .fill(style::BG_PANEL)
         .stroke(Stroke::new(1.0, style::BORDER))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            let inner_w = (max_outer_w - 24.0).max(160.0);
+            ui.set_width(inner_w);
+            ui.set_max_width(inner_w);
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new(format!("{} · {}", t::title(lang), view.team_name))
                         .size(12.0)
@@ -71,32 +74,30 @@ pub fn strip(
                     .size(11.5)
                     .color(style::TEXT_SECONDARY),
                 );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button(RichText::new(t::open_panel(lang)).size(11.5))
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        commands.push(UiCommand::OpenPanel {
-                            run_id: view.run_id.clone(),
-                        });
-                    }
-                    let toggle_label = if state.strip_expanded { "v" } else { ">" };
-                    if ui
-                        .add(
-                            egui::Label::new(
-                                RichText::new(toggle_label)
-                                    .size(11.5)
-                                    .color(style::TEXT_MUTED),
-                            )
-                            .sense(Sense::click()),
+                if ui
+                    .button(RichText::new(t::open_panel(lang)).size(11.5))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    commands.push(UiCommand::OpenPanel {
+                        run_id: view.run_id.clone(),
+                    });
+                }
+                let toggle_label = if state.strip_expanded { "v" } else { ">" };
+                if ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(toggle_label)
+                                .size(11.5)
+                                .color(style::TEXT_MUTED),
                         )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        state.strip_expanded = !state.strip_expanded;
-                    }
-                });
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    state.strip_expanded = !state.strip_expanded;
+                }
             });
 
             if let Some(blocker) = view.next_blocker() {
@@ -728,6 +729,35 @@ mod tests {
         assert!(
             body_top_y < 180.0,
             "conteúdo da aba Equipes ficou empurrado para fora da área visível (y={body_top_y})"
+        );
+    }
+
+    #[test]
+    fn faixa_com_nome_longo_nao_estoura_largura_disponivel() {
+        let ctx = egui::Context::default();
+        let mut view = sample_view("run-wide");
+        view.team_name = "Equipe Muito Longa de Engenharia e Revisao Independente 99".into();
+        let mut state = OrchUiState::default();
+        let mut cmds = Vec::new();
+        let mut used_w = 0.0f32;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(420.0, 300.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            ui.set_max_width(420.0);
+            let resp = ui.vertical(|ui| {
+                strip(ui, &view, &mut state, &mut cmds, Language::PtBr);
+            });
+            used_w = resp.response.rect.width();
+        });
+        out.textures_delta.clear();
+        assert!(
+            used_w <= 422.0,
+            "faixa de orquestração estourou a largura disponível ({used_w} > 420)"
         );
     }
 }
