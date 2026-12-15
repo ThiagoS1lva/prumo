@@ -69,6 +69,8 @@ pub enum SolarIcon {
     ArrowLeft,
     /// Gráfico de barras (uso de tokens).
     Chart,
+    /// Grafo de nós (Modo Orquestração).
+    Orchestration,
 }
 
 pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
@@ -102,6 +104,9 @@ pub fn solar_source(icon: SolarIcon) -> egui::ImageSource<'static> {
         SolarIcon::Gauge => egui::include_image!("../../assets/icons/solar/gauge.svg"),
         SolarIcon::Changes => egui::include_image!("../../assets/icons/solar/changes.svg"),
         SolarIcon::Github => egui::include_image!("../../assets/icons/solar/github.svg"),
+        SolarIcon::Orchestration => {
+            egui::include_image!("../../assets/icons/solar/orchestration.svg")
+        }
     }
 }
 

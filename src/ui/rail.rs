@@ -132,7 +132,7 @@ impl PrumoApp {
                 && pane_button(
                     ui,
                     size,
-                    SolarIcon::Thinking,
+                    SolarIcon::Orchestration,
                     self.side_pane == Some(SidePane::Orchestration),
                     crate::i18n::orchestration::title(lang),
                     Badge::None,
