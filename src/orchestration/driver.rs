@@ -49,12 +49,13 @@ pub struct TurnRecord {
     pub outcome: Result<String, String>,
 }
 
-/// Chamada recebida pela ponte e o código do erro, quando recusada.
+/// Chamada recebida pela ponte e o código/motivo do erro, quando recusada.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolCallRecord {
     pub session: SessionKey,
     pub tool: &'static str,
     pub error: Option<String>,
+    pub error_reason: Option<String>,
 }
 
 struct Slot {
@@ -394,6 +395,9 @@ impl<F: SessionFactory> Driver<F> {
             Ok(ToolCall::ListAgents) => "list_agents",
             Ok(ToolCall::Delegate(_)) => "delegate_task",
             Ok(ToolCall::Status(_)) => "get_status",
+            Ok(ToolCall::Result(_)) => "get_result",
+            Ok(ToolCall::SendMessage { .. }) => "send_message",
+            Ok(ToolCall::SubmitResult { .. }) => "submit_result",
             Ok(ToolCall::Cancel(_)) => "cancel_task",
             Err(_) => "invalida",
         };
@@ -404,14 +408,64 @@ impl<F: SessionFactory> Driver<F> {
                 .orch
                 .delegate(from, req)
                 .map(|r| mcp::receipt_json(&r)),
-            Ok(ToolCall::Status(task)) => self
+            Ok(ToolCall::Status(task)) | Ok(ToolCall::Result(task)) => self
                 .orch
                 .status(Actor::Session(from), task)
                 .map(|s| mcp::status_json(&s)),
+            Ok(ToolCall::SendMessage {
+                recipient,
+                topic,
+                ..
+            }) => {
+                if !self.orch.state.sessions.contains_key(&recipient) || recipient == from {
+                    Err(ToolError::Forbidden("destinatário não autorizado".into()))
+                } else {
+                    Ok(serde_json::json!({
+                        "status": "queued",
+                        "recipient": recipient.to_string(),
+                        "topic": topic,
+                    }))
+                }
+            }
+            Ok(ToolCall::SubmitResult {
+                attempt,
+                accepted,
+                summary,
+                ..
+            }) => {
+                let task_opt = self
+                    .orch
+                    .state
+                    .sessions
+                    .get(&from)
+                    .and_then(|s| s.task)
+                    .and_then(|id| self.orch.state.tasks.get(&id));
+                match task_opt {
+                    Some(t) if t.attempt == attempt && !t.state.is_final() => {
+                        let signal = if accepted {
+                            Signal::TurnDone {
+                                final_text: summary,
+                            }
+                        } else {
+                            Signal::TurnFailed(summary)
+                        };
+                        self.orch.signal(from, signal);
+                        Ok(serde_json::json!({ "accepted": true, "attempt": attempt.to_string() }))
+                    }
+                    Some(_) => Err(ToolError::StaleAttempt(format!(
+                        "tentativa {attempt} não está ativa"
+                    ))),
+                    None => Err(ToolError::Forbidden(
+                        "sessão não está vinculada a uma tarefa".into(),
+                    )),
+                }
+            }
             Ok(ToolCall::Cancel(task)) => self
                 .orch
                 .cancel_task(Actor::Session(from), task)
-                .map(|state| serde_json::json!({ "task_id": task.to_string(), "state": mcp::state_json(&state) })),
+                .map(|state| {
+                    serde_json::json!({ "task_id": task.to_string(), "state": mcp::state_json(&state) })
+                }),
         };
         let result = if self.checkpoint() {
             result
@@ -419,10 +473,12 @@ impl<F: SessionFactory> Driver<F> {
             Err(ToolError::Forbidden("gravação interrompida".into()))
         };
         let code = result.as_ref().err().map(|e| e.code().to_string());
+        let error_reason = result.as_ref().err().map(|e| e.message().to_string());
         self.calls.push(ToolCallRecord {
             session: from,
             tool,
             error: code,
+            error_reason,
         });
         incoming.respond(result);
     }

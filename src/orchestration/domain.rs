@@ -98,6 +98,18 @@ impl ToolError {
     pub fn retryable(&self) -> bool {
         matches!(self, Self::LimitReached(_) | Self::Unavailable(_))
     }
+
+    pub fn message(&self) -> &str {
+        match self {
+            Self::InvalidRequest(m)
+            | Self::Forbidden(m)
+            | Self::Cycle(m)
+            | Self::LimitReached(m)
+            | Self::Unavailable(m)
+            | Self::StaleAttempt(m)
+            | Self::Conflict(m) => m,
+        }
+    }
 }
 
 /// Destino que pode receber tarefas (`list_agents`).

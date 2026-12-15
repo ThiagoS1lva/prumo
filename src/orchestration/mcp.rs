@@ -5,13 +5,22 @@
 use serde_json::{Value, json};
 
 use super::domain::{
-    AgentInfo, DelegateRequest, Receipt, TaskId, TaskState, TaskStatus, ToolError,
+    AgentInfo, AttemptId, DelegateRequest, Receipt, SessionKey, TaskId, TaskState, TaskStatus,
+    ToolError,
 };
 use crate::model::Provider;
 
 /// Nome do servidor na configuração da sessão (as ferramentas viram `mcp__<nome>__<ferramenta>`).
 pub const SERVER_NAME: &str = "prumo_orquestracao";
-pub const TOOLS: [&str; 4] = ["list_agents", "delegate_task", "get_status", "cancel_task"];
+pub const TOOLS: [&str; 7] = [
+    "list_agents",
+    "delegate_task",
+    "get_status",
+    "get_result",
+    "send_message",
+    "submit_result",
+    "cancel_task",
+];
 
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
@@ -25,6 +34,21 @@ pub enum ToolCall {
     ListAgents,
     Delegate(DelegateRequest),
     Status(TaskId),
+    Result(TaskId),
+    SendMessage {
+        recipient: SessionKey,
+        topic: String,
+        body: String,
+        references: Vec<String>,
+    },
+    SubmitResult {
+        attempt: AttemptId,
+        accepted: bool,
+        summary: String,
+        tests: Vec<String>,
+        files: Vec<String>,
+        pending: Vec<String>,
+    },
     Cancel(TaskId),
 }
 
@@ -146,11 +170,53 @@ fn tools() -> Value {
         },
         {
             "name": "get_status",
-            "description": "Estado e resultado de uma tarefa delegada por esta conversa.",
+            "description": "Estado e motivo de bloqueio de uma tarefa delegada por esta conversa.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "task_id": { "type": "string" } },
                 "required": ["task_id"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "get_result",
+            "description": "Resumo, evidências e referências de uma tarefa autorizada.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "task_id": { "type": "string" } },
+                "required": ["task_id"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "send_message",
+            "description": "Envia mensagem lateral limitada a outro membro autorizado da execução.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "recipient": { "type": "string", "description": "Sessão destino, ex.: s1." },
+                    "topic": { "type": "string" },
+                    "text": { "type": "string" },
+                    "references": { "type": "array", "items": { "type": "string" } },
+                },
+                "required": ["recipient", "topic", "text"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "submit_result",
+            "description": "Registra o resultado estruturado da tentativa ativa do executor.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "attempt_id": { "type": "string", "description": "Identificador da tentativa, ex.: a3." },
+                    "accepted": { "type": "boolean" },
+                    "summary": { "type": "string" },
+                    "tests": { "type": "array", "items": { "type": "string" } },
+                    "files": { "type": "array", "items": { "type": "string" } },
+                    "pending": { "type": "array", "items": { "type": "string" } },
+                },
+                "required": ["attempt_id", "accepted", "summary"],
                 "additionalProperties": false,
             },
         },
@@ -182,13 +248,31 @@ fn text_arg(args: &Value, key: &str) -> Result<String, ToolError> {
     }
 }
 
-fn task_arg(args: &Value) -> Result<TaskId, ToolError> {
-    let raw = text_arg(args, "task_id")?;
+fn str_list_arg(args: &Value, key: &str) -> Result<Vec<String>, ToolError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| invalid(format!("{key} deve conter apenas textos")))
+            })
+            .collect(),
+        Some(_) => Err(invalid(format!("{key} deve ser lista de textos"))),
+    }
+}
+
+fn prefixed_id(args: &Value, key: &str, prefix: char) -> Result<u64, ToolError> {
+    let raw = text_arg(args, key)?;
     raw.trim()
-        .strip_prefix('t')
+        .strip_prefix(prefix)
         .and_then(|n| n.parse().ok())
-        .map(TaskId)
-        .ok_or_else(|| invalid(format!("task_id inválido: {raw:?}")))
+        .ok_or_else(|| invalid(format!("{key} inválido: {raw:?}")))
+}
+
+fn task_arg(args: &Value) -> Result<TaskId, ToolError> {
+    prefixed_id(args, "task_id", 't').map(TaskId)
 }
 
 pub fn parse_call(name: &str, args: &Value) -> Result<ToolCall, ToolError> {
@@ -198,6 +282,40 @@ pub fn parse_call(name: &str, args: &Value) -> Result<ToolCall, ToolError> {
     match name {
         "list_agents" => Ok(ToolCall::ListAgents),
         "get_status" => task_arg(args).map(ToolCall::Status),
+        "get_result" => task_arg(args).map(ToolCall::Result),
+        "send_message" => {
+            let recipient = SessionKey(prefixed_id(args, "recipient", 's')?);
+            let topic = text_arg(args, "topic")?;
+            let body = text_arg(args, "text")?;
+            if topic.trim().is_empty() || body.trim().is_empty() || body.chars().count() > 4000 {
+                return Err(invalid("tópico vazio ou texto fora do limite (4000 chars)"));
+            }
+            Ok(ToolCall::SendMessage {
+                recipient,
+                topic,
+                body,
+                references: str_list_arg(args, "references")?,
+            })
+        }
+        "submit_result" => {
+            let attempt = AttemptId(prefixed_id(args, "attempt_id", 'a')?);
+            let accepted = args
+                .get("accepted")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| invalid("accepted deve ser booleano"))?;
+            let summary = text_arg(args, "summary")?;
+            if summary.trim().is_empty() {
+                return Err(invalid("summary é obrigatório"));
+            }
+            Ok(ToolCall::SubmitResult {
+                attempt,
+                accepted,
+                summary,
+                tests: str_list_arg(args, "tests")?,
+                files: str_list_arg(args, "files")?,
+                pending: str_list_arg(args, "pending")?,
+            })
+        }
         "cancel_task" => task_arg(args).map(ToolCall::Cancel),
         "delegate_task" => {
             let target = text_arg(args, "target")?;
@@ -367,11 +485,53 @@ mod tests {
             };
             assert!(matches!(call, Err(ToolError::InvalidRequest(_))), "{msg}");
         }
-        let Handled::Call { call, .. } = handle(&call("cancel_task", json!({ "task_id": "t4" })))
+        let Handled::Call { call: parsed, .. } =
+            handle(&call("cancel_task", json!({ "task_id": "t4" })))
         else {
             panic!()
         };
-        assert_eq!(call, Ok(ToolCall::Cancel(TaskId(4))));
+        assert_eq!(parsed, Ok(ToolCall::Cancel(TaskId(4))));
+
+        let Handled::Call { call: parsed, .. } =
+            handle(&call("get_result", json!({ "task_id": "t9" })))
+        else {
+            panic!()
+        };
+        assert_eq!(parsed, Ok(ToolCall::Result(TaskId(9))));
+
+        let Handled::Call { call: parsed, .. } = handle(&call(
+            "send_message",
+            json!({ "recipient": "s2", "topic": "contrato", "text": "ok", "references": ["a.rs"] }),
+        )) else {
+            panic!()
+        };
+        assert_eq!(
+            parsed,
+            Ok(ToolCall::SendMessage {
+                recipient: SessionKey(2),
+                topic: "contrato".into(),
+                body: "ok".into(),
+                references: vec!["a.rs".into()],
+            })
+        );
+
+        let Handled::Call { call: parsed, .. } = handle(&call(
+            "submit_result",
+            json!({ "attempt_id": "a5", "accepted": true, "summary": "concluido", "files": ["src/x.rs"] }),
+        )) else {
+            panic!()
+        };
+        assert_eq!(
+            parsed,
+            Ok(ToolCall::SubmitResult {
+                attempt: AttemptId(5),
+                accepted: true,
+                summary: "concluido".into(),
+                tests: vec![],
+                files: vec!["src/x.rs".into()],
+                pending: vec![],
+            })
+        );
     }
 
     #[test]
