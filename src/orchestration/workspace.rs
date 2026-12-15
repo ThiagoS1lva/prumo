@@ -200,6 +200,42 @@ pub fn create_worktree(repo: &Path, base_rev: &str, dest: &Path) -> Result<PathB
     Ok(dest.canonicalize()?)
 }
 
+/// Remove uma worktree criada pelo Prumo (tarefa ou candidata) e poda o registro dela no
+/// repositório de origem. Worktree órfã (repositório apagado, `.git` quebrado) só tem a pasta
+/// apagada. Nunca é chamada sobre a pasta do projeto: quem chama confere que o caminho está
+/// dentro da pasta de dados do Prumo.
+pub fn remove_worktree(worktree: &Path) -> Result<()> {
+    let _guard = GIT_COMMON_LOCK
+        .lock()
+        .map_err(|_| anyhow::anyhow!("lock git envenenado"))?;
+    let common = run_git(
+        worktree,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .ok()
+    .map(|s| PathBuf::from(s.trim()));
+    let repo_root = common
+        .as_deref()
+        .filter(|c| c.file_name().is_some_and(|n| n == ".git"))
+        .and_then(Path::parent)
+        .filter(|root| root.canonicalize().ok() != worktree.canonicalize().ok());
+    if let Some(root) = repo_root {
+        let wt = worktree.to_string_lossy().to_string();
+        if run_git(root, &["worktree", "remove", "--force", &wt]).is_ok() {
+            let _ = run_git(root, &["worktree", "prune"]);
+            return Ok(());
+        }
+    }
+    if worktree.exists() {
+        std::fs::remove_dir_all(worktree)
+            .with_context(|| format!("não foi possível apagar {}", worktree.display()))?;
+    }
+    if let Some(root) = repo_root {
+        let _ = run_git(root, &["worktree", "prune"]);
+    }
+    Ok(())
+}
+
 /// Coleta o diff real da worktree e valida que todos os arquivos alterados/criados/excluídos
 /// respeitam o escopo reservado.
 pub fn collect_changeset(
@@ -358,6 +394,34 @@ mod tests {
         git(&["add", "."]);
         git(&["commit", "-q", "-m", "base"]);
         dir
+    }
+
+    #[test]
+    fn remover_worktree_apaga_a_pasta_e_o_registro_no_repositorio() {
+        let repo = init_temp_repo("wt-rm");
+        let base = inspect_base(&repo).unwrap();
+        let dest = repo
+            .parent()
+            .unwrap()
+            .join(format!("wt-rm-{}", uuid::Uuid::new_v4()));
+        let wt = create_worktree(&base.repo_root, &base.base_rev, &dest).unwrap();
+        std::fs::write(wt.join("novo.txt"), "sujo").unwrap();
+        remove_worktree(&wt).unwrap();
+        assert!(!wt.exists());
+        let list = run_git(&repo, &["worktree", "list", "--porcelain"]).unwrap();
+        assert_eq!(list.matches("worktree ").count(), 1, "{list}");
+        assert!(repo.join("src/base.txt").exists(), "repositório intacto");
+
+        // Órfã (sem repositório válido): só a pasta sai.
+        let orfa = repo
+            .parent()
+            .unwrap()
+            .join(format!("wt-orfa-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&orfa).unwrap();
+        std::fs::write(orfa.join(".git"), "gitdir: C:/nao/existe").unwrap();
+        remove_worktree(&orfa).unwrap();
+        assert!(!orfa.exists());
+        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]

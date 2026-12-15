@@ -231,30 +231,31 @@ impl<F: SessionFactory> Driver<F> {
             .map(|(tid, _)| *tid)
     }
 
-    /// Prepara uma worktree isolada para sessões filhas quando `base_snapshot` está ativo.
+    /// Prepara uma worktree isolada para sessões filhas quando `base_snapshot` está ativo. Se a
+    /// worktree não puder ser criada, a sessão não abre: rodar o executor direto na pasta do
+    /// projeto furaria o isolamento sem aviso.
     pub(super) fn prepare_session_cwd(
         &mut self,
         session: SessionKey,
-        fallback: &std::path::Path,
-    ) -> PathBuf {
+        project: &std::path::Path,
+    ) -> anyhow::Result<PathBuf> {
         if session == self.root() {
-            return fallback.to_path_buf();
+            return Ok(project.to_path_buf());
         }
         let Some(base) = &self.base_snapshot else {
-            return fallback.to_path_buf();
+            return Ok(project.to_path_buf());
         };
         let dest = crate::config::data_dir()
             .unwrap_or_else(std::env::temp_dir)
             .join("orchestration")
             .join("worktrees")
             .join(format!("{}-s{}", uuid::Uuid::new_v4(), session.0));
-        match super::workspace::create_worktree(&base.repo_root, &base.base_rev, &dest) {
-            Ok(wt) => {
-                self.task_worktrees.insert(session, wt.clone());
-                wt
-            }
-            Err(_) => fallback.to_path_buf(),
-        }
+        let wt = super::workspace::create_worktree(&base.repo_root, &base.base_rev, &dest)
+            .map_err(|e| {
+                anyhow::anyhow!("worktree isolada da tarefa não pôde ser criada: {e:#}")
+            })?;
+        self.task_worktrees.insert(session, wt.clone());
+        Ok(wt)
     }
 
     /// Projeção somente-leitura para a UI (faixa e painel lateral).

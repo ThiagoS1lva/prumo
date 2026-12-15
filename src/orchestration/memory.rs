@@ -37,9 +37,13 @@ pub struct MemoryLookup {
 }
 
 /// Prévia de limpeza de dados/artefatos gerados pelo Prumo (preserva arquivos do usuário).
+/// Só entram bancos de execuções e worktrees/candidatas que nenhuma execução aberta usa;
+/// `teams.json`, `links.json`, `memory.sqlite` e arquivos desconhecidos nunca entram.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CleanupPreview {
     pub files: Vec<PathBuf>,
+    /// Worktrees de tarefa (`worktrees/`) e candidatas (`candidates/`) órfãs.
+    pub worktrees: Vec<PathBuf>,
     pub total_bytes: u64,
 }
 
@@ -204,45 +208,188 @@ impl MemoryStore {
     }
 }
 
+/// Sufixos dos arquivos auxiliares do SQLite ao lado de um banco.
+const SQLITE_SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+/// Banco de execução (`<id>.sqlite`) a que o arquivo pertence: o próprio banco ou um auxiliar
+/// dele. `memory.sqlite` e qualquer outro arquivo dão `None`.
+fn run_database_of(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    let base = SQLITE_SIDECARS
+        .iter()
+        .find_map(|s| name.strip_suffix(s))
+        .unwrap_or(name);
+    let stem = base.strip_suffix(".sqlite")?;
+    if stem.is_empty() || stem.eq_ignore_ascii_case("memory") {
+        return None;
+    }
+    Some(path.with_file_name(base))
+}
+
+fn canonical_set(paths: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+    paths
+        .iter()
+        .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()))
+        .collect()
+}
+
+fn is_in_use(path: &Path, in_use: &BTreeSet<PathBuf>) -> bool {
+    let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    in_use.contains(&canon)
+}
+
 /// Prévia de limpeza dos artefatos locais do Prumo dentro da pasta de dados da orquestração.
-pub fn preview_cleanup(prumo_orch_dir: &Path) -> Result<CleanupPreview> {
+/// `in_use` traz os bancos, worktrees e candidatas das execuções abertas, que ficam de fora.
+pub fn preview_cleanup(
+    prumo_orch_dir: &Path,
+    in_use: &BTreeSet<PathBuf>,
+) -> Result<CleanupPreview> {
+    let in_use = canonical_set(in_use);
     let mut files = Vec::new();
+    let mut worktrees = Vec::new();
     let mut total_bytes = 0u64;
     if prumo_orch_dir.is_dir() {
         for entry in std::fs::read_dir(prumo_orch_dir)? {
             let entry = entry?;
             let path = entry.path();
-            if path.is_file() {
-                total_bytes += entry.metadata()?.len();
-                files.push(path);
+            if !path.is_file() {
+                continue;
+            }
+            let Some(db) = run_database_of(&path) else {
+                continue;
+            };
+            if is_in_use(&db, &in_use) {
+                continue;
+            }
+            total_bytes += entry.metadata()?.len();
+            files.push(path);
+        }
+        for sub in ["worktrees", "candidates"] {
+            let Ok(entries) = std::fs::read_dir(prumo_orch_dir.join(sub)) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() && !is_in_use(&path, &in_use) {
+                    worktrees.push(path);
+                }
             }
         }
     }
     files.sort();
-    Ok(CleanupPreview { files, total_bytes })
+    worktrees.sort();
+    Ok(CleanupPreview {
+        files,
+        worktrees,
+        total_bytes,
+    })
 }
 
-/// Remove apenas os arquivos listados na prévia confirmada dentro da pasta do Prumo.
-pub fn confirm_cleanup(prumo_orch_dir: &Path, preview: &CleanupPreview) -> Result<usize> {
+/// Remove só o que a prévia confirmada listou, dentro da pasta do Prumo, pulando o que passou a
+/// ser usado por uma execução aberta depois da prévia. Continua nos itens seguintes quando um
+/// falha e devolve o erro com o que não saiu.
+pub fn confirm_cleanup(
+    prumo_orch_dir: &Path,
+    preview: &CleanupPreview,
+    in_use: &BTreeSet<PathBuf>,
+) -> Result<usize> {
     let root = prumo_orch_dir.canonicalize()?;
+    let in_use = canonical_set(in_use);
     let mut removed = 0;
+    let mut failed = Vec::new();
+    let inside = |p: &Path| -> Result<PathBuf> {
+        let canon = p.canonicalize()?;
+        ensure!(
+            canon.starts_with(&root) && canon != root,
+            "recusado: {} fora da pasta de artefatos do Prumo",
+            p.display()
+        );
+        Ok(canon)
+    };
     for file in &preview.files {
-        if file.exists() {
-            let canon = file.canonicalize()?;
-            ensure!(
-                canon.starts_with(&root),
-                "recusado: arquivo fora da pasta de artefatos do Prumo"
-            );
-            std::fs::remove_file(&canon)?;
-            removed += 1;
+        if !file.exists() || run_database_of(file).is_none_or(|db| is_in_use(&db, &in_use)) {
+            continue;
+        }
+        match inside(file).and_then(|c| Ok(std::fs::remove_file(c)?)) {
+            Ok(()) => removed += 1,
+            Err(e) => failed.push(format!("{}: {e:#}", file.display())),
         }
     }
+    for wt in &preview.worktrees {
+        if !wt.exists() || is_in_use(wt, &in_use) {
+            continue;
+        }
+        match inside(wt).and_then(|c| super::workspace::remove_worktree(&c)) {
+            Ok(()) => removed += 1,
+            Err(e) => failed.push(format!("{}: {e:#}", wt.display())),
+        }
+    }
+    ensure!(
+        failed.is_empty(),
+        "{removed} itens removidos; falharam: {}",
+        failed.join("; ")
+    );
     Ok(removed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limpeza_preserva_configuracao_e_execucoes_abertas_e_lista_worktrees_orfas() {
+        let dir = std::env::temp_dir().join(format!("prumo-limpeza-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("worktrees/aberta-s3")).unwrap();
+        std::fs::create_dir_all(dir.join("worktrees/orfa-s4")).unwrap();
+        std::fs::create_dir_all(dir.join("candidates/velha")).unwrap();
+        for f in [
+            "teams.json",
+            "links.json",
+            "teams.json.tmp",
+            "memory.sqlite",
+            "memory.sqlite-wal",
+            "aberta.sqlite",
+            "aberta.sqlite-wal",
+            "antiga.sqlite",
+            "antiga.sqlite-shm",
+            "notas.txt",
+        ] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let in_use: BTreeSet<PathBuf> =
+            [dir.join("aberta.sqlite"), dir.join("worktrees/aberta-s3")]
+                .into_iter()
+                .collect();
+
+        let prev = preview_cleanup(&dir, &in_use).unwrap();
+        let names: Vec<String> = prev
+            .files
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["antiga.sqlite", "antiga.sqlite-shm"]);
+        assert_eq!(
+            prev.worktrees,
+            vec![dir.join("candidates/velha"), dir.join("worktrees/orfa-s4")]
+        );
+
+        assert_eq!(confirm_cleanup(&dir, &prev, &in_use).unwrap(), 4);
+        for kept in [
+            "teams.json",
+            "links.json",
+            "memory.sqlite",
+            "memory.sqlite-wal",
+            "aberta.sqlite",
+            "aberta.sqlite-wal",
+            "notas.txt",
+            "worktrees/aberta-s3",
+        ] {
+            assert!(dir.join(kept).exists(), "{kept} não pode sair");
+        }
+        assert!(!dir.join("antiga.sqlite").exists());
+        assert!(!dir.join("worktrees/orfa-s4").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn memoria_isola_projetos_de_mesmo_nome_e_bloqueia_obsoleta() {

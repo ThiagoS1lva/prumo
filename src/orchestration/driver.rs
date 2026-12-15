@@ -575,7 +575,13 @@ impl<F: SessionFactory> Driver<F> {
                 provider,
                 cwd,
             } => {
-                let effective_cwd = self.prepare_session_cwd(session, &cwd);
+                let effective_cwd = match self.prepare_session_cwd(session, &cwd) {
+                    Ok(dir) => dir,
+                    Err(e) => {
+                        self.open_errors.insert(session, format!("{e:#}"));
+                        return false;
+                    }
+                };
                 let (role_model, role_effort) = self.role_overrides_for_session(session);
                 match self.factory.open_with_overrides(
                     provider,

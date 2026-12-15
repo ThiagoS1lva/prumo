@@ -188,7 +188,7 @@ impl PrumoApp {
                 .clicked()
                 && let Some(dir) = crate::config::data_dir().map(|d| d.join("orchestration"))
             {
-                match memory::preview_cleanup(&dir) {
+                match memory::preview_cleanup(&dir, &self.orchestration_paths_in_use()) {
                     Ok(prev) => {
                         self.orch.memory_ui.cleanup_preview = Some(prev);
                         self.orch.memory_ui.notice = None;
@@ -199,10 +199,12 @@ impl PrumoApp {
             if let Some(prev) = self.orch.memory_ui.cleanup_preview.clone() {
                 ui.label(
                     egui::RichText::new(format!(
-                        "{} {} ({} B)",
+                        "{} {} ({} B) · {} {}",
                         prev.files.len(),
-                        lang.t("arquivos do Prumo", "Prumo files"),
-                        prev.total_bytes
+                        lang.t("execuções salvas", "saved run files"),
+                        prev.total_bytes,
+                        prev.worktrees.len(),
+                        lang.t("worktrees órfãs", "orphan worktrees"),
                     ))
                     .size(11.0)
                     .color(crate::ui::style::AMBER),
@@ -212,12 +214,12 @@ impl PrumoApp {
                     .clicked()
                     && let Some(dir) = crate::config::data_dir().map(|d| d.join("orchestration"))
                 {
-                    match memory::confirm_cleanup(&dir, &prev) {
+                    match memory::confirm_cleanup(&dir, &prev, &self.orchestration_paths_in_use()) {
                         Ok(n) => {
                             self.orch.memory_ui.cleanup_preview = None;
                             self.orch.memory_ui.notice = Some(format!(
                                 "{n} {}",
-                                lang.t("arquivos removidos.", "files removed.")
+                                lang.t("itens removidos.", "items removed.")
                             ));
                             self.orch.saved_runs = crate::orchestration::store::list_saved_runs();
                         }
@@ -313,5 +315,26 @@ impl PrumoApp {
                 );
             }
         }
+    }
+}
+
+impl PrumoApp {
+    /// Bancos, worktrees de tarefa e candidatas das execuções abertas: a limpeza nunca os toca.
+    pub(crate) fn orchestration_paths_in_use(
+        &self,
+    ) -> std::collections::BTreeSet<std::path::PathBuf> {
+        let mut out = std::collections::BTreeSet::new();
+        for run in self.orch.live.values() {
+            if let Some(db) = &run.db_path {
+                out.insert(db.clone());
+            }
+            out.extend(run.driver.task_worktrees().values().cloned());
+        }
+        for ds in self.orch.delivery.values() {
+            if let Some(cand) = &ds.candidate {
+                out.insert(cand.worktree.clone());
+            }
+        }
+        out
     }
 }
