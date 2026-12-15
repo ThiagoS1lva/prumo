@@ -132,12 +132,32 @@ impl PrumoApp {
                         .or_default();
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
+                        use super::LaunchSourceKind;
+                        for (kind, label) in [
+                            (LaunchSourceKind::Objective, lang.t("Objetivo", "Objective")),
+                            (LaunchSourceKind::Issue, "Issue #"),
+                            (LaunchSourceKind::PullRequest, "PR #"),
+                        ] {
+                            if ui.selectable_label(draft.kind == kind, label).clicked() {
+                                draft.kind = kind;
+                            }
+                        }
+                        if draft.kind != LaunchSourceKind::Objective {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut draft.number)
+                                    .desired_width(60.0)
+                                    .hint_text("123"),
+                            );
+                        }
+                    });
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
                         ui.add(
-                            egui::TextEdit::singleline(draft)
+                            egui::TextEdit::singleline(&mut draft.text)
                                 .desired_width((ui.available_width() - 140.0).max(120.0))
                                 .hint_text(lang.t(
-                                    "Objetivo, issue ou PR para a equipe...",
-                                    "Objective, issue, or PR for the team...",
+                                    "Objetivo, resumo da issue ou PR para a equipe...",
+                                    "Objective, issue or PR summary for the team...",
                                 )),
                         );
                         if ui
@@ -148,7 +168,7 @@ impl PrumoApp {
                             )
                             .clicked()
                         {
-                            launch = Some((team_id, draft.clone()));
+                            launch = Some((team_id, draft.text.clone()));
                         }
                     });
                     if let Some(err) = &self.orch.last_error {

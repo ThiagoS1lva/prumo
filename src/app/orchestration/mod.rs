@@ -118,6 +118,23 @@ pub(crate) struct LiveRun {
     pub notice: Option<String>,
 }
 
+/// Tipo de origem escolhido no lançador antes de iniciar a orquestração.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum LaunchSourceKind {
+    #[default]
+    Objective,
+    Issue,
+    PullRequest,
+}
+
+/// Rascunho de entrada no lançador acima do compositor.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LaunchDraft {
+    pub kind: LaunchSourceKind,
+    pub number: String,
+    pub text: String,
+}
+
 /// Escolhas explícitas do usuário para reconciliar tarefas/entregas incertas antes de retomar.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RecoveryChoices {
@@ -137,8 +154,8 @@ pub(crate) struct OrchController {
     pub ui_state: HashMap<String, OrchUiState>,
     /// Conversas armadas no compositor: `chat_id -> team_id`.
     pub armed: HashMap<String, String>,
-    /// Rascunho do objetivo por conversa quando armado.
-    pub draft_objective: HashMap<String, String>,
+    /// Rascunho da origem (objetivo, issue ou PR) por conversa quando armado.
+    pub draft_objective: HashMap<String, LaunchDraft>,
     pub pending: Vec<UiCommand>,
     pub memory: Option<MemoryStore>,
     pub metrics: MetricsLedger,

@@ -6,11 +6,50 @@ use eframe::egui;
 
 use crate::i18n::Language;
 use crate::orchestration::domain::SessionKey;
+use crate::orchestration::github_flow::{
+    CiVerdict, CliGitHubService, DraftPr, PublishApproval, PublishPreview, Publisher,
+};
 use crate::orchestration::workspace::{
     self, BaseSnapshot, CandidateBuild, ReviewVerdict, TaskChangeset,
 };
 
 use crate::app::PrumoApp;
+
+/// Estado de publicação GitHub (prévia local, aprovações separadas e CI pelo SHA exato).
+#[derive(Debug, Clone)]
+pub(crate) struct PublishUiState {
+    pub remote: String,
+    pub branch: String,
+    pub base_branch: String,
+    pub commit_message: String,
+    pub pr_title: String,
+    pub pr_body: String,
+    pub issue_ref: Option<u64>,
+    pub committed_sha: Option<String>,
+    pub pushed: bool,
+    pub pr: Option<DraftPr>,
+    pub ci: Option<CiVerdict>,
+    pub notice: Option<String>,
+}
+
+impl Default for PublishUiState {
+    fn default() -> Self {
+        Self {
+            remote: "origin".into(),
+            branch: "orquestracao/entrega".into(),
+            base_branch: "main".into(),
+            commit_message: "feat: entrega de orquestracao".into(),
+            pr_title: "Entrega de orquestração".into(),
+            pr_body: String::new(),
+            issue_ref: None,
+            committed_sha: None,
+            pushed: false,
+            pr: None,
+            ci: None,
+            notice: None,
+        }
+    }
+}
 
 /// Estado de workspace, candidata e revisão independente por execução na UI.
 #[derive(Debug, Clone, Default)]
@@ -23,6 +62,7 @@ pub(crate) struct DeliveryState {
     pub review_evidence: String,
     pub review_tests_ok: bool,
     pub workspace_notice: Option<String>,
+    pub publish: PublishUiState,
 }
 
 impl PrumoApp {
@@ -193,6 +233,187 @@ impl PrumoApp {
 
         if validate_review_clicked {
             self.validate_run_review(chat_id, lang);
+        }
+
+        self.delivery_github_section(ui, chat_id, &base, lang);
+    }
+
+    fn delivery_github_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        chat_id: &str,
+        base: &BaseSnapshot,
+        lang: Language,
+    ) {
+        ui.add_space(6.0);
+        ui.separator();
+        ui.label(
+            egui::RichText::new(lang.t(
+                "Publicação GitHub (aprovações separadas)",
+                "GitHub publishing (separate approvals)",
+            ))
+            .size(12.0)
+            .strong()
+            .color(crate::ui::style::PRUMO),
+        );
+
+        let mut action: Option<u8> = None;
+        let ds = self.orch.delivery.entry(chat_id.to_string()).or_default();
+        let cand_hash = ds
+            .candidate
+            .as_ref()
+            .map(|c| c.content_hash.clone())
+            .unwrap_or_else(|| base.base_rev.clone());
+        let target_dir = ds
+            .candidate
+            .as_ref()
+            .map(|c| c.worktree.clone())
+            .unwrap_or_else(|| base.repo_root.clone());
+
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Branch:").size(11.0));
+            ui.add(egui::TextEdit::singleline(&mut ds.publish.branch).desired_width(130.0));
+            ui.label(egui::RichText::new("Base:").size(11.0));
+            ui.add(egui::TextEdit::singleline(&mut ds.publish.base_branch).desired_width(70.0));
+        });
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Commit:").size(11.0));
+            ui.add(egui::TextEdit::singleline(&mut ds.publish.commit_message).desired_width(210.0));
+        });
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("PR:").size(11.0));
+            ui.add(egui::TextEdit::singleline(&mut ds.publish.pr_title).desired_width(210.0));
+        });
+
+        let has_commit = ds.publish.committed_sha.is_some();
+        let has_push = ds.publish.pushed;
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .small_button(lang.t("1. Aprovar Commit", "1. Approve Commit"))
+                .clicked()
+            {
+                action = Some(1);
+            }
+            if ui
+                .add_enabled(
+                    has_commit,
+                    egui::Button::new(lang.t("2. Aprovar Push", "2. Approve Push")).small(),
+                )
+                .clicked()
+            {
+                action = Some(2);
+            }
+            if ui
+                .add_enabled(
+                    has_push,
+                    egui::Button::new(lang.t("3. Aprovar PR rascunho", "3. Approve Draft PR"))
+                        .small(),
+                )
+                .clicked()
+            {
+                action = Some(3);
+            }
+            if ui
+                .add_enabled(
+                    has_commit,
+                    egui::Button::new(lang.t("CI (SHA exato)", "CI (exact SHA)")).small(),
+                )
+                .clicked()
+            {
+                action = Some(4);
+            }
+        });
+
+        if let Some(sha) = &ds.publish.committed_sha {
+            ui.label(
+                egui::RichText::new(format!("Commit: {}", &sha[..sha.len().min(10)]))
+                    .size(11.0)
+                    .color(crate::ui::style::TEXT_MUTED),
+            );
+        }
+        if let Some(pr) = &ds.publish.pr {
+            ui.label(
+                egui::RichText::new(format!("PR #{}: {}", pr.number, pr.url))
+                    .size(11.0)
+                    .color(crate::ui::style::GREEN),
+            );
+        }
+        if let Some(ci) = &ds.publish.ci {
+            let ci_txt = match ci {
+                CiVerdict::Pending => lang.t("CI: pendente", "CI: pending").to_string(),
+                CiVerdict::Passed { commit_sha } => {
+                    format!("CI: OK ({})", &commit_sha[..commit_sha.len().min(8)])
+                }
+                CiVerdict::Failed {
+                    commit_sha,
+                    summary,
+                } => format!(
+                    "CI: FALHOU ({}): {summary}",
+                    &commit_sha[..commit_sha.len().min(8)]
+                ),
+            };
+            ui.label(egui::RichText::new(ci_txt).size(11.0));
+        }
+        if let Some(notice) = &ds.publish.notice {
+            ui.label(
+                egui::RichText::new(notice)
+                    .size(11.0)
+                    .color(crate::ui::style::TEXT_SECONDARY),
+            );
+        }
+
+        let Some(step) = action else {
+            return;
+        };
+        let preview = PublishPreview {
+            remote: ds.publish.remote.clone(),
+            branch: ds.publish.branch.clone(),
+            base_branch: ds.publish.base_branch.clone(),
+            candidate_hash: cand_hash,
+            commit_message: ds.publish.commit_message.clone(),
+            pr_title: ds.publish.pr_title.clone(),
+            pr_body: ds.publish.pr_body.clone(),
+            issue_ref: ds.publish.issue_ref,
+        };
+        let approval = PublishApproval::for_preview(&preview);
+        let mut publisher = Publisher::new(CliGitHubService {
+            worktree: target_dir,
+        });
+        publisher.committed_sha = ds.publish.committed_sha.clone();
+        publisher.pushed = ds.publish.pushed;
+        publisher.pr = ds.publish.pr.clone();
+
+        match step {
+            1 => match publisher.approve_commit(&preview, &approval) {
+                Ok(sha) => {
+                    ds.publish.committed_sha = Some(sha);
+                    ds.publish.pushed = false;
+                    ds.publish.notice = Some("Commit aprovado concluído.".into());
+                }
+                Err(e) => ds.publish.notice = Some(format!("{e:#}")),
+            },
+            2 => match publisher.approve_push(&preview, &approval) {
+                Ok(()) => {
+                    ds.publish.pushed = true;
+                    ds.publish.notice = Some("Push aprovado concluído.".into());
+                }
+                Err(e) => ds.publish.notice = Some(format!("{e:#}")),
+            },
+            3 => match publisher.approve_draft_pr(&preview, &approval) {
+                Ok(pr) => {
+                    ds.publish.pr = Some(pr);
+                    ds.publish.notice = Some("PR em rascunho pronto.".into());
+                }
+                Err(e) => ds.publish.notice = Some(format!("{e:#}")),
+            },
+            4 => match publisher.check_ci(&preview) {
+                Ok(verdict) => {
+                    ds.publish.ci = Some(verdict);
+                    ds.publish.notice = None;
+                }
+                Err(e) => ds.publish.notice = Some(format!("{e:#}")),
+            },
+            _ => {}
         }
     }
 

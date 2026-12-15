@@ -108,7 +108,53 @@ impl PrumoApp {
                         }
                     }
                 }
-                driver.send_user(objective);
+                let draft = self
+                    .orch
+                    .draft_objective
+                    .get(chat_id)
+                    .cloned()
+                    .unwrap_or_default();
+                let source = match draft.kind {
+                    super::LaunchSourceKind::Objective => {
+                        crate::orchestration::github_flow::RunSource::Objective(
+                            objective.to_string(),
+                        )
+                    }
+                    super::LaunchSourceKind::Issue => {
+                        let num = draft.number.trim().parse::<u64>().unwrap_or(0);
+                        let ds = self.orch.delivery.entry(chat_id.to_string()).or_default();
+                        ds.publish.issue_ref = (num > 0).then_some(num);
+                        crate::orchestration::github_flow::RunSource::Issue {
+                            repo: "local".into(),
+                            number: num,
+                            title: objective.to_string(),
+                            body: String::new(),
+                            revision: driver
+                                .base_snapshot()
+                                .map(|b| b.base_rev.clone())
+                                .unwrap_or_else(|| "HEAD".into()),
+                            read_at_ms: 0,
+                        }
+                    }
+                    super::LaunchSourceKind::PullRequest => {
+                        let num = draft.number.trim().parse::<u64>().unwrap_or(0);
+                        crate::orchestration::github_flow::RunSource::PullRequest {
+                            repo: "local".into(),
+                            number: num,
+                            title: objective.to_string(),
+                            body: String::new(),
+                            head_branch: "pr".into(),
+                            base_branch: "main".into(),
+                            revision: driver
+                                .base_snapshot()
+                                .map(|b| b.base_rev.clone())
+                                .unwrap_or_else(|| "HEAD".into()),
+                            read_at_ms: 0,
+                        }
+                    }
+                };
+                let initial_prompt = crate::orchestration::github_flow::untrusted_context(&source);
+                driver.send_user(&initial_prompt);
                 let view = driver.view(chat_id, &frozen.team_name, root_provider, Vec::new());
                 self.orch.views.insert(chat_id.to_string(), view);
                 self.orch.live.insert(
