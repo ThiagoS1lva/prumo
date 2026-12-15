@@ -21,6 +21,7 @@ use crate::ui::style;
 pub struct DraftRole {
     pub id: String,
     pub name: String,
+    pub instructions: String,
     pub preferred: Option<Provider>,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -67,6 +68,7 @@ pub struct TeamEditorState {
     pub draft_max_depth: u8,
     pub draft_roles: Vec<DraftRole>,
     pub new_role_name: String,
+    pub new_role_instructions: String,
     pub new_role_target: Option<Provider>,
     pub new_role_model: Option<String>,
     pub new_role_effort: Option<String>,
@@ -204,12 +206,14 @@ pub fn teams_editor(
                                 .map(|r| DraftRole {
                                     id: r.id.clone(),
                                     name: r.name.clone(),
+                                    instructions: r.instructions.clone(),
                                     preferred: r.preferred,
                                     model: r.preferred_model.clone(),
                                     effort: r.preferred_effort.clone(),
                                 })
                                 .collect();
                             state.new_role_name.clear();
+                            state.new_role_instructions.clear();
                             state.new_role_target = Some(Provider::Codex);
                             state.new_role_model = None;
                             state.new_role_effort = None;
@@ -439,6 +443,11 @@ fn show_edit_form(
             catalog,
             lang,
         );
+        ui.add(
+            egui::TextEdit::singleline(&mut role.instructions)
+                .desired_width(ui.available_width().max(120.0))
+                .hint_text(lang.t("Instruções deste papel...", "Role instructions...")),
+        );
         ui.add_space(4.0);
     }
     if let Some(idx) = remove_idx {
@@ -470,11 +479,13 @@ fn show_edit_form(
             state.draft_roles.push(DraftRole {
                 id,
                 name,
+                instructions: state.new_role_instructions.trim().to_string(),
                 preferred: state.new_role_target,
                 model: state.new_role_model.take(),
                 effort: state.new_role_effort.take(),
             });
             state.new_role_name.clear();
+            state.new_role_instructions.clear();
         }
     });
     if state.new_role_target != prev_new_target {
@@ -489,6 +500,14 @@ fn show_edit_form(
         &mut state.new_role_effort,
         catalog,
         lang,
+    );
+    ui.add(
+        egui::TextEdit::singleline(&mut state.new_role_instructions)
+            .desired_width(ui.available_width().max(120.0))
+            .hint_text(lang.t(
+                "Instruções do novo papel (opcional)...",
+                "New role instructions (optional)...",
+            )),
     );
 
     ui.add_space(6.0);
@@ -603,9 +622,7 @@ pub fn apply_team_actions(
                                 RoleSpec {
                                     id: draft.id,
                                     name: draft.name,
-                                    instructions: existing
-                                        .map(|r| r.instructions.clone())
-                                        .unwrap_or_default(),
+                                    instructions: draft.instructions.trim().to_string(),
                                     preferred: draft.preferred,
                                     preferred_model: draft.model,
                                     preferred_effort: draft.effort,
@@ -670,6 +687,7 @@ mod tests {
                 draft_roles: vec![DraftRole {
                     id: "implementacao".into(),
                     name: "Implementação".into(),
+                    instructions: "Focar em testes unitários.".into(),
                     preferred: Some(Provider::Codex),
                     model: Some("gpt-5.3-codex".into()),
                     effort: Some("high".into()),
@@ -715,6 +733,7 @@ mod tests {
                 roles: vec![DraftRole {
                     id: "implementacao".into(),
                     name: "Implementação".into(),
+                    instructions: "Focar em testes unitários.".into(),
                     preferred: Some(Provider::Codex),
                     model: Some("gpt-5.3-codex".into()),
                     effort: Some("high".into()),
@@ -729,5 +748,6 @@ mod tests {
         let role = &reloaded.get("desenvolvimento").unwrap().roles[0];
         assert_eq!(role.preferred_model.as_deref(), Some("gpt-5.3-codex"));
         assert_eq!(role.preferred_effort.as_deref(), Some("high"));
+        assert_eq!(role.instructions, "Focar em testes unitários.");
     }
 }

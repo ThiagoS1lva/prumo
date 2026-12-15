@@ -498,13 +498,8 @@ pub fn thread_row(ui: &mut Ui, thread: &Thread, style: RowStyle, now: DateTime<U
     } else {
         Color32::from_gray(214)
     };
-    let title = truncated(
-        ui,
-        &thread.title,
-        font,
-        title_color,
-        title_right - title_left,
-    );
+    let clean_title = crate::orchestration::teams::strip_coordinator_kickoff(&thread.title);
+    let title = truncated(ui, clean_title, font, title_color, title_right - title_left);
     ui.painter().galley(
         pos2(title_left, rect.center().y - title.size().y / 2.0),
         title,

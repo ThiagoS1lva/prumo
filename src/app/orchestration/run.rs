@@ -185,6 +185,7 @@ impl PrumoApp {
                     chat.send(
                         Outgoing {
                             text: initial_prompt.clone(),
+                            display_text: Some(objective.to_string()),
                             ..Default::default()
                         },
                         ctx,

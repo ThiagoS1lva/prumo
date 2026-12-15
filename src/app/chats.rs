@@ -146,6 +146,7 @@ impl PrumoApp {
             chat.send(
                 Outgoing {
                     text,
+                    display_text: None,
                     images,
                     skill,
                 },

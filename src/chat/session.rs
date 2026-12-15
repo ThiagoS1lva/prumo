@@ -58,6 +58,9 @@ impl Quote {
 #[derive(Debug, Clone, Default)]
 pub struct Outgoing {
     pub text: String,
+    /// Texto alternativo exibido no balão do usuário (quando `text` carrega instruções internas
+    /// da orquestração que não devem poluir a transcrição).
+    pub display_text: Option<String>,
     pub images: Vec<Attachment>,
     pub skill: Option<SkillInvocation>,
 }
@@ -319,6 +322,10 @@ impl ChatSession {
     pub fn send(&mut self, msg: Outgoing, ctx: &egui::Context) {
         let msg = Outgoing {
             text: msg.text.trim().to_string(),
+            display_text: msg
+                .display_text
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
             images: msg.images,
             skill: msg.skill,
         };
@@ -394,7 +401,8 @@ impl ChatSession {
     fn accept_send(&mut self, msg: Outgoing) {
         // Daqui em diante a sessão já existe: reabrir retoma a conversa.
         self.is_new = false;
-        self.backend.push_user_message(msg.text, msg.images);
+        let visible = msg.display_text.unwrap_or(msg.text);
+        self.backend.push_user_message(visible, msg.images);
         self.running = true;
         self.last_activity = Instant::now();
     }
@@ -461,6 +469,7 @@ impl ChatSession {
             self.send(
                 Outgoing {
                     text,
+                    display_text: None,
                     images: Vec::new(),
                     skill: None,
                 },

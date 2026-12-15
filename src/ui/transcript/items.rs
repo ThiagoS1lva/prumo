@@ -179,6 +179,7 @@ pub(super) fn item_ui(
 ) {
     match item {
         Item::User { text, images } => {
+            let text = crate::orchestration::teams::strip_coordinator_kickoff(text);
             // Cartão à direita, com até 88% da coluna e a largura do texto quando é curto.
             let area = ui.available_rect_before_wrap();
             let width = user_bubble_width(ui, text, !images.is_empty(), area.width());

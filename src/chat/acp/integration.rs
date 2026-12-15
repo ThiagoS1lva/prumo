@@ -530,6 +530,7 @@ fn opencode_chat_completo_novo_e_reaberto() {
         chat.send(
             Outgoing {
                 text: "pergunta".into(),
+                display_text: None,
                 images: vec![],
                 skill: None,
             },

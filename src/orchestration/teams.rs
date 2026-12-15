@@ -140,7 +140,7 @@ impl TeamTemplate {
                     id: "coordenacao".into(),
                     name: "Coordenação".into(),
                     instructions:
-                        "Definir contrato, dividir trabalho, ler resultados e decidir correções."
+                        "Definir o plano, dividir tarefas entre os papéis, revisar retornos e decidir correções."
                             .into(),
                     preferred: None,
                     preferred_model: None,
@@ -153,7 +153,9 @@ impl TeamTemplate {
                 RoleSpec {
                     id: "implementacao".into(),
                     name: "Implementação".into(),
-                    instructions: "Alterar a parte autorizada e executar os testes locais.".into(),
+                    instructions:
+                        "Implementar a parte autorizada seguindo os padrões do projeto e rodar testes locais."
+                            .into(),
                     preferred: Some(Provider::Codex),
                     preferred_model: None,
                     preferred_effort: None,
@@ -165,7 +167,9 @@ impl TeamTemplate {
                 RoleSpec {
                     id: "interface".into(),
                     name: "Interface".into(),
-                    instructions: "Seguir a maquete e validar os estados da interface.".into(),
+                    instructions:
+                        "Implementar e ajustar a interface seguindo o sistema visual e as convenções do projeto, validando os estados."
+                            .into(),
                     preferred: Some(Provider::Antigravity),
                     preferred_model: None,
                     preferred_effort: None,
@@ -177,7 +181,7 @@ impl TeamTemplate {
                 RoleSpec {
                     id: "testes".into(),
                     name: "Testes".into(),
-                    instructions: "Criar casos independentes a partir dos critérios.".into(),
+                    instructions: "Criar e executar casos independentes a partir dos critérios de aceite.".into(),
                     preferred: Some(Provider::Opencode),
                     preferred_model: None,
                     preferred_effort: None,
@@ -190,7 +194,8 @@ impl TeamTemplate {
                     id: "revisao".into(),
                     name: "Revisão".into(),
                     instructions:
-                        "Examinar a entrega combinada e registrar evidência por critério.".into(),
+                        "Examinar o resultado combinado em sessão independente e registrar evidência por critério."
+                            .into(),
                     preferred: Some(Provider::Claude),
                     preferred_model: None,
                     preferred_effort: None,
@@ -368,12 +373,31 @@ impl TeamRegistry {
     }
 }
 
+const ORCH_BLOCK_START: &str = "\n\n<prumo-orchestration>";
+
+/// Remove o bloco interno de instruções de orquestração ao renderizar a bolha do usuário ou o
+/// título de conversas recarregadas do histórico local do provider.
+pub fn strip_coordinator_kickoff(text: &str) -> &str {
+    if let Some((before, _)) = text.split_once(ORCH_BLOCK_START) {
+        return before.trim_end();
+    }
+    if text.starts_with("[Modo Orquestração do Prumo")
+        && let Some((_, after)) = text.split_once("\nPedido do usuário:\n")
+    {
+        return after.trim_start();
+    }
+    text
+}
+
 impl FrozenTeam {
-    /// Monta o prompt inicial do coordenador com papéis da equipe, destinos disponíveis e regras
-    /// da ponte MCP `prumo_orquestracao`, evitando que o coordenador edite arquivos diretamente em
-    /// vez de delegar aos executores da equipe.
+    /// Monta o prompt inicial do coordenador mantendo o pedido do usuário no topo (para títulos
+    /// limpos no histórico do CLI) e delimitando as instruções da equipe e da ponte MCP num bloco
+    /// `<prumo-orchestration>` oculto na interface do Prumo.
     pub fn coordinator_kickoff(&self, available: &[AgentInfo], user_request: &str) -> String {
         let mut lines = vec![
+            user_request.trim().to_string(),
+            String::new(),
+            "<prumo-orchestration>".into(),
             format!(
                 "[Modo Orquestração do Prumo · Equipe: {} (v{})]",
                 self.team_name, self.version
@@ -420,9 +444,7 @@ impl FrozenTeam {
             ));
         }
 
-        lines.push(String::new());
-        lines.push("Pedido do usuário:".into());
-        lines.push(user_request.to_string());
+        lines.push("</prumo-orchestration>".into());
         lines.join("\n")
     }
 }
@@ -432,7 +454,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prompt_inicial_do_coordenador_inclui_papeis_e_regra_de_delegacao() {
+    fn prompt_inicial_do_coordenador_inclui_papeis_e_e_ocultavel_na_ui() {
         let frozen = TeamTemplate::development().freeze(Path::new("."), &TeamLimits::default());
         let prompt = frozen.coordinator_kickoff(
             &[
@@ -447,10 +469,15 @@ mod tests {
             ],
             "Ativar modo claro no Prumo",
         );
+        assert!(prompt.starts_with("Ativar modo claro no Prumo"));
         assert!(prompt.contains("prumo_orquestracao"));
         assert!(prompt.contains("delegate_task"));
         assert!(prompt.contains("Implementação"));
-        assert!(prompt.contains("Ativar modo claro no Prumo"));
+        assert!(!prompt.contains("maquete"));
+        assert_eq!(
+            strip_coordinator_kickoff(&prompt),
+            "Ativar modo claro no Prumo"
+        );
     }
 
     #[test]
