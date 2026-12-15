@@ -4,7 +4,6 @@ use eframe::egui;
 
 use crate::model::Provider;
 use crate::orchestration::domain::AgentInfo;
-use crate::orchestration::memory::MemoryStore;
 use crate::ui::orchestration::{OrchTab, panel, strip};
 use crate::ui::orchestration_teams::{apply_team_actions, teams_editor};
 
@@ -237,34 +236,7 @@ impl PrumoApp {
                 }
             }
             OrchTab::Memory => {
-                if let Some(store) = &self.orch.memory {
-                    let project_id = MemoryStore::project_identity(&cwd);
-                    if let Ok(entries) = store.list_project(&project_id) {
-                        for entry in entries {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{} ({:?}): {}",
-                                        entry.id, entry.status, entry.rationale
-                                    ))
-                                    .size(11.5),
-                                );
-                                if entry.status
-                                    == crate::orchestration::memory::MemoryStatus::Proposed
-                                    && ui.small_button(lang.t("Aprovar", "Approve")).clicked()
-                                {
-                                    let _ = store.approve(&entry.id);
-                                }
-                                if entry.status
-                                    == crate::orchestration::memory::MemoryStatus::Approved
-                                    && ui.small_button(lang.t("Revogar", "Revoke")).clicked()
-                                {
-                                    let _ = store.revoke(&entry.id);
-                                }
-                            });
-                        }
-                    }
-                }
+                self.memory_tab_section(ui, &cwd, lang);
             }
             OrchTab::Delivery => {
                 // Reconciliação explícita de tarefas/entregas incertas em execução reaberta.
@@ -368,24 +340,7 @@ impl PrumoApp {
                     self.reopen_saved_run(&chat_id, &path, &ctx);
                 }
 
-                let totals = self.orch.metrics.totals_for_run(&chat_id);
-                if totals.attempts > 0 {
-                    let cost = totals
-                        .equivalent_cost_usd
-                        .map(|c| format!("US$ {c:.4}"))
-                        .unwrap_or_else(|| lang.t("ausente", "missing").into());
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{}: {} · tokens: {} · {}: {cost}",
-                            lang.t("Tentativas", "Attempts"),
-                            totals.attempts,
-                            totals.known_tokens,
-                            lang.t("custo equiv.", "equiv. cost"),
-                        ))
-                        .size(11.5)
-                        .color(crate::ui::style::TEXT_MUTED),
-                    );
-                }
+                self.delivery_metrics_section(ui, &chat_id, &cwd, lang);
                 if let Some(run) = self.orch.live.get(&chat_id)
                     && !run.driver.routing_log().is_empty()
                 {

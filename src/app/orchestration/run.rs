@@ -207,31 +207,38 @@ impl PrumoApp {
                 let project_id = MemoryStore::project_identity(&run.team.project);
                 for (idx, turn) in run.driver.turns()[run.turns_recorded..].iter().enumerate() {
                     let seq = run.turns_recorded + idx + 1;
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
                     self.orch.metrics.record(AttemptMetric {
                         event_id: format!("{chat_id}:turn:{seq}"),
                         run_id: chat_id.clone(),
                         project_id: project_id.clone(),
                         team_id: run.team.team_id.clone(),
                         provider: turn.provider,
-                        effective_model: "padrao".into(),
-                        effort: None,
-                        role: if turn.session.0 == 0 {
+                        effective_model: turn
+                            .effective_model
+                            .clone()
+                            .unwrap_or_else(|| "padrao".into()),
+                        effort: turn.effort.clone(),
+                        role: if turn.session == run.driver.root() {
                             "coordenacao".into()
                         } else {
                             "executor".into()
                         },
                         task_class: "orquestracao".into(),
                         wait_ms: 0,
-                        active_ms: 0,
+                        active_ms: turn.active_ms,
                         approvals: run.driver.denied_approvals as u32,
-                        tokens: None,
+                        tokens: turn.tokens,
                         equivalent_cost_usd: None,
                         measurement_source: "local".into(),
                         already_included_in_parent: false,
                         failed: turn.outcome.is_err(),
                         corrections: 0,
                         accepted_first_review: None,
-                        timestamp_ms: 0,
+                        timestamp_ms: now_ms,
                     });
                 }
                 run.turns_recorded = new_turns;

@@ -4,6 +4,7 @@
 
 mod commands;
 mod delivery;
+mod memory_metrics;
 mod panels;
 mod run;
 
@@ -158,6 +159,7 @@ pub(crate) struct OrchController {
     pub draft_objective: HashMap<String, LaunchDraft>,
     pub pending: Vec<UiCommand>,
     pub memory: Option<MemoryStore>,
+    pub memory_ui: memory_metrics::MemoryUiState,
     pub metrics: MetricsLedger,
     /// Conversa de tarefa aberta para inspeção/orientação no painel lateral.
     pub inspecting_task: Option<(String, TaskId)>,
@@ -190,6 +192,7 @@ impl Default for OrchController {
             draft_objective: HashMap::new(),
             pending: Vec::new(),
             memory,
+            memory_ui: memory_metrics::MemoryUiState::default(),
             metrics: MetricsLedger::default(),
             inspecting_task: None,
             guidance_draft: String::new(),

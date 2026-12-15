@@ -45,6 +45,10 @@ pub trait SessionFactory {
 pub struct TurnRecord {
     pub session: SessionKey,
     pub provider: Provider,
+    pub effective_model: Option<String>,
+    pub effort: Option<String>,
+    pub tokens: Option<u64>,
+    pub active_ms: u64,
     /// Texto final da resposta, ou o motivo da falha.
     pub outcome: Result<String, String>,
 }
@@ -62,6 +66,7 @@ pub(super) struct Slot {
     pub(super) chat: ChatSession,
     /// Itens da transcrição no começo do turno corrente (a resposta final vem depois deles).
     pub(super) turn_start: usize,
+    pub(super) turn_started_at: Option<std::time::Instant>,
 }
 
 pub struct Driver<F: SessionFactory> {
@@ -114,6 +119,7 @@ impl<F: SessionFactory> Driver<F> {
             Slot {
                 chat: root,
                 turn_start: 0,
+                turn_started_at: None,
             },
         );
         Ok(Self {
@@ -564,6 +570,7 @@ impl<F: SessionFactory> Driver<F> {
                             Slot {
                                 chat,
                                 turn_start: 0,
+                                turn_started_at: None,
                             },
                         );
                         self.bind(session);
@@ -610,6 +617,7 @@ impl<F: SessionFactory> Driver<F> {
             return false;
         };
         slot.turn_start = slot.chat.items().len();
+        slot.turn_started_at = Some(std::time::Instant::now());
         let msg = Outgoing {
             text,
             ..Default::default()
@@ -669,9 +677,25 @@ impl<F: SessionFactory> Driver<F> {
                             &slot.chat.items()[slot.turn_start.min(slot.chat.items().len())..],
                         ))
                     };
+                    let active_ms = slot
+                        .turn_started_at
+                        .take()
+                        .map(|t| t.elapsed().as_millis() as u64)
+                        .unwrap_or(0);
+                    let effective_model = slot
+                        .chat
+                        .active_model
+                        .clone()
+                        .or_else(|| slot.chat.model.clone());
+                    let effort = slot.chat.effort.clone();
+                    let tokens = slot.chat.context.map(|(used, _)| used);
                     self.turns.push(TurnRecord {
                         session,
                         provider: slot.chat.provider,
+                        effective_model,
+                        effort,
+                        tokens,
+                        active_ms,
                         outcome: outcome.clone(),
                     });
                     signals.push(match outcome {
