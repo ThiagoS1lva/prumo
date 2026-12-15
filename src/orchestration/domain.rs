@@ -8,7 +8,7 @@ use crate::model::Provider;
 macro_rules! id_type {
     ($(#[$doc:meta])* $name:ident, $prefix:literal) => {
         $(#[$doc])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub struct $name(pub u64);
 
         impl fmt::Display for $name {
@@ -46,6 +46,8 @@ id_type!(
 pub enum TaskState {
     /// Pedido enviado ao executor, aguardando o fim do turno.
     Running,
+    /// O processo terminou sem registrar o resultado da tentativa.
+    Uncertain(String),
     /// O executor terminou o turno com sucesso; o resultado está guardado.
     Done,
     Failed(String),
@@ -61,7 +63,7 @@ impl TaskState {
 }
 
 /// Como terminou uma tentativa.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Done(String),
     Failed(String),
@@ -99,7 +101,7 @@ impl ToolError {
 }
 
 /// Destino que pode receber tarefas (`list_agents`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct AgentInfo {
     pub provider: Provider,
     pub model: Option<String>,

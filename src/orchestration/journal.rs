@@ -11,7 +11,7 @@ use super::domain::{AgentInfo, AttemptId, DeliveryId, Outcome, SessionKey, TaskI
 use crate::model::Provider;
 
 /// Efeito externo que o núcleo pede ao adaptador de chat.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     OpenSession {
         session: SessionKey,
@@ -50,7 +50,7 @@ impl Action {
 }
 
 /// Fato registrado no diário: uma ação ou um evento que muda o estado.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     /// Primeiro registro: o que a execução precisa para ser reconstruída.
     RunStarted {
@@ -58,6 +58,14 @@ pub enum Entry {
         limits: Limits,
         cwd: PathBuf,
     },
+    Scope(super::reconcile::Scope),
+    Bound {
+        session: SessionKey,
+        id: String,
+        provider: Provider,
+        account: Option<String>,
+    },
+    UserMessage(String),
     Action(Action),
     /// Turno iniciado pelo usuário na sessão.
     TurnStarted {
@@ -72,6 +80,7 @@ pub enum Entry {
         request_id: String,
         /// Conteúdo do pedido, comparado quando o mesmo `request_id` volta.
         fingerprint: String,
+        timeout_ms: u64,
         deadline: Tick,
         prompt: String,
     },
@@ -89,14 +98,41 @@ pub enum Entry {
     },
     /// A execução foi cancelada: nenhuma delegação nova é aceita.
     RunCanceled,
+    /// O adaptador executou a ação do registro `seq`. Sem isto, a ação fica incerta num
+    /// reinício.
+    Confirmed {
+        seq: u64,
+    },
+    /// O Prumo reabriu a execução: as conversas abertas antes morreram com o processo.
+    Restarted,
+    /// O usuário salvou e encerrou as conversas sem cancelar as tarefas.
+    Paused,
+    /// O usuário mandou repetir uma tarefa incerta numa sessão nova.
+    AttemptRetried {
+        task: TaskId,
+        child: SessionKey,
+        attempt: AttemptId,
+        deadline: Tick,
+    },
+    /// O usuário mandou entregar de novo os resultados de uma entrega incerta.
+    DeliveryReturned {
+        session: SessionKey,
+        tasks: Vec<TaskId>,
+    },
+    /// O usuário dispensou uma entrega incerta (o coordenador já a tinha recebido).
+    DeliveryDismissed {
+        session: SessionKey,
+    },
+    /// O usuário retomou a execução depois do reinício.
+    Resumed,
     /// Sinal descartado (sessão encerrada, turno já terminado, tentativa substituída).
     Ignored {
         session: SessionKey,
-        reason: &'static str,
+        reason: String,
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Record {
     pub seq: u64,
     pub at: Tick,
@@ -105,7 +141,7 @@ pub struct Record {
 
 #[derive(Default)]
 pub struct Journal {
-    records: Vec<Record>,
+    pub(super) records: Vec<Record>,
 }
 
 impl Journal {
@@ -183,7 +219,30 @@ impl Checker {
                 self.busy.remove(session);
             }
             Entry::Action(action) => self.action(seq, action),
-            Entry::RunStarted { .. } | Entry::RunCanceled | Entry::Ignored { .. } => {}
+            Entry::Restarted | Entry::Paused => {
+                // Os processos morreram: nenhuma sessão segue em turno nem aberta.
+                self.busy.clear();
+                self.open.clear();
+            }
+            Entry::AttemptRetried { task, attempt, .. } => {
+                if let Some(facts) = self.tasks.get_mut(task) {
+                    facts.attempt = *attempt;
+                }
+            }
+            Entry::DeliveryReturned { tasks, .. } => {
+                for task in tasks {
+                    self.delivered.remove(task);
+                }
+            }
+            Entry::RunStarted { .. }
+            | Entry::Bound { .. }
+            | Entry::Scope(_)
+            | Entry::UserMessage(_)
+            | Entry::RunCanceled
+            | Entry::Confirmed { .. }
+            | Entry::DeliveryDismissed { .. }
+            | Entry::Resumed
+            | Entry::Ignored { .. } => {}
         }
     }
 
@@ -285,6 +344,7 @@ mod tests {
                 target: Provider::Codex,
                 request_id: "r1".into(),
                 fingerprint: String::new(),
+                timeout_ms: 1000,
                 deadline: Tick(1000),
                 prompt: "tarefa".into(),
             },

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use super::clock::Tick;
 use super::core::Limits;
-use super::domain::{AgentInfo, AttemptId, Outcome, SessionKey, TaskId, TaskState};
+use super::domain::{AgentInfo, AttemptId, DeliveryId, Outcome, SessionKey, TaskId, TaskState};
 use super::journal::{Action, Entry, Record};
 use crate::model::Provider;
 
@@ -19,6 +19,20 @@ pub(super) struct Session {
     pub(super) open: bool,
     /// Resultados prontos aguardando a sessão ficar livre.
     pub(super) inbox: Vec<TaskId>,
+    /// Entrega cujo turno ainda não terminou.
+    pub(super) delivery: Option<InFlight>,
+    /// Entrega interrompida por um reinício: aguarda decisão do usuário.
+    pub(super) uncertain_delivery: Option<InFlight>,
+}
+
+/// Entrega de resultados em andamento.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct InFlight {
+    pub(super) delivery: DeliveryId,
+    pub(super) tasks: Vec<TaskId>,
+    /// Registro da ação, para casar com a confirmação.
+    pub(super) seq: u64,
+    pub(super) confirmed: bool,
 }
 
 impl Session {
@@ -28,6 +42,8 @@ impl Session {
             busy: false,
             open: true,
             inbox: Vec::new(),
+            delivery: None,
+            uncertain_delivery: None,
         }
     }
 }
@@ -40,10 +56,14 @@ pub(super) struct Task {
     pub(super) target: Provider,
     pub(super) state: TaskState,
     pub(super) deadline: Tick,
+    pub(super) timeout_ms: u64,
     /// Como terminou a tentativa corrente (`None` enquanto roda).
     pub(super) outcome: Option<Outcome>,
     /// Pedido enviado ao executor, guardado para uma nova tentativa.
     pub(super) prompt: String,
+    /// Registro do envio da tentativa corrente e se o adaptador o confirmou.
+    pub(super) sent: Option<u64>,
+    pub(super) send_confirmed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +78,8 @@ pub(super) struct RunState {
     pub(super) requests: HashMap<(SessionKey, String), (String, TaskId)>,
     pub(super) next_id: u64,
     pub(super) canceled: bool,
+    /// Depois de um reinício nada é despachado até o usuário decidir e retomar.
+    pub(super) paused: bool,
 }
 
 impl RunState {
@@ -76,6 +98,7 @@ impl RunState {
             requests: HashMap::new(),
             next_id: 2,
             canceled: false,
+            paused: false,
         }
     }
 
@@ -92,7 +115,7 @@ impl RunState {
         };
         let mut state = Self::new(agents.clone(), limits.clone(), cwd.clone());
         for r in rest {
-            state.apply(&r.entry);
+            state.apply(r.seq, &r.entry);
         }
         Some(state)
     }
@@ -106,10 +129,52 @@ impl RunState {
         tasks.find(|(_, t)| t.attempt == attempt).map(|(id, _)| *id)
     }
 
-    pub(super) fn apply(&mut self, entry: &Entry) {
+    /// Aplica o registro de número `seq`.
+    pub(super) fn apply(&mut self, seq: u64, entry: &Entry) {
         match entry {
-            Entry::RunStarted { .. } | Entry::Ignored { .. } => {}
+            Entry::RunStarted { .. }
+            | Entry::Bound { .. }
+            | Entry::Scope(_)
+            | Entry::UserMessage(_)
+            | Entry::Ignored { .. } => {}
             Entry::RunCanceled => self.canceled = true,
+            Entry::Confirmed { seq: action } => self.confirm(*action),
+            Entry::Restarted | Entry::Paused => self.restart(),
+            Entry::Resumed => self.paused = false,
+            Entry::AttemptRetried {
+                task,
+                child,
+                attempt,
+                deadline,
+            } => {
+                for id in [child.0, attempt.0] {
+                    self.see_id(id);
+                }
+                if let Some(t) = self.tasks.get_mut(task) {
+                    t.child = *child;
+                    t.attempt = *attempt;
+                    t.state = TaskState::Running;
+                    t.deadline = *deadline;
+                    t.outcome = None;
+                    t.sent = None;
+                    t.send_confirmed = false;
+                }
+                self.sessions.insert(*child, Session::new(Some(*task)));
+            }
+            Entry::DeliveryReturned { session, .. } => {
+                if let Some(s) = self.sessions.get_mut(session)
+                    && let Some(d) = s.uncertain_delivery.take()
+                {
+                    let mut inbox = d.tasks;
+                    inbox.append(&mut s.inbox);
+                    s.inbox = inbox;
+                }
+            }
+            Entry::DeliveryDismissed { session } => {
+                if let Some(s) = self.sessions.get_mut(session) {
+                    s.uncertain_delivery = None;
+                }
+            }
             Entry::TurnStarted { session } => {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.busy = true;
@@ -123,6 +188,7 @@ impl RunState {
                 target,
                 request_id,
                 fingerprint,
+                timeout_ms,
                 deadline,
                 prompt,
             } => {
@@ -138,8 +204,11 @@ impl RunState {
                         target: *target,
                         state: TaskState::Running,
                         deadline: *deadline,
+                        timeout_ms: *timeout_ms,
                         outcome: None,
                         prompt: prompt.clone(),
+                        sent: None,
+                        send_confirmed: false,
                     },
                 );
                 self.sessions.insert(*child, Session::new(Some(*task)));
@@ -166,6 +235,7 @@ impl RunState {
                     return;
                 };
                 s.busy = false;
+                s.delivery = None;
                 if let Some(t) = s.task.and_then(|id| self.tasks.get_mut(&id))
                     && t.state == TaskState::Canceling
                 {
@@ -188,16 +258,56 @@ impl RunState {
                     TaskState::Canceled
                 };
             }
-            Entry::Action(action) => self.apply_action(action),
+            Entry::Action(action) => self.apply_action(seq, action),
         }
     }
 
-    fn apply_action(&mut self, action: &Action) {
+    fn confirm(&mut self, action: u64) {
+        if let Some(t) = self.tasks.values_mut().find(|t| t.sent == Some(action)) {
+            t.send_confirmed = true;
+        }
+        for s in self.sessions.values_mut() {
+            if let Some(d) = s.delivery.as_mut().filter(|d| d.seq == action) {
+                d.confirmed = true;
+            }
+        }
+    }
+
+    /// O Prumo voltou: os processos das conversas morreram com ele. Turnos em andamento ficam
+    /// incertos (o efeito pode ou não ter acontecido) e nada é despachado até o usuário decidir.
+    fn restart(&mut self) {
+        self.paused = true;
+        for s in self.sessions.values_mut() {
+            s.busy = false;
+            if s.task.is_some() {
+                s.open = false;
+            }
+            if let Some(d) = s.delivery.take() {
+                s.uncertain_delivery = Some(d);
+            }
+        }
+        for t in self.tasks.values_mut() {
+            t.state = match &t.state {
+                TaskState::Running if t.send_confirmed => {
+                    TaskState::Uncertain("turno interrompido pelo reinício".into())
+                }
+                TaskState::Running => TaskState::Uncertain("envio sem confirmação".into()),
+                TaskState::Canceling => TaskState::Canceled,
+                other => other.clone(),
+            };
+        }
+    }
+
+    fn apply_action(&mut self, seq: u64, action: &Action) {
         match action {
             Action::OpenSession { .. } | Action::Interrupt { .. } => {}
             Action::SendTask { session, .. } => {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.busy = true;
+                    if let Some(t) = s.task.and_then(|id| self.tasks.get_mut(&id)) {
+                        t.sent = Some(seq);
+                        t.send_confirmed = false;
+                    }
                 }
             }
             Action::Deliver {
@@ -210,6 +320,12 @@ impl RunState {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.busy = true;
                     s.inbox.retain(|id| !items.iter().any(|(t, _)| t == id));
+                    s.delivery = Some(InFlight {
+                        delivery: *delivery,
+                        tasks: items.iter().map(|(t, _)| *t).collect(),
+                        seq,
+                        confirmed: false,
+                    });
                 }
             }
             Action::CloseSession { session } => {

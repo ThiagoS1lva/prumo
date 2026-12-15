@@ -2,7 +2,7 @@
 //! sessão por tarefa, recolhe o fim do turno do executor e entrega o resultado ao coordenador
 //! quando a sessão dele estiver livre. Tudo que sai daqui é uma `Action` no diário.
 //!
-//! Nesta etapa só a raiz delega (sem recursão), cada tarefa tem uma tentativa e não há
+//! Nesta etapa só a raiz delega (sem recursão), cada tarefa tem uma tentativa ativa por vez e não há
 //! dependências entre tarefas. O estado (`RunState`) só muda por `log`, que registra o fato e
 //! o aplica; a mesma dobra reconstrói a execução a partir do diário.
 
@@ -19,7 +19,7 @@ use super::state::{RunState, Task};
 /// Tamanho máximo do objetivo e do contexto de um pedido.
 const MAX_REQUEST_CHARS: usize = 16_000;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
     /// Tarefas além da raiz.
     pub max_tasks: usize,
@@ -40,7 +40,7 @@ pub struct Orchestrator<C: Clock> {
     pub(super) clock: C,
     pub(super) state: RunState,
     pub(super) journal: Journal,
-    pub(super) outbox: Vec<Action>,
+    pub(super) outbox: Vec<(u64, Action)>,
 }
 
 impl<C: Clock> Orchestrator<C> {
@@ -70,8 +70,12 @@ impl<C: Clock> Orchestrator<C> {
     }
 
     /// Ações pendentes para o adaptador, na ordem em que foram decididas.
+    #[cfg(test)]
     pub fn take_actions(&mut self) -> Vec<Action> {
         std::mem::take(&mut self.outbox)
+            .into_iter()
+            .map(|(_, action)| action)
+            .collect()
     }
 
     /// Reserva um identificador. O `apply` do registro que o usa também avança o contador, para
@@ -85,7 +89,8 @@ impl<C: Clock> Orchestrator<C> {
     /// Registra o fato e o aplica ao estado. É o único caminho que muda o estado.
     pub(super) fn log(&mut self, entry: Entry) {
         let now = self.clock.now();
-        self.state.apply(&entry);
+        self.state
+            .apply(self.journal.records().len() as u64 + 1, &entry);
         self.journal.push(now, entry);
     }
 
@@ -97,7 +102,8 @@ impl<C: Clock> Orchestrator<C> {
 
     pub(super) fn act(&mut self, action: Action) {
         self.log(Entry::Action(action.clone()));
-        self.outbox.push(action);
+        self.outbox
+            .push((self.journal.records().len() as u64, action));
     }
 
     // --- Ferramentas da ponte -------------------------------------------------------------
@@ -111,6 +117,9 @@ impl<C: Clock> Orchestrator<C> {
         from: SessionKey,
         req: DelegateRequest,
     ) -> Result<Receipt, ToolError> {
+        if self.state.paused {
+            return Err(ToolError::Forbidden("execução pausada".into()));
+        }
         let key = (from, req.request_id.clone());
         let fingerprint = req.fingerprint();
         if let Some((seen, task)) = self.state.requests.get(&key) {
@@ -128,10 +137,10 @@ impl<C: Clock> Orchestrator<C> {
         let task = TaskId(self.fresh_id());
         let child = SessionKey(self.fresh_id());
         let attempt = AttemptId(self.fresh_id());
-        let deadline = self.clock.now().plus_ms(
-            req.deadline_ms
-                .unwrap_or(self.state.limits.default_deadline_ms),
-        );
+        let timeout_ms = req
+            .deadline_ms
+            .unwrap_or(self.state.limits.default_deadline_ms);
+        let deadline = self.clock.now().plus_ms(timeout_ms);
         let prompt = task_prompt(task, &req);
         self.log(Entry::TaskCreated {
             task,
@@ -141,6 +150,7 @@ impl<C: Clock> Orchestrator<C> {
             target: req.target,
             request_id: key.1,
             fingerprint,
+            timeout_ms,
             deadline,
             prompt: prompt.clone(),
         });

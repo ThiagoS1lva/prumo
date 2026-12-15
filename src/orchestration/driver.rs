@@ -15,8 +15,11 @@ use super::bridge::{Bridge, Incoming};
 use super::clock::SystemClock;
 use super::core::{Limits, Orchestrator};
 use super::domain::{Actor, AgentInfo, SessionKey, Signal, TaskId, TaskState, ToolError};
-use super::journal::Action;
+use super::journal::{Action, Entry};
 use super::mcp::{self, ToolCall};
+use super::recovery::DeliveryDecision;
+use super::state::RunState;
+use super::store::Store;
 use crate::chat::backend::Answer;
 use crate::chat::session::{ChatSession, Notice, Outgoing};
 use crate::model::Provider;
@@ -25,6 +28,15 @@ use crate::sources::claude_transcript::Item;
 /// Cria as conversas que o condutor usa. No app, com a configuração do usuário; nos testes,
 /// com adaptadores falsos.
 pub trait SessionFactory {
+    /// Identidade de conta fornecida pelo CLI oficial. Não aceitar identidade desconhecida.
+    fn account(&self, provider: Provider, cwd: &Path) -> anyhow::Result<String> {
+        let email = match provider {
+            Provider::Claude => crate::sources::account::claude_status(cwd)?.email,
+            Provider::Codex => crate::sources::account::codex_status(None, cwd)?.email,
+            _ => None,
+        };
+        email.ok_or_else(|| anyhow::anyhow!("conta indisponível para {}", provider.label()))
+    }
     fn open(&mut self, provider: Provider, cwd: &Path) -> anyhow::Result<ChatSession>;
 }
 
@@ -53,6 +65,11 @@ struct Slot {
 
 pub struct Driver<F: SessionFactory> {
     orch: Orchestrator<SystemClock>,
+    store: Option<Store>,
+    storage_error: Option<String>,
+    pub previous: Vec<super::reconcile::Link>,
+    pub recovery_summary: String,
+    bound: HashMap<SessionKey, String>,
     bridge: Bridge,
     factory: F,
     ctx: egui::Context,
@@ -93,6 +110,11 @@ impl<F: SessionFactory> Driver<F> {
         );
         Ok(Self {
             orch,
+            store: None,
+            storage_error: None,
+            previous: Vec::new(),
+            recovery_summary: String::new(),
+            bound: HashMap::new(),
             bridge,
             factory,
             ctx,
@@ -104,6 +126,143 @@ impl<F: SessionFactory> Driver<F> {
             executor_context: None,
             denied_approvals: 0,
         })
+    }
+
+    /// Ativa a gravação antes da primeira mensagem.
+    pub fn persist(&mut self, path: &Path) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.store.is_none() && self.orch.journal().records().len() == 1,
+            "execução já iniciada"
+        );
+        let provider = self
+            .chat(self.root())
+            .ok_or_else(|| anyhow::anyhow!("raiz encerrada"))?
+            .provider;
+        let scope = super::reconcile::Scope::capture(
+            &self.factory,
+            &self.orch.state.cwd,
+            std::iter::once(provider).chain(self.orch.state.agents.iter().map(|a| a.provider)),
+        )?;
+        self.orch.log(Entry::Scope(scope));
+        self.bind(self.root());
+        match Store::create(path, provider, self.orch.journal()) {
+            Ok(store) => self.store = Some(store),
+            Err(error) => {
+                self.orch.journal.records.truncate(1);
+                self.bound.clear();
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// Abre uma raiz nova com credencial nova. A fila fica parada até a retomada explícita.
+    pub fn reopen(factory: F, path: &Path, ctx: egui::Context) -> anyhow::Result<Self> {
+        Self::reopen_with_history(factory, path, ctx, &[])
+    }
+
+    pub fn reopen_with_history(
+        factory: F,
+        path: &Path,
+        ctx: egui::Context,
+        threads: &[crate::model::Thread],
+    ) -> anyhow::Result<Self> {
+        let (mut store, provider, journal) = Store::open(path)?;
+        let previous = super::reconcile::history(&journal, threads)?;
+        let orch = Orchestrator::recover(SystemClock::new(), journal)?;
+        let state = &orch.state;
+        anyhow::ensure!(state.cwd.is_dir(), "pasta da execução indisponível");
+        super::reconcile::scope(orch.journal())
+            .ok_or_else(|| anyhow::anyhow!("diário sem identidade de projeto"))?
+            .verify(&factory, &state.cwd)?;
+        let mut driver = Self::start(
+            factory,
+            provider,
+            state.cwd.clone(),
+            state.agents.clone(),
+            state.limits.clone(),
+            ctx,
+        )?;
+        store.append(orch.journal())?;
+        driver.previous = previous;
+        driver.recovery_summary = super::reconcile::summary(orch.journal());
+        driver.orch = orch;
+        driver.store = Some(store);
+        Ok(driver)
+    }
+
+    pub fn resume(
+        &mut self,
+        retry: &[TaskId],
+        decision: Option<DeliveryDecision>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.storage_error.is_none() && self.store.is_some(),
+            "reabra a execução após corrigir a gravação"
+        );
+        super::reconcile::scope(self.orch.journal())
+            .ok_or_else(|| anyhow::anyhow!("execução sem projeto"))?
+            .verify(&self.factory, &self.orch.state.cwd)?;
+        self.orch.resume(retry, decision)?;
+        self.bind(self.root());
+        self.drain();
+        if let Some(error) = &self.storage_error {
+            anyhow::bail!("{error}");
+        }
+        Ok(())
+    }
+
+    /// Envia o resumo aprovado da sessão anterior para a nova raiz após a retomada.
+    pub fn send_recovery_summary(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !self.orch.paused() && !self.orch.is_canceled(),
+            "retome a execução antes de enviar o resumo"
+        );
+        anyhow::ensure!(self.storage_error.is_none(), "gravação interrompida");
+        anyhow::ensure!(
+            !self.recovery_summary.trim().is_empty(),
+            "nenhum resumo de retomada pendente"
+        );
+        let root = self.root();
+        anyhow::ensure!(
+            !self.orch.state.sessions[&root].busy,
+            "a sessão raiz está ocupada"
+        );
+        let text = format!(
+            "Retomada de execução interrompida (resumo aprovado pelo usuário):\n\n{}",
+            self.recovery_summary
+        );
+        self.send_user(&text);
+        if let Some(error) = &self.storage_error {
+            anyhow::bail!("{error}");
+        }
+        self.recovery_summary.clear();
+        Ok(())
+    }
+
+    pub fn storage_error(&self) -> Option<&str> {
+        self.storage_error.as_deref()
+    }
+
+    /// A transição e suas intenções são um lote. Se falhar, só fica visível o último
+    /// estado gravado. Nenhuma ação do lote pode sair para uma conversa.
+    fn checkpoint(&mut self) -> bool {
+        if self.storage_error.is_some() {
+            return false;
+        }
+        if let Some(store) = &mut self.store
+            && let Err(error) = store.append(self.orch.journal())
+        {
+            self.orch.outbox.clear();
+            self.orch.journal.records.truncate(store.saved);
+            self.orch.state =
+                RunState::replay(self.orch.journal().records()).expect("diário iniciado");
+            self.storage_error = Some(format!(
+                "Gravação interrompida ({error}). Corrija o armazenamento e reabra a execução."
+            ));
+            return false;
+        }
+        true
     }
 
     pub fn orchestrator(&self) -> &Orchestrator<SystemClock> {
@@ -136,23 +295,50 @@ impl<F: SessionFactory> Driver<F> {
     /// Mensagem do usuário na conversa raiz.
     pub fn send_user(&mut self, text: &str) {
         let root = self.root();
+        if self.orch.paused()
+            || self.orch.is_canceled()
+            || self.storage_error.is_some()
+            || self.orch.state.sessions[&root].busy
+        {
+            return;
+        }
+        if self.store.is_some() {
+            self.orch.log(Entry::UserMessage(text.to_owned()));
+        }
         self.orch.signal(root, Signal::TurnStarted);
+        if !self.checkpoint() {
+            return;
+        }
         self.send(root, text.to_string());
         self.drain();
     }
 
     /// Um passo: chamadas da ponte, eventos das conversas, prazos e as ações que resultarem.
     pub fn poll(&mut self) {
+        if self.storage_error.is_some() || self.orch.paused() {
+            return;
+        }
         while let Some(incoming) = self.bridge.try_recv() {
+            if self.storage_error.is_some() {
+                return;
+            }
             self.answer(incoming);
             self.drain();
         }
         let keys: Vec<SessionKey> = self.slots.keys().copied().collect();
         for session in keys {
-            for signal in self.poll_session(session) {
+            if self.storage_error.is_some() {
+                return;
+            }
+            let signals = self.poll_session(session);
+            self.bind(session);
+            for signal in signals {
                 self.orch.signal(session, signal);
             }
             self.drain();
+        }
+        if self.storage_error.is_some() {
+            return;
         }
         self.orch.tick();
         self.drain();
@@ -160,8 +346,25 @@ impl<F: SessionFactory> Driver<F> {
 
     /// Cancela a execução e encerra todas as conversas, inclusive a raiz.
     pub fn shutdown(&mut self) {
-        self.orch.cancel_run();
+        if self.storage_error.is_none() && !self.slots.is_empty() {
+            self.orch.cancel_run();
+        }
         self.drain();
+        self.close_sessions();
+    }
+
+    /// Fecha sem cancelar. A próxima abertura marca os turnos interrompidos como incertos.
+    pub fn pause_and_save(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.store.is_some(), "execução sem persistência");
+        anyhow::ensure!(self.checkpoint(), "falha ao salvar a execução");
+        self.orch.log(Entry::Paused);
+        anyhow::ensure!(self.checkpoint(), "falha ao salvar a pausa");
+        self.close_sessions();
+        self.store = None;
+        Ok(())
+    }
+
+    fn close_sessions(&mut self) {
         for (session, slot) in self.slots.iter_mut() {
             slot.chat.shutdown();
             self.bridge.revoke(*session);
@@ -171,8 +374,17 @@ impl<F: SessionFactory> Driver<F> {
 
     /// Cancelamento pedido pelo usuário (fora da ponte).
     pub fn cancel_task(&mut self, task: TaskId) -> Result<TaskState, ToolError> {
+        if self.slots.is_empty() {
+            return Err(ToolError::Forbidden("execução fechada".into()));
+        }
+        if self.storage_error.is_some() {
+            return Err(ToolError::Forbidden("gravação interrompida".into()));
+        }
         let state = self.orch.cancel_task(Actor::User, task);
         self.drain();
+        if self.storage_error.is_some() {
+            return Err(ToolError::Forbidden("gravação interrompida".into()));
+        }
         state
     }
 
@@ -201,6 +413,11 @@ impl<F: SessionFactory> Driver<F> {
                 .cancel_task(Actor::Session(from), task)
                 .map(|state| serde_json::json!({ "task_id": task.to_string(), "state": mcp::state_json(&state) })),
         };
+        let result = if self.checkpoint() {
+            result
+        } else {
+            Err(ToolError::Forbidden("gravação interrompida".into()))
+        };
         let code = result.as_ref().err().map(|e| e.code().to_string());
         self.calls.push(ToolCallRecord {
             session: from,
@@ -213,17 +430,41 @@ impl<F: SessionFactory> Driver<F> {
     /// Executa as ações pendentes do núcleo até não sobrar nenhuma.
     fn drain(&mut self) {
         loop {
-            let actions = self.orch.take_actions();
+            if !self.checkpoint() {
+                return;
+            }
+            let actions = std::mem::take(&mut self.orch.outbox);
             if actions.is_empty() {
                 return;
             }
-            for action in actions {
-                self.perform(action);
+            for (seq, action) in actions {
+                if self.perform(action) {
+                    self.orch.log(Entry::Confirmed { seq });
+                }
+                if !self.checkpoint() {
+                    return;
+                }
             }
         }
     }
 
-    fn perform(&mut self, action: Action) {
+    fn bind(&mut self, session: SessionKey) {
+        let Some(slot) = self.slots.get(&session) else {
+            return;
+        };
+        let chat = &slot.chat;
+        if self.bound.get(&session) != Some(&chat.id) {
+            self.bound.insert(session, chat.id.clone());
+            self.orch.log(Entry::Bound {
+                session,
+                id: chat.id.clone(),
+                provider: chat.provider,
+                account: chat.agy_account.clone(),
+            });
+        }
+    }
+
+    fn perform(&mut self, action: Action) -> bool {
         match action {
             Action::OpenSession {
                 session,
@@ -238,9 +479,11 @@ impl<F: SessionFactory> Driver<F> {
                             turn_start: 0,
                         },
                     );
+                    self.bind(session);
                 }
                 Err(e) => {
                     self.open_errors.insert(session, format!("{e:#}"));
+                    return false;
                 }
             },
             Action::SendTask { session, text, .. } => {
@@ -248,9 +491,9 @@ impl<F: SessionFactory> Driver<F> {
                     Some(extra) => format!("{text}\n\n{extra}"),
                     None => text,
                 };
-                self.send(session, text);
+                return self.send(session, text);
             }
-            Action::Deliver { session, text, .. } => self.send(session, text),
+            Action::Deliver { session, text, .. } => return self.send(session, text),
             Action::Interrupt { session } => {
                 if let Some(slot) = self.slots.get_mut(&session) {
                     slot.chat.interrupt();
@@ -264,10 +507,11 @@ impl<F: SessionFactory> Driver<F> {
                 self.open_errors.remove(&session);
             }
         }
+        true
     }
 
     /// Começa um turno; recusa imediata vira `SendFailed` no núcleo.
-    fn send(&mut self, session: SessionKey, text: String) {
+    fn send(&mut self, session: SessionKey, text: String) -> bool {
         let Some(slot) = self.slots.get_mut(&session) else {
             let reason = self
                 .open_errors
@@ -275,7 +519,7 @@ impl<F: SessionFactory> Driver<F> {
                 .cloned()
                 .unwrap_or_else(|| "sessão não está aberta".into());
             self.orch.signal(session, Signal::SendFailed(reason));
-            return;
+            return false;
         };
         slot.turn_start = slot.chat.items().len();
         let msg = Outgoing {
@@ -291,7 +535,7 @@ impl<F: SessionFactory> Driver<F> {
             let reason = "a conversa ainda estava ocupada".to_string();
             self.send_failures.push((session, reason.clone()));
             self.orch.signal(session, Signal::SendFailed(reason));
-            return;
+            return false;
         }
         if !slot.chat.running {
             // Codex guarda a mensagem para "Tentar novamente"; aqui quem decide é o núcleo.
@@ -303,7 +547,9 @@ impl<F: SessionFactory> Driver<F> {
                 .unwrap_or_else(|| "envio recusado".into());
             self.send_failures.push((session, reason.clone()));
             self.orch.signal(session, Signal::SendFailed(reason));
+            return false;
         }
+        true
     }
 
     fn poll_session(&mut self, session: SessionKey) -> Vec<Signal> {
@@ -360,4 +606,16 @@ fn final_text(items: &[Item]) -> String {
             _ => None,
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+impl<F: SessionFactory> Driver<F> {
+    pub(super) fn fail_writes(&self) {
+        self.store
+            .as_ref()
+            .unwrap()
+            .db
+            .execute_batch("PRAGMA query_only=ON")
+            .unwrap();
+    }
 }

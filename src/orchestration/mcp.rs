@@ -231,6 +231,7 @@ fn provider_key(p: Provider) -> Value {
 
 pub fn state_json(state: &TaskState) -> Value {
     match state {
+        TaskState::Uncertain(reason) => json!({ "uncertain": reason }),
         TaskState::Running => json!("running"),
         TaskState::Done => json!("done"),
         TaskState::Failed(reason) => json!({ "failed": reason }),

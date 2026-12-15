@@ -11,8 +11,11 @@ pub mod domain;
 pub mod driver;
 pub mod journal;
 pub mod mcp;
+pub mod reconcile;
+pub mod recovery;
 mod signals;
 mod state;
+pub mod store;
 
 #[cfg(test)]
 mod discovery;
@@ -20,6 +23,8 @@ mod discovery;
 mod driver_tests;
 #[cfg(test)]
 mod real;
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 pub mod sim;
 #[cfg(test)]

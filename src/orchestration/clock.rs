@@ -6,7 +6,18 @@ use std::rc::Rc;
 use std::time::Instant;
 
 /// Instante em milissegundos desde o início da execução.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(
+    serde::Serialize,
+    serde::Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Default,
+)]
 pub struct Tick(pub u64);
 
 impl Tick {

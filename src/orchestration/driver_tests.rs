@@ -165,7 +165,12 @@ impl ChatBackend for FakeChat {
         let mut out = Vec::new();
         while let Ok(ev) = self.rx.try_recv() {
             match ev {
-                Ev::Accepted => out.push(BackendEvent::SendFinished(Ok(()))),
+                Ev::Accepted => {
+                    if matches!(self.role, Role::Executor { .. }) {
+                        out.push(BackendEvent::SessionId("acp-real".into()));
+                    }
+                    out.push(BackendEvent::SendFinished(Ok(())));
+                }
                 Ev::Text(text) => self.items.push(Item::Assistant { text }),
                 Ev::Done { failed } => out.push(BackendEvent::TurnDone {
                     failed,
@@ -208,6 +213,9 @@ impl FakeFactory {
 }
 
 impl SessionFactory for FakeFactory {
+    fn account(&self, provider: Provider, _: &Path) -> anyhow::Result<String> {
+        Ok(provider.slug().into())
+    }
     fn open(&mut self, provider: Provider, cwd: &Path) -> anyhow::Result<ChatSession> {
         self.opened += 1;
         let role = if self.opened == 1 {
@@ -401,4 +409,115 @@ fn entrega_a_conversa_que_se_ve_ocupada_falha_em_vez_de_ficar_presa_na_fila() {
     assert_eq!(driver.open_children(), 0);
     let records = driver.orchestrator().journal().records();
     assert_eq!(journal::check_quiescent(records), vec![]);
+}
+
+#[test]
+fn recuperacao_do_condutor_nao_repete_entrega_concluida() {
+    let file = std::env::temp_dir().join(format!("{}.sqlite", uuid::Uuid::new_v4()));
+    let factory = || FakeFactory::new(Provider::Claude, Provider::Codex);
+    let ctx = egui::Context::default();
+    let mut driver = Driver::start(
+        factory(),
+        Provider::Claude,
+        std::env::current_dir().unwrap(),
+        vec![AgentInfo {
+            provider: Provider::Codex,
+            model: None,
+        }],
+        Limits::default(),
+        ctx.clone(),
+    )
+    .unwrap();
+    driver.persist(&file).unwrap();
+    driver.send_user("delegue");
+    let until = Instant::now() + Duration::from_secs(5);
+    while driver.turns().len() < 3 && Instant::now() < until {
+        driver.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(driver.turns().len(), 3);
+    assert!(Driver::reopen(factory(), &file, ctx.clone()).is_err());
+    driver.pause_and_save().unwrap();
+    assert!(driver.resume(&[], None).is_err());
+    let mut driver = Driver::reopen(factory(), &file, ctx).unwrap();
+    assert!(Driver::reopen(factory(), &file, egui::Context::default()).is_err());
+    assert!(driver.orchestrator().paused());
+    assert!(driver.recovery_summary.contains("delegue"));
+    assert!(
+        driver
+            .previous
+            .iter()
+            .any(|link| link.id == "acp-real" && !link.found)
+    );
+    driver.send_user("bloqueado");
+    driver.poll();
+    assert!(driver.chat(driver.root()).unwrap().items().is_empty());
+    driver.resume(&[], None).unwrap();
+    driver.poll();
+    assert!(driver.turns().is_empty());
+    assert!(driver.send_recovery_summary().is_ok());
+    assert!(driver.send_recovery_summary().is_err());
+    assert!(driver.orchestrator().replay_matches());
+    assert!(journal::check_quiescent(driver.orchestrator().journal().records()).is_empty());
+    drop(driver);
+    let mut driver = Driver::reopen(factory(), &file, egui::Context::default()).unwrap();
+    driver.resume(&[], None).unwrap();
+    driver.fail_writes();
+    let saved = driver.orchestrator().journal().records().len();
+    driver.send_user("não enviar");
+    assert!(driver.storage_error().is_some());
+    assert!(driver.chat(driver.root()).unwrap().items().is_empty());
+    assert_eq!(driver.orchestrator().journal().records().len(), saved);
+    assert!(driver.orchestrator().replay_matches());
+    drop(driver);
+    std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn condutor_so_repete_envio_persistido_com_autorizacao() {
+    use super::clock::ManualClock;
+    use super::core::Orchestrator;
+    use super::sim::request;
+    use super::store::Store;
+
+    let file = std::env::temp_dir().join(format!("{}.sqlite", uuid::Uuid::new_v4()));
+    let mut orch = Orchestrator::new(
+        ManualClock::default(),
+        Limits::default(),
+        vec![AgentInfo {
+            provider: Provider::Codex,
+            model: None,
+        }],
+        std::env::current_dir().unwrap(),
+    );
+    let factory = FakeFactory::new(Provider::Claude, Provider::Codex);
+    let scope = super::reconcile::Scope::capture(
+        &factory,
+        &orch.state.cwd,
+        [Provider::Claude, Provider::Codex],
+    )
+    .unwrap();
+    orch.log(journal::Entry::Scope(scope));
+    let task = orch
+        .delegate(orch.root(), request("r1", Provider::Codex))
+        .unwrap()
+        .task;
+    drop(Store::create(&file, Provider::Claude, orch.journal()).unwrap());
+    let mut driver = Driver::reopen(factory, &file, egui::Context::default()).unwrap();
+    assert!(driver.resume(&[], None).is_err());
+    driver.poll();
+    assert_eq!(driver.open_children(), 0);
+    driver.executor_context = Some(format!("{SECRET_PREFIX}ok"));
+    driver.resume(&[task], None).unwrap();
+    for _ in 0..4 {
+        driver.poll();
+    }
+    assert_eq!(root_outcomes(&driver), vec![Ok("ok".into())]);
+    assert_eq!(driver.open_children(), 0);
+    assert!(driver.orchestrator().replay_matches());
+    drop(driver);
+    let (store, _, journal) = Store::open(&file).unwrap();
+    assert!(journal::check_quiescent(journal.records()).is_empty());
+    drop(store);
+    std::fs::remove_file(file).unwrap();
 }

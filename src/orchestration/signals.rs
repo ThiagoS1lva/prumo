@@ -10,6 +10,9 @@ use super::journal::{Action, Entry};
 impl<C: Clock> Orchestrator<C> {
     /// Aplica o que o adaptador observou na sessão e entrega o que ficou pronto.
     pub fn signal(&mut self, session: SessionKey, signal: Signal) {
+        if self.state.paused {
+            return;
+        }
         let Some(s) = self.state.sessions.get(&session) else {
             self.ignore(session, "sessão desconhecida");
             return;
@@ -39,6 +42,9 @@ impl<C: Clock> Orchestrator<C> {
     /// Confere os prazos: tentativa vencida falha, o executor é interrompido e o coordenador
     /// recebe a falha.
     pub fn tick(&mut self) {
+        if self.state.paused {
+            return;
+        }
         let now = self.clock.now();
         let expired: Vec<TaskId> = self
             .state
@@ -61,7 +67,10 @@ impl<C: Clock> Orchestrator<C> {
     }
 
     fn ignore(&mut self, session: SessionKey, reason: &'static str) {
-        self.log(Entry::Ignored { session, reason });
+        self.log(Entry::Ignored {
+            session,
+            reason: reason.into(),
+        });
     }
 
     fn end_turn(&mut self, session: SessionKey, outcome: Outcome) {
@@ -92,7 +101,10 @@ impl<C: Clock> Orchestrator<C> {
     }
 
     /// Entrega os resultados prontos às sessões livres, agrupados num turno por sessão.
-    fn pump(&mut self) {
+    pub(super) fn pump(&mut self) {
+        if self.state.paused || self.state.canceled {
+            return;
+        }
         let ready: Vec<SessionKey> = self
             .state
             .sessions
