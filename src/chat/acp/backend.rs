@@ -376,6 +376,7 @@ impl AcpBackend {
         self.model = cfg.model.clone();
         self.effort = cfg.effort.clone();
         self.mode = cfg.mode.clone();
+        self.private_mcp = cfg.private_mcp.clone();
         if let super::Profile::Antigravity { account, .. } = &self.profile {
             self.mcp_enabled = cfg.mcp_enabled.clone();
             if account != &cfg.agy_account {

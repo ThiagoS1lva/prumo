@@ -1,6 +1,7 @@
 //! Backend de chat Codex: um app-server exclusivo por conversa.
 
 mod helpers;
+pub(crate) mod private_mcp;
 mod requests;
 
 use std::collections::HashMap;
@@ -112,10 +113,13 @@ impl CodexBackend {
             return Ok(());
         }
         // Hub de MCPs ligado: os MCPs stdio viram a ponte para a instância do projeto.
-        let (overrides, leases) = crate::mcp_hub::codex_overrides(&cfg.cwd);
-        let mut rpc = crate::sources::codex_rpc::CodexRpc::spawn_with_overrides(
+        let (mut overrides, leases) = crate::mcp_hub::codex_overrides(&cfg.cwd);
+        let (private, env) = private_mcp::overrides(&cfg.private_mcp)?;
+        overrides.extend(private);
+        let mut rpc = crate::sources::codex_rpc::CodexRpc::spawn_with(
             self.binary.as_deref(),
             &overrides,
+            &env,
             &cfg.cwd,
             ctx,
         )?;

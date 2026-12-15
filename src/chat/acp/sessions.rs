@@ -18,6 +18,8 @@ pub(super) struct Capabilities {
     pub list: bool,
     pub resume: bool,
     pub load: bool,
+    /// Aceita servidores MCP `http` no `mcpServers` (`mcpCapabilities.http`).
+    pub mcp_http: bool,
 }
 
 impl Capabilities {
@@ -31,8 +33,35 @@ impl Capabilities {
             list: sessions["list"].is_object(),
             resume: sessions["resume"].is_object(),
             load: caps["loadSession"] == true,
+            mcp_http: caps["mcpCapabilities"]["http"] == true,
         }
     }
+}
+
+/// Servidores privados da sessão (ponte da orquestração) no formato `http` do ACP. Os
+/// cabeçalhos com a credencial vão pela mensagem no stdin, nunca na linha de comando.
+pub(super) fn private_servers(
+    list: &[crate::chat::backend::PrivateMcp],
+    http: bool,
+) -> anyhow::Result<Vec<Value>> {
+    if list.is_empty() {
+        return Ok(Vec::new());
+    }
+    anyhow::ensure!(
+        http,
+        "este agente não aceita servidores MCP por HTTP, e a ponte da orquestração precisa disso"
+    );
+    Ok(list
+        .iter()
+        .map(|p| {
+            let headers: Vec<Value> = p
+                .headers
+                .iter()
+                .map(|(name, value)| json!({ "name": name, "value": value }))
+                .collect();
+            json!({ "type": "http", "name": p.name, "url": p.url, "headers": headers })
+        })
+        .collect())
 }
 
 impl AcpBackend {
@@ -65,7 +94,7 @@ impl AcpBackend {
     /// Manda o `session/new`, `session/load` ou `session/resume` conforme o estado.
     pub(super) fn send_open(&mut self) -> anyhow::Result<()> {
         let is_load = !self.is_new;
-        let servers = if matches!(self.profile, Profile::Antigravity { .. })
+        let mut servers = if matches!(self.profile, Profile::Antigravity { .. })
             && !self.mcp_enabled.is_empty()
         {
             let agy = crate::sources::mcp::discover_agy_local();
@@ -73,6 +102,10 @@ impl AcpBackend {
         } else {
             Vec::new()
         };
+        servers.extend(private_servers(
+            &self.private_mcp,
+            self.capabilities.mcp_http,
+        )?);
         let mut params = json!({"cwd":self.cwd.to_string_lossy(),"mcpServers":servers});
         if is_load {
             params["sessionId"] = json!(self.session_id);
@@ -355,5 +388,42 @@ impl AcpBackend {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod private_tests {
+    use super::*;
+    use crate::chat::backend::PrivateMcp;
+
+    fn bridge() -> PrivateMcp {
+        PrivateMcp {
+            name: "ponte_teste".into(),
+            url: "http://127.0.0.1:4321/mcp".into(),
+            headers: [("Authorization".to_string(), "Bearer segredo".to_string())].into(),
+            tools: vec!["delegate_task".into()],
+        }
+    }
+
+    #[test]
+    fn ponte_privada_vira_servidor_http_com_cabecalhos() {
+        let list = private_servers(&[bridge()], true).unwrap();
+        assert_eq!(
+            list,
+            [
+                json!({ "type": "http", "name": "ponte_teste", "url": "http://127.0.0.1:4321/mcp",
+                     "headers": [{ "name": "Authorization", "value": "Bearer segredo" }] })
+            ]
+        );
+        assert!(private_servers(&[], false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn agente_sem_mcp_http_recusa_a_ponte() {
+        let err = private_servers(&[bridge()], false).unwrap_err();
+        assert!(err.to_string().contains("HTTP"));
+        let caps = json!({ "agentCapabilities": { "mcpCapabilities": { "http": true } } });
+        assert!(Capabilities::parse(&caps).mcp_http);
+        assert!(!Capabilities::parse(&json!({})).mcp_http);
     }
 }
