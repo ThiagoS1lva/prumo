@@ -81,24 +81,27 @@ pub(super) struct Slot {
 
 pub struct Driver<F: SessionFactory> {
     pub(super) orch: Orchestrator<SystemClock>,
-    store: Option<Store>,
+    pub(super) store: Option<Store>,
     pub(super) storage_error: Option<String>,
     pub previous: Vec<super::reconcile::Link>,
     pub recovery_summary: String,
-    bound: HashMap<SessionKey, String>,
+    pub(super) bound: HashMap<SessionKey, String>,
     pub(super) bridge: Bridge,
     pub(super) factory: F,
     pub(super) ctx: egui::Context,
     pub(super) slots: HashMap<SessionKey, Slot>,
+    pub(super) external_root: bool,
+    pub(super) pending_root_deliveries: std::collections::VecDeque<String>,
+    pub(super) pending_root_interrupt: bool,
     pub(super) team: Option<super::teams::FrozenTeam>,
     pub(super) scheduler: Option<super::scheduler::Scheduler>,
     pub(super) routing_log: Vec<String>,
     pub(super) base_snapshot: Option<super::workspace::BaseSnapshot>,
     pub(super) task_worktrees: HashMap<SessionKey, PathBuf>,
     /// Sessões que não abriram: o envio seguinte falha com este motivo.
-    open_errors: HashMap<SessionKey, String>,
-    turns: Vec<TurnRecord>,
-    calls: Vec<ToolCallRecord>,
+    pub(super) open_errors: HashMap<SessionKey, String>,
+    pub(super) turns: Vec<TurnRecord>,
+    pub(super) calls: Vec<ToolCallRecord>,
     /// Envios recusados na hora (sessão e motivo), para diagnóstico.
     pub send_failures: Vec<(SessionKey, String)>,
     /// Texto acrescentado ao pedido de cada executor (contexto que só ele recebe).
@@ -143,6 +146,9 @@ impl<F: SessionFactory> Driver<F> {
             factory,
             ctx,
             slots,
+            external_root: false,
+            pending_root_deliveries: std::collections::VecDeque::new(),
+            pending_root_interrupt: false,
             team: None,
             scheduler: None,
             routing_log: Vec::new(),
@@ -276,7 +282,7 @@ impl<F: SessionFactory> Driver<F> {
 
     /// A transição e suas intenções são um lote. Se falhar, só fica visível o último
     /// estado gravado. Nenhuma ação do lote pode sair para uma conversa.
-    fn checkpoint(&mut self) -> bool {
+    pub(super) fn checkpoint(&mut self) -> bool {
         if self.storage_error.is_some() {
             return false;
         }
@@ -526,7 +532,7 @@ impl<F: SessionFactory> Driver<F> {
     }
 
     /// Executa as ações pendentes do núcleo até não sobrar nenhuma.
-    fn drain(&mut self) {
+    pub(super) fn drain(&mut self) {
         loop {
             if !self.checkpoint() {
                 return;
@@ -604,9 +610,17 @@ impl<F: SessionFactory> Driver<F> {
                 };
                 return self.send(session, text);
             }
-            Action::Deliver { session, text, .. } => return self.send(session, text),
+            Action::Deliver { session, text, .. } => {
+                if self.external_root && session == self.root() {
+                    self.pending_root_deliveries.push_back(text);
+                    return true;
+                }
+                return self.send(session, text);
+            }
             Action::Interrupt { session } => {
-                if let Some(slot) = self.slots.get_mut(&session) {
+                if self.external_root && session == self.root() {
+                    self.pending_root_interrupt = true;
+                } else if let Some(slot) = self.slots.get_mut(&session) {
                     slot.chat.interrupt();
                 }
             }

@@ -86,7 +86,10 @@ fn probe_codex() -> bool {
     println!("Codex com credencial: {good:?}");
     println!("Codex com credencial revogada: {bad:?}");
     let ok_good = good.as_ref().is_ok_and(|v| {
-        v["conectou_na_ponte"] == true && v["ferramentas"].as_array().is_some_and(|t| t.len() == 4)
+        v["conectou_na_ponte"] == true
+            && v["ferramentas"]
+                .as_array()
+                .is_some_and(|t| t.len() == super::mcp::TOOLS.len())
     });
     let ok_bad = match &bad {
         Ok(v) => v["conectou_na_ponte"] == false && v["ferramentas"] == json!([]),

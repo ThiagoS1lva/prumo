@@ -70,6 +70,7 @@ impl PrumoApp {
             return;
         }
 
+        let mut sent_for_orch: Option<String> = None;
         self.ensure_chat(id);
         if let Some(chat) = self.chats.get_mut(id) {
             if chat.provider == Provider::Codex {
@@ -141,6 +142,7 @@ impl PrumoApp {
                 .take()
                 .filter(|skill| skill.matches_draft(&draft));
             let text = attachment::with_files(Quote::compose(&quotes, &draft), &files);
+            sent_for_orch = Some(text.clone());
             chat.send(
                 Outgoing {
                     text,
@@ -149,6 +151,9 @@ impl PrumoApp {
                 },
                 ctx,
             );
+        }
+        if let Some(sent_text) = sent_for_orch {
+            self.notify_orchestration_root_user_message(id, &sent_text);
         }
     }
 

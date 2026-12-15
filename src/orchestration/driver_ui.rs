@@ -1,18 +1,183 @@
 //! Integração de UI no `Driver`: aprovações interativas vinculadas à tentativa,
 //! projeção somente-leitura, transcrição viva de tarefas e envio de orientação humana.
 
-use std::path::PathBuf;
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 
-use crate::chat::backend::Answer;
+use eframe::egui;
+
+use crate::chat::backend::{Answer, PrivateMcp};
+use crate::chat::request::RequestKind;
 use crate::chat::session::Outgoing;
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
 
-use super::domain::{SessionKey, TaskId};
-use super::driver::{Driver, SessionFactory};
+use super::bridge::Bridge;
+use super::clock::SystemClock;
+use super::core::{Limits, Orchestrator};
+use super::domain::{AgentInfo, SessionKey, Signal, TaskId};
+use super::driver::{Driver, SessionFactory, TurnRecord};
+use super::journal::Entry;
 use super::projection::{ApprovalView, OrchestrationView};
+use super::store::Store;
 
 impl<F: SessionFactory> Driver<F> {
+    /// Inicia a orquestração reutilizando a conversa já aberta no `PrumoApp` como raiz (sem criar
+    /// uma segunda sessão raiz escondida nem trocar o modelo escolhido no compositor).
+    pub fn start_external_root(
+        factory: F,
+        cwd: PathBuf,
+        agents: Vec<AgentInfo>,
+        limits: Limits,
+        ctx: egui::Context,
+    ) -> anyhow::Result<(Self, PrivateMcp)> {
+        let bridge = Bridge::start()?;
+        bridge.set_repaint(ctx.clone());
+        let orch = Orchestrator::new(SystemClock::new(), limits, agents, cwd);
+        let grant = bridge.grant(orch.root());
+        let driver = Self {
+            orch,
+            store: None,
+            storage_error: None,
+            previous: Vec::new(),
+            recovery_summary: String::new(),
+            bound: HashMap::new(),
+            bridge,
+            factory,
+            ctx,
+            slots: HashMap::new(),
+            external_root: true,
+            pending_root_deliveries: VecDeque::new(),
+            pending_root_interrupt: false,
+            team: None,
+            scheduler: None,
+            routing_log: Vec::new(),
+            base_snapshot: None,
+            task_worktrees: HashMap::new(),
+            open_errors: HashMap::new(),
+            turns: Vec::new(),
+            calls: Vec::new(),
+            send_failures: Vec::new(),
+            executor_context: None,
+            denied_approvals: 0,
+            interactive_approvals: true,
+        };
+        Ok((driver, grant))
+    }
+
+    /// Ativa a persistência SQLite para uma execução cuja raiz vive no `PrumoApp`.
+    pub fn persist_external(
+        &mut self,
+        path: &Path,
+        root_provider: Provider,
+        root_chat_id: &str,
+        root_account: Option<String>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.store.is_none() && self.orch.journal().records().len() == 1,
+            "execução já iniciada"
+        );
+        let scope = super::reconcile::Scope::capture(
+            &self.factory,
+            &self.orch.state.cwd,
+            std::iter::once(root_provider).chain(self.orch.state.agents.iter().map(|a| a.provider)),
+        )?;
+        self.orch.log(Entry::Scope(scope));
+        self.notify_external_root_bound(root_chat_id, root_provider, root_account);
+        match Store::create(path, root_provider, self.orch.journal()) {
+            Ok(store) => self.store = Some(store),
+            Err(error) => {
+                self.orch.journal.records.truncate(1);
+                self.bound.clear();
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// Registra o vínculo atual de ID/conta da conversa raiz externa (inclusive após troca de ID ACP).
+    pub fn notify_external_root_bound(
+        &mut self,
+        chat_id: &str,
+        provider: Provider,
+        account: Option<String>,
+    ) {
+        let root = self.root();
+        if self.bound.get(&root).map(String::as_str) != Some(chat_id) {
+            self.bound.insert(root, chat_id.to_string());
+            self.orch.log(Entry::Bound {
+                session: root,
+                id: chat_id.to_string(),
+                provider,
+                account,
+            });
+            let _ = self.checkpoint();
+        }
+    }
+
+    /// Informa ao núcleo que a conversa raiz externa iniciou um turno (do usuário ou de entrega).
+    pub fn notify_external_root_turn_started(&mut self, user_text: Option<&str>) {
+        if self.orch.paused() || self.orch.is_canceled() || self.storage_error.is_some() {
+            return;
+        }
+        let root = self.root();
+        if let Some(text) = user_text
+            && self.store.is_some()
+        {
+            self.orch.log(Entry::UserMessage(text.to_owned()));
+        }
+        self.orch.signal(root, Signal::TurnStarted);
+        let _ = self.checkpoint();
+    }
+
+    /// Informa ao núcleo que a conversa raiz externa concluiu um turno e despacha entregas pendentes.
+    pub fn notify_external_root_turn_done(
+        &mut self,
+        provider: Provider,
+        effective_model: Option<String>,
+        effort: Option<String>,
+        tokens: Option<u64>,
+        active_ms: u64,
+        outcome: Result<String, String>,
+    ) {
+        let root = self.root();
+        self.turns.push(TurnRecord {
+            session: root,
+            provider,
+            effective_model,
+            effort,
+            tokens,
+            active_ms,
+            outcome: outcome.clone(),
+        });
+        let signal = match outcome {
+            Ok(final_text) => Signal::TurnDone { final_text },
+            Err(e) => Signal::TurnFailed(e),
+        };
+        self.orch.signal(root, signal);
+        self.drain();
+    }
+
+    /// Retira a próxima entrega pendente destinada à conversa raiz externa.
+    pub fn pop_root_delivery(&mut self) -> Option<String> {
+        self.pending_root_deliveries.pop_front()
+    }
+
+    /// Devolve uma entrega à frente da fila caso a conversa raiz ainda esteja ocupada.
+    pub fn requeue_root_delivery(&mut self, text: String) {
+        self.pending_root_deliveries.push_front(text);
+    }
+
+    /// Consome pedido pendente de interrupção na conversa raiz externa.
+    pub fn take_root_interrupt(&mut self) -> bool {
+        std::mem::take(&mut self.pending_root_interrupt)
+    }
+
+    /// Revoga a credencial da ponte privada da conversa raiz ao encerrar ou desativar o modo.
+    pub fn revoke_root_bridge(&mut self) {
+        self.bridge.revoke(self.root());
+    }
+
     /// Pasta de trabalho da execução.
     pub fn cwd(&self) -> &std::path::Path {
         &self.orch.state.cwd
@@ -156,11 +321,27 @@ impl<F: SessionFactory> Driver<F> {
         let Some(idx) = slot.chat.approvals.iter().position(|a| a.id == raw_id) else {
             return false;
         };
-        let ans = if allow { Answer::Allow } else { Answer::Deny };
-        if !allow {
-            slot.chat.approvals[idx].reason = "Recusado pelo usuário no Modo Orquestração.".into();
-            self.denied_approvals += 1;
-        }
+        let ans = match (&mut slot.chat.approvals[idx].kind, allow) {
+            (RequestKind::Questions(qs), true) => {
+                for q in qs.iter_mut() {
+                    if q.other.trim().is_empty() && !q.selected.iter().any(|&s| s) {
+                        if let Some(first) = q.selected.first_mut() {
+                            *first = true;
+                        } else {
+                            q.other = "Sim".into();
+                        }
+                    }
+                }
+                Answer::Submit
+            }
+            (_, true) => Answer::Allow,
+            (_, false) => {
+                slot.chat.approvals[idx].reason =
+                    "Recusado pelo usuário no Modo Orquestração.".into();
+                self.denied_approvals += 1;
+                Answer::Deny
+            }
+        };
         slot.chat.answer(idx, ans, &self.ctx);
         true
     }

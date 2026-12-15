@@ -4,6 +4,7 @@ use std::path::Path;
 
 use eframe::egui;
 
+use crate::chat::session::Outgoing;
 use crate::model::Provider;
 use crate::orchestration::core::Limits;
 use crate::orchestration::domain::AgentInfo;
@@ -14,13 +15,16 @@ use crate::orchestration::projection::{ApprovalView, RunStatus};
 use crate::orchestration::recovery::DeliveryDecision;
 use crate::orchestration::store;
 use crate::orchestration::teams::TeamLimits;
+use crate::sources::claude_transcript::Item;
 use crate::ui::side_pane::SidePane;
 
 use super::{AppSessionFactory, LiveRun, RecoveryChoices};
 use crate::app::PrumoApp;
 
 impl PrumoApp {
-    /// Inicia uma execução real de orquestração a partir da conversa aberta.
+    /// Inicia uma execução real de orquestração reutilizando a conversa já aberta (`chat_id`)
+    /// como raiz: preserva o provider/modelo/esforço escolhidos no compositor, não cria chat
+    /// duplicado e exibe respostas/perguntas do coordenador ao vivo na transcrição principal.
     pub(crate) fn start_orchestration_run(
         &mut self,
         chat_id: &str,
@@ -41,21 +45,24 @@ impl PrumoApp {
             );
             return;
         }
-        let cwd = self
-            .active_cwd(chat_id)
-            .or_else(|| self.current_working_directory())
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-        let root_provider = self
-            .chats
-            .get(chat_id)
-            .map(|c| c.provider)
-            .or_else(|| {
-                self.threads
-                    .iter()
-                    .find(|t| t.id == chat_id)
-                    .map(|t| t.provider)
-            })
-            .unwrap_or(self.config.last_provider);
+        // Garante que a sessão visível desta conversa exista e reutiliza-a como raiz.
+        self.ensure_chat(chat_id);
+        let (root_provider, cwd, root_account, real_chat_id) = match self.chats.get(chat_id) {
+            Some(c) => (
+                c.provider,
+                c.cwd.clone(),
+                c.agy_account.clone(),
+                c.id.clone(),
+            ),
+            None => (
+                self.config.last_provider,
+                self.active_cwd(chat_id)
+                    .or_else(|| self.current_working_directory())
+                    .unwrap_or_else(|| std::env::current_dir().unwrap_or_default()),
+                self.config.agy_default_account.clone(),
+                chat_id.to_string(),
+            ),
+        };
         let Some(template) = self
             .orch
             .teams
@@ -79,37 +86,28 @@ impl PrumoApp {
             default_deadline_ms: frozen.limits.active_budget_ms,
         };
         let base_snapshot = crate::orchestration::workspace::inspect_base(&cwd).ok();
-        let mut run_cfg = self.config.clone();
+        // Aplica overrides explícitos do papel Coordenação diretamente no chat aberto (mantendo o
+        // modelo/esforço escolhidos pelo usuário no compositor quando o papel não fixar override).
         if let Some(coord) = frozen.roles.iter().find(|r| {
             r.id.eq_ignore_ascii_case("coordenacao") || r.name.eq_ignore_ascii_case("coordenação")
-        }) {
-            if let Some(m) = coord.preferred_model.clone() {
-                match root_provider {
-                    Provider::Claude => run_cfg.model = Some(m),
-                    Provider::Codex => run_cfg.codex_model = Some(m),
-                    Provider::Antigravity => run_cfg.agy_model = Some(m),
-                    Provider::Opencode => run_cfg.opencode_model = Some(m),
-                }
-            }
-            if let Some(e) = coord.preferred_effort.clone() {
-                match root_provider {
-                    Provider::Claude => run_cfg.effort = Some(e),
-                    Provider::Codex => run_cfg.codex_effort = Some(e),
-                    Provider::Antigravity => run_cfg.agy_effort = Some(e),
-                    Provider::Opencode => run_cfg.opencode_effort = Some(e),
-                }
-            }
+        }) && (coord.preferred_model.is_some() || coord.preferred_effort.is_some())
+            && let Some(chat) = self.chats.get_mut(chat_id)
+        {
+            let m = coord.preferred_model.clone().or_else(|| chat.model.clone());
+            let e = coord
+                .preferred_effort
+                .clone()
+                .or_else(|| chat.effort.clone());
+            chat.set_model_effort(m, e);
         }
-        let factory = AppSessionFactory::new(run_cfg, self.opencode_executable.clone());
-        match Driver::start(factory, root_provider, cwd, agents, limits, ctx.clone()) {
-            Ok(mut driver) => {
-                driver.interactive_approvals = true;
-                let root_acc = self
-                    .config
-                    .agy_default_account
+        let factory = AppSessionFactory::new(self.config.clone(), self.opencode_executable.clone());
+        match Driver::start_external_root(factory, cwd, agents, limits, ctx.clone()) {
+            Ok((mut driver, grant)) => {
+                let root_acc_label = root_account
                     .clone()
+                    .or_else(|| self.config.agy_default_account.clone())
                     .unwrap_or_else(|| "padrao".into());
-                driver.attach_team(frozen.clone(), root_acc);
+                driver.attach_team(frozen.clone(), root_acc_label);
                 if let Some(base) = base_snapshot {
                     driver.enable_worktrees(base.clone());
                     let ds = self.orch.delivery.entry(chat_id.to_string()).or_default();
@@ -119,7 +117,8 @@ impl PrumoApp {
                 let mut persisted = false;
                 let mut notice = None;
                 if let Ok(path) = store::new_path() {
-                    match driver.persist(&path) {
+                    match driver.persist_external(&path, root_provider, &real_chat_id, root_account)
+                    {
                         Ok(()) => {
                             db_path = Some(path);
                             persisted = true;
@@ -175,7 +174,22 @@ impl PrumoApp {
                     }
                 };
                 let initial_prompt = crate::orchestration::github_flow::untrusted_context(&source);
-                driver.send_user(&initial_prompt);
+                if let Some(chat) = self.chats.get_mut(chat_id) {
+                    // Se o processo já estava aberto antes de armar a orquestração, reinicia só o
+                    // backend para injetar a ponte privada na mesma conversa sem criar chat novo.
+                    if chat.uses_working_directory() && chat.private_mcp.is_empty() {
+                        chat.shutdown();
+                    }
+                    chat.private_mcp = vec![grant];
+                    chat.send(
+                        Outgoing {
+                            text: initial_prompt.clone(),
+                            ..Default::default()
+                        },
+                        ctx,
+                    );
+                }
+                driver.notify_external_root_turn_started(Some(&initial_prompt));
                 let view = driver.view(chat_id, &frozen.team_name, root_provider, Vec::new());
                 self.orch.views.insert(chat_id.to_string(), view);
                 self.orch.live.insert(
@@ -223,6 +237,29 @@ impl PrumoApp {
                 continue;
             };
             run.driver.poll();
+            if run.driver.take_root_interrupt()
+                && let Some(chat) = self.chats.get_mut(&chat_id)
+            {
+                chat.interrupt();
+            }
+            if let Some(delivery) = run.driver.pop_root_delivery() {
+                match self.chats.get_mut(&chat_id) {
+                    Some(chat) if !chat.running && chat.approvals.is_empty() => {
+                        chat.send(
+                            Outgoing {
+                                text: delivery,
+                                ..Default::default()
+                            },
+                            ctx,
+                        );
+                        run.driver.notify_external_root_turn_started(None);
+                    }
+                    Some(_) => {
+                        run.driver.requeue_root_delivery(delivery);
+                    }
+                    None => {}
+                }
+            }
             let new_turns = run.driver.turns().len();
             if new_turns > run.turns_recorded {
                 let project_id = MemoryStore::project_identity(&run.team.project);
@@ -388,9 +425,98 @@ impl PrumoApp {
         }
     }
 
+    /// Reindexa todos os mapas de orquestração quando o provider (ex.: ACP) atribui o ID real da
+    /// conversa após o primeiro turno.
+    pub(in crate::app) fn rekey_orchestration(&mut self, old_id: &str, new_id: &str) {
+        if old_id == new_id {
+            return;
+        }
+        if let Some(mut run) = self.orch.live.remove(old_id) {
+            if let Some(chat) = self.chats.get(new_id) {
+                run.driver.notify_external_root_bound(
+                    new_id,
+                    chat.provider,
+                    chat.agy_account.clone(),
+                );
+            }
+            self.orch.live.insert(new_id.to_string(), run);
+        }
+        if let Some(mut view) = self.orch.views.remove(old_id) {
+            view.run_id = new_id.to_string();
+            for ap in &mut view.approvals {
+                ap.run_id = new_id.to_string();
+            }
+            self.orch.views.insert(new_id.to_string(), view);
+        }
+        if let Some(st) = self.orch.ui_state.remove(old_id) {
+            self.orch.ui_state.insert(new_id.to_string(), st);
+        }
+        if let Some(d) = self.orch.delivery.remove(old_id) {
+            self.orch.delivery.insert(new_id.to_string(), d);
+        }
+        if let Some(a) = self.orch.armed.remove(old_id) {
+            self.orch.armed.insert(new_id.to_string(), a);
+        }
+        if let Some(o) = self.orch.draft_objective.remove(old_id) {
+            self.orch.draft_objective.insert(new_id.to_string(), o);
+        }
+        if let Some(rc) = self.orch.recovery_choices.remove(old_id) {
+            self.orch.recovery_choices.insert(new_id.to_string(), rc);
+        }
+        if let Some((rid, _)) = &mut self.orch.inspecting_task
+            && rid == old_id
+        {
+            *rid = new_id.to_string();
+        }
+    }
+
+    /// Notifica o `Driver` quando o usuário envia uma nova mensagem na conversa raiz (ex.:
+    /// respondendo a uma pergunta do coordenador no compositor principal).
+    pub(in crate::app) fn notify_orchestration_root_user_message(&mut self, id: &str, text: &str) {
+        if let Some(run) = self.orch.live.get_mut(id) {
+            run.driver.notify_external_root_turn_started(Some(text));
+        }
+    }
+
+    /// Notifica o `Driver` quando a conversa raiz externa termina um turno em `poll_chats`.
+    pub(in crate::app) fn on_orchestration_root_turn_done(&mut self, id: &str, failed: bool) {
+        let Some(run) = self.orch.live.get_mut(id) else {
+            return;
+        };
+        let Some(chat) = self.chats.get(id) else {
+            return;
+        };
+        let outcome = if failed {
+            Err(chat
+                .error
+                .clone()
+                .unwrap_or_else(|| "o turno falhou".into()))
+        } else {
+            let reply = chat
+                .items()
+                .iter()
+                .rev()
+                .find_map(|item| match item {
+                    Item::Assistant { text } => Some(text.trim().to_string()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            Ok(reply)
+        };
+        let model = chat.active_model.clone().or_else(|| chat.model.clone());
+        let effort = chat.effort.clone();
+        let tokens = chat.context.map(|(used, _)| used);
+        run.driver
+            .notify_external_root_turn_done(chat.provider, model, effort, tokens, 0, outcome);
+    }
+
     /// Pausa e salva execuções persistentes ao encerrar o Prumo.
     pub(in crate::app) fn shutdown_orchestration(&mut self) {
-        for run in self.orch.live.values_mut() {
+        for (chat_id, run) in self.orch.live.iter_mut() {
+            if let Some(chat) = self.chats.get_mut(chat_id) {
+                chat.private_mcp.clear();
+            }
+            run.driver.revoke_root_bridge();
             if run.persisted {
                 let _ = run.driver.pause_and_save();
             } else {
@@ -404,6 +530,10 @@ impl PrumoApp {
     /// execuções em memória (revogando todas as pontes MCP privadas) e preserva histórico/arquivos.
     pub(in crate::app) fn disable_orchestration_safely(&mut self) {
         for (chat_id, run) in self.orch.live.iter_mut() {
+            if let Some(chat) = self.chats.get_mut(chat_id) {
+                chat.private_mcp.clear();
+            }
+            run.driver.revoke_root_bridge();
             if run.persisted {
                 let _ = run.driver.pause_and_save();
                 if let Some(v) = self.orch.views.get_mut(chat_id) {

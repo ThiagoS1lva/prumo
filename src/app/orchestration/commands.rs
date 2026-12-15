@@ -73,7 +73,11 @@ impl PrumoApp {
                     }
                 }
                 UiCommand::CancelRun { run_id } => {
+                    if let Some(chat) = self.chats.get_mut(&run_id) {
+                        chat.private_mcp.clear();
+                    }
                     if let Some(mut run) = self.orch.live.remove(&run_id) {
+                        run.driver.revoke_root_bridge();
                         run.driver.shutdown();
                     }
                     if let Some(v) = self.orch.views.get_mut(&run_id) {
