@@ -11,6 +11,7 @@ use crate::chat::backend::SelectOption;
 use crate::i18n::Language;
 use crate::model::Provider;
 use crate::orchestration::domain::AgentInfo;
+use crate::orchestration::roles::RoleArchetype;
 use crate::orchestration::teams::{
     RoleAvailability, RoleSpec, TeamLimits, TeamRegistry, TeamTemplate,
 };
@@ -552,18 +553,14 @@ pub fn apply_team_actions(
                     id: id.clone(),
                     name: format!("Equipe {n}"),
                     version: 1,
-                    roles: vec![RoleSpec {
-                        id: "coordenacao".into(),
-                        name: "Coordenação".into(),
-                        instructions: String::new(),
-                        preferred: None,
-                        preferred_model: None,
-                        preferred_effort: None,
-                        fallbacks: vec![],
-                        capabilities: vec![],
-                        can_delegate: true,
-                        fresh_session: false,
-                    }],
+                    roles: vec![
+                        RoleSpec::from_archetype(RoleArchetype::Coordination, "Coordenação", None),
+                        RoleSpec::from_archetype(
+                            RoleArchetype::Implementation,
+                            "Implementação",
+                            Some(Provider::Codex),
+                        ),
+                    ],
                     limits: TeamLimits::default(),
                     archived: false,
                 };
@@ -623,6 +620,7 @@ pub fn apply_team_actions(
                                     id: draft.id,
                                     name: draft.name,
                                     instructions: draft.instructions.trim().to_string(),
+                                    archetype: existing.and_then(|r| r.archetype),
                                     preferred: draft.preferred,
                                     preferred_model: draft.model,
                                     preferred_effort: draft.effort,
@@ -745,7 +743,13 @@ mod tests {
         );
         let reloaded = TeamRegistry::load_or_default(&path);
         let _ = std::fs::remove_file(&path);
-        let role = &reloaded.get("desenvolvimento").unwrap().roles[0];
+        let role = reloaded
+            .get("desenvolvimento")
+            .unwrap()
+            .roles
+            .iter()
+            .find(|r| r.id == "implementacao")
+            .unwrap();
         assert_eq!(role.preferred_model.as_deref(), Some("gpt-5.3-codex"));
         assert_eq!(role.preferred_effort.as_deref(), Some("high"));
         assert_eq!(role.instructions, "Focar em testes unitários.");

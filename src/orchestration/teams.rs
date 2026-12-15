@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::domain::AgentInfo;
+use super::roles::{self, RoleArchetype};
 use crate::model::Provider;
 
 /// Capacidades exigidas por um papel.
@@ -28,7 +29,12 @@ pub enum Capability {
 pub struct RoleSpec {
     pub id: String,
     pub name: String,
+    /// Instruções extras, somadas ao prompt base do arquétipo.
     pub instructions: String,
+    /// Arquétipo que define capacidades, delegação, sessão nova e alternativas (`None` só em
+    /// papéis gravados antes dos arquétipos; `TeamRegistry::load_or_default` preenche).
+    #[serde(default)]
+    pub archetype: Option<RoleArchetype>,
     /// Destino preferido (`None` = usa o agente da conversa raiz).
     pub preferred: Option<Provider>,
     /// Modelo preferido para este papel (`None` = usa o modelo padrão do provider).
@@ -52,6 +58,7 @@ pub struct RoleSpec {
 
 /// Tetos configuráveis na equipe (combinados pelo menor valor com app, projeto e ancestral).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TeamLimits {
     pub max_concurrent_per_run: usize,
     pub max_concurrent_per_account: usize,
@@ -77,6 +84,22 @@ impl Default for TeamLimits {
 }
 
 impl TeamLimits {
+    /// Maior número de tarefas que o editor aceita numa equipe.
+    pub const MAX_TASKS: usize = 48;
+    /// Maior nível de delegação que o editor aceita numa equipe.
+    pub const MAX_DEPTH: u8 = 4;
+
+    /// Teto do app ao congelar uma equipe: cobre tudo que o editor permite, para que os limites
+    /// escolhidos pelo usuário não sejam cortados em silêncio pelo padrão.
+    pub fn app_ceiling() -> Self {
+        Self {
+            max_depth: Self::MAX_DEPTH,
+            max_tasks: Self::MAX_TASKS,
+            max_turns: 4 * Self::MAX_TASKS,
+            ..Self::default()
+        }
+    }
+
     /// Aplica o menor teto campo a campo (nunca amplia direitos).
     pub fn intersect(&self, other: &Self) -> Self {
         Self {
@@ -136,77 +159,39 @@ impl TeamTemplate {
             name: "Desenvolvimento".into(),
             version: 1,
             roles: vec![
-                RoleSpec {
-                    id: "coordenacao".into(),
-                    name: "Coordenação".into(),
-                    instructions:
-                        "Definir o plano, dividir tarefas entre os papéis, revisar retornos e decidir correções."
-                            .into(),
-                    preferred: None,
-                    preferred_model: None,
-                    preferred_effort: None,
-                    fallbacks: vec![],
-                    capabilities: vec![Capability::Coordinate],
-                    can_delegate: true,
-                    fresh_session: false,
-                },
-                RoleSpec {
-                    id: "implementacao".into(),
-                    name: "Implementação".into(),
-                    instructions:
-                        "Implementar a parte autorizada seguindo os padrões do projeto e rodar testes locais."
-                            .into(),
-                    preferred: Some(Provider::Codex),
-                    preferred_model: None,
-                    preferred_effort: None,
-                    fallbacks: vec![Provider::Claude],
-                    capabilities: vec![Capability::WriteFiles, Capability::RunTests],
-                    can_delegate: true,
-                    fresh_session: false,
-                },
-                RoleSpec {
-                    id: "interface".into(),
-                    name: "Interface".into(),
-                    instructions:
-                        "Implementar e ajustar a interface seguindo o sistema visual e as convenções do projeto, validando os estados."
-                            .into(),
-                    preferred: Some(Provider::Antigravity),
-                    preferred_model: None,
-                    preferred_effort: None,
-                    fallbacks: vec![Provider::Claude],
-                    capabilities: vec![Capability::WriteFiles, Capability::UiDesign],
-                    can_delegate: false,
-                    fresh_session: false,
-                },
-                RoleSpec {
-                    id: "testes".into(),
-                    name: "Testes".into(),
-                    instructions: "Criar e executar casos independentes a partir dos critérios de aceite.".into(),
-                    preferred: Some(Provider::Opencode),
-                    preferred_model: None,
-                    preferred_effort: None,
-                    fallbacks: vec![Provider::Codex, Provider::Claude],
-                    capabilities: vec![Capability::ReadOnly, Capability::RunTests],
-                    can_delegate: false,
-                    fresh_session: false,
-                },
-                RoleSpec {
-                    id: "revisao".into(),
-                    name: "Revisão".into(),
-                    instructions:
-                        "Examinar o resultado combinado em sessão independente e registrar evidência por critério."
-                            .into(),
-                    preferred: Some(Provider::Claude),
-                    preferred_model: None,
-                    preferred_effort: None,
-                    fallbacks: vec![Provider::Codex],
-                    capabilities: vec![Capability::ReadOnly, Capability::Review],
-                    can_delegate: false,
-                    fresh_session: true,
-                },
+                RoleSpec::from_archetype(RoleArchetype::Coordination, "Coordenação", None),
+                RoleSpec::from_archetype(
+                    RoleArchetype::Implementation,
+                    "Implementação",
+                    Some(Provider::Codex),
+                ),
+                RoleSpec::from_archetype(
+                    RoleArchetype::Interface,
+                    "Interface",
+                    Some(Provider::Antigravity),
+                ),
+                RoleSpec::from_archetype(
+                    RoleArchetype::Testing,
+                    "Testes",
+                    Some(Provider::Opencode),
+                ),
+                RoleSpec::from_archetype(RoleArchetype::Review, "Revisão", Some(Provider::Claude)),
             ],
             limits: TeamLimits::default(),
             archived: false,
+        }
+    }
+
+    /// Migra papéis antigos para arquétipos e garante a coordenação no topo da lista.
+    fn normalize_roles(&mut self) {
+        for role in &mut self.roles {
+            role.normalize();
+        }
+        if !self.roles.iter().any(RoleSpec::is_coordination) {
+            self.roles.insert(
+                0,
+                RoleSpec::from_archetype(RoleArchetype::Coordination, "Coordenação", None),
+            );
         }
     }
 
@@ -231,7 +216,10 @@ impl TeamTemplate {
             .iter()
             .map(|role| {
                 let target = role.preferred.unwrap_or(root_provider);
-                if has(target) || (role.preferred.is_none() && target == root_provider) {
+                let capable = |p: Provider| roles::missing_capability(role, p).is_none();
+                if role.is_coordination()
+                    || (capable(target) && (has(target) || role.preferred.is_none()))
+                {
                     return RoleAvailability {
                         role_id: role.id.clone(),
                         resolved: Some(target),
@@ -239,7 +227,7 @@ impl TeamTemplate {
                         reason: None,
                     };
                 }
-                if let Some(&fb) = role.fallbacks.iter().find(|&&p| has(p)) {
+                if let Some(&fb) = role.fallbacks.iter().find(|&&p| has(p) && capable(p)) {
                     return RoleAvailability {
                         role_id: role.id.clone(),
                         resolved: Some(fb),
@@ -255,7 +243,13 @@ impl TeamTemplate {
                     role_id: role.id.clone(),
                     resolved: None,
                     used_fallback: false,
-                    reason: Some(format!("{} e alternativas indisponíveis", target.label())),
+                    reason: Some(match roles::missing_capability(role, target) {
+                        Some(cap) => format!(
+                            "{} sem a capacidade {cap:?} e alternativas indisponíveis",
+                            target.label()
+                        ),
+                        None => format!("{} e alternativas indisponíveis", target.label()),
+                    }),
                 }
             })
             .collect()
@@ -288,6 +282,9 @@ impl TeamRegistry {
         if reg.teams.is_empty() {
             reg.teams.push(TeamTemplate::development());
         }
+        for team in &mut reg.teams {
+            team.normalize_roles();
+        }
         reg
     }
 
@@ -312,6 +309,8 @@ impl TeamRegistry {
     pub fn create(&mut self, mut team: TeamTemplate) -> anyhow::Result<()> {
         anyhow::ensure!(!team.id.trim().is_empty(), "id da equipe vazio");
         anyhow::ensure!(!team.name.trim().is_empty(), "nome da equipe vazio");
+        roles::validate_roles(&team.roles)
+            .map_err(|e| anyhow::anyhow!(e.message(crate::i18n::Language::PtBr)))?;
         anyhow::ensure!(
             self.get(&team.id).is_none(),
             "já existe uma equipe com id {}",
@@ -390,6 +389,11 @@ pub fn strip_coordinator_kickoff(text: &str) -> &str {
 }
 
 impl FrozenTeam {
+    /// Papel de coordenação (o da conversa raiz).
+    pub fn coordinator(&self) -> Option<&RoleSpec> {
+        self.roles.iter().find(|r| r.is_coordination())
+    }
+
     /// Monta o prompt inicial do coordenador mantendo o pedido do usuário no topo (para títulos
     /// limpos no histórico do CLI) e delimitando as instruções da equipe e da ponte MCP num bloco
     /// `<prumo-orchestration>` oculto na interface do Prumo.
@@ -408,7 +412,7 @@ impl FrozenTeam {
              quando houver um papel executor disponível."
                 .into(),
             "Regras da ponte MCP `prumo_orquestracao`:".into(),
-            "- Use `list_agents` para confirmar destinos disponíveis e `delegate_task` (com `request_id` único, `target`, `role`, `objective` e `context`) para delegar.".into(),
+            "- Use `list_agents` para confirmar destinos disponíveis e `delegate_task` (com `request_id` único, `target`, `role`, `objective` e `context`) para delegar. `role` deve ser exatamente o nome de um dos papéis executores abaixo.".into(),
             "- Após chamar `delegate_task`, ENCERRE ESTE TURNO imediatamente sem chamar `get_status` em laço; o Prumo entregará o retorno de cada tarefa numa próxima mensagem.".into(),
             "- Só peça esclarecimento ao usuário se faltar informação indispensável para definir o plano.".into(),
             String::new(),
@@ -425,12 +429,19 @@ impl FrozenTeam {
                 .as_deref()
                 .map(|m| format!(" · modelo {m}"))
                 .unwrap_or_default();
-            let instr = if role.instructions.trim().is_empty() {
-                String::new()
-            } else {
-                format!(" — {}", role.instructions.trim())
-            };
-            lines.push(format!("- {} ({target}{model}){instr}", role.name));
+            if role.is_coordination() {
+                lines.push(format!(
+                    "- {} (você, na conversa raiz) — {}",
+                    role.name,
+                    role.effective_instructions().replace('\n', " ")
+                ));
+                continue;
+            }
+            lines.push(format!(
+                "- {} ({target}{model}) — {}",
+                role.name,
+                role.effective_instructions().replace('\n', " ")
+            ));
         }
 
         let slugs: Vec<String> = available

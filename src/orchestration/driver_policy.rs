@@ -49,6 +49,7 @@ impl<F: SessionFactory> Driver<F> {
                     role_key.to_string()
                 },
                 instructions: String::new(),
+                archetype: None,
                 preferred: Some(req.target),
                 preferred_model: None,
                 preferred_effort: None,

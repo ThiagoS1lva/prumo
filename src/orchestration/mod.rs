@@ -21,6 +21,7 @@ pub mod policy;
 pub mod projection;
 pub mod reconcile;
 pub mod recovery;
+pub mod roles;
 pub mod scheduler;
 mod signals;
 mod state;
