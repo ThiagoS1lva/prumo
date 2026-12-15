@@ -9,6 +9,7 @@ pub mod clock;
 pub mod core;
 pub mod domain;
 pub mod driver;
+pub mod github_flow;
 pub mod journal;
 pub mod mcp;
 pub mod memory;
