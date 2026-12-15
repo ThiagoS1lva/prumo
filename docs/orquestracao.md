@@ -222,7 +222,14 @@ Etapa 2 em 14/12/2026. A ponte privada chega aos quatro perfis. No Codex ela ent
 | OpenCode | 2.0.28 | ACP `mcpServers` HTTP | Conecta já no `session/new`. A sessão de teste é apagada com `session/delete`. |
 | Antigravity | `agy` 1.5.27 | ACP `mcpServers` HTTP | Anuncia `mcpCapabilities.http`. Sob harness de agente falha com `Authentication required`, e o `session/new` cria uma conversa que não pode ser apagada. |
 
-O ensaio real escolhe o par com `PRUMO_ORQUESTRACAO_PAR=coordenador:executor`. Pendências: rodar Codex → Claude e os pares com OpenCode (gastam cota), e passar a registrar o motivo do `invalid_request`.
+O ensaio real escolhe o par com `PRUMO_ORQUESTRACAO_PAR=coordenador:executor`. Codex → Claude rodou em duas baterias em 14/12/2026:
+
+- **Primeira bateria:** parou na rodada 2. A ponte funcionou (uma delegação, três turnos, sem violação no diário), mas a resposta final não era o valor. O ensaio ainda não descrevia a resposta, então a causa ficou desconhecida.
+- **Segunda bateria:** já com o diagnóstico (`real::shape`, que mostra o tamanho da resposta e onde o valor aparece, sem imprimir o texto), passou 5/5 rodadas consecutivas, de 11,9 a 14,0 s cada, mais a recusa e o cancelamento.
+
+Numa rodada o turno do executor terminou antes de o primeiro turno do Codex ser registrado. Mesmo assim a entrega esperou a raiz ficar livre, e o diário não acusou nada.
+
+Pendências: rodar os pares com OpenCode (gastam cota), passar a registrar o motivo do `invalid_request` e observar se a resposta divergente volta.
 
 Antes de cada commit de implementação, rodar `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` e `cargo test`. Separar testes reais ignorados, com filtros por par e ativação explícita de gasto. Ao publicar a funcionalidade, seguir a regra de versão minor do [repositório](../CLAUDE.md).
 
@@ -233,13 +240,15 @@ Antes de cada commit de implementação, rodar `cargo fmt --check`, `cargo clipp
 | Origem / destino | Claude | Codex | Antigravity | OpenCode |
 | --- | --- | --- | --- | --- |
 | Claude | P | A¹ | B² | P |
-| Codex | P | P | B² | P |
+| Codex | A³ | P | B² | P |
 | Antigravity | B² | B² | B² | B² |
 | OpenCode | P | P | B² | P |
 
 ¹ 14/12/2026, `claude` 2.1.337 (haiku) → `codex-cli` 0.177.3 (modelo padrão), ponte MCP HTTP privada, 14,8 a 18,6 s por rodada, 5/5 consecutivas mais recusa e cancelamento. Evidência no andamento da seção 9. Revalidar ao trocar o adaptador.
 
 ² Bloqueada só no ensaio automático, em 14/12/2026, com `agy` 1.5.27. Sob harness de agente o `agy acp` cai no armazenamento de token em arquivo e responde `Authentication required`. Para reproduzir, rode `PRUMO_ORQUESTRACAO_AGY=1 cargo test dados_reais_orquestracao_descoberta -- --ignored --nocapture` pelo harness. Para desbloquear, rode a descoberta e depois o ensaio (`PRUMO_ORQUESTRACAO_PAR=...:antigravity`) num terminal comum. Cada sessão nova deixa uma conversa no histórico do Antigravity. Nas 16 células a simulação passa.
+
+³ 14/12/2026, `codex-cli` 0.177.3 (modelo padrão) → `claude` 2.1.337 (haiku), ponte por overrides do Codex. Na segunda bateria passaram 5/5 rodadas consecutivas, de 11,9 a 14,0 s cada, mais a recusa e o cancelamento. A primeira bateria falhou na rodada 2 por uma resposta divergente, de causa não registrada. Evidência no andamento da seção 9.
 
 Para cada par, repetir o ciclo controlado da seção 2 com sessões distintas, validar retorno correlacionado, falha explícita e cancelamento. Exigir cinco sucessos consecutivos por par antes de homologar. Prever pelo menos 240 turnos de modelo para os casos positivos da matriz completa. Executar em lotes com orçamento aprovado e parar ao detectar divergência. Revalidar os pares afetados por troca de adaptador.
 

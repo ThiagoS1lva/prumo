@@ -285,7 +285,43 @@ fn positive(pair: Pair, n: usize) -> bool {
     let answer_ok = outcomes.get(1) == Some(&Ok(round.secret.clone()));
     let delegations = round.tasks().len();
     let ok = answer_ok && delegations == 1 && outcomes.len() == 2;
+    if !answer_ok {
+        let root = round.driver.root();
+        let child = round.driver.turns().iter().find(|t| t.session != root);
+        println!(
+            "  executor: {} | coordenador: {}",
+            shape(child.map(|t| &t.outcome), &round.secret),
+            shape(outcomes.get(1), &round.secret),
+        );
+    }
     round.finish(&format!("rodada {n}"), ok)
+}
+
+/// Descreve uma resposta sem imprimi-la: tamanho, linhas e onde o valor aparece.
+fn shape(outcome: Option<&Result<String, String>>, secret: &str) -> String {
+    match outcome {
+        None => "sem turno".into(),
+        Some(Err(_)) => "turno falhou".into(),
+        Some(Ok(text)) => {
+            let trimmed = text.trim();
+            let place = if trimmed == secret {
+                "igual depois de aparar"
+            } else if trimmed.trim_matches(['`', '"', '\'', '*', '.']) == secret {
+                "igual dentro de pontuação"
+            } else if text.contains(secret) {
+                "contém o valor com outro texto"
+            } else if text.contains(&secret[..8]) {
+                "contém parte do valor"
+            } else {
+                "sem o valor"
+            };
+            format!(
+                "{} caracteres, {} linhas, {place}",
+                text.len(),
+                text.lines().count()
+            )
+        }
+    }
 }
 
 fn refusal(pair: Pair) -> bool {
