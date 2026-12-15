@@ -61,6 +61,8 @@ pub struct Driver<F: SessionFactory> {
     open_errors: HashMap<SessionKey, String>,
     turns: Vec<TurnRecord>,
     calls: Vec<ToolCallRecord>,
+    /// Envios recusados na hora (sessão e motivo), para diagnóstico.
+    pub send_failures: Vec<(SessionKey, String)>,
     /// Texto acrescentado ao pedido de cada executor (contexto que só ele recebe).
     pub executor_context: Option<String>,
     pub denied_approvals: usize,
@@ -98,6 +100,7 @@ impl<F: SessionFactory> Driver<F> {
             open_errors: HashMap::new(),
             turns: Vec::new(),
             calls: Vec::new(),
+            send_failures: Vec::new(),
             executor_context: None,
             denied_approvals: 0,
         })
@@ -279,7 +282,17 @@ impl<F: SessionFactory> Driver<F> {
             text,
             ..Default::default()
         };
+        let queued = slot.chat.queue.len();
         slot.chat.send(msg, &self.ctx);
+        if slot.chat.queue.len() > queued {
+            // A conversa ainda se via ocupada (turno ou envio sem confirmação) e enfileirou a
+            // mensagem. O núcleo é quem ordena os turnos: não deixa a mensagem presa na fila.
+            slot.chat.queue.pop_back();
+            let reason = "a conversa ainda estava ocupada".to_string();
+            self.send_failures.push((session, reason.clone()));
+            self.orch.signal(session, Signal::SendFailed(reason));
+            return;
+        }
         if !slot.chat.running {
             // Codex guarda a mensagem para "Tentar novamente"; aqui quem decide é o núcleo.
             slot.chat.pending_send = None;
@@ -288,6 +301,7 @@ impl<F: SessionFactory> Driver<F> {
                 .error
                 .take()
                 .unwrap_or_else(|| "envio recusado".into());
+            self.send_failures.push((session, reason.clone()));
             self.orch.signal(session, Signal::SendFailed(reason));
         }
     }

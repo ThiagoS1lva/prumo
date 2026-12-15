@@ -31,8 +31,14 @@ enum Ev {
 }
 
 enum Role {
-    Coordinator { target: Provider },
-    Executor { refuse: bool },
+    /// `confirm: false` imita um envio do Codex que nunca recebe confirmação.
+    Coordinator {
+        target: Provider,
+        confirm: bool,
+    },
+    Executor {
+        refuse: bool,
+    },
 }
 
 struct FakeChat {
@@ -117,11 +123,18 @@ impl ChatBackend for FakeChat {
     ) -> anyhow::Result<()> {
         let tx = self.tx.clone();
         match &self.role {
-            Role::Coordinator { .. } if text.starts_with("[Prumo] Resultados") => {
+            // Como os adaptadores reais, confirma o envio antes do fim do turno (o Codex espera).
+            Role::Coordinator { confirm, .. } if text.starts_with("[Prumo] Resultados") => {
+                if *confirm {
+                    let _ = tx.send(Ev::Accepted);
+                }
                 let _ = tx.send(Ev::Text(read_delivery(text)));
                 let _ = tx.send(Ev::Done { failed: false });
             }
-            Role::Coordinator { target } => {
+            Role::Coordinator { target, confirm } => {
+                if *confirm {
+                    let _ = tx.send(Ev::Accepted);
+                }
                 // Como o processo real: a chamada roda fora da thread de quem faz `poll`.
                 let (cfg, target) = (cfg.clone(), *target);
                 std::thread::spawn(move || {
@@ -173,16 +186,35 @@ impl ChatBackend for FakeChat {
     }
 }
 
+/// A primeira sessão aberta é a raiz (coordenador); as seguintes, executores.
 struct FakeFactory {
+    coordinator: Provider,
     target: Provider,
     executor_refuses: bool,
+    confirm: bool,
+    opened: usize,
+}
+
+impl FakeFactory {
+    fn new(coordinator: Provider, target: Provider) -> Self {
+        Self {
+            coordinator,
+            target,
+            executor_refuses: false,
+            confirm: true,
+            opened: 0,
+        }
+    }
 }
 
 impl SessionFactory for FakeFactory {
     fn open(&mut self, provider: Provider, cwd: &Path) -> anyhow::Result<ChatSession> {
-        let role = if provider == Provider::Claude {
+        self.opened += 1;
+        let role = if self.opened == 1 {
+            assert_eq!(provider, self.coordinator);
             Role::Coordinator {
                 target: self.target,
+                confirm: self.confirm,
             }
         } else {
             Role::Executor {
@@ -205,14 +237,29 @@ impl SessionFactory for FakeFactory {
 
 /// Roda até a raiz completar `root_turns` turnos (ou 10 s) e dá mais algumas voltas para pegar
 /// qualquer efeito atrasado.
+/// Os agentes disponíveis são todos menos o OpenCode, para testar a recusa de destino.
 fn run(factory: FakeFactory, secret: &str, root_turns: usize) -> Driver<FakeFactory> {
-    let agents = vec![AgentInfo {
-        provider: Provider::Codex,
-        model: None,
-    }];
+    let available = [Provider::Claude, Provider::Codex, Provider::Antigravity];
+    run_with(factory, &available, secret, root_turns)
+}
+
+fn run_with(
+    factory: FakeFactory,
+    available: &[Provider],
+    secret: &str,
+    root_turns: usize,
+) -> Driver<FakeFactory> {
+    let agents = available
+        .iter()
+        .map(|p| AgentInfo {
+            provider: *p,
+            model: None,
+        })
+        .collect();
+    let coordinator = factory.coordinator;
     let mut driver = Driver::start(
         factory,
-        Provider::Claude,
+        coordinator,
         PathBuf::from("descartavel"),
         agents,
         Limits::default(),
@@ -251,10 +298,7 @@ fn root_outcomes(driver: &Driver<FakeFactory>) -> Vec<Result<String, String>> {
 #[test]
 fn ida_e_volta_pela_ponte_http_com_sessoes_de_chat() {
     let secret = uuid::Uuid::new_v4().to_string();
-    let factory = FakeFactory {
-        target: Provider::Codex,
-        executor_refuses: false,
-    };
+    let factory = FakeFactory::new(Provider::Claude, Provider::Codex);
     let driver = run(factory, &secret, 2);
 
     let root = root_outcomes(&driver);
@@ -277,8 +321,8 @@ fn ida_e_volta_pela_ponte_http_com_sessoes_de_chat() {
 #[test]
 fn recusa_de_envio_do_executor_volta_ao_coordenador_como_falha() {
     let factory = FakeFactory {
-        target: Provider::Codex,
         executor_refuses: true,
+        ..FakeFactory::new(Provider::Claude, Provider::Codex)
     };
     let driver = run(factory, "nao-usado", 2);
 
@@ -293,10 +337,7 @@ fn recusa_de_envio_do_executor_volta_ao_coordenador_como_falha() {
 
 #[test]
 fn destino_indisponivel_e_recusado_sem_abrir_sessao() {
-    let factory = FakeFactory {
-        target: Provider::Opencode,
-        executor_refuses: false,
-    };
+    let factory = FakeFactory::new(Provider::Claude, Provider::Opencode);
     let driver = run(factory, "nao-usado", 1);
 
     assert_eq!(
@@ -305,4 +346,58 @@ fn destino_indisponivel_e_recusado_sem_abrir_sessao() {
     );
     assert_eq!(driver.turns().len(), 1);
     assert_eq!(driver.open_children(), 0);
+}
+
+/// Matriz simulada da etapa 2: os 16 pares, inclusive duas sessões do mesmo provider. Prova o
+/// caminho do condutor e da ponte para qualquer par; a injeção da ponte em cada adaptador real
+/// é coberta pelos testes de cada adaptador e por `dados_reais_orquestracao_descoberta`.
+#[test]
+fn matriz_simulada_dos_16_pares() {
+    let mut failures = Vec::new();
+    for coordinator in Provider::ALL {
+        for target in Provider::ALL {
+            let secret = uuid::Uuid::new_v4().to_string();
+            let factory = FakeFactory::new(coordinator, target);
+            let driver = run_with(factory, &Provider::ALL, &secret, 2);
+            let root = root_outcomes(&driver);
+            let children: Vec<_> = driver
+                .turns()
+                .iter()
+                .filter(|t| t.session != driver.root())
+                .collect();
+            let records = driver.orchestrator().journal().records();
+            let ok = root.get(1) == Some(&Ok(secret.clone()))
+                && children.len() == 1
+                && children[0].provider == target
+                && driver.open_children() == 0
+                && journal::check_quiescent(records).is_empty();
+            if !ok {
+                failures.push(format!(
+                    "{} -> {}: {:?}",
+                    coordinator.label(),
+                    target.label(),
+                    driver.turns()
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn entrega_a_conversa_que_se_ve_ocupada_falha_em_vez_de_ficar_presa_na_fila() {
+    let factory = FakeFactory {
+        confirm: false,
+        ..FakeFactory::new(Provider::Codex, Provider::Claude)
+    };
+    let driver = run(factory, "nao-usado", 1);
+
+    let root = driver.root();
+    assert_eq!(driver.send_failures.len(), 1, "{:?}", driver.send_failures);
+    assert_eq!(driver.send_failures[0].0, root);
+    assert!(driver.send_failures[0].1.contains("ocupada"));
+    assert!(driver.chat(root).unwrap().queue.is_empty());
+    assert_eq!(driver.open_children(), 0);
+    let records = driver.orchestrator().journal().records();
+    assert_eq!(journal::check_quiescent(records), vec![]);
 }
