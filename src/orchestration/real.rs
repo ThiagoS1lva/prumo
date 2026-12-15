@@ -280,7 +280,9 @@ fn positive(pair: Pair, n: usize) -> bool {
     round
         .driver
         .send_user(&prompt(target, &format!("ensaio-{n}")));
-    round.run_until(|r| r.root_outcomes().len() >= 2);
+    round.run_until(|r| {
+        r.root_outcomes().len() >= 2 || r.root_outcomes().first().is_some_and(Result::is_err)
+    });
     let outcomes = round.root_outcomes();
     let answer_ok = outcomes.get(1) == Some(&Ok(round.secret.clone()));
     let delegations = round.tasks().len();
@@ -344,8 +346,11 @@ fn cancellation(pair: Pair) -> bool {
     round
         .driver
         .send_user(&prompt(target, "ensaio-cancelamento"));
-    // Cancela assim que o executor recebe o pedido.
-    let started = round.run_until(|r| !r.tasks().is_empty() && r.driver.open_children() > 0);
+    // Cancela assim que o executor recebe o pedido (ou encerra já se a raiz falhar sem delegar).
+    let started = round.run_until(|r| {
+        (!r.tasks().is_empty() && r.driver.open_children() > 0)
+            || (r.tasks().is_empty() && !r.root_outcomes().is_empty())
+    });
     let Some(task) = round.tasks().first().copied().filter(|_| started) else {
         return round.finish("cancelamento (sem delegação)", false);
     };

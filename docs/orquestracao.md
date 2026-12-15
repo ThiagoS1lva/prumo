@@ -253,16 +253,20 @@ Antes de cada commit de implementação, rodar `cargo fmt --check`, `cargo clipp
 
 | Origem / destino | Claude | Codex | Antigravity | OpenCode |
 | --- | --- | --- | --- | --- |
-| Claude | P | A¹ | B² | P |
-| Codex | A³ | P | B² | P |
-| Antigravity | B² | B² | B² | B² |
-| OpenCode | P | P | B² | P |
+| Claude | P⁴ | A¹ | P⁴ | P⁴ |
+| Codex | A³ | P⁴ | P⁴ | B⁶ |
+| Antigravity | P⁴ | P⁴ | F⁵ | B⁶ |
+| OpenCode | B⁶ | B⁶ | B⁶ | B⁶ |
 
-¹ 14/12/2026, `claude` 2.1.337 (haiku) → `codex-cli` 0.177.3 (modelo padrão), ponte MCP HTTP privada, 14,8 a 18,6 s por rodada, 5/5 consecutivas mais recusa e cancelamento. Evidência no andamento da seção 9. Revalidar ao trocar o adaptador.
+¹ 14/12/2026, `claude` 2.1.337 (haiku) → `codex-cli` 0.177.3 (modelo padrão), ponte MCP HTTP privada, 14,8 a 18,6 s por rodada, 5/5 consecutivas mais recusa e cancelamento. Revalidado em 15/12/2026 (1/1 em 43,3 s, recusa e cancelamento OK). Evidência no andamento da seção 9.
 
-² Bloqueada só no ensaio automático, em 14/12/2026, com `agy` 1.5.27. Sob harness de agente o `agy acp` cai no armazenamento de token em arquivo e responde `Authentication required`. Para reproduzir, rode `PRUMO_ORQUESTRACAO_AGY=1 cargo test dados_reais_orquestracao_descoberta -- --ignored --nocapture` pelo harness. Para desbloquear, rode a descoberta e depois o ensaio (`PRUMO_ORQUESTRACAO_PAR=...:antigravity`) num terminal comum. Cada sessão nova deixa uma conversa no histórico do Antigravity. Nas 16 células a simulação passa.
+³ 14/12/2026, `codex-cli` 0.177.3 (modelo padrão) → `claude` 2.1.337 (haiku), ponte por overrides do Codex. Na segunda bateria passaram 5/5 rodadas consecutivas, de 11,9 a 14,0 s cada, mais a recusa e o cancelamento. Revalidado em 15/12/2026 (1/1 em 12,9 s, recusa e cancelamento OK).
 
-³ 14/12/2026, `codex-cli` 0.177.3 (modelo padrão) → `claude` 2.1.337 (haiku), ponte por overrides do Codex. Na segunda bateria passaram 5/5 rodadas consecutivas, de 11,9 a 14,0 s cada, mais a recusa e o cancelamento. A primeira bateria falhou na rodada 2 por uma resposta divergente, de causa não registrada. Evidência no andamento da seção 9.
+⁴ 15/12/2026 (`claude` 2.1.337, `codex-cli` 0.177.3, `agy` 1.5.27, `opencode` 2.0.28): descoberta real passou para Codex (7 ferramentas MCP), OpenCode e Antigravity, com rejeição de credencial revogada. Na bateria real 1/1 (`PRUMO_ORQUESTRACAO_ENSAIO=1`, mais recusa e cancelamento, 0 violações, 0 aprovações negadas), passaram `claude → claude` (36,7 s), `claude → antigravity` (56,5 s), `claude → opencode` (40,5 s), `codex → codex` (19,2 s na 2ª tentativa; 1ª devolveu 19 chars sem o valor), `codex → antigravity` (18,6 s), `antigravity → claude` (33,5 s) e `antigravity → codex` (21,9 s). Seguem como P (pendente) até completar 5/5 rodadas consecutivas para homologação formal.
+
+⁵ 15/12/2026, `agy` 1.5.27 → `agy` 1.5.27: ponte, 3 turnos, recusa e cancelamento passaram com 0 violações em 2 tentativas (31,4 s e 33,7 s), mas o executor devolveu o UUID cercado de texto extra (`104 chars, 5 linhas, contém o valor com outro texto`) e o coordenador ecoou o bloco inteiro, falhando na checagem estrita de igualdade do ensaio.
+
+⁶ 15/12/2026, `opencode` 2.0.28: conectou à ponte MCP na descoberta e passou em `claude → opencode` (40,5 s), mas nos demais pares com OpenCode (`codex → opencode`, `antigravity → opencode` e toda a linha `opencode → *`) o provider retornou `Authentication required: provider authentication required`. Em `real.rs`, falhas no 1º turno agora encerram imediatamente em vez de esperar o teto de 180 s. Nas 16 células a simulação passa.
 
 Para cada par, repetir o ciclo controlado da seção 2 com sessões distintas, validar retorno correlacionado, falha explícita e cancelamento. Exigir cinco sucessos consecutivos por par antes de homologar. Prever pelo menos 240 turnos de modelo para os casos positivos da matriz completa. Executar em lotes com orçamento aprovado e parar ao detectar divergência. Revalidar os pares afetados por troca de adaptador.
 
