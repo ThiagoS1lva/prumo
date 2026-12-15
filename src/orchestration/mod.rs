@@ -26,6 +26,8 @@ pub mod teams;
 pub mod workspace;
 
 #[cfg(test)]
+mod acceptance_tests;
+#[cfg(test)]
 mod discovery;
 #[cfg(test)]
 mod driver_tests;

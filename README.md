@@ -44,6 +44,7 @@ Os projetos e preferências ficam em `%APPDATA%\prumo\config.toml`. O Prumo nunc
 - [docs/mcp.md](docs/mcp.md) — gerenciamento completo de servidores MCP.
 - [docs/mcp-sync.md](docs/mcp-sync.md) — MCPs compartilhados entre Claude, Antigravity, Codex e OpenCode.
 - [docs/mcp-conectar.md](docs/mcp-conectar.md) — botão "Conectar" e o diagnóstico de falhas dos MCPs.
+- [docs/orquestracao.md](docs/orquestracao.md) — Modo Orquestração (em validação, desligado por padrão; matriz real de 16 pares em andamento).
 
 ## Contribuir
 
