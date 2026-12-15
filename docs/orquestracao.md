@@ -209,6 +209,8 @@ Cada etapa começa pelo teste que falha pelo motivo esperado e termina em um est
 | 8 | Integrar issue, revisão de PR, prévia, publicação autorizada e CI. | Validar com serviço simulado, depois em repositório de teste autorizado, inclusive perda da resposta após publicação. |
 | 9 | Homologar os pares reais, medir desempenho, documentar limites, recuperação e desativação. | Passar a seção 10 e atualizar README e plano. Só anunciar compatibilidade universal com 16/16 pares automáticos. |
 
+**Andamento.** Etapa 0 concluída em 14/12/2026, em `src/orchestration/`. O núcleo em memória recebe chamadas de ferramenta e sinais e devolve ações. O diário (`journal::check_quiescent`) acusa envio duplicado, retorno trocado ou tardio, turno sobre sessão ocupada e sessão esquecida. A simulação (`sim.rs`) reproduz a seção 2 com falhas injetadas. Nesta etapa só a raiz delega e cada tarefa tem uma tentativa, sem dependências nem persistência. O núcleo ainda não está ligado ao app. A etapa 1 começa pelo adaptador entre `journal::Action` e `ChatSession` e pela ponte MCP do Claude.
+
 Antes de cada commit de implementação, rodar `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` e `cargo test`. Separar testes reais ignorados, com filtros por par e ativação explícita de gasto. Ao publicar a funcionalidade, seguir a regra de versão minor do [repositório](../CLAUDE.md).
 
 ## 10. Matriz de aceite e saída
