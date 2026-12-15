@@ -1,0 +1,9 @@
+//! Modo Orquestração (plano em `docs/orquestracao.md`). O agente decide o que delegar; este
+//! núcleo valida quem pode executar, quando e onde, e guarda o estado da execução.
+//!
+//! O núcleo não conhece `ChatBackend`: recebe chamadas de ferramenta e sinais do adaptador e
+//! devolve ações (`journal::Action`). Ainda não está ligado ao app (etapa 1 do plano).
+
+pub mod clock;
+pub mod domain;
+pub mod journal;

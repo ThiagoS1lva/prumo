@@ -10,6 +10,9 @@ mod identity;
 mod keep_awake;
 mod mcp_hub;
 mod model;
+// Núcleo da orquestração ainda sem ligação com o app (etapa 0 do `docs/orquestracao.md`).
+#[allow(dead_code)]
+mod orchestration;
 mod pace;
 mod process_job;
 mod projects;
