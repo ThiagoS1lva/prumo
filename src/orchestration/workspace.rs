@@ -1,0 +1,474 @@
+//! Isolamento por worktrees, validação de caminhos reais (incluindo junções/symlinks), montagem
+//! da candidata combinada e revisão independente com invalidação por hash de conteúdo.
+//!
+//! Nunca descarta alterações prévias do usuário, nunca resolve conflito por sobrescrita e nunca
+//! apaga worktrees automaticamente em caso de falha ou cancelamento.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+
+use anyhow::{Context, Result, bail, ensure};
+
+use super::domain::{SessionKey, TaskId};
+
+/// Serializa operações que alteram o diretório Git comum (`worktree add`).
+static GIT_COMMON_LOCK: Mutex<()> = Mutex::new(());
+
+/// Retrato da base Git antes de iniciar escritores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseSnapshot {
+    pub repo_root: PathBuf,
+    pub base_rev: String,
+    pub dirty_files: Vec<String>,
+}
+
+/// Alteração verificada em um arquivo de uma worktree de executor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileChange {
+    Write(Vec<u8>),
+    Delete,
+}
+
+/// Conjunto de alterações coletado de um executor após validação de escopo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskChangeset {
+    pub task: TaskId,
+    pub session: SessionKey,
+    pub worktree: PathBuf,
+    pub changes: BTreeMap<String, FileChange>,
+}
+
+/// Resultado da montagem da candidata de integração.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CandidateBuild {
+    pub worktree: PathBuf,
+    pub base_rev: String,
+    pub content_hash: String,
+    pub touched_files: Vec<String>,
+}
+
+/// Parecer de revisão independente vinculado ao hash exato da candidata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewVerdict {
+    pub candidate_hash: String,
+    pub reviewer: SessionKey,
+    pub criteria: Vec<(String, bool, String)>,
+    pub tests_passed: bool,
+}
+
+impl ReviewVerdict {
+    /// Verifica se o parecer é independente (revisor fora das sessões implementadoras), completo
+    /// e ainda válido para o hash atual da candidata.
+    pub fn validate(&self, current_hash: &str, implementers: &BTreeSet<SessionKey>) -> Result<()> {
+        ensure!(
+            !implementers.contains(&self.reviewer),
+            "revisão precisa ocorrer em sessão independente sem histórico do implementador"
+        );
+        ensure!(
+            self.candidate_hash == current_hash,
+            "revisão invalidada: o conteúdo da candidata mudou após o parecer"
+        );
+        ensure!(
+            !self.criteria.is_empty(),
+            "revisão exige evidência por critério de aceite"
+        );
+        ensure!(
+            self.criteria
+                .iter()
+                .all(|(_, ok, ev)| *ok && !ev.trim().is_empty()),
+            "há critérios sem evidência ou reprovados na revisão"
+        );
+        ensure!(
+            self.tests_passed,
+            "os testes sobre a candidata atual não passaram"
+        );
+        Ok(())
+    }
+}
+
+fn run_git(cwd: &Path, args: &[&str]) -> Result<String> {
+    let out = Command::new("git")
+        .arg("--no-optional-locks")
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .with_context(|| format!("falha ao executar git {args:?}"))?;
+    ensure!(
+        out.status.success(),
+        "git {:?} falhou: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// Fixa a revisão base e lista arquivos fora da base sem alterar nada na pasta original.
+pub fn inspect_base(repo: &Path) -> Result<BaseSnapshot> {
+    let repo_root = repo
+        .canonicalize()
+        .context("pasta do repositório indisponível")?;
+    let base_rev = run_git(&repo_root, &["rev-parse", "HEAD"])?
+        .trim()
+        .to_string();
+    let status = run_git(&repo_root, &["status", "--porcelain"])?;
+    let dirty_files = status
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l[3.min(l.len())..].trim().to_string())
+        .collect();
+    Ok(BaseSnapshot {
+        repo_root,
+        base_rev,
+        dirty_files,
+    })
+}
+
+/// Valida que um caminho relativo ou absoluto permanece dentro da raiz permitida após resolver
+/// componentes `..` e links/junções existentes.
+pub fn ensure_inside_root(root: &Path, candidate: &Path) -> Result<PathBuf> {
+    let canon_root = root.canonicalize().context("raiz inválida")?;
+    let joined = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        canon_root.join(candidate)
+    };
+    // Rejeita `..` antes mesmo de tocar no disco.
+    for comp in joined.components() {
+        if matches!(comp, Component::ParentDir) {
+            bail!(
+                "caminho tenta escapar da raiz permitida: {}",
+                candidate.display()
+            );
+        }
+    }
+    // Se o alvo (ou um ancestral existente) for symlink/junção, canoniza e verifica prefixo.
+    let mut probe = joined.as_path();
+    while !probe.exists() {
+        let Some(parent) = probe.parent() else {
+            break;
+        };
+        probe = parent;
+    }
+    if probe.exists() {
+        let canon_probe = probe.canonicalize()?;
+        ensure!(
+            canon_probe.starts_with(&canon_root),
+            "caminho resolvido ({}) sai da raiz permitida ({})",
+            canon_probe.display(),
+            canon_root.display()
+        );
+    }
+    Ok(joined)
+}
+
+/// Reserva caminhos por escritor e recusa sobreposições antes da execução.
+#[derive(Default)]
+pub struct PathReservations {
+    owners: BTreeMap<String, TaskId>,
+}
+
+impl PathReservations {
+    pub fn reserve(&mut self, task: TaskId, paths: &[String]) -> Result<()> {
+        for raw in paths {
+            let norm = normalize_rel(raw)?;
+            if let Some(&other) = self.owners.get(&norm)
+                && other != task
+            {
+                bail!("caminho {norm} já reservado pela tarefa {other}");
+            }
+        }
+        for raw in paths {
+            let norm = normalize_rel(raw)?;
+            self.owners.insert(norm, task);
+        }
+        Ok(())
+    }
+}
+
+/// Cria uma worktree isolada a partir da revisão base aprovada (serializando o lock do Git).
+pub fn create_worktree(repo: &Path, base_rev: &str, dest: &Path) -> Result<PathBuf> {
+    let _guard = GIT_COMMON_LOCK
+        .lock()
+        .map_err(|_| anyhow::anyhow!("lock git envenenado"))?;
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let dest_str = dest.to_string_lossy().to_string();
+    run_git(repo, &["worktree", "add", "--detach", &dest_str, base_rev])?;
+    Ok(dest.canonicalize()?)
+}
+
+/// Coleta o diff real da worktree e valida que todos os arquivos alterados/criados/excluídos
+/// respeitam o escopo reservado.
+pub fn collect_changeset(
+    task: TaskId,
+    session: SessionKey,
+    worktree: &Path,
+    allowed_prefixes: &[String],
+) -> Result<TaskChangeset> {
+    ensure!(worktree.is_dir(), "worktree da tarefa {task} ausente");
+    let status = run_git(worktree, &["status", "--porcelain", "-uall"])?;
+    let mut changes = BTreeMap::new();
+    let allowed: Vec<String> = allowed_prefixes
+        .iter()
+        .map(|p| normalize_rel(p))
+        .collect::<Result<_>>()?;
+
+    for line in status.lines().filter(|l| l.len() >= 4) {
+        let code = &line[..2];
+        let raw_path = line[3..].trim().trim_matches('"');
+        // Renomeação "antigo -> novo"
+        let paths: Vec<(&str, bool)> = if let Some((old, new)) = raw_path.split_once(" -> ") {
+            vec![(old, true), (new, false)]
+        } else {
+            vec![(raw_path, code.contains('D'))]
+        };
+
+        for (p, is_delete) in paths {
+            let norm = normalize_rel(p)?;
+            let permitted = allowed.is_empty()
+                || allowed
+                    .iter()
+                    .any(|prefix| norm == *prefix || norm.starts_with(&format!("{prefix}/")));
+            ensure!(
+                permitted,
+                "alteração fora do escopo autorizado da tarefa {task}: {norm}"
+            );
+            let full = ensure_inside_root(worktree, Path::new(&norm))?;
+            if is_delete || !full.exists() {
+                changes.insert(norm, FileChange::Delete);
+            } else {
+                let bytes = std::fs::read(&full)?;
+                changes.insert(norm, FileChange::Write(bytes));
+            }
+        }
+    }
+
+    Ok(TaskChangeset {
+        task,
+        session,
+        worktree: worktree.to_path_buf(),
+        changes,
+    })
+}
+
+/// Monta uma candidata em worktree de integração separada na ordem das dependências.
+/// Bloqueia qualquer sobreposição/conflito sem sobrescrever e mantém origens intactas.
+pub fn assemble_candidate(
+    repo: &Path,
+    base_rev: &str,
+    candidate_dest: &Path,
+    changesets: &[TaskChangeset],
+) -> Result<CandidateBuild> {
+    let mut seen: BTreeMap<String, TaskId> = BTreeMap::new();
+    for cs in changesets {
+        for path in cs.changes.keys() {
+            if let Some(&prev) = seen.get(path) {
+                bail!(
+                    "conflito de sobreposição no arquivo {path} entre {prev} e {}; integração automática bloqueada",
+                    cs.task
+                );
+            }
+            seen.insert(path.clone(), cs.task);
+        }
+    }
+
+    let wt = create_worktree(repo, base_rev, candidate_dest)?;
+    let mut touched = Vec::new();
+    let mut hash_input = Vec::new();
+    hash_input.extend_from_slice(base_rev.as_bytes());
+
+    for cs in changesets {
+        for (rel, change) in &cs.changes {
+            let full = ensure_inside_root(&wt, Path::new(rel))?;
+            hash_input.push(0);
+            hash_input.extend_from_slice(rel.as_bytes());
+            match change {
+                FileChange::Write(bytes) => {
+                    if let Some(parent) = full.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::write(&full, bytes)?;
+                    hash_input.push(b'W');
+                    hash_input.extend_from_slice(bytes);
+                }
+                FileChange::Delete => {
+                    if full.exists() {
+                        std::fs::remove_file(&full)?;
+                    }
+                    hash_input.push(b'D');
+                }
+            }
+            touched.push(rel.clone());
+        }
+    }
+    touched.sort();
+
+    Ok(CandidateBuild {
+        worktree: wt,
+        base_rev: base_rev.to_string(),
+        content_hash: fnv1a_128_hex(&hash_input),
+        touched_files: touched,
+    })
+}
+
+fn normalize_rel(raw: &str) -> Result<String> {
+    let clean = raw.replace('\\', "/");
+    let trimmed = clean.trim_start_matches("./").trim_end_matches('/');
+    ensure!(
+        !trimmed.is_empty() && !trimmed.starts_with('/') && !trimmed.contains(".."),
+        "caminho relativo inválido: {raw}"
+    );
+    Ok(trimmed.to_string())
+}
+
+fn fnv1a_128_hex(data: &[u8]) -> String {
+    const OFFSET: u128 = 0x6c62272e07bb014262b821756295c58d;
+    const PRIME: u128 = 0x0000000001000000000000000000013b;
+    let mut h = OFFSET;
+    for &b in data {
+        h ^= u128::from(b);
+        h = h.wrapping_mul(PRIME);
+    }
+    format!("{h:032x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn init_temp_repo(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("prumo {label} ação-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} falhou");
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "teste@exemplo.local"]);
+        git(&["config", "user.name", "Teste"]);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/base.txt"), "base\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "base"]);
+        dir
+    }
+
+    #[test]
+    fn combina_alteracoes_disjuntas_bloqueia_conflito_e_invalida_revisao() {
+        let repo = init_temp_repo("wt-ok");
+        let base = inspect_base(&repo).unwrap();
+        assert!(base.dirty_files.is_empty());
+
+        // Base suja é relatada sem descartar.
+        std::fs::write(repo.join("sujo.txt"), "local").unwrap();
+        assert_eq!(inspect_base(&repo).unwrap().dirty_files, vec!["sujo.txt"]);
+
+        let wt1_path = repo
+            .parent()
+            .unwrap()
+            .join(format!("wt1-{}", uuid::Uuid::new_v4()));
+        let wt2_path = repo
+            .parent()
+            .unwrap()
+            .join(format!("wt2-{}", uuid::Uuid::new_v4()));
+        let cand_path = repo
+            .parent()
+            .unwrap()
+            .join(format!("cand-{}", uuid::Uuid::new_v4()));
+        let cand2_path = repo
+            .parent()
+            .unwrap()
+            .join(format!("cand2-{}", uuid::Uuid::new_v4()));
+
+        let wt1 = create_worktree(&repo, &base.base_rev, &wt1_path).unwrap();
+        let wt2 = create_worktree(&repo, &base.base_rev, &wt2_path).unwrap();
+
+        std::fs::write(wt1.join("src/a.txt"), "emitido").unwrap();
+        std::fs::write(wt2.join("src/b.txt"), "preferencias").unwrap();
+
+        // Violação de escopo bloqueia coleta.
+        assert!(collect_changeset(TaskId(1), SessionKey(1), &wt1, &["src/b.txt".into()]).is_err());
+
+        let cs1 = collect_changeset(TaskId(1), SessionKey(1), &wt1, &["src/a.txt".into()]).unwrap();
+        let cs2 = collect_changeset(TaskId(2), SessionKey(2), &wt2, &["src/b.txt".into()]).unwrap();
+
+        let cand = assemble_candidate(
+            &repo,
+            &base.base_rev,
+            &cand_path,
+            &[cs1.clone(), cs2.clone()],
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(cand.worktree.join("src/a.txt")).unwrap(),
+            "emitido"
+        );
+        assert_eq!(
+            std::fs::read_to_string(cand.worktree.join("src/b.txt")).unwrap(),
+            "preferencias"
+        );
+        // Pasta original permanece intacta.
+        assert!(!repo.join("src/a.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(repo.join("sujo.txt")).unwrap(),
+            "local"
+        );
+
+        // Conflito no mesmo arquivo bloqueia integração automática.
+        std::fs::write(wt2.join("src/a.txt"), "conflito").unwrap();
+        let cs2_conflict = collect_changeset(
+            TaskId(2),
+            SessionKey(2),
+            &wt2,
+            &["src/a.txt".into(), "src/b.txt".into()],
+        )
+        .unwrap();
+        assert!(
+            assemble_candidate(&repo, &base.base_rev, &cand2_path, &[cs1, cs2_conflict]).is_err()
+        );
+
+        // Revisão independente e invalidação ao mudar conteúdo.
+        let implementers: BTreeSet<SessionKey> =
+            [SessionKey(1), SessionKey(2)].into_iter().collect();
+        let bad_reviewer = ReviewVerdict {
+            candidate_hash: cand.content_hash.clone(),
+            reviewer: SessionKey(1),
+            criteria: vec![("c1".into(), true, "ok".into())],
+            tests_passed: true,
+        };
+        assert!(
+            bad_reviewer
+                .validate(&cand.content_hash, &implementers)
+                .is_err()
+        );
+
+        let good_review = ReviewVerdict {
+            candidate_hash: cand.content_hash.clone(),
+            reviewer: SessionKey(9),
+            criteria: vec![("c1".into(), true, "cargo test passou".into())],
+            tests_passed: true,
+        };
+        assert!(
+            good_review
+                .validate(&cand.content_hash, &implementers)
+                .is_ok()
+        );
+        assert!(good_review.validate("outro-hash", &implementers).is_err());
+
+        // Caminho escapando da raiz é bloqueado.
+        assert!(ensure_inside_root(&repo, Path::new("../fora.txt")).is_err());
+
+        let _ = std::fs::remove_dir_all(wt1);
+        let _ = std::fs::remove_dir_all(wt2);
+        let _ = std::fs::remove_dir_all(cand.worktree);
+        let _ = std::fs::remove_dir_all(cand2_path);
+        let _ = std::fs::remove_dir_all(repo);
+    }
+}

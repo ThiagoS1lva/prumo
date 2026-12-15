@@ -20,6 +20,7 @@ mod signals;
 mod state;
 pub mod store;
 pub mod teams;
+pub mod workspace;
 
 #[cfg(test)]
 mod discovery;
