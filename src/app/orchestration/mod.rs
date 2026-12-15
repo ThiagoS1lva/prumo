@@ -8,7 +8,7 @@ mod memory_metrics;
 mod panels;
 mod run;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::chat::session::ChatSession;
@@ -16,6 +16,7 @@ use crate::config::Config;
 use crate::model::Provider;
 use crate::orchestration::domain::TaskId;
 use crate::orchestration::driver::{Driver, SessionFactory};
+use crate::orchestration::links::LinkIndex;
 use crate::orchestration::memory::MemoryStore;
 use crate::orchestration::metrics::MetricsLedger;
 use crate::orchestration::projection::{OrchestrationView, RunStatus, UiCommand};
@@ -166,6 +167,10 @@ pub(crate) struct OrchController {
     pub teams: TeamRegistry,
     pub teams_path: Option<PathBuf>,
     pub team_editor: TeamEditorState,
+    pub links: LinkIndex,
+    pub links_path: Option<PathBuf>,
+    /// Conversas coordenadoras cujo dropdown de subagentes está aberto na sidebar.
+    pub expanded_groups: HashSet<String>,
     pub saved_runs: Vec<SavedRunInfo>,
     pub recovery_choices: HashMap<String, RecoveryChoices>,
     pub delivery: HashMap<String, delivery::DeliveryState>,
@@ -194,6 +199,11 @@ impl Default for OrchController {
             .as_deref()
             .map(TeamRegistry::load_or_default)
             .unwrap_or_else(TeamRegistry::with_defaults);
+        let links_path = orch_dir.as_ref().map(|d| d.join("links.json"));
+        let links = links_path
+            .as_deref()
+            .map(LinkIndex::load_or_empty)
+            .unwrap_or_default();
         let memory = orch_dir
             .map(|d| d.join("memory.sqlite"))
             .and_then(|p| MemoryStore::open(&p).ok());
@@ -201,6 +211,9 @@ impl Default for OrchController {
             teams,
             teams_path,
             team_editor: TeamEditorState::default(),
+            links,
+            links_path,
+            expanded_groups: HashSet::new(),
             saved_runs: store::list_saved_runs(),
             recovery_choices: HashMap::new(),
             delivery: HashMap::new(),

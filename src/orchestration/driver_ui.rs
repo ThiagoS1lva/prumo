@@ -198,6 +198,35 @@ impl<F: SessionFactory> Driver<F> {
         &self.task_worktrees
     }
 
+    /// Lista os subagentes vinculados a sessões reais desta execução para agrupamento na sidebar.
+    pub fn bound_children(&self) -> Vec<super::links::ChildLink> {
+        let mut out = Vec::new();
+        for (tid, task) in &self.orch.state.tasks {
+            let id = self
+                .slots
+                .get(&task.child)
+                .map(|s| s.chat.id.clone())
+                .or_else(|| self.bound.get(&task.child).cloned());
+            let Some(id) = id else {
+                continue;
+            };
+            let role = task
+                .prompt
+                .lines()
+                .find_map(|l| l.strip_prefix("Papel: ").map(str::trim))
+                .filter(|s| !s.is_empty())
+                .unwrap_or("executor")
+                .to_string();
+            out.push(super::links::ChildLink {
+                provider: task.target,
+                id,
+                role,
+                task_label: tid.to_string(),
+            });
+        }
+        out
+    }
+
     /// Retorna o `TaskId` associado a uma sessão filha, se existir.
     pub fn task_for_session(&self, session: SessionKey) -> Option<TaskId> {
         self.orch

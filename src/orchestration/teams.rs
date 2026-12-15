@@ -368,9 +368,90 @@ impl TeamRegistry {
     }
 }
 
+impl FrozenTeam {
+    /// Monta o prompt inicial do coordenador com papéis da equipe, destinos disponíveis e regras
+    /// da ponte MCP `prumo_orquestracao`, evitando que o coordenador edite arquivos diretamente em
+    /// vez de delegar aos executores da equipe.
+    pub fn coordinator_kickoff(&self, available: &[AgentInfo], user_request: &str) -> String {
+        let mut lines = vec![
+            format!(
+                "[Modo Orquestração do Prumo · Equipe: {} (v{})]",
+                self.team_name, self.version
+            ),
+            "Você é o COORDENADOR desta execução. Separe decisão de execução: planeje o trabalho, \
+             delegue tarefas aos papéis da equipe usando a ferramenta `delegate_task` do servidor MCP \
+             `prumo_orquestracao` e revise os resultados. NÃO edite arquivos do repositório diretamente \
+             quando houver um papel executor disponível."
+                .into(),
+            "Regras da ponte MCP `prumo_orquestracao`:".into(),
+            "- Use `list_agents` para confirmar destinos disponíveis e `delegate_task` (com `request_id` único, `target`, `role`, `objective` e `context`) para delegar.".into(),
+            "- Após chamar `delegate_task`, ENCERRE ESTE TURNO imediatamente sem chamar `get_status` em laço; o Prumo entregará o retorno de cada tarefa numa próxima mensagem.".into(),
+            "- Só peça esclarecimento ao usuário se faltar informação indispensável para definir o plano.".into(),
+            String::new(),
+            "Papéis configurados na equipe:".into(),
+        ];
+
+        for role in &self.roles {
+            let target = role
+                .preferred
+                .map(|p| format!("target \"{}\"", p.slug()))
+                .unwrap_or_else(|| "sessão raiz".into());
+            let model = role
+                .preferred_model
+                .as_deref()
+                .map(|m| format!(" · modelo {m}"))
+                .unwrap_or_default();
+            let instr = if role.instructions.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" — {}", role.instructions.trim())
+            };
+            lines.push(format!("- {} ({target}{model}){instr}", role.name));
+        }
+
+        let slugs: Vec<String> = available
+            .iter()
+            .map(|a| format!("\"{}\"", a.provider.slug()))
+            .collect();
+        if !slugs.is_empty() {
+            lines.push(format!(
+                "Destinos disponíveis para `target`: {}.",
+                slugs.join(", ")
+            ));
+        }
+
+        lines.push(String::new());
+        lines.push("Pedido do usuário:".into());
+        lines.push(user_request.to_string());
+        lines.join("\n")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_inicial_do_coordenador_inclui_papeis_e_regra_de_delegacao() {
+        let frozen = TeamTemplate::development().freeze(Path::new("."), &TeamLimits::default());
+        let prompt = frozen.coordinator_kickoff(
+            &[
+                AgentInfo {
+                    provider: Provider::Claude,
+                    model: None,
+                },
+                AgentInfo {
+                    provider: Provider::Codex,
+                    model: None,
+                },
+            ],
+            "Ativar modo claro no Prumo",
+        );
+        assert!(prompt.contains("prumo_orquestracao"));
+        assert!(prompt.contains("delegate_task"));
+        assert!(prompt.contains("Implementação"));
+        assert!(prompt.contains("Ativar modo claro no Prumo"));
+    }
 
     #[test]
     fn edicao_versiona_equipe_sem_alterar_snapshot_congelado() {

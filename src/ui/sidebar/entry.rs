@@ -154,5 +154,93 @@ pub(super) fn thread_entry(
     });
 }
 
+/// Menu do projeto: o mesmo no botão direito do cabeçalho e no botão ⋯.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn project_menu(
+    ui: &mut egui::Ui,
+    actions: &mut Vec<Action>,
+    opencode: bool,
+    path: &std::path::Path,
+    config_index: usize,
+    has_git: bool,
+    pr: Option<&crate::sources::github::PullRequest>,
+    manual_order: bool,
+    lang: Language,
+) {
+    if ui.button(lang.t("Abrir pasta", "Open folder")).clicked() {
+        actions.push(Action::OpenFolder(path.to_path_buf()));
+        ui.close();
+    }
+    if path.is_dir() {
+        ui.menu_button(
+            lang.t("Nova conversa ao lado", "New conversation beside"),
+            |ui| {
+                for &provider in Provider::chat_providers(opencode) {
+                    if ui.button(provider.label()).clicked() {
+                        actions.push(Action::NewChatBeside(provider, path.to_path_buf()));
+                        ui.close();
+                    }
+                }
+            },
+        );
+    }
+    if has_git
+        && ui
+            .button(lang.t("Ver alterações", "View changes"))
+            .clicked()
+    {
+        actions.push(Action::OpenChanges(path.to_path_buf()));
+        ui.close();
+    }
+    if has_git {
+        if ui.button(lang.t("Worktrees…", "Worktrees…")).clicked() {
+            actions.push(Action::Worktrees(path.to_path_buf(), None));
+            ui.close();
+        }
+        if ui
+            .button(lang.t("Abrir no GitHub", "Open on GitHub"))
+            .clicked()
+        {
+            actions.push(Action::OpenGithubRepo(path.to_path_buf()));
+            ui.close();
+        }
+        if let Some(pr) = pr {
+            let pr_label = match lang {
+                Language::PtBr => format!("Abrir PR #{} no GitHub", pr.number),
+                Language::En => format!("Open PR #{} on GitHub", pr.number),
+            };
+            if ui.button(pr_label).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(pr.url.clone()));
+                ui.close();
+            }
+        }
+    }
+    ui.separator();
+    if ui.button(lang.t("Mover para cima", "Move up")).clicked() {
+        actions.push(Action::MoveProject(config_index, -1));
+        ui.close();
+    }
+    if ui.button(lang.t("Mover para baixo", "Move down")).clicked() {
+        actions.push(Action::MoveProject(config_index, 1));
+        ui.close();
+    }
+    if manual_order
+        && ui
+            .button(lang.t("Voltar a ordenar por atividade", "Sort by activity again"))
+            .clicked()
+    {
+        actions.push(Action::ResetProjectOrder);
+        ui.close();
+    }
+    ui.separator();
+    if ui
+        .button(lang.t("Remover projeto", "Remove project"))
+        .clicked()
+    {
+        actions.push(Action::RemoveProject(config_index));
+        ui.close();
+    }
+}
+
 #[cfg(test)]
 mod tests;

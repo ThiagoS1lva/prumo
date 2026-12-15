@@ -13,6 +13,7 @@ mod driver_policy;
 mod driver_ui;
 pub mod github_flow;
 pub mod journal;
+pub mod links;
 pub mod mcp;
 pub mod memory;
 pub mod metrics;

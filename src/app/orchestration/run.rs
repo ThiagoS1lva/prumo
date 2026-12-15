@@ -101,7 +101,7 @@ impl PrumoApp {
             chat.set_model_effort(m, e);
         }
         let factory = AppSessionFactory::new(self.config.clone(), self.opencode_executable.clone());
-        match Driver::start_external_root(factory, cwd, agents, limits, ctx.clone()) {
+        match Driver::start_external_root(factory, cwd, agents.clone(), limits, ctx.clone()) {
             Ok((mut driver, grant)) => {
                 let root_acc_label = root_account
                     .clone()
@@ -173,7 +173,8 @@ impl PrumoApp {
                         }
                     }
                 };
-                let initial_prompt = crate::orchestration::github_flow::untrusted_context(&source);
+                let user_context = crate::orchestration::github_flow::untrusted_context(&source);
+                let initial_prompt = frozen.coordinator_kickoff(&agents, &user_context);
                 if let Some(chat) = self.chats.get_mut(chat_id) {
                     // Se o processo já estava aberto antes de armar a orquestração, reinicia só o
                     // backend para injetar a ponte privada na mesma conversa sem criar chat novo.
@@ -300,6 +301,14 @@ impl PrumoApp {
                     });
                 }
                 run.turns_recorded = new_turns;
+            }
+            let bound_children = run.driver.bound_children();
+            let mut links_dirty = false;
+            for child in bound_children {
+                links_dirty |= self.orch.links.record_child(&chat_id, child);
+            }
+            if links_dirty && let Some(path) = self.orch.links_path.as_deref() {
+                let _ = self.orch.links.save(path);
             }
             let approvals: Vec<ApprovalView> = run.driver.pending_approvals(&chat_id);
             let view = run
@@ -462,6 +471,14 @@ impl PrumoApp {
         }
         if let Some(rc) = self.orch.recovery_choices.remove(old_id) {
             self.orch.recovery_choices.insert(new_id.to_string(), rc);
+        }
+        if self.orch.links.rekey_root(old_id, new_id)
+            && let Some(path) = self.orch.links_path.as_deref()
+        {
+            let _ = self.orch.links.save(path);
+        }
+        if self.orch.expanded_groups.remove(old_id) {
+            self.orch.expanded_groups.insert(new_id.to_string());
         }
         if let Some((rid, _)) = &mut self.orch.inspecting_task
             && rid == old_id

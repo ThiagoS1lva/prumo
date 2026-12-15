@@ -13,7 +13,8 @@ use crate::ui::style;
 use crate::ui::widgets;
 mod compact;
 mod entry;
-use entry::{Entry, thread_entry};
+mod orchestration_group;
+use entry::{Entry, project_menu, thread_entry};
 
 const THREADS_PER_PROJECT: usize = 10;
 const MAX_SUGGESTIONS: usize = 6;
@@ -289,6 +290,8 @@ impl PrumoApp {
         let searching = !query.is_empty();
         let selected = self.selected().cloned();
         let status = self.chat_statuses();
+        let existing_roots = orchestration_group::existing_root_ids(&self.threads, &self.chats);
+        let by_key = orchestration_group::threads_by_key(&self.threads);
         let mut any_match = false;
         let listings: Vec<_> = self
             .views
@@ -321,6 +324,18 @@ impl PrumoApp {
                     now,
                     lang,
                     &mut self.actions,
+                );
+                orchestration_group::subagent_dropdown(
+                    ui,
+                    &thread.id,
+                    &self.orch.links,
+                    &mut self.orch.expanded_groups,
+                    &by_key,
+                    &selected,
+                    now,
+                    lang,
+                    &mut self.actions,
+                    &mut self.orch.pending,
                 );
             }
             ui.add_space(8.0);
@@ -501,12 +516,25 @@ impl PrumoApp {
             };
             let archived_open = !listing.archived.is_empty()
                 && (searching || self.show_archived.contains(&view.path));
+            let visible_normal: Vec<&Thread> = listing
+                .normal
+                .iter()
+                .copied()
+                .filter(|t| {
+                    !orchestration_group::is_hidden_subagent(
+                        &self.orch.links,
+                        t,
+                        searching,
+                        &existing_roots,
+                    )
+                })
+                .collect();
             let mut project_order: Vec<String> =
-                listing.normal.iter().take(limit).map(|t| t.key()).collect();
+                visible_normal.iter().take(limit).map(|t| t.key()).collect();
             if archived_open {
                 project_order.extend(listing.archived.iter().map(|t| t.key()));
             }
-            for thread in listing.normal.iter().take(limit) {
+            for thread in visible_normal.iter().take(limit) {
                 thread_entry(
                     ui,
                     thread,
@@ -520,15 +548,27 @@ impl PrumoApp {
                     lang,
                     &mut self.actions,
                 );
+                orchestration_group::subagent_dropdown(
+                    ui,
+                    &thread.id,
+                    &self.orch.links,
+                    &mut self.orch.expanded_groups,
+                    &by_key,
+                    &selected,
+                    now,
+                    lang,
+                    &mut self.actions,
+                    &mut self.orch.pending,
+                );
             }
-            if !searching && listing.normal.len() > THREADS_PER_PROJECT {
+            if !searching && visible_normal.len() > THREADS_PER_PROJECT {
                 let text = if expanded {
                     lang.t("Mostrar menos", "Show less").to_string()
                 } else {
                     format!(
                         "{} ({})",
                         lang.t("Mostrar mais", "Show more"),
-                        listing.normal.len() - THREADS_PER_PROJECT
+                        visible_normal.len() - THREADS_PER_PROJECT
                     )
                 };
                 list_action(ui, text, || {
@@ -645,94 +685,6 @@ fn list_action(ui: &mut egui::Ui, text: String, on_click: impl FnOnce()) {
             on_click();
         }
     });
-}
-
-/// Menu do projeto: o mesmo no botão direito do cabeçalho e no botão ⋯.
-#[allow(clippy::too_many_arguments)]
-fn project_menu(
-    ui: &mut egui::Ui,
-    actions: &mut Vec<Action>,
-    opencode: bool,
-    path: &std::path::Path,
-    config_index: usize,
-    has_git: bool,
-    pr: Option<&crate::sources::github::PullRequest>,
-    manual_order: bool,
-    lang: Language,
-) {
-    if ui.button(lang.t("Abrir pasta", "Open folder")).clicked() {
-        actions.push(Action::OpenFolder(path.to_path_buf()));
-        ui.close();
-    }
-    if path.is_dir() {
-        ui.menu_button(
-            lang.t("Nova conversa ao lado", "New conversation beside"),
-            |ui| {
-                for &provider in crate::model::Provider::chat_providers(opencode) {
-                    if ui.button(provider.label()).clicked() {
-                        actions.push(Action::NewChatBeside(provider, path.to_path_buf()));
-                        ui.close();
-                    }
-                }
-            },
-        );
-    }
-    if has_git
-        && ui
-            .button(lang.t("Ver alterações", "View changes"))
-            .clicked()
-    {
-        actions.push(Action::OpenChanges(path.to_path_buf()));
-        ui.close();
-    }
-    if has_git {
-        if ui.button(lang.t("Worktrees…", "Worktrees…")).clicked() {
-            actions.push(Action::Worktrees(path.to_path_buf(), None));
-            ui.close();
-        }
-        if ui
-            .button(lang.t("Abrir no GitHub", "Open on GitHub"))
-            .clicked()
-        {
-            actions.push(Action::OpenGithubRepo(path.to_path_buf()));
-            ui.close();
-        }
-        if let Some(pr) = pr {
-            let pr_label = match lang {
-                Language::PtBr => format!("Abrir PR #{} no GitHub", pr.number),
-                Language::En => format!("Open PR #{} on GitHub", pr.number),
-            };
-            if ui.button(pr_label).clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(pr.url.clone()));
-                ui.close();
-            }
-        }
-    }
-    ui.separator();
-    if ui.button(lang.t("Mover para cima", "Move up")).clicked() {
-        actions.push(Action::MoveProject(config_index, -1));
-        ui.close();
-    }
-    if ui.button(lang.t("Mover para baixo", "Move down")).clicked() {
-        actions.push(Action::MoveProject(config_index, 1));
-        ui.close();
-    }
-    if manual_order
-        && ui
-            .button(lang.t("Voltar a ordenar por atividade", "Sort by activity again"))
-            .clicked()
-    {
-        actions.push(Action::ResetProjectOrder);
-        ui.close();
-    }
-    ui.separator();
-    if ui
-        .button(lang.t("Remover projeto", "Remove project"))
-        .clicked()
-    {
-        actions.push(Action::RemoveProject(config_index));
-        ui.close();
-    }
 }
 
 /// Botão de recolher (ícone de painel) no cabeçalho "Projetos", com id fixo para os testes.
