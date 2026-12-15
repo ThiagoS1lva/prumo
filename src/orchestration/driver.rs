@@ -78,6 +78,8 @@ pub struct Driver<F: SessionFactory> {
     pub(super) team: Option<super::teams::FrozenTeam>,
     pub(super) scheduler: Option<super::scheduler::Scheduler>,
     pub(super) routing_log: Vec<String>,
+    pub(super) base_snapshot: Option<super::workspace::BaseSnapshot>,
+    pub(super) task_worktrees: HashMap<SessionKey, PathBuf>,
     /// Sessões que não abriram: o envio seguinte falha com este motivo.
     open_errors: HashMap<SessionKey, String>,
     turns: Vec<TurnRecord>,
@@ -128,6 +130,8 @@ impl<F: SessionFactory> Driver<F> {
             team: None,
             scheduler: None,
             routing_log: Vec::new(),
+            base_snapshot: None,
+            task_worktrees: HashMap::new(),
             open_errors: HashMap::new(),
             turns: Vec::new(),
             calls: Vec::new(),
@@ -548,25 +552,28 @@ impl<F: SessionFactory> Driver<F> {
                 session,
                 provider,
                 cwd,
-            } => match self.factory.open(provider, &cwd) {
-                Ok(mut chat) => {
-                    if self.should_grant_child_bridge(session) {
-                        chat.private_mcp = vec![self.bridge.grant(session)];
+            } => {
+                let effective_cwd = self.prepare_session_cwd(session, &cwd);
+                match self.factory.open(provider, &effective_cwd) {
+                    Ok(mut chat) => {
+                        if self.should_grant_child_bridge(session) {
+                            chat.private_mcp = vec![self.bridge.grant(session)];
+                        }
+                        self.slots.insert(
+                            session,
+                            Slot {
+                                chat,
+                                turn_start: 0,
+                            },
+                        );
+                        self.bind(session);
                     }
-                    self.slots.insert(
-                        session,
-                        Slot {
-                            chat,
-                            turn_start: 0,
-                        },
-                    );
-                    self.bind(session);
+                    Err(e) => {
+                        self.open_errors.insert(session, format!("{e:#}"));
+                        return false;
+                    }
                 }
-                Err(e) => {
-                    self.open_errors.insert(session, format!("{e:#}"));
-                    return false;
-                }
-            },
+            }
             Action::SendTask { session, text, .. } => {
                 let text = match &self.executor_context {
                     Some(extra) => format!("{text}\n\n{extra}"),

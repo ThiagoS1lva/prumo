@@ -383,6 +383,7 @@ impl PrumoApp {
                         );
                     }
                 }
+                self.delivery_workspace_section(ui, &chat_id, lang);
             }
             _ => {}
         }

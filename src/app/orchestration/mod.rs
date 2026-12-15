@@ -3,6 +3,7 @@
 //! deduplicadas, catálogo local de equipes, projeções por conversa e despacho de `UiCommand`.
 
 mod commands;
+mod delivery;
 mod panels;
 mod run;
 
@@ -130,6 +131,7 @@ pub(crate) struct OrchController {
     pub team_editor: TeamEditorState,
     pub saved_runs: Vec<SavedRunInfo>,
     pub recovery_choices: HashMap<String, RecoveryChoices>,
+    pub delivery: HashMap<String, delivery::DeliveryState>,
     pub views: HashMap<String, OrchestrationView>,
     pub live: HashMap<String, LiveRun>,
     pub ui_state: HashMap<String, OrchUiState>,
@@ -163,6 +165,7 @@ impl Default for OrchController {
             team_editor: TeamEditorState::default(),
             saved_runs: store::list_saved_runs(),
             recovery_choices: HashMap::new(),
+            delivery: HashMap::new(),
             views: HashMap::new(),
             live: HashMap::new(),
             ui_state: HashMap::new(),

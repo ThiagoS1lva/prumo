@@ -78,6 +78,7 @@ impl PrumoApp {
             max_tasks: frozen.limits.max_tasks,
             default_deadline_ms: frozen.limits.active_budget_ms,
         };
+        let base_snapshot = crate::orchestration::workspace::inspect_base(&cwd).ok();
         let factory = AppSessionFactory::new(self.config.clone(), self.opencode_executable.clone());
         match Driver::start(factory, root_provider, cwd, agents, limits, ctx.clone()) {
             Ok(mut driver) => {
@@ -88,6 +89,11 @@ impl PrumoApp {
                     .clone()
                     .unwrap_or_else(|| "padrao".into());
                 driver.attach_team(frozen.clone(), root_acc);
+                if let Some(base) = base_snapshot {
+                    driver.enable_worktrees(base.clone());
+                    let ds = self.orch.delivery.entry(chat_id.to_string()).or_default();
+                    ds.base = Some(base);
+                }
                 let mut db_path = None;
                 let mut persisted = false;
                 let mut notice = None;

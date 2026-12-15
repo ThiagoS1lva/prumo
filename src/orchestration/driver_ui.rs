@@ -18,6 +18,57 @@ impl<F: SessionFactory> Driver<F> {
         &self.orch.state.cwd
     }
 
+    /// Ativa isolamento por worktrees para sessões filhas sobre a base Git inspecionada.
+    pub fn enable_worktrees(&mut self, base: super::workspace::BaseSnapshot) {
+        self.base_snapshot = Some(base);
+    }
+
+    /// Retrato da base Git vinculada à execução, quando disponível.
+    pub fn base_snapshot(&self) -> Option<&super::workspace::BaseSnapshot> {
+        self.base_snapshot.as_ref()
+    }
+
+    /// Worktrees isoladas criadas para executores desta execução.
+    pub fn task_worktrees(&self) -> &std::collections::HashMap<SessionKey, PathBuf> {
+        &self.task_worktrees
+    }
+
+    /// Retorna o `TaskId` associado a uma sessão filha, se existir.
+    pub fn task_for_session(&self, session: SessionKey) -> Option<TaskId> {
+        self.orch
+            .state
+            .tasks
+            .iter()
+            .find(|(_, t)| t.child == session)
+            .map(|(tid, _)| *tid)
+    }
+
+    /// Prepara uma worktree isolada para sessões filhas quando `base_snapshot` está ativo.
+    pub(super) fn prepare_session_cwd(
+        &mut self,
+        session: SessionKey,
+        fallback: &std::path::Path,
+    ) -> PathBuf {
+        if session == self.root() {
+            return fallback.to_path_buf();
+        }
+        let Some(base) = &self.base_snapshot else {
+            return fallback.to_path_buf();
+        };
+        let dest = crate::config::data_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("orchestration")
+            .join("worktrees")
+            .join(format!("{}-s{}", uuid::Uuid::new_v4(), session.0));
+        match super::workspace::create_worktree(&base.repo_root, &base.base_rev, &dest) {
+            Ok(wt) => {
+                self.task_worktrees.insert(session, wt.clone());
+                wt
+            }
+            Err(_) => fallback.to_path_buf(),
+        }
+    }
+
     /// Projeção somente-leitura para a UI (faixa e painel lateral).
     pub fn view(
         &self,
