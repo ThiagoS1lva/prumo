@@ -4,7 +4,7 @@ use eframe::egui;
 
 use crate::model::Provider;
 use crate::orchestration::domain::AgentInfo;
-use crate::ui::orchestration::{OrchTab, panel, strip};
+use crate::ui::orchestration::{OrchTab, panel_with_body, strip};
 use crate::ui::orchestration_teams::{apply_team_actions, teams_editor};
 
 use crate::app::PrumoApp;
@@ -196,20 +196,50 @@ impl PrumoApp {
         let cwd = self.current_working_directory().unwrap_or_default();
         let view = self.orch.view_or_idle(&chat_id, provider, cwd.clone());
         let teams = self.orch.teams.teams.clone();
-        let tab = {
-            let state = self.orch.ui_state.entry(chat_id.clone()).or_default();
-            panel(ui, &view, &teams, state, &mut self.orch.pending, lang);
-            state.tab
-        };
+        let mut state = self
+            .orch
+            .ui_state
+            .get(&chat_id)
+            .cloned()
+            .unwrap_or_default();
+        let mut pending = Vec::new();
 
-        // Complementos interativos ligados ao TeamRegistry, MemoryStore e MetricsLedger reais.
+        panel_with_body(
+            ui,
+            &view,
+            &teams,
+            &mut state,
+            &mut pending,
+            lang,
+            |ui, tab| {
+                self.orchestration_panel_body(ui, tab, &chat_id, provider, &cwd, &teams, lang);
+            },
+        );
+
+        self.orch.ui_state.insert(chat_id, state);
+        self.orch.pending.extend(pending);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn orchestration_panel_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        tab: OrchTab,
+        chat_id: &str,
+        provider: Provider,
+        cwd: &std::path::Path,
+        teams: &[crate::orchestration::teams::TeamTemplate],
+        lang: crate::i18n::Language,
+    ) {
+        // Complementos interativos ligados ao TeamRegistry, MemoryStore e MetricsLedger reais,
+        // renderizados dentro da mesma ScrollArea vertical do painel.
         match tab {
             OrchTab::Teams => {
-                let default_id = self.orch.teams.default_for(&cwd).map(|t| t.id.clone());
+                let default_id = self.orch.teams.default_for(cwd).map(|t| t.id.clone());
                 let mut actions = Vec::new();
                 teams_editor(
                     ui,
-                    &teams,
+                    teams,
                     default_id.as_deref(),
                     &mut self.orch.team_editor,
                     &mut actions,
@@ -231,16 +261,16 @@ impl PrumoApp {
                         actions,
                         provider,
                         &available,
-                        &cwd,
+                        cwd,
                     );
                 }
             }
             OrchTab::Memory => {
-                self.memory_tab_section(ui, &cwd, lang);
+                self.memory_tab_section(ui, cwd, lang);
             }
             OrchTab::Delivery => {
                 // Reconciliação explícita de tarefas/entregas incertas em execução reaberta.
-                let recovery_info = self.orch.live.get(&chat_id).and_then(|run| {
+                let recovery_info = self.orch.live.get(chat_id).and_then(|run| {
                     if !run.driver.orchestrator().paused() {
                         return None;
                     }
@@ -265,7 +295,7 @@ impl PrumoApp {
                     let choices = self
                         .orch
                         .recovery_choices
-                        .entry(chat_id.clone())
+                        .entry(chat_id.to_string())
                         .or_default();
                     for tid in uncertain {
                         let mut retry = choices.retry_tasks.contains(&tid);
@@ -299,7 +329,7 @@ impl PrumoApp {
                         .button(lang.t("Confirmar retomada", "Confirm resume"))
                         .clicked()
                     {
-                        self.confirm_recovery_resume(&chat_id);
+                        self.confirm_recovery_resume(chat_id);
                     }
                 }
 
@@ -337,11 +367,11 @@ impl PrumoApp {
                 }
                 if let Some(path) = reopen_path {
                     let ctx = ui.ctx().clone();
-                    self.reopen_saved_run(&chat_id, &path, &ctx);
+                    self.reopen_saved_run(chat_id, &path, &ctx);
                 }
 
-                self.delivery_metrics_section(ui, &chat_id, &cwd, lang);
-                if let Some(run) = self.orch.live.get(&chat_id)
+                self.delivery_metrics_section(ui, chat_id, cwd, lang);
+                if let Some(run) = self.orch.live.get(chat_id)
                     && !run.driver.routing_log().is_empty()
                 {
                     ui.add_space(6.0);
@@ -358,14 +388,14 @@ impl PrumoApp {
                         );
                     }
                 }
-                self.delivery_workspace_section(ui, &chat_id, lang);
+                self.delivery_workspace_section(ui, chat_id, lang);
             }
             _ => {}
         }
 
         // Conversa da tarefa aberta ao lado (OpenTaskChat) com transcrição viva e envio de orientação.
         if let Some((ref run_id, task_id)) = self.orch.inspecting_task.clone()
-            && run_id == &chat_id
+            && run_id == chat_id
         {
             ui.add_space(8.0);
             ui.separator();

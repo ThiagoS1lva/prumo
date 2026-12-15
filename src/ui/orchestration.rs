@@ -137,7 +137,8 @@ pub fn strip(
         });
 }
 
-/// Painel lateral de Orquestração com rolagem vertical e vistas selecionáveis.
+/// Painel lateral de Orquestração com rolagem vertical e vistas selecionáveis (atalho para testes).
+#[cfg(test)]
 pub fn panel(
     ui: &mut egui::Ui,
     view: &OrchestrationView,
@@ -146,13 +147,29 @@ pub fn panel(
     commands: &mut Vec<UiCommand>,
     lang: Language,
 ) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            RichText::new(format!("{} · {}", t::title(lang), view.team_name))
-                .size(14.0)
-                .strong()
-                .color(style::TEXT_PRIMARY),
-        );
+    panel_with_body(ui, view, teams, state, commands, lang, |_, _| {});
+}
+
+/// Painel lateral de Orquestração que injeta o conteúdo interativo das abas (`Equipes`,
+/// `Memória`, `Entrega`, conversa da tarefa) **dentro** da mesma `ScrollArea` vertical.
+pub fn panel_with_body(
+    ui: &mut egui::Ui,
+    view: &OrchestrationView,
+    teams: &[TeamTemplate],
+    state: &mut OrchUiState,
+    commands: &mut Vec<UiCommand>,
+    lang: Language,
+    extra: impl FnOnce(&mut egui::Ui, OrchTab),
+) {
+    // Cabeçalho em duas linhas para evitar colisão entre status e botões em painéis estreitos.
+    ui.label(
+        RichText::new(format!("{} · {}", t::title(lang), view.team_name))
+            .size(14.0)
+            .strong()
+            .color(style::TEXT_PRIMARY),
+    );
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
         ui.label(
             RichText::new(status_label(view.status, lang))
                 .size(11.5)
@@ -221,6 +238,7 @@ pub fn panel(
 
     ui.separator();
 
+    let active_tab = state.tab;
     egui::ScrollArea::vertical()
         .id_salt(("orch_panel_scroll", &view.run_id))
         .auto_shrink([false, false])
@@ -247,23 +265,14 @@ pub fn panel(
                 ui.add_space(6.0);
             }
 
-            match state.tab {
+            match active_tab {
                 OrchTab::Tree => show_tree(ui, view, state, commands, lang),
                 OrchTab::Board => show_board(ui, view, state, lang),
                 OrchTab::Approvals => show_approvals(ui, view, commands, lang),
                 OrchTab::Teams => {
                     let _ = teams;
                 }
-                OrchTab::Memory => {
-                    ui.label(
-                        RichText::new(lang.t(
-                            "Decisões persistidas do projeto aparecem aqui após aprovação.",
-                            "Persisted project decisions appear here once approved.",
-                        ))
-                        .size(12.0)
-                        .color(style::TEXT_MUTED),
-                    );
-                }
+                OrchTab::Memory => {}
                 OrchTab::Delivery => {
                     ui.label(
                         RichText::new(format!(
@@ -276,6 +285,8 @@ pub fn panel(
                     );
                 }
             }
+
+            extra(ui, active_tab);
         });
 }
 
@@ -678,5 +689,45 @@ mod tests {
             )));
             assert!(cmds_b.is_empty());
         }
+    }
+
+    #[test]
+    fn panel_with_body_renderiza_aba_equipes_dentro_da_area_visivel() {
+        let ctx = egui::Context::default();
+        let view = sample_view("run-teams");
+        let teams = crate::orchestration::teams::TeamRegistry::with_defaults().teams;
+        let mut state = OrchUiState {
+            tab: OrchTab::Teams,
+            ..Default::default()
+        };
+        let mut cmds = Vec::new();
+        let mut body_top_y = f32::INFINITY;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(340.0, 640.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            panel_with_body(
+                ui,
+                &view,
+                &teams,
+                &mut state,
+                &mut cmds,
+                Language::PtBr,
+                |ui, tab| {
+                    assert_eq!(tab, OrchTab::Teams);
+                    body_top_y = ui.cursor().min.y;
+                    let _ = ui.button("+ Nova equipe");
+                },
+            );
+        });
+        out.textures_delta.clear();
+        assert!(
+            body_top_y < 180.0,
+            "conteúdo da aba Equipes ficou empurrado para fora da área visível (y={body_top_y})"
+        );
     }
 }
