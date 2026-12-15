@@ -7,6 +7,8 @@ use crate::model::Provider;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 
+const SCHEMA_VERSION: i64 = 2;
+
 pub fn new_path() -> Result<PathBuf> {
     let dir = crate::config::data_dir()
         .context("pasta de dados indisponível")?
@@ -46,7 +48,8 @@ impl Store {
         tx.execute_batch(
             "CREATE TABLE execution(provider TEXT NOT NULL);
             CREATE TABLE events(seq INTEGER PRIMARY KEY, record TEXT NOT NULL);
-            PRAGMA user_version=1;",
+            CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            PRAGMA user_version=2;",
         )?;
         tx.execute(
             "INSERT INTO execution VALUES (?)",
@@ -66,7 +69,16 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Exclusive)
             .context("não foi possível reservar a execução para esta instância")?;
         let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version == 1, "versão de diário incompatível ({version})");
+        ensure!(
+            (1..=SCHEMA_VERSION).contains(&version),
+            "versão de diário incompatível ({version})"
+        );
+        if version == 1 {
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                PRAGMA user_version=2;",
+            )?;
+        }
         let provider: String = tx.query_row("SELECT provider FROM execution", [], |r| r.get(0))?;
         let mut journal = Journal::default();
         {
@@ -117,5 +129,22 @@ impl Store {
             self.saved += pending.len();
         }
         Ok(())
+    }
+
+    pub(super) fn set_metadata(&mut self, key: &str, value: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO metadata(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn get_metadata(&self, key: &str) -> Result<Option<String>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT value FROM metadata WHERE key = ?1")?;
+        let mut rows = stmt.query(params![key])?;
+        Ok(rows.next()?.map(|r| r.get(0)).transpose()?)
     }
 }

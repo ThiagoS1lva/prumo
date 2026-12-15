@@ -129,7 +129,7 @@ fn copia_do_banco_reabre_e_versao_futura_e_recusada() {
     let (store, provider, journal) = Store::open(&copy).unwrap();
     assert_eq!(provider, Provider::Claude);
     assert_eq!(journal.records(), sim.orch.journal().records());
-    store.db.execute_batch("PRAGMA user_version=2").unwrap();
+    store.db.execute_batch("PRAGMA user_version=99").unwrap();
     drop(store);
     assert!(Store::open(&copy).is_err());
     assert!(Store::create(&copy, provider, &journal).is_err());
@@ -271,4 +271,51 @@ fn reconciliacao_confere_revisao_conta_e_historico() {
 
     let _ = std::fs::remove_dir_all(dir);
     let _ = std::fs::remove_dir_all(other);
+}
+
+#[test]
+fn migracao_v1_para_v2_em_copia_preserva_diario() {
+    let path = std::env::temp_dir().join(format!("prumo-v1-{}.sqlite", uuid::Uuid::new_v4()));
+    let copy = path.with_extension("v2.sqlite");
+    let mut sim = Sim::section_2();
+    sim.user_turn();
+    // Cria um banco exatamente no formato v1 (sem tabela metadata).
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE execution(provider TEXT NOT NULL);
+             CREATE TABLE events(seq INTEGER PRIMARY KEY, record TEXT NOT NULL);
+             PRAGMA user_version=1;",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO execution VALUES (?)",
+            [serde_json::to_string(&Provider::Claude).unwrap()],
+        )
+        .unwrap();
+        for rec in sim.orch.journal().records() {
+            db.execute(
+                "INSERT INTO events VALUES (?, ?)",
+                rusqlite::params![rec.seq as i64, serde_json::to_string(rec).unwrap()],
+            )
+            .unwrap();
+        }
+    }
+    std::fs::copy(&path, &copy).unwrap();
+    let (mut store, provider, journal) = Store::open(&copy).unwrap();
+    assert_eq!(provider, Provider::Claude);
+    assert_eq!(journal.records(), sim.orch.journal().records());
+    let ver: i64 = store
+        .db
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(ver, 2);
+    store.set_metadata("team", "desenvolvimento").unwrap();
+    assert_eq!(
+        store.get_metadata("team").unwrap().as_deref(),
+        Some("desenvolvimento")
+    );
+    drop(store);
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(copy);
 }

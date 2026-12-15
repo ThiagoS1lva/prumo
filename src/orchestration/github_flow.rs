@@ -6,6 +6,9 @@
 //! - Em resposta ambígua de publicação, consulta o estado remoto antes de oferecer nova tentativa.
 //! - Nunca faz merge, publica release ou fecha issue automaticamente.
 
+use std::path::PathBuf;
+use std::process::Command;
+
 use anyhow::{Result, bail, ensure};
 
 /// Origem da execução (objetivo manual, issue selecionada ou PR para revisão).
@@ -265,6 +268,154 @@ impl<S: GitHubService> Publisher<S> {
     }
 }
 
+/// Implementação real de `GitHubService` usando `git --no-optional-locks` e `gh` na worktree
+/// de integração. Só executa ações após aprovação explícita do `Publisher`.
+pub struct CliGitHubService {
+    pub worktree: PathBuf,
+}
+
+impl CliGitHubService {
+    fn run(&self, program: &str, args: &[&str]) -> std::result::Result<String, RemoteError> {
+        let out = Command::new(program)
+            .args(args)
+            .current_dir(&self.worktree)
+            .output()
+            .map_err(|e| RemoteError::Rejected(format!("falha ao executar {program}: {e}")))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(RemoteError::Rejected(if err.is_empty() {
+                format!("{program} saiu com código {:?}", out.status.code())
+            } else {
+                err
+            }));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+}
+
+impl GitHubService for CliGitHubService {
+    fn commit(&mut self, branch: &str, message: &str) -> std::result::Result<String, RemoteError> {
+        let _ = self.run("git", &["--no-optional-locks", "checkout", "-B", branch])?;
+        let _ = self.run("git", &["--no-optional-locks", "add", "-A"])?;
+        let _ = self.run("git", &["--no-optional-locks", "commit", "-m", message])?;
+        self.run("git", &["--no-optional-locks", "rev-parse", "HEAD"])
+    }
+
+    fn push(&mut self, remote: &str, branch: &str) -> std::result::Result<(), RemoteError> {
+        let _ = self.run(
+            "git",
+            &["--no-optional-locks", "push", "-u", remote, branch],
+        )?;
+        Ok(())
+    }
+
+    fn find_pr(&self, branch: &str) -> std::result::Result<Option<DraftPr>, RemoteError> {
+        let json = self.run(
+            "gh",
+            &[
+                "pr",
+                "list",
+                "--head",
+                branch,
+                "--json",
+                "number,url,headRefOid",
+                "--limit",
+                "1",
+            ],
+        )?;
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&json)
+            .map_err(|e| RemoteError::Rejected(format!("JSON inválido do gh pr list: {e}")))?;
+        Ok(rows.into_iter().next().and_then(|v| {
+            Some(DraftPr {
+                number: v.get("number")?.as_u64()?,
+                url: v.get("url")?.as_str()?.to_string(),
+                head_sha: v.get("headRefOid")?.as_str()?.to_string(),
+            })
+        }))
+    }
+
+    fn create_or_update_draft_pr(
+        &mut self,
+        preview: &PublishPreview,
+        head_sha: &str,
+    ) -> std::result::Result<DraftPr, RemoteError> {
+        let body = match preview.issue_ref {
+            Some(n) => format!("{}\n\nRefs #{n}", preview.pr_body),
+            None => preview.pr_body.clone(),
+        };
+        let url = self.run(
+            "gh",
+            &[
+                "pr",
+                "create",
+                "--draft",
+                "--base",
+                &preview.base_branch,
+                "--head",
+                &preview.branch,
+                "--title",
+                &preview.pr_title,
+                "--body",
+                &body,
+            ],
+        )?;
+        if let Ok(Some(pr)) = self.find_pr(&preview.branch) {
+            return Ok(pr);
+        }
+        Ok(DraftPr {
+            number: 0,
+            url,
+            head_sha: head_sha.to_string(),
+        })
+    }
+
+    fn ci_status(
+        &self,
+        branch: &str,
+        commit_sha: &str,
+    ) -> std::result::Result<CiVerdict, RemoteError> {
+        let json = self.run(
+            "gh",
+            &[
+                "run",
+                "list",
+                "--branch",
+                branch,
+                "--commit",
+                commit_sha,
+                "--json",
+                "status,conclusion,headSha",
+                "--limit",
+                "5",
+            ],
+        )?;
+        let runs: Vec<serde_json::Value> = serde_json::from_str(&json)
+            .map_err(|e| RemoteError::Rejected(format!("JSON inválido do gh run list: {e}")))?;
+        if runs.is_empty() {
+            return Ok(CiVerdict::Pending);
+        }
+        for r in &runs {
+            if r.get("headSha").and_then(|v| v.as_str()) != Some(commit_sha) {
+                continue;
+            }
+            let status = r.get("status").and_then(|v| v.as_str()).unwrap_or("");
+            let conclusion = r.get("conclusion").and_then(|v| v.as_str()).unwrap_or("");
+            if status != "completed" {
+                return Ok(CiVerdict::Pending);
+            }
+            if conclusion != "success" {
+                return Ok(CiVerdict::Failed {
+                    commit_sha: commit_sha.to_string(),
+                    summary: format!("CI concluiu com {conclusion}"),
+                });
+            }
+        }
+        Ok(CiVerdict::Passed {
+            commit_sha: commit_sha.to_string(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -397,5 +548,35 @@ mod tests {
                 commit_sha: "sha-atual".into()
             }
         );
+    }
+
+    #[test]
+    fn cli_github_service_faz_commit_local_em_branch_de_integracao() {
+        let dir = std::env::temp_dir().join(format!("prumo-gh-cli-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let st = Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .status()
+                .unwrap();
+            assert!(st.success(), "git {args:?} falhou");
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "teste@exemplo.local"]);
+        git(&["config", "user.name", "Teste"]);
+        std::fs::write(dir.join("base.txt"), "base\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "base"]);
+
+        std::fs::write(dir.join("novo.txt"), "entrega\n").unwrap();
+        let p = preview();
+        let ap = PublishApproval::for_preview(&p);
+        let mut pub_ = Publisher::new(CliGitHubService {
+            worktree: dir.clone(),
+        });
+        let sha = pub_.approve_commit(&p, &ap).unwrap();
+        assert_eq!(sha.len(), 40);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
