@@ -8,10 +8,13 @@ pub mod bridge;
 pub mod clock;
 pub mod core;
 pub mod domain;
+pub mod driver;
 pub mod journal;
 pub mod mcp;
 mod signals;
 
+#[cfg(test)]
+mod driver_tests;
 #[cfg(test)]
 pub mod sim;
 #[cfg(test)]
