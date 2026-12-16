@@ -1,8 +1,9 @@
 //! UI completa de Memória durável por projeto (CRUD, obsolescência e limpeza com prévia)
 //! e Métricas / Comparação de modelos na aba Entrega.
 
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
@@ -21,13 +22,52 @@ pub(crate) struct MemoryUiState {
     pub edit_rationale: String,
     pub cleanup_preview: Option<CleanupPreview>,
     pub notice: Option<String>,
+    /// Lista lida do SQLite; refeita só ao mudar de projeto, depois de uma ação ou a cada 30 s.
+    view: Option<MemoryView>,
+    /// `canonicalize` por pasta, uma vez só.
+    project_ids: HashMap<PathBuf, String>,
+}
+
+/// Entradas de memória do projeto e quais estão obsoletas, como lidas na última vez.
+#[derive(Debug, Clone)]
+struct MemoryView {
+    cwd: PathBuf,
+    dirty: BTreeSet<String>,
+    entries: Vec<MemoryEntry>,
+    stale: BTreeSet<String>,
+    read_at: Instant,
+}
+
+/// Validade da lista (obsolescência por prazo, memória gravada por outra execução).
+const MEMORY_VIEW_TTL: Duration = Duration::from_secs(30);
+
+impl MemoryUiState {
+    /// Identidade do projeto da pasta, calculada uma vez.
+    pub fn project_id(&mut self, cwd: &Path) -> String {
+        self.project_ids
+            .entry(cwd.to_path_buf())
+            .or_insert_with(|| MemoryStore::project_identity(cwd))
+            .clone()
+    }
+
+    /// A lista guardada ainda vale para esta pasta e estes arquivos alterados.
+    fn view_is_fresh(&self, cwd: &Path, dirty: &BTreeSet<String>) -> bool {
+        self.view.as_ref().is_some_and(|v| {
+            v.cwd == cwd && &v.dirty == dirty && v.read_at.elapsed() < MEMORY_VIEW_TTL
+        })
+    }
+
+    /// Esquece a lista (uma ação mudou a memória).
+    pub fn invalidate(&mut self) {
+        self.view = None;
+    }
 }
 
 impl PrumoApp {
     /// Desenha o gerenciamento completo de memória do projeto atual (propor, aprovar, corrigir,
     /// revogar, excluir, sinalizar obsolescência e limpeza com prévia/confirmação).
     pub(super) fn memory_tab_section(&mut self, ui: &mut egui::Ui, cwd: &Path, lang: Language) {
-        let project_id = MemoryStore::project_identity(cwd);
+        let project_id = self.orch.memory_ui.project_id(cwd);
         let dirty_files: BTreeSet<String> = self
             .orch
             .delivery
@@ -92,6 +132,7 @@ impl PrumoApp {
                     expires_at_ms: None,
                     status: MemoryStatus::Proposed,
                 };
+                self.orch.memory_ui.invalidate();
                 match store.propose(entry) {
                     Ok(_) => {
                         self.orch.memory_ui.draft_rationale.clear();
@@ -104,13 +145,31 @@ impl PrumoApp {
         });
 
         // Lista de entradas do projeto atual com checagem de obsolescência e CRUD.
-        if let Some(store) = &self.orch.memory {
-            let stale_ids: BTreeSet<String> = store
+        if !self.orch.memory_ui.view_is_fresh(cwd, &dirty_files)
+            && let Some(store) = &self.orch.memory
+        {
+            let stale = store
                 .lookup_reusable(&project_id, &dirty_files, now_ms)
                 .map(|lu| lu.stale.into_iter().map(|(e, _)| e.id).collect())
                 .unwrap_or_default();
-
-            if let Ok(entries) = store.list_project(&project_id) {
+            self.orch.memory_ui.view = Some(MemoryView {
+                cwd: cwd.to_path_buf(),
+                dirty: dirty_files.clone(),
+                entries: store.list_project(&project_id).unwrap_or_default(),
+                stale,
+                read_at: Instant::now(),
+            });
+        }
+        let mut changed = false;
+        if let Some(store) = &self.orch.memory {
+            let (entries, stale_ids) = self
+                .orch
+                .memory_ui
+                .view
+                .as_ref()
+                .map(|v| (v.entries.clone(), v.stale.clone()))
+                .unwrap_or_default();
+            {
                 ui.add_space(4.0);
                 for entry in entries {
                     let is_stale = stale_ids.contains(&entry.id);
@@ -141,11 +200,13 @@ impl PrumoApp {
                             && ui.small_button(lang.t("Aprovar", "Approve")).clicked()
                         {
                             let _ = store.approve(&entry.id);
+                            changed = true;
                         }
                         if entry.status == MemoryStatus::Approved
                             && ui.small_button(lang.t("Revogar", "Revoke")).clicked()
                         {
                             let _ = store.revoke(&entry.id);
+                            changed = true;
                         }
                         if ui.small_button(lang.t("Editar", "Edit")).clicked() {
                             self.orch.memory_ui.editing_id = Some(entry.id.clone());
@@ -153,6 +214,7 @@ impl PrumoApp {
                         }
                         if ui.small_button(lang.t("Excluir", "Delete")).clicked() {
                             let _ = store.delete(&entry.id);
+                            changed = true;
                             if self.orch.memory_ui.editing_id.as_deref() == Some(&entry.id) {
                                 self.orch.memory_ui.editing_id = None;
                             }
@@ -170,6 +232,7 @@ impl PrumoApp {
                     if ui.small_button(lang.t("Salvar", "Save")).clicked() {
                         let _ =
                             store.correct(&edit_id, &self.orch.memory_ui.edit_rationale, "HEAD");
+                        changed = true;
                         self.orch.memory_ui.editing_id = None;
                     }
                     if ui.small_button(lang.t("Cancelar", "Cancel")).clicked() {
@@ -177,6 +240,10 @@ impl PrumoApp {
                     }
                 });
             }
+        }
+
+        if changed {
+            self.orch.memory_ui.invalidate();
         }
 
         // Limpeza de histórico/artefatos do Prumo com prévia e confirmação explícita.
@@ -242,14 +309,14 @@ impl PrumoApp {
 
     /// Exibe totais de consumo (execução/projeto) e comparação de modelos por papel na aba Entrega.
     pub(super) fn delivery_metrics_section(
-        &self,
+        &mut self,
         ui: &mut egui::Ui,
         chat_id: &str,
         cwd: &Path,
         lang: Language,
     ) {
         let run_totals = self.orch.metrics.totals_for_run(chat_id);
-        let project_id = MemoryStore::project_identity(cwd);
+        let project_id = self.orch.memory_ui.project_id(cwd);
         let proj_totals = self.orch.metrics.totals_for_project(&project_id);
         if run_totals.attempts == 0 && proj_totals.attempts == 0 {
             return;
@@ -336,5 +403,34 @@ impl PrumoApp {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lista_de_memoria_vale_ate_mudar_projeto_arquivos_ou_uma_acao() {
+        let mut state = MemoryUiState::default();
+        let cwd = std::env::temp_dir();
+        let id = state.project_id(&cwd);
+        assert_eq!(state.project_id(&cwd), id);
+        assert_eq!(state.project_ids.len(), 1, "canonicalize uma vez por pasta");
+
+        let dirty: BTreeSet<String> = ["a.rs".to_string()].into();
+        assert!(!state.view_is_fresh(&cwd, &dirty));
+        state.view = Some(MemoryView {
+            cwd: cwd.clone(),
+            dirty: dirty.clone(),
+            entries: Vec::new(),
+            stale: BTreeSet::new(),
+            read_at: Instant::now(),
+        });
+        assert!(state.view_is_fresh(&cwd, &dirty));
+        assert!(!state.view_is_fresh(&cwd.join("outro"), &dirty));
+        assert!(!state.view_is_fresh(&cwd, &BTreeSet::new()));
+        state.invalidate();
+        assert!(!state.view_is_fresh(&cwd, &dirty));
     }
 }
