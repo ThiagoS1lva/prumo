@@ -14,6 +14,13 @@ use crate::projects;
 
 use super::PrumoApp;
 
+/// Histórico, estado do cache e contexto com que um chat nasce.
+pub(super) type ChatSeed = (
+    Vec<crate::sources::claude_transcript::Item>,
+    Option<crate::chat::cache_ttl::CacheState>,
+    Option<(u64, u64)>,
+);
+
 impl PrumoApp {
     pub(super) fn send_chat(&mut self, id: &str, ctx: &egui::Context) {
         if !self.worktree_available(id) {
@@ -334,6 +341,11 @@ impl PrumoApp {
     }
 
     pub(super) fn ensure_chat(&mut self, id: &str) {
+        self.ensure_chat_seeded(id, None);
+    }
+
+    /// Como `ensure_chat`, com o histórico vindo de `seed` em vez do painel em foco.
+    pub(super) fn ensure_chat_seeded(&mut self, id: &str, seed: Option<ChatSeed>) {
         if !self.chats.contains_key(id) {
             let Some(thread) = self.threads.iter().find(|t| t.id == id).cloned() else {
                 return;
@@ -342,22 +354,23 @@ impl PrumoApp {
                 .binding(id)
                 .map(|binding| binding.path.clone())
                 .unwrap_or_else(|| thread.cwd.clone());
-            let (history, transcript_cache, transcript_context) = self
-                .workspace
-                .focused()
-                .transcript
-                .as_ref()
-                .filter(|t| t.id == id)
-                .map(|t| {
-                    let items = t
-                        .items
-                        .as_ref()
-                        .and_then(|r| r.as_ref().ok())
-                        .map(|items| items.as_ref().clone())
-                        .unwrap_or_default();
-                    (items, t.cache, t.context)
-                })
-                .unwrap_or_default();
+            let (history, transcript_cache, transcript_context) = seed.unwrap_or_else(|| {
+                self.workspace
+                    .focused()
+                    .transcript
+                    .as_ref()
+                    .filter(|t| t.id == id)
+                    .map(|t| {
+                        let items = t
+                            .items
+                            .as_ref()
+                            .and_then(|r| r.as_ref().ok())
+                            .map(|items| items.as_ref().clone())
+                            .unwrap_or_default();
+                        (items, t.cache, t.context)
+                    })
+                    .unwrap_or_default()
+            });
             let mut session = match thread.provider {
                 Provider::Claude => ChatSession::new_claude(
                     id.to_string(),

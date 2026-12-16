@@ -239,6 +239,8 @@ pub(crate) struct OrchController {
     pub accounts: accounts::AccountCache,
     /// Início ou reabertura esperando as contas ficarem conhecidas.
     pub deferred: Option<Deferred>,
+    /// Histórico da raiz de uma execução reaberta sem a conversa carregada (vira o chat).
+    pub root_history: Option<crate::transcript::Transcript>,
     /// Mensagens do usuário que entraram na fila da conversa raiz ocupada: o núcleo só é
     /// avisado quando o turno delas começa de fato.
     /// Leitura de Issue/PR pelo `gh` em andamento e as já lidas, por conversa.
@@ -309,6 +311,7 @@ impl Default for OrchController {
             teams_warning,
             accounts: accounts::AccountCache::default(),
             deferred: None,
+            root_history: None,
             queued_root_messages: HashMap::new(),
             source_fetch: None,
             fetched_sources: HashMap::new(),

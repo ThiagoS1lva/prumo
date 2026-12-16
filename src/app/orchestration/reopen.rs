@@ -77,7 +77,22 @@ impl PrumoApp {
             );
             return;
         }
+        // Sem a conversa aberta, o chat nasce sem histórico (ele vem do painel em foco). O
+        // histórico é lido em segundo plano e entra depois (`poll_root_history`).
+        let has_history = self.chats.contains_key(&chat_id)
+            || self
+                .workspace
+                .focused()
+                .transcript
+                .as_ref()
+                .is_some_and(|t| t.id == chat_id && t.items.is_some());
         self.ensure_chat(&chat_id);
+        if !has_history && let Some(thread) = self.threads.iter().find(|t| t.id == chat_id) {
+            self.orch.root_history = Some(crate::transcript::Transcript::new(
+                thread,
+                self.config.codex_binary.clone(),
+            ));
+        }
         let same_project = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
             (Ok(a), Ok(b)) => a == b,
             _ => false,
@@ -151,8 +166,55 @@ impl PrumoApp {
         ctx.request_repaint();
     }
 
+    /// Põe o histórico lido no chat da raiz reaberta, enquanto ele não começou a ser usado.
+    fn poll_root_history(&mut self, ctx: &egui::Context) {
+        let Some(transcript) = self.orch.root_history.as_mut() else {
+            return;
+        };
+        let id = transcript.id.clone();
+        let Some(thread) = self.threads.iter().find(|t| t.id == id).cloned() else {
+            self.orch.root_history = None;
+            return;
+        };
+        transcript.refresh(&thread, ctx, self.config.language);
+        let Some(result) = transcript.items.clone() else {
+            return;
+        };
+        let (cache, context) = (transcript.cache, transcript.context);
+        self.orch.root_history = None;
+        let Ok(items) = result else {
+            return;
+        };
+        let untouched = self.chats.get(&id).is_some_and(|c| {
+            c.items().is_empty()
+                && !c.running
+                && c.queue.is_empty()
+                && c.pending_send.is_none()
+                && c.approvals.is_empty()
+        });
+        if !untouched || items.is_empty() {
+            return;
+        }
+        // O chat ainda não subiu processo: recriá-lo com o histórico não perde nada além da
+        // ponte da orquestração, que é devolvida.
+        let Some(old) = self.chats.remove(&id) else {
+            return;
+        };
+        self.ensure_chat_seeded(&id, Some((items.as_ref().clone(), cache, context)));
+        if let Some(chat) = self.chats.get_mut(&id) {
+            chat.private_mcp = old.private_mcp;
+            chat.draft = old.draft;
+            chat.quotes = old.quotes;
+            chat.attachments = old.attachments;
+        } else {
+            self.chats.insert(id, old);
+        }
+        ctx.request_repaint();
+    }
+
     /// Retoma o início ou a reabertura que esperava as contas (chamado a cada quadro).
     pub(in crate::app) fn resume_deferred_orchestration(&mut self, ctx: &egui::Context) {
+        self.poll_root_history(ctx);
         let root = match &self.orch.deferred {
             Some(super::Deferred::Start { chat_id, .. }) => self
                 .chats
