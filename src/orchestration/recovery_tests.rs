@@ -268,6 +268,39 @@ fn reconciliacao_confere_revisao_conta_e_historico() {
     assert_eq!(links[0].id, "real-acp");
     assert!(links[0].found);
 
+    // Executor numa worktree do pool, já movida para a vaga ociosa: a reabertura aceita.
+    journal.push(
+        super::clock::Tick(3),
+        Entry::Bound {
+            session: super::domain::SessionKey(3),
+            provider: Provider::Codex,
+            id: "executor".into(),
+            account: None,
+        },
+    );
+    let pool = crate::config::data_dir()
+        .unwrap()
+        .join(r"orchestration\pools\exec\s3");
+    let executor = Thread {
+        id: "executor".into(),
+        provider: Provider::Codex,
+        cwd: std::path::PathBuf::from(format!(r"\\?\{}", pool.display())),
+        ..thread.clone()
+    };
+    let links = reconcile::history(&journal, &[thread.clone(), executor.clone()]).unwrap();
+    assert!(links.iter().all(|l| l.found));
+    // A raiz numa worktree e o executor fora da pasta de dados continuam bloqueados.
+    let root_in_pool = Thread {
+        cwd: pool.clone(),
+        ..thread.clone()
+    };
+    assert!(reconcile::history(&journal, &[root_in_pool, executor.clone()]).is_err());
+    let executor_elsewhere = Thread {
+        cwd: other.clone(),
+        ..executor
+    };
+    assert!(reconcile::history(&journal, &[thread.clone(), executor_elsewhere]).is_err());
+
     thread.cwd = other.clone();
     assert!(reconcile::history(&journal, &[thread]).is_err());
 

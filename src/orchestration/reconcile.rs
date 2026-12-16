@@ -104,6 +104,17 @@ pub struct Link {
     pub found: bool,
 }
 
+/// `path` dentro de `dir`, comparando sem caixa, sem o prefixo `\\?\` e com qualquer barra.
+fn path_inside(path: &Path, dir: &Path) -> bool {
+    let norm = |p: &Path| {
+        let s = p.to_string_lossy().replace('/', "\\").to_lowercase();
+        let s = s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s);
+        s.trim_end_matches('\\').to_owned()
+    };
+    let (path, dir) = (norm(path), norm(dir));
+    path.starts_with(&format!("{dir}\\"))
+}
+
 pub fn history(journal: &Journal, threads: &[Thread]) -> Result<Vec<Link>> {
     let scope =
         scope(journal).ok_or_else(|| anyhow::anyhow!("diário sem identidade de projeto"))?;
@@ -126,10 +137,13 @@ pub fn history(journal: &Journal, threads: &[Thread]) -> Result<Vec<Link>> {
                 .iter()
                 .find(|t| t.provider == provider && &t.id == id && &t.account_id == account);
             if let Some(t) = found {
-                ensure!(
-                    t.cwd.canonicalize()? == scope.project,
-                    "sessão vinculada a outra pasta"
-                );
+                // A raiz roda no projeto. Executores rodam numa worktree da orquestração, que
+                // pode já ter sido movida ou removida (pool): vale o caminho, sem `canonicalize`.
+                let in_project = t.cwd.canonicalize().is_ok_and(|c| c == scope.project);
+                let in_worktree = session != super::state::RunState::ROOT
+                    && crate::config::data_dir()
+                        .is_some_and(|d| path_inside(&t.cwd, &d.join("orchestration")));
+                ensure!(in_project || in_worktree, "sessão vinculada a outra pasta");
             }
             Ok(Link {
                 session,
