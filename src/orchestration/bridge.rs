@@ -2,11 +2,15 @@
 //! sozinho ao que não tem estado (initialize, tools/list) e passa cada `tools/call` ao dono do
 //! núcleo pela fila (`try_recv`), que responde pelo `Incoming`. O remetente vem da credencial,
 //! nunca dos argumentos.
+//!
+//! Defesas: o corpo só é lido depois de conferir origem, `Host`, caminho e credencial (e com
+//! teto pequeno); há um limite de conexões simultâneas; e uma chamada cujo prazo venceu é
+//! abandonada de forma atômica, sem chance de o núcleo executá-la depois (efeito fantasma).
 
 use std::collections::{HashMap, HashSet};
 use std::io::BufReader;
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,6 +26,15 @@ use crate::mcp_hub::http;
 /// Quanto uma chamada espera o dono do núcleo responder antes de devolver `unavailable`.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 const PATH: &str = "/mcp";
+/// Teto do corpo: argumentos de ferramenta são texto; o hub aceita bem mais.
+const MAX_BODY: usize = 4 * 1024 * 1024;
+/// Conexões atendidas ao mesmo tempo; as demais recebem 503 na hora.
+const MAX_CONNECTIONS: usize = 16;
+
+/// Estados de uma chamada na fila: o núcleo a reivindica ou o prazo a abandona, nunca os dois.
+const PENDING: u8 = 0;
+const CLAIMED: u8 = 1;
+const ABANDONED: u8 = 2;
 
 /// Chamada de ferramenta de uma sessão autenticada, esperando resposta.
 pub struct Incoming {
@@ -29,15 +42,26 @@ pub struct Incoming {
     pub call: Result<ToolCall, ToolError>,
     id: Value,
     reply: Sender<Value>,
+    state: Arc<AtomicU8>,
 }
 
 impl Incoming {
+    /// O núcleo fica com a chamada; falha se o prazo já a abandonou.
+    fn claim(&self) -> bool {
+        self.state
+            .compare_exchange(PENDING, CLAIMED, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
     pub fn respond(self, result: Result<Value, ToolError>) {
         let _ = self.reply.send(mcp::call_response(&self.id, result));
     }
 }
 
 struct Shared {
+    port: u16,
+    call_timeout: Duration,
+    active: AtomicUsize,
     tokens: Mutex<HashMap<String, SessionKey>>,
     tx: Sender<Incoming>,
     repaint: Mutex<Option<egui::Context>>,
@@ -54,10 +78,17 @@ pub struct Bridge {
 
 impl Bridge {
     pub fn start() -> std::io::Result<Self> {
+        Self::start_with(CALL_TIMEOUT)
+    }
+
+    fn start_with(call_timeout: Duration) -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
         let (tx, rx) = unbounded();
         let shared = Arc::new(Shared {
+            port,
+            call_timeout,
+            active: AtomicUsize::new(0),
             tokens: Mutex::new(HashMap::new()),
             tx,
             repaint: Mutex::new(None),
@@ -101,8 +132,14 @@ impl Bridge {
             .retain(|_, s| *s != session);
     }
 
+    /// Próxima chamada ainda à espera; as que venceram o prazo saem da fila sem executar.
     pub fn try_recv(&self) -> Option<Incoming> {
-        self.rx.try_recv().ok()
+        loop {
+            let incoming = self.rx.try_recv().ok()?;
+            if incoming.claim() {
+                return Some(incoming);
+            }
+        }
     }
 
     /// A sessão já conectou e listou as ferramentas da ponte.
@@ -125,11 +162,23 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
         if shared.closed.load(Ordering::SeqCst) {
             return;
         }
-        let Ok(stream) = stream else { continue };
-        let shared = Arc::clone(&shared);
-        let _ = std::thread::Builder::new()
+        let Ok(mut stream) = stream else { continue };
+        if shared.active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+            shared.active.fetch_sub(1, Ordering::SeqCst);
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+            let _ = http::write_response(&mut stream, 503, &[], b"");
+            continue;
+        }
+        let conn = Arc::clone(&shared);
+        let spawned = std::thread::Builder::new()
             .name("orquestracao-conexao".into())
-            .spawn(move || serve(&shared, stream));
+            .spawn(move || {
+                serve(&conn, stream);
+                conn.active.fetch_sub(1, Ordering::SeqCst);
+            });
+        if spawned.is_err() {
+            shared.active.fetch_sub(1, Ordering::SeqCst);
+        }
     }
 }
 
@@ -140,12 +189,19 @@ fn serve(shared: &Shared, stream: TcpStream) {
     let Ok(mut w) = stream.try_clone() else {
         return;
     };
-    let Ok(req) = http::read_request(&mut BufReader::new(stream)) else {
+    let mut reader = BufReader::new(stream);
+    let Ok(mut req) = http::read_head(&mut reader) else {
         let _ = http::write_response(&mut w, 400, &[], b"");
         return;
     };
-    // Página aberta no navegador não fala com a ponte (proteção contra DNS rebinding).
-    if req.header("origin").is_some_and(|o| o != "null") {
+    // Página aberta no navegador não fala com a ponte: nenhuma `Origin` (nem "null", de
+    // iframe isolado ou arquivo local) e só o `Host` da própria ponte (DNS rebinding).
+    let port = shared.port;
+    let host_ok = req.header("host").is_some_and(|h| {
+        h.eq_ignore_ascii_case(&format!("127.0.0.1:{port}"))
+            || h.eq_ignore_ascii_case(&format!("localhost:{port}"))
+    });
+    if req.header("origin").is_some() || !host_ok {
         let _ = http::write_response(&mut w, 403, &[], b"");
         return;
     }
@@ -162,6 +218,13 @@ fn serve(shared: &Shared, stream: TcpStream) {
         let _ = http::write_response(&mut w, 401, &[], b"");
         return;
     };
+    match http::read_body_max(&mut reader, &req.headers, MAX_BODY) {
+        Ok(body) => req.body = body,
+        Err(_) => {
+            let _ = http::write_response(&mut w, 413, &[], b"");
+            return;
+        }
+    }
     match req.method.as_str() {
         "POST" => post(shared, session, &req.body, &mut w),
         "DELETE" => {
@@ -217,11 +280,13 @@ fn dispatch(
     call: Result<ToolCall, ToolError>,
 ) -> Value {
     let (reply, rx) = crossbeam_channel::bounded(1);
+    let state = Arc::new(AtomicU8::new(PENDING));
     let incoming = Incoming {
         session,
         call,
         id: id.clone(),
         reply,
+        state: Arc::clone(&state),
     };
     if shared.tx.send(incoming).is_err() {
         let e = ToolError::Unavailable("orquestração encerrada".into());
@@ -230,10 +295,20 @@ fn dispatch(
     if let Some(ctx) = shared.repaint.lock().unwrap().as_ref() {
         ctx.request_repaint();
     }
-    rx.recv_timeout(CALL_TIMEOUT).unwrap_or_else(|_| {
-        let e = ToolError::Unavailable("o Prumo não respondeu a tempo; tente de novo".into());
-        mcp::call_response(&id, Err(e))
-    })
+    let unavailable = |msg: &str| mcp::call_response(&id, Err(ToolError::Unavailable(msg.into())));
+    if let Ok(value) = rx.recv_timeout(shared.call_timeout) {
+        return value;
+    }
+    // Prazo vencido: abandona a chamada se o núcleo ainda não a pegou. Se já pegou, ela está
+    // executando e a resposta vem em seguida (o atendimento é síncrono).
+    if state
+        .compare_exchange(PENDING, ABANDONED, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        return unavailable("o Prumo não respondeu a tempo; a chamada não foi executada");
+    }
+    rx.recv()
+        .unwrap_or_else(|_| unavailable("orquestração encerrada"))
 }
 
 #[cfg(test)]
@@ -311,6 +386,83 @@ mod tests {
 
         bridge.revoke(SessionKey(1));
         assert_eq!(post_json(&mcp, ping, &[]).status, 401);
+    }
+
+    /// Requisição crua (para cabeçalhos que o cliente de teste não deixa escolher).
+    fn raw(mcp: &PrivateMcp, head: &str) -> u16 {
+        use std::io::{Read, Write};
+        let (host, _) = http::split_url(&mcp.url).unwrap();
+        let mut stream = TcpStream::connect(host).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(head.as_bytes()).unwrap();
+        let mut buf = [0u8; 64];
+        let n = stream.read(&mut buf).unwrap();
+        let line = String::from_utf8_lossy(&buf[..n]).to_string();
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    }
+
+    #[test]
+    fn recusa_origin_null_e_host_alheio() {
+        let bridge = Bridge::start().unwrap();
+        let mcp = bridge.grant(SessionKey(1));
+        let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+        assert_eq!(post_json(&mcp, ping, &[("Origin", "null")]).status, 403);
+        let auth = &mcp.headers["Authorization"];
+        let head = format!(
+            "POST /mcp HTTP/1.1\r\nHost: exemplo.com\r\nAuthorization: {auth}\r\nContent-Length: 0\r\n\r\n"
+        );
+        assert_eq!(raw(&mcp, &head), 403);
+    }
+
+    #[test]
+    fn corpo_gigante_sem_credencial_e_recusado_sem_ler_o_corpo() {
+        let bridge = Bridge::start().unwrap();
+        let mcp = bridge.grant(SessionKey(1));
+        let (host, _) = http::split_url(&mcp.url).unwrap();
+        // Só o cabeçalho: se o servidor esperasse os 60 MiB, o teste ficaria parado.
+        let head =
+            format!("POST /mcp HTTP/1.1\r\nHost: {host}\r\nContent-Length: 62914560\r\n\r\n");
+        assert_eq!(raw(&mcp, &head), 401);
+        let auth = &mcp.headers["Authorization"];
+        let head = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {host}\r\nAuthorization: {auth}\r\nContent-Length: 62914560\r\n\r\n"
+        );
+        assert_eq!(raw(&mcp, &head), 413);
+    }
+
+    #[test]
+    fn conexoes_alem_do_limite_recebem_503() {
+        let bridge = Bridge::start().unwrap();
+        let mcp = bridge.grant(SessionKey(1));
+        let (host, _) = http::split_url(&mcp.url).unwrap();
+        let idle: Vec<_> = (0..MAX_CONNECTIONS)
+            .map(|_| TcpStream::connect(host).unwrap())
+            .collect();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while bridge.shared.active.load(Ordering::SeqCst) < MAX_CONNECTIONS
+            && std::time::Instant::now() < until
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(raw(&mcp, "GET /mcp HTTP/1.1\r\n\r\n"), 503);
+        drop(idle);
+    }
+
+    #[test]
+    fn chamada_vencida_nao_executa_depois() {
+        let bridge = Bridge::start_with(Duration::from_millis(100)).unwrap();
+        let mcp = bridge.grant(SessionKey(1));
+        let call = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                           "params": { "name": "get_status", "arguments": { "task_id": "t1" } } });
+        // O núcleo não atende a tempo (poll parado): a resposta é erro e a chamada some da fila.
+        let r = post_json(&mcp, call, &[]);
+        assert_eq!(body(&r)["result"]["isError"], true);
+        assert!(
+            bridge.try_recv().is_none(),
+            "efeito fantasma depois do prazo"
+        );
     }
 
     #[test]
