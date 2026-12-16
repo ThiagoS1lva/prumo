@@ -28,7 +28,11 @@ pub(crate) enum PublishStep {
 /// O que o trabalho devolve para a interface aplicar.
 #[derive(Debug)]
 pub(crate) enum JobOutcome {
-    Review(Result<workspace::ReviewVerdict, String>),
+    /// Parecer e a conversa que a revisora criou (para agrupar na sidebar).
+    Review(
+        Option<(crate::model::Provider, String)>,
+        Result<workspace::ReviewVerdict, String>,
+    ),
     Candidate(Result<(CandidateBuild, Vec<String>), String>),
     Commit(Result<(String, PublishApproval), String>),
     Push(Result<(), String>),
@@ -276,6 +280,7 @@ impl PrumoApp {
     pub(in crate::app) fn poll_delivery_jobs(&mut self) {
         let lang = self.config.language;
         let mut reviewed = vec![];
+        let mut review_threads = Vec::new();
         let mut superseded = Vec::new();
         for (id, ds) in &mut self.orch.delivery {
             let Some(result) = ds.job.as_ref().and_then(DeliveryJob::take) else {
@@ -290,11 +295,18 @@ impl PrumoApp {
                 }
             };
             match outcome {
-                JobOutcome::Review(Ok(review)) => {
-                    ds.review = Some(review);
-                    reviewed.push(id.clone());
+                JobOutcome::Review(thread, result) => {
+                    if let Some(thread) = thread {
+                        review_threads.push((id.clone(), thread));
+                    }
+                    match result {
+                        Ok(review) => {
+                            ds.review = Some(review);
+                            reviewed.push(id.clone());
+                        }
+                        Err(e) => ds.review_status = Some(Err(e)),
+                    }
                 }
-                JobOutcome::Review(Err(e)) => ds.review_status = Some(Err(e)),
                 JobOutcome::Candidate(Ok((build, events))) => {
                     ds.candidate_events = events;
                     // Candidata nova: revisão, commit, push, PR e CI anteriores não valem mais.
@@ -370,6 +382,42 @@ impl PrumoApp {
         }
         for id in reviewed {
             self.validate_run_review(&id, lang);
+        }
+        self.link_review_threads(review_threads, lang);
+    }
+
+    /// A conversa da revisora fica no grupo da execução, não solta na lista do projeto.
+    fn link_review_threads(
+        &mut self,
+        threads: Vec<(String, (crate::model::Provider, String))>,
+        lang: Language,
+    ) {
+        let mut touched = Vec::new();
+        for (id, (provider, thread)) in threads {
+            let Some(run) = self.orch.live.get(&id) else {
+                continue;
+            };
+            let child = crate::orchestration::links::ChildLink {
+                provider,
+                id: thread,
+                role: lang.t("Revisão", "Review").into(),
+                task_label: lang.t("revisão", "review").into(),
+                run: run.run_tag.clone(),
+            };
+            let root = crate::orchestration::links::root_key(run.root_provider, &id);
+            if self.orch.links.record_child(&root, child) {
+                touched.push(id);
+            }
+        }
+        if !touched.is_empty()
+            && let Some(path) = self.orch.links_path.as_deref()
+            && let Err(e) = self.orch.links.save(path)
+        {
+            for id in touched {
+                if let Some(run) = self.orch.live.get_mut(&id) {
+                    run.notice = Some(format!("{e:#}"));
+                }
+            }
         }
     }
 }

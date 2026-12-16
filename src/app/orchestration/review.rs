@@ -83,6 +83,8 @@ impl PrumoApp {
         let context = ctx.clone();
         let label = format!("{} · {}", lang.t("Revisão", "Review"), provider.label());
         ds.job = Some(DeliveryJob::spawn(label, ctx, move || {
+            // Conversa criada pela revisora: entra no grupo da execução na sidebar.
+            let mut thread = None;
             let work = || -> Result<ReviewVerdict> {
                 candidate.verify()?;
                 factory.account(provider, &candidate.worktree)?;
@@ -105,11 +107,15 @@ impl PrumoApp {
                     role.effective_instructions(),
                 );
                 chat.shutdown();
+                if !chat.is_new {
+                    thread = Some(chat.id.clone());
+                }
                 let review = result?;
                 candidate.verify()?;
                 Ok(review)
             };
-            JobOutcome::Review(work().map_err(|e| format!("{e:#}")))
+            let result = work().map_err(|e| format!("{e:#}"));
+            JobOutcome::Review(thread.map(|id| (provider, id)), result)
         }));
     }
 }
