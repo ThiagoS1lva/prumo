@@ -298,11 +298,19 @@ impl PrumoApp {
                     .is_some_and(|r| r.candidate_hash == c.content_hash)
         });
 
-        ui.horizontal(|ui| {
+        // Quebra a linha no painel estreito (320 px) em vez de passar da borda.
+        ui.horizontal_wrapped(|ui| {
+            let w = ui.available_width();
             ui.label(egui::RichText::new("Branch:").size(11.0));
-            ui.add(egui::TextEdit::singleline(&mut ds.publish.branch).desired_width(130.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut ds.publish.branch)
+                    .desired_width((w - 60.0).clamp(80.0, 160.0)),
+            );
             ui.label(egui::RichText::new("Base:").size(11.0));
-            ui.add(egui::TextEdit::singleline(&mut ds.publish.base_branch).desired_width(70.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut ds.publish.base_branch)
+                    .desired_width((w * 0.3).clamp(60.0, 90.0)),
+            );
         });
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Commit:").size(11.0));
@@ -389,7 +397,8 @@ impl PrumoApp {
                     commit_sha,
                     summary,
                 } => format!(
-                    "CI: FALHOU ({}): {summary}",
+                    "{} ({}): {summary}",
+                    lang.t("CI: falhou", "CI: failed"),
                     &commit_sha[..commit_sha.len().min(8)]
                 ),
             };

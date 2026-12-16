@@ -148,9 +148,12 @@ impl PrumoApp {
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(format!(
-                                "{} · max {} tarefas · nível ≤ {}",
+                                "{} · {} {} {} · {} ≤ {}",
                                 cwd.display(),
+                                lang.t("máx.", "max"),
                                 limits.max_tasks,
+                                lang.t("tarefas", "tasks"),
+                                lang.t("nível", "depth"),
                                 limits.max_depth
                             ))
                             .size(11.0)
@@ -412,20 +415,19 @@ impl PrumoApp {
                 });
                 let mut reopen_path = None;
                 for info in self.orch.saved_runs.iter().take(6) {
-                    ui.horizontal(|ui| {
-                        let short_id = if info.id.len() > 12 {
-                            &info.id[..12]
-                        } else {
-                            &info.id
-                        };
-                        ui.label(
-                            egui::RichText::new(short_id)
-                                .size(11.0)
-                                .color(crate::ui::style::TEXT_MUTED),
-                        );
+                    ui.horizontal_wrapped(|ui| {
                         if ui.small_button(lang.t("Reabrir", "Reopen")).clicked() {
                             reopen_path = Some(info.path.clone());
                         }
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(saved_run_label(info, lang))
+                                    .size(11.0)
+                                    .color(crate::ui::style::TEXT_MUTED),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(info.path.display().to_string());
                     });
                 }
                 if let Some(path) = reopen_path {
@@ -458,8 +460,10 @@ impl PrumoApp {
         }
 
         // Conversa da tarefa aberta ao lado (OpenTaskChat) com transcrição viva e envio de orientação.
+        // Só nas abas da execução: em Equipes, Memória e Entrega ela ficava colada no rodapé.
         if let Some((ref run_id, task_id)) = self.orch.inspecting_task.clone()
             && run_id == chat_id
+            && matches!(tab, OrchTab::Tree | OrchTab::Board | OrchTab::Approvals)
         {
             ui.add_space(8.0);
             ui.separator();
@@ -636,5 +640,33 @@ impl PrumoApp {
         }
 
         catalog
+    }
+}
+
+/// Rótulo de uma execução salva: data, equipe e pasta do projeto (ou o início do id).
+fn saved_run_label(
+    info: &crate::orchestration::store::SavedRunInfo,
+    lang: crate::i18n::Language,
+) -> String {
+    let when = chrono::DateTime::from_timestamp(info.modified_secs as i64, 0)
+        .map(|d| {
+            d.with_timezone(&chrono::Local)
+                .format("%d/%m %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default();
+    match (&info.team_name, &info.project) {
+        (Some(team), Some(project)) => {
+            let folder = project
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_else(|| project.display().to_string());
+            format!("{when} · {team} · {folder}")
+        }
+        _ => format!(
+            "{when} · {} {}",
+            lang.t("execução", "run"),
+            &info.id[..info.id.len().min(8)]
+        ),
     }
 }

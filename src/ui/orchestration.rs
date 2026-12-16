@@ -442,6 +442,14 @@ fn show_board(
         BoardColumn::Failed,
         BoardColumn::Canceled,
     ];
+    if view.tasks.is_empty() {
+        ui.label(
+            RichText::new(t::board_empty(lang))
+                .size(12.0)
+                .color(style::TEXT_MUTED),
+        );
+        return;
+    }
     for col in columns {
         let items: Vec<&TaskView> = view.tasks.iter().filter(|t| t.column == col).collect();
         if items.is_empty() {

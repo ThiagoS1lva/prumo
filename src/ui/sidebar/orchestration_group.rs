@@ -82,6 +82,16 @@ fn parse_task_label(label: &str) -> Option<TaskId> {
         .map(TaskId)
 }
 
+/// Vínculo sem conversa só está "ao vivo" se a execução que o criou ainda roda. Vínculo antigo
+/// (sem `run`) vale enquanto houver alguma execução viva.
+pub(super) fn child_is_live(child: &ChildLink, live_runs: &HashSet<String>) -> bool {
+    if child.run.is_empty() {
+        !live_runs.is_empty()
+    } else {
+        live_runs.contains(&child.run)
+    }
+}
+
 /// Indica se uma conversa deve ser ocultada da lista principal porque está agrupada sob o pai.
 pub(super) fn is_hidden_subagent(
     links: &LinkIndex,
@@ -101,6 +111,7 @@ pub(super) fn subagent_dropdown(
     expanded_groups: &mut HashSet<String>,
     by_key: &HashMap<(Provider, &str), &Thread>,
     selected: &Option<(Provider, String)>,
+    live_runs: &HashSet<String>,
     now: DateTime<Utc>,
     lang: Language,
     actions: &mut Vec<Action>,
@@ -156,6 +167,7 @@ pub(super) fn subagent_dropdown(
             child,
             by_key.get(&(child.provider, child.id.as_str())).copied(),
             selected,
+            child_is_live(child, live_runs),
             now,
             lang,
             actions,
@@ -172,6 +184,7 @@ fn draw_child_row(
     child: &ChildLink,
     thread: Option<&Thread>,
     selected: &Option<(Provider, String)>,
+    live: bool,
     now: DateTime<Utc>,
     lang: Language,
     actions: &mut Vec<Action>,
@@ -218,7 +231,8 @@ fn draw_child_row(
                             format!("{prefix} — {}", t.title.trim())
                         }
                         Some(_) => prefix,
-                        None => format!("{prefix} ({})", lang.t("ao vivo", "live")),
+                        None if live => format!("{prefix} ({})", lang.t("ao vivo", "live")),
+                        None => format!("{prefix} ({})", lang.t("sem conversa", "no conversation")),
                     };
                     let time_txt = thread
                         .map(|t| crate::time_fmt::compact_since_for(lang, t.last_activity, now))
@@ -263,7 +277,7 @@ fn draw_child_row(
         if resp.clicked() {
             if thread.is_some() {
                 actions.push(Action::Select(child.provider, child.id.clone()));
-            } else if let Some(task) = parse_task_label(&child.task_label) {
+            } else if let Some(task) = parse_task_label(&child.task_label).filter(|_| live) {
                 // Subagente ao vivo: a conversa da tarefa aparece no painel do pai, então o pai
                 // precisa estar selecionado.
                 actions.push(Action::Select(parent.0, parent.1.to_string()));
@@ -326,6 +340,7 @@ mod tests {
                     &mut expanded,
                     &by_key,
                     &None,
+                    &HashSet::new(),
                     Utc::now(),
                     Language::PtBr,
                     &mut actions,
@@ -392,5 +407,25 @@ mod tests {
         assert!(!is_hidden_subagent(&links, &threads[1], false, &roots));
         let deleted: HashSet<String> = ["claude:filho".to_string()].into();
         assert!(!threads_by_key(&threads, &deleted).contains_key(&(Provider::Claude, "filho")));
+    }
+
+    #[test]
+    fn vinculo_sem_conversa_so_fica_ao_vivo_com_a_execucao_rodando() {
+        let link = |run: &str| ChildLink {
+            provider: Provider::Codex,
+            id: "filho".into(),
+            role: "Implementação".into(),
+            task_label: "t1".into(),
+            run: run.into(),
+        };
+        let none = HashSet::new();
+        let live: HashSet<String> = ["exec-a".to_string()].into();
+        assert!(child_is_live(&link("exec-a"), &live));
+        assert!(!child_is_live(&link("exec-b"), &live), "execução encerrada");
+        assert!(
+            !child_is_live(&link(""), &none),
+            "vínculo antigo sem execução viva"
+        );
+        assert!(child_is_live(&link(""), &live));
     }
 }

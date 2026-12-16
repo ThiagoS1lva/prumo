@@ -207,7 +207,19 @@ impl OrchestrationView {
             .iter()
             .filter(|t| matches!(t.column, BoardColumn::Waiting | BoardColumn::Blocked))
             .count()
-            + self.approvals.len()
+            // A tarefa com aprovação já está na coluna Aguardando: conta só a aprovação solta.
+            + self
+                .approvals
+                .iter()
+                .filter(|a| {
+                    a.task.is_none_or(|id| {
+                        !self.tasks.iter().any(|t| {
+                            t.id == id
+                                && matches!(t.column, BoardColumn::Waiting | BoardColumn::Blocked)
+                        })
+                    })
+                })
+                .count()
     }
 
     /// Próximo bloqueio ou atenção imediata para exibir na faixa compacta.

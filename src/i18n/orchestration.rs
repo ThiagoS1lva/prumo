@@ -91,6 +91,13 @@ pub fn no_tasks(lang: Language) -> &'static str {
     )
 }
 
+pub fn board_empty(lang: Language) -> &'static str {
+    lang.t(
+        "Nenhuma tarefa ainda. Quando o coordenador delegar, as tarefas aparecem aqui por estado.",
+        "No tasks yet. When the coordinator delegates, tasks show up here by state.",
+    )
+}
+
 pub fn no_approvals(lang: Language) -> &'static str {
     lang.t("Nenhuma aprovação pendente.", "No pending approvals.")
 }

@@ -78,7 +78,10 @@ impl PrumoApp {
                             self.config.language,
                         );
                     }
-                    self.orchestration_strip(ui, id);
+                    // Sem compositor não há como armar nem iniciar: a faixa só confundiria.
+                    if !read_only && self.worktree_available(id) {
+                        self.orchestration_strip(ui, id);
+                    }
                     if read_only {
                         ui.weak(chat_i18n::opencode_read_only(self.config.language));
                     } else if self.worktree_available(id) {

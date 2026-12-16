@@ -81,6 +81,8 @@ pub struct TeamEditorState {
     pub feedback: Option<String>,
     /// Motivo da última recusa (salvar, criar, gravar o arquivo); o formulário continua aberto.
     pub feedback_error: Option<String>,
+    /// Troca pedida com alterações não salvas: id da equipe a abrir, ou vazio para só fechar.
+    pub pending_switch: Option<String>,
 }
 
 /// Ações emitidas pelo editor de equipes.
@@ -153,6 +155,27 @@ pub fn teams_editor(
     } else if let Some(msg) = &state.feedback {
         ui.label(RichText::new(msg).size(11.5).color(style::GREEN));
     }
+    if state.pending_switch.is_some() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(lang.t(
+                    "Há alterações não salvas nesta equipe.",
+                    "This team has unsaved changes.",
+                ))
+                .size(11.5)
+                .color(style::AMBER),
+            );
+            if ui.small_button(lang.t("Descartar", "Discard")).clicked() {
+                state.confirm_switch(teams);
+            }
+            if ui
+                .small_button(lang.t("Continuar editando", "Keep editing"))
+                .clicked()
+            {
+                state.pending_switch = None;
+            }
+        });
+    }
     ui.add_space(6.0);
 
     for team in teams {
@@ -202,11 +225,8 @@ pub fn teams_editor(
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     if ui.small_button(lang.t("Editar", "Edit")).clicked() {
-                        if is_editing {
-                            state.close();
-                        } else {
-                            state.open(team);
-                        }
+                        let target = if is_editing { "" } else { team.id.as_str() };
+                        state.request_switch(teams, target);
                     }
                     if ui.small_button(lang.t("Duplicar", "Duplicate")).clicked() {
                         actions.push(TeamAction::Duplicate(team.id.clone()));

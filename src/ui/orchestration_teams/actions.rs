@@ -54,6 +54,48 @@ impl TeamEditorState {
         self.feedback_error = None;
     }
 
+    /// O rascunho difere da equipe aberta (ou há um papel digitado e não adicionado)?
+    pub fn is_dirty(&self, teams: &[TeamTemplate]) -> bool {
+        let Some(team) = self
+            .editing_id
+            .as_deref()
+            .and_then(|id| teams.iter().find(|t| t.id == id))
+        else {
+            return false;
+        };
+        let roles: Vec<DraftRole> = team.roles.iter().map(DraftRole::from_spec).collect();
+        self.draft_name != team.name
+            || self.draft_max_tasks != team.limits.max_tasks
+            || self.draft_max_depth != team.limits.max_depth
+            || self.draft_roles != roles
+            || !self.new_role_name.trim().is_empty()
+    }
+
+    /// Pede para abrir outra equipe (`target` vazio fecha): com alterações não salvas, espera a
+    /// confirmação em `pending_switch` em vez de descartar o rascunho.
+    pub fn request_switch(&mut self, teams: &[TeamTemplate], target: &str) {
+        if self.is_dirty(teams) {
+            self.pending_switch = Some(target.to_string());
+        } else {
+            self.switch_to(teams, target);
+        }
+    }
+
+    /// Descarta o rascunho e faz a troca pendente.
+    pub fn confirm_switch(&mut self, teams: &[TeamTemplate]) {
+        if let Some(target) = self.pending_switch.take() {
+            self.switch_to(teams, &target);
+        }
+    }
+
+    fn switch_to(&mut self, teams: &[TeamTemplate], target: &str) {
+        self.pending_switch = None;
+        match teams.iter().find(|t| t.id == target) {
+            Some(team) => self.open(team),
+            None => self.close(),
+        }
+    }
+
     pub fn close(&mut self) {
         self.editing_id = None;
         self.draft_roles.clear();
@@ -454,5 +496,37 @@ mod tests {
         assert_eq!(novo.archetype, Some(RoleArchetype::Research));
         assert!(!novo.can_delegate);
         assert!(ed.new_role_name.is_empty());
+    }
+
+    #[test]
+    fn trocar_de_equipe_com_rascunho_alterado_pede_confirmacao() {
+        let mut teams = TeamRegistry::with_defaults().teams;
+        let mut other = teams[0].clone();
+        other.id = "outra".into();
+        other.name = "Outra".into();
+        teams.push(other);
+        let mut ed = TeamEditorState::default();
+        ed.request_switch(&teams, &teams[0].id);
+        assert_eq!(ed.editing_id.as_deref(), Some(teams[0].id.as_str()));
+        assert!(!ed.is_dirty(&teams));
+
+        ed.draft_name.push_str(" editada");
+        ed.request_switch(&teams, &teams[1].id);
+        assert_eq!(
+            ed.editing_id.as_deref(),
+            Some(teams[0].id.as_str()),
+            "não troca"
+        );
+        assert_eq!(ed.pending_switch.as_deref(), Some(teams[1].id.as_str()));
+
+        ed.confirm_switch(&teams);
+        assert_eq!(ed.editing_id.as_deref(), Some(teams[1].id.as_str()));
+        assert!(ed.pending_switch.is_none() && !ed.is_dirty(&teams));
+
+        ed.new_role_name = "Papel digitado".into();
+        ed.request_switch(&teams, "");
+        assert!(ed.pending_switch.is_some(), "fechar também confirma");
+        ed.confirm_switch(&teams);
+        assert!(ed.editing_id.is_none());
     }
 }

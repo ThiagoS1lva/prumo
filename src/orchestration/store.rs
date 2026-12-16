@@ -15,6 +15,28 @@ pub struct SavedRunInfo {
     pub id: String,
     pub path: PathBuf,
     pub modified_secs: u64,
+    /// Equipe e projeto gravados nos metadados (`None` em execuções antigas ou ilegíveis).
+    pub team_name: Option<String>,
+    pub project: Option<PathBuf>,
+}
+
+/// Quantas execuções salvas têm os metadados lidos (as mais recentes; a lista mostra poucas).
+const DESCRIBED_RUNS: usize = 12;
+
+/// Equipe e projeto de uma execução salva, lidos só para leitura.
+fn describe(path: &Path) -> Option<(String, PathBuf)> {
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    let raw: String = db
+        .query_row("SELECT value FROM metadata WHERE key = 'team'", [], |r| {
+            r.get(0)
+        })
+        .ok()?;
+    let team: super::teams::FrozenTeam = serde_json::from_str(&raw).ok()?;
+    Some((team.team_name, team.project))
 }
 
 pub fn new_path() -> Result<PathBuf> {
@@ -62,6 +84,8 @@ pub fn list_saved_runs_in(dir: &Path) -> Vec<SavedRunInfo> {
             id: stem.to_string(),
             path,
             modified_secs,
+            team_name: None,
+            project: None,
         });
     }
     out.sort_by(|a, b| {
@@ -69,6 +93,12 @@ pub fn list_saved_runs_in(dir: &Path) -> Vec<SavedRunInfo> {
             .cmp(&a.modified_secs)
             .then_with(|| a.id.cmp(&b.id))
     });
+    for info in out.iter_mut().take(DESCRIBED_RUNS) {
+        if let Some((team, project)) = describe(&info.path) {
+            info.team_name = Some(team);
+            info.project = Some(project);
+        }
+    }
     out
 }
 

@@ -295,6 +295,8 @@ impl PrumoApp {
         let existing_roots =
             orchestration_group::existing_root_ids(&self.threads, &self.chats, &hidden_roots);
         let by_key = orchestration_group::threads_by_key(&self.threads, &deleted);
+        let live_runs: HashSet<String> =
+            self.orch.live.values().map(|r| r.run_tag.clone()).collect();
         let mut any_match = false;
         let listings: Vec<_> = self
             .views
@@ -328,18 +330,22 @@ impl PrumoApp {
                     lang,
                     &mut self.actions,
                 );
-                orchestration_group::subagent_dropdown(
-                    ui,
-                    (thread.provider, &thread.id),
-                    &self.orch.links,
-                    &mut self.orch.expanded_groups,
-                    &by_key,
-                    &selected,
-                    now,
-                    lang,
-                    &mut self.actions,
-                    &mut self.orch.pending,
-                );
+                // Na busca os subagentes já aparecem na lista: o grupo os repetiria.
+                if !searching {
+                    orchestration_group::subagent_dropdown(
+                        ui,
+                        (thread.provider, &thread.id),
+                        &self.orch.links,
+                        &mut self.orch.expanded_groups,
+                        &by_key,
+                        &selected,
+                        &live_runs,
+                        now,
+                        lang,
+                        &mut self.actions,
+                        &mut self.orch.pending,
+                    );
+                }
             }
             ui.add_space(8.0);
         }
@@ -352,6 +358,19 @@ impl PrumoApp {
             any_match = true;
             // Na busca, todo projeto com resultado aparece aberto.
             let collapsed = view.collapsed && !searching;
+            // Subagentes agrupados sob o pai não contam como conversas do projeto.
+            let visible_count = listing
+                .normal
+                .iter()
+                .filter(|t| {
+                    !orchestration_group::is_hidden_subagent(
+                        &self.orch.links,
+                        t,
+                        searching,
+                        &existing_roots,
+                    )
+                })
+                .count();
 
             let git_entry = self.git.get(&view.path);
             let git = git_entry.and_then(|e| e.status());
@@ -434,9 +453,9 @@ impl PrumoApp {
                                 view.path.clone(),
                             ));
                         }
-                        if collapsed && !listing.normal.is_empty() {
+                        if collapsed && visible_count > 0 {
                             ui.label(
-                                RichText::new(listing.normal.len().to_string())
+                                RichText::new(visible_count.to_string())
                                     .size(11.5)
                                     .color(style::TEXT_MUTED),
                             );
@@ -551,18 +570,22 @@ impl PrumoApp {
                     lang,
                     &mut self.actions,
                 );
-                orchestration_group::subagent_dropdown(
-                    ui,
-                    (thread.provider, &thread.id),
-                    &self.orch.links,
-                    &mut self.orch.expanded_groups,
-                    &by_key,
-                    &selected,
-                    now,
-                    lang,
-                    &mut self.actions,
-                    &mut self.orch.pending,
-                );
+                // Na busca os subagentes já aparecem na lista: o grupo os repetiria.
+                if !searching {
+                    orchestration_group::subagent_dropdown(
+                        ui,
+                        (thread.provider, &thread.id),
+                        &self.orch.links,
+                        &mut self.orch.expanded_groups,
+                        &by_key,
+                        &selected,
+                        &live_runs,
+                        now,
+                        lang,
+                        &mut self.actions,
+                        &mut self.orch.pending,
+                    );
+                }
             }
             if !searching && visible_normal.len() > THREADS_PER_PROJECT {
                 let text = if expanded {

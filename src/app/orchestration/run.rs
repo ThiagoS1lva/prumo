@@ -87,7 +87,12 @@ impl PrumoApp {
             .or_else(|| self.orch.teams.default_for(&cwd))
             .cloned()
         else {
-            self.orch.last_error = Some("Nenhuma equipe ativa encontrada.".into());
+            self.orch.last_error = Some(
+                self.config
+                    .language
+                    .t("Nenhuma equipe ativa encontrada.", "No active team found.")
+                    .into(),
+            );
             return;
         };
         let frozen = template.freeze(&cwd, &TeamLimits::app_ceiling());
@@ -158,7 +163,12 @@ impl PrumoApp {
                             persisted = true;
                         }
                         Err(e) => {
-                            notice = Some(format!("Execução em memória ({e})"));
+                            notice = Some(format!(
+                                "{} ({e})",
+                                self.config
+                                    .language
+                                    .t("Execução em memória", "In-memory run")
+                            ));
                         }
                     }
                 }

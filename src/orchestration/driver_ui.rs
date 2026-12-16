@@ -75,7 +75,7 @@ impl<F: SessionFactory> Driver<F> {
         root_provider: Provider,
         approvals: Vec<ApprovalView>,
     ) -> OrchestrationView {
-        OrchestrationView::from_state(
+        let mut view = OrchestrationView::from_state(
             run_id,
             team_name,
             root_provider,
@@ -83,7 +83,18 @@ impl<F: SessionFactory> Driver<F> {
             approvals,
             self.storage_error.clone(),
             (!self.recovery_summary.is_empty()).then(|| self.recovery_summary.clone()),
-        )
+        );
+        // O modelo do cartão é o do papel, quando a equipe fixa um; senão o global do provider.
+        if let Some(team) = &self.team {
+            for task in &mut view.tasks {
+                if let Ok(role) = super::roles::resolve_role(&team.roles, &task.role)
+                    && let Some(model) = &role.preferred_model
+                {
+                    task.model = Some(model.clone());
+                }
+            }
+        }
+        view
     }
 
     /// Lista aprovações pendentes vinculadas a `(sessão, tarefa, tentativa, id)` para a UI.
