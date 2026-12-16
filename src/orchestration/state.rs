@@ -75,7 +75,8 @@ pub(super) struct Task {
     /// Registro do envio da tentativa corrente e se o adaptador o confirmou.
     pub(super) sent: Option<u64>,
     pub(super) send_confirmed: bool,
-    /// Pré-requisitos, delegação permitida ao papel e conta do destino.
+    /// Escopo de escrita, pré-requisitos, delegação permitida ao papel e conta do destino.
+    pub(super) paths: Vec<String>,
     pub(super) depends_on: Vec<TaskId>,
     pub(super) can_delegate: bool,
     pub(super) account: String,
@@ -289,6 +290,7 @@ impl RunState {
                     s.messages.push(text.clone());
                 }
             }
+            Entry::ReviewRequested { session, .. } => self.see_id(session.0),
             Entry::TaskCreated {
                 task,
                 parent,
@@ -302,6 +304,7 @@ impl RunState {
                 prompt,
                 role,
                 objective,
+                paths,
                 depends_on,
                 can_delegate,
                 account,
@@ -331,6 +334,7 @@ impl RunState {
                         objective: objective.clone(),
                         sent: None,
                         send_confirmed: false,
+                        paths: paths.clone(),
                         depends_on: depends_on.clone(),
                         can_delegate: *can_delegate,
                         account: account.clone(),

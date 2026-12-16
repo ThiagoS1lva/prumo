@@ -56,6 +56,7 @@ fn mensagem_de_fora_acende_o_aviso_mas_titulo_nao() {
 
 pub(crate) struct FakeBackend {
     pub(crate) refuse: bool,
+    pub(crate) reply: Option<String>,
     provider: Provider,
     items: Vec<Item>,
     sent: Vec<String>,
@@ -67,6 +68,7 @@ impl FakeBackend {
     pub(crate) fn new() -> Self {
         Self {
             refuse: false,
+            reply: None,
             provider: Provider::Antigravity,
             items: Vec::new(),
             sent: Vec::new(),
@@ -98,6 +100,13 @@ impl ChatBackend for FakeBackend {
     ) -> anyhow::Result<()> {
         anyhow::ensure!(!self.refuse, "envio recusado");
         self.sent.push(text.to_string());
+        if let Some(text) = self.reply.take() {
+            self.items.push(Item::Assistant { text });
+            self.events.push_back(BackendEvent::TurnDone {
+                failed: false,
+                error: None,
+            });
+        }
         Ok(())
     }
     fn interrupt(&mut self) {}

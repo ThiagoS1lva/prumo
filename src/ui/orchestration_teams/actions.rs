@@ -315,11 +315,12 @@ mod tests {
             let raw = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::pos2(0.0, 0.0),
-                    egui::vec2(360.0, 500.0),
+                    egui::vec2(320.0, 500.0),
                 )),
                 ..Default::default()
             };
             let mut out = ctx.run_ui(raw, |ui| {
+                let width = ui.available_width();
                 teams_editor(
                     ui,
                     teams,
@@ -328,6 +329,12 @@ mod tests {
                     state,
                     &mut actions,
                     lang,
+                );
+                assert!(
+                    ui.min_rect().width() <= width + 1.0,
+                    "{} > {}",
+                    ui.min_rect().width(),
+                    width
                 );
             });
             out.textures_delta.clear();

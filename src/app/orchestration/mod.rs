@@ -12,6 +12,7 @@ mod memory_metrics;
 mod panels;
 mod rekey;
 mod reopen;
+mod review;
 mod run;
 mod source_fetch;
 

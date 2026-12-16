@@ -162,6 +162,7 @@ impl PrumoApp {
         match Driver::start_external_root(factory, cwd, agents.clone(), limits, ctx.clone()) {
             Ok((mut driver, grant)) => {
                 driver.attach_team(frozen.clone());
+                self.orch.delivery.remove(chat_id);
                 driver.executor_context = memory_note.as_ref().ok().cloned().flatten();
                 if let Some(base) = base_snapshot {
                     driver.enable_worktrees(base.clone());

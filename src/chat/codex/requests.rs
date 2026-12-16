@@ -120,6 +120,23 @@ fn decision(answer: Answer) -> &'static str {
     }
 }
 
+// Só na apresentação de caminhos de unidade escapados. Preserva UNC e argumentos literais.
+fn display_command(command: &str) -> String {
+    static DRIVE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r#"[A-Za-z]:\\\\[^\s"'`]*"#).unwrap());
+    DRIVE
+        .replace_all(command, |m: &regex::Captures<'_>| m[0].replace(r"\\", r"\"))
+        .into_owned()
+}
+
+#[test]
+fn comando_exibido_preserva_unc_e_argumentos() {
+    assert_eq!(
+        display_command(r"C:\\Windows\\pwsh.exe \\host\share \\d"),
+        r"C:\Windows\pwsh.exe \\host\share \\d"
+    );
+}
+
 fn tool_approval(
     lang: Language,
     key: String,
@@ -153,6 +170,11 @@ fn tool_approval(
             str_of(params, "reason").to_owned(),
             None,
         )
+    };
+    let (summary, detail) = if method.contains("commandExecution") {
+        (display_command(&summary), display_command(&detail))
+    } else {
+        (summary, detail)
     };
     Approval::permission(key, summary, detail, diff, offers_session(params), false)
 }

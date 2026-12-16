@@ -73,8 +73,7 @@ pub(crate) struct DeliveryState {
     pub review: Option<ReviewVerdict>,
     pub review_status: Option<Result<String, String>>,
     pub review_criterion: String,
-    pub review_evidence: String,
-    pub review_tests_ok: bool,
+
     pub workspace_notice: Option<String>,
     pub publish: PublishUiState,
     /// Trabalho de git/gh rodando fora da thread da interface.
@@ -154,7 +153,7 @@ impl PrumoApp {
 
         let busy = self.delivery_busy(chat_id);
         let mut assemble_clicked = false;
-        let mut validate_review_clicked = false;
+        let mut review_clicked = false;
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
@@ -164,15 +163,6 @@ impl PrumoApp {
                 .clicked()
             {
                 assemble_clicked = true;
-            }
-            if ui
-                .add_enabled(
-                    busy.is_none(),
-                    egui::Button::new(lang.t("Validar revisão", "Validate review")).small(),
-                )
-                .clicked()
-            {
-                validate_review_clicked = true;
             }
         });
         if let Some(label) = &busy {
@@ -218,43 +208,35 @@ impl PrumoApp {
                 );
 
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.add(
+                if ui
+                    .add_enabled(
+                        busy.is_none(),
                         egui::TextEdit::singleline(&mut ds.review_criterion)
-                            .desired_width(110.0)
-                            .hint_text(lang.t("Critério", "Criterion")),
-                    );
-                    ui.add(
-                        egui::TextEdit::singleline(&mut ds.review_evidence)
-                            .desired_width(130.0)
-                            .hint_text(lang.t("Evidência", "Evidence")),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    ui.checkbox(
-                        &mut ds.review_tests_ok,
-                        lang.t("Testes na candidata OK", "Candidate tests OK"),
-                    );
-                    if ui
-                        .small_button(lang.t("Registrar parecer", "Record verdict"))
-                        .clicked()
-                    {
-                        let crit = if ds.review_criterion.trim().is_empty() {
-                            "Critério principal".into()
-                        } else {
-                            ds.review_criterion.trim().to_string()
-                        };
-                        let ev = ds.review_evidence.trim().to_string();
-                        ds.review = Some(ReviewVerdict {
-                            candidate_hash: cand.content_hash.clone(),
-                            // Sessão revisora independente fora do intervalo de implementadores.
-                            reviewer: SessionKey(u64::MAX),
-                            criteria: vec![(crit, !ev.is_empty(), ev)],
-                            tests_passed: ds.review_tests_ok,
-                        });
-                        validate_review_clicked = true;
+                            .hint_text(lang.t("Critério de aceite", "Acceptance criterion")),
+                    )
+                    .changed()
+                {
+                    ds.review = None;
+                    ds.review_status = None;
+                    ds.publish.reset_progress();
+                }
+                if ui
+                    .add_enabled(
+                        busy.is_none() && !ds.review_criterion.trim().is_empty(),
+                        egui::Button::new(lang.t(
+                            "Solicitar revisão independente",
+                            "Request independent review",
+                        )),
+                    )
+                    .clicked()
+                {
+                    review_clicked = true;
+                }
+                if let Some(review) = &ds.review {
+                    for (name, _, evidence) in &review.criteria {
+                        ui.label(format!("{name} — {evidence}"));
                     }
-                });
+                }
             }
             if let Some(status) = &ds.review_status {
                 let (txt, color) = match status {
@@ -265,8 +247,8 @@ impl PrumoApp {
             }
         }
 
-        if validate_review_clicked {
-            self.validate_run_review(chat_id, lang);
+        if review_clicked {
+            self.start_review(chat_id, ui.ctx());
         }
 
         self.delivery_github_section(ui, chat_id, lang);
@@ -427,7 +409,7 @@ impl PrumoApp {
             return;
         };
         let input = PublishInput {
-            worktree: cand.worktree.clone(),
+            candidate: cand.clone(),
             preview: PublishPreview {
                 remote: ds.publish.remote.clone(),
                 branch: ds.publish.branch.clone(),
@@ -447,7 +429,7 @@ impl PrumoApp {
         self.start_publish_job(chat_id, step, input, &ctx);
     }
 
-    fn validate_run_review(&mut self, chat_id: &str, lang: Language) {
+    pub(super) fn validate_run_review(&mut self, chat_id: &str, lang: Language) {
         let implementers: BTreeSet<SessionKey> = self
             .orch
             .live

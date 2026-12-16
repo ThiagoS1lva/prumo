@@ -68,6 +68,11 @@ pub enum Entry {
         provider: Provider,
         account: Option<String>,
     },
+    ReviewRequested {
+        session: SessionKey,
+        provider: Provider,
+        candidate_hash: String,
+    },
     UserMessage(String),
     Action(Action),
     /// Turno iniciado pelo usuário na sessão.
@@ -93,7 +98,9 @@ pub enum Entry {
         role: String,
         #[serde(default)]
         objective: String,
-        /// Pré-requisitos (tarefas da mesma sessão). Vazio em diários antigos.
+        /// Escopo de escrita e pré-requisitos. Vazios em diários antigos.
+        #[serde(default)]
+        paths: Vec<String>,
         #[serde(default)]
         depends_on: Vec<TaskId>,
         /// O papel pode delegar (resolvido pela política, nunca pelo texto do pedido).
@@ -276,6 +283,7 @@ impl Checker {
                 }
             }
             Entry::RunStarted { .. }
+            | Entry::ReviewRequested { .. }
             | Entry::Bound { .. }
             | Entry::Scope(_)
             | Entry::UserMessage(_)
@@ -393,6 +401,7 @@ mod tests {
                 prompt: "tarefa".into(),
                 role: "Implementação".into(),
                 objective: "tarefa".into(),
+                paths: vec![],
                 depends_on: Vec::new(),
                 can_delegate: false,
                 account: String::new(),

@@ -207,16 +207,19 @@ pub struct PathReservations {
 impl PathReservations {
     pub fn reserve(&mut self, task: TaskId, paths: &[String]) -> Result<()> {
         for raw in paths {
-            let norm = normalize_rel(raw)?;
-            if let Some(&other) = self.owners.get(&norm)
-                && other != task
-            {
+            let norm = normalize_rel(raw)?.to_lowercase();
+            if let Some((_, &other)) = self.owners.iter().find(|(path, owner)| {
+                **owner != task
+                    && (path.as_str() == norm
+                        || norm.starts_with(&format!("{path}/"))
+                        || path.starts_with(&format!("{norm}/")))
+            }) {
                 bail!("caminho {norm} já reservado pela tarefa {other}");
             }
         }
         for raw in paths {
             let norm = normalize_rel(raw)?;
-            self.owners.insert(norm, task);
+            self.owners.insert(norm.to_lowercase(), task);
         }
         Ok(())
     }
@@ -300,14 +303,12 @@ pub fn collect_changeset(
     for raw in tracked
         .split('\0')
         .chain(untracked.split('\0'))
-        .map(str::trim)
         .filter(|s| !s.is_empty())
     {
         let norm = normalize_rel(raw)?;
-        let permitted = allowed.is_empty()
-            || allowed
-                .iter()
-                .any(|prefix| norm == *prefix || norm.starts_with(&format!("{prefix}/")));
+        let permitted = allowed
+            .iter()
+            .any(|prefix| norm == *prefix || norm.starts_with(&format!("{prefix}/")));
         ensure!(
             permitted,
             "alteração fora do escopo autorizado da tarefa {task}: {norm}"
@@ -352,28 +353,20 @@ pub fn assemble_candidate(
 
     let wt = create_worktree(repo, base_rev, candidate_dest)?;
     let mut touched = Vec::new();
-    let mut hash_input = Vec::new();
-    hash_input.extend_from_slice(base_rev.as_bytes());
-
     for cs in changesets {
         for (rel, change) in &cs.changes {
             let full = ensure_inside_root(&wt, Path::new(rel))?;
-            hash_input.push(0);
-            hash_input.extend_from_slice(rel.as_bytes());
             match change {
                 FileChange::Write(bytes) => {
                     if let Some(parent) = full.parent() {
                         std::fs::create_dir_all(parent)?;
                     }
                     std::fs::write(&full, bytes)?;
-                    hash_input.push(b'W');
-                    hash_input.extend_from_slice(bytes);
                 }
                 FileChange::Delete => {
                     if full.exists() {
                         std::fs::remove_file(&full)?;
                     }
-                    hash_input.push(b'D');
                 }
             }
             touched.push(rel.clone());
@@ -384,16 +377,57 @@ pub fn assemble_candidate(
     Ok(CandidateBuild {
         worktree: wt,
         base_rev: base_rev.to_string(),
-        content_hash: fnv1a_128_hex(&hash_input),
+        content_hash: changes_hash(base_rev, changesets),
         touched_files: touched,
     })
+}
+
+fn changes_hash(base: &str, sets: &[TaskChangeset]) -> String {
+    let sorted: BTreeMap<_, _> = sets.iter().flat_map(|cs| cs.changes.iter()).collect();
+    let mut data = base.as_bytes().to_vec();
+    for (name, change) in sorted {
+        data.extend_from_slice(&name.len().to_le_bytes());
+        data.extend_from_slice(name.as_bytes());
+        match change {
+            FileChange::Delete => data.push(b'D'),
+            FileChange::Write(bytes) => {
+                data.push(b'W');
+                data.extend_from_slice(&bytes.len().to_le_bytes());
+                data.extend_from_slice(bytes);
+            }
+        }
+    }
+    fnv1a_128_hex(&data)
+}
+
+impl CandidateBuild {
+    pub fn verify(&self) -> Result<()> {
+        let current = collect_changeset(
+            TaskId(0),
+            SessionKey(0),
+            &self.worktree,
+            &self.base_rev,
+            &self.touched_files,
+        )?;
+        ensure!(
+            changes_hash(&self.base_rev, &[current]) == self.content_hash,
+            "O conteúdo da candidata mudou. Monte e revise novamente."
+        );
+        Ok(())
+    }
 }
 
 fn normalize_rel(raw: &str) -> Result<String> {
     let clean = raw.replace('\\', "/");
     let trimmed = clean.trim_start_matches("./").trim_end_matches('/');
     ensure!(
-        !trimmed.is_empty() && !trimmed.starts_with('/') && !trimmed.contains(".."),
+        !trimmed.is_empty()
+            && !trimmed.starts_with('/')
+            && !trimmed.contains(':')
+            && trimmed.split('/').all(|p| !p.is_empty()
+                && !p.ends_with(['.', ' '])
+                && !p.eq_ignore_ascii_case(".git")
+                && !p.chars().any(char::is_control)),
         "caminho relativo inválido: {raw}"
     );
     Ok(trimmed.to_string())
@@ -463,7 +497,15 @@ mod tests {
         .unwrap();
         std::fs::write(wt.join("solto.txt"), "sem commit").unwrap();
 
-        let cs = collect_changeset(TaskId(1), SessionKey(2), &wt, &base.base_rev, &[]).unwrap();
+        assert!(collect_changeset(TaskId(1), SessionKey(2), &wt, &base.base_rev, &[]).is_err());
+        let cs = collect_changeset(
+            TaskId(1),
+            SessionKey(2),
+            &wt,
+            &base.base_rev,
+            &["src".into(), "solto.txt".into()],
+        )
+        .unwrap();
         let paths: Vec<&str> = cs.changes.keys().map(String::as_str).collect();
         assert_eq!(
             paths,
@@ -579,6 +621,9 @@ mod tests {
             std::fs::read_to_string(cand.worktree.join("src/b.txt")).unwrap(),
             "preferencias"
         );
+        cand.verify().unwrap();
+        std::fs::write(cand.worktree.join("src/a.txt"), "alterado").unwrap();
+        assert!(cand.verify().is_err());
         // Pasta original permanece intacta.
         assert!(!repo.join("src/a.txt").exists());
         assert_eq!(

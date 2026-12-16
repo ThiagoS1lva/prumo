@@ -210,6 +210,17 @@ impl<C: Clock> Orchestrator<C> {
         }
         self.validate(from, &req)?;
 
+        let mut reservations = super::workspace::PathReservations::default();
+        for (&id, existing) in &self.state.tasks {
+            if !matches!(existing.state, TaskState::Failed(_) | TaskState::Canceled) {
+                reservations
+                    .reserve(id, &existing.paths)
+                    .map_err(|e| ToolError::InvalidRequest(e.to_string()))?;
+            }
+        }
+        reservations
+            .reserve(TaskId(self.state.next_id), &req.paths)
+            .map_err(|e| ToolError::InvalidRequest(e.to_string()))?;
         let task = TaskId(self.fresh_id());
         let child = SessionKey(self.fresh_id());
         let attempt = AttemptId(self.fresh_id());
@@ -233,6 +244,7 @@ impl<C: Clock> Orchestrator<C> {
             prompt,
             role: req.role.trim().to_string(),
             objective: req.objective.trim().to_string(),
+            paths: req.paths.clone(),
             depends_on: req.depends_on.clone(),
             can_delegate: req.can_delegate,
             account: req.account.clone(),
@@ -438,9 +450,22 @@ impl<C: Clock> Orchestrator<C> {
 /// da resposta. O texto é só para o executor: papel e objetivo ficam guardados à parte na tarefa.
 fn task_prompt(task: TaskId, req: &DelegateRequest, may_delegate: bool) -> String {
     let mut text = format!(
-        "[Prumo] Tarefa {task} delegada pelo coordenador.\nPapel: {}\nObjetivo: {}\n",
+        "{} · {}\n[Prumo] Tarefa {task} delegada pelo coordenador.\nObjetivo: {}\nRestrinja a busca por arquivos e ferramentas à worktree. Não procure em pastas pessoais ou AppData. Se uma ferramenta não estiver disponível no PATH, informe a limitação.\nEscrita permitida: {}. Ao delegar, declare paths para cada escritor.\n",
         req.role.trim(),
-        req.objective.trim()
+        req.objective
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(80)
+            .collect::<String>(),
+        req.objective.trim(),
+        if req.paths.is_empty() {
+            "nenhuma (somente leitura)".into()
+        } else {
+            format!("{:?}", req.paths)
+        }
     );
     if !req.role_instructions.trim().is_empty() {
         text.push_str(&format!(

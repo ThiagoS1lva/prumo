@@ -342,3 +342,25 @@ fn repeticao_respeita_o_teto_de_tentativas() {
     let mut reopened = Orchestrator::recover(ManualClock::default(), Journal { records }).unwrap();
     reopened.resume(&[t], None).unwrap();
 }
+
+#[test]
+fn reserva_antes_do_despacho_e_preserva_escopo_no_diario() {
+    let mut o = orch(Limits::default());
+    let root = o.root();
+    o.signal(root, Signal::TurnStarted);
+    let mut req = request("primeira", Provider::Codex);
+    req.paths = vec!["src".into()];
+    let task = o.delegate(root, req.clone()).unwrap().task;
+    assert_eq!(o.state.tasks[&task].paths, req.paths);
+    assert!(o.replay_matches());
+    req.request_id = "outra".into();
+    for path in [r"SRC\lib.rs", "../fora", "src/./outra", "C:/Windows"] {
+        req.paths = vec![path.into()];
+        assert!(matches!(
+            o.delegate(root, req.clone()),
+            Err(ToolError::InvalidRequest(_))
+        ));
+    }
+    req.paths = vec!["src2".into()];
+    assert!(o.delegate(root, req).is_ok());
+}

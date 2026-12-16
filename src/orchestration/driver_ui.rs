@@ -57,7 +57,22 @@ impl<F: SessionFactory> Driver<F> {
         out
     }
 
-    /// Retorna o `TaskId` associado a uma sessão filha, se existir.
+    /// Apenas a tentativa atual concluída pode contribuir para a candidata.
+    pub fn delivery_scope(&self, session: SessionKey) -> Option<(TaskId, Vec<String>)> {
+        let id = self.task_for_session(session)?;
+        let task = &self.orch.state.tasks[&id];
+        matches!(task.state, super::domain::TaskState::Done).then(|| (id, task.paths.clone()))
+    }
+
+    pub fn new_review_key(&mut self, provider: Provider, candidate_hash: String) -> SessionKey {
+        let session = SessionKey(self.orch.fresh_id());
+        self.orch.log(super::journal::Entry::ReviewRequested {
+            session,
+            provider,
+            candidate_hash,
+        });
+        session
+    }
     pub fn task_for_session(&self, session: SessionKey) -> Option<TaskId> {
         self.orch
             .state
@@ -123,11 +138,13 @@ impl<F: SessionFactory> Driver<F> {
                     id: format!("{}:{}:{}:{}", session.0, task_num, attempt_num, ap.id),
                     run_id: run_id.to_string(),
                     task: task_info.map(|(tid, _)| tid),
-                    attempt: task_info.map(|(_, att)| att),
+                    attempt: task_info.map(|(id, _)| {
+                        super::domain::AttemptId(self.orch.state.tasks[&id].attempts.max(1).into())
+                    }),
                     provider: slot.chat.provider,
                     account: slot.chat.agy_account.clone(),
                     action: ap.summary.clone(),
-                    target_path: slot.chat.cwd.clone(),
+                    target_path: display_path(&slot.chat.cwd),
                     scope,
                     is_question: matches!(ap.kind, RequestKind::Questions(_)),
                 });
@@ -245,6 +262,27 @@ impl<F: SessionFactory> Driver<F> {
         self.drain();
         result.map(|_| ()).map_err(|e| e.message().to_string())
     }
+}
+
+fn display_path(path: &std::path::Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc}").into();
+    }
+    s.strip_prefix(r"\\?\")
+        .map_or_else(|| path.to_owned(), PathBuf::from)
+}
+
+#[test]
+fn caminho_da_aprovacao_sem_prefixo_verbatim() {
+    assert_eq!(
+        display_path(r"\\?\C:\repo".as_ref()),
+        PathBuf::from(r"C:\repo")
+    );
+    assert_eq!(
+        display_path(r"\\?\UNC\host\repo".as_ref()),
+        PathBuf::from(r"\\host\repo")
+    );
 }
 
 #[cfg(test)]

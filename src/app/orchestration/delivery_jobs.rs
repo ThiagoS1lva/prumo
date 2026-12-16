@@ -28,6 +28,7 @@ pub(crate) enum PublishStep {
 /// O que o trabalho devolve para a interface aplicar.
 #[derive(Debug)]
 pub(crate) enum JobOutcome {
+    Review(Result<workspace::ReviewVerdict, String>),
     Candidate(Result<(CandidateBuild, Vec<String>), String>),
     Commit(Result<(String, PublishApproval), String>),
     Push(Result<(), String>),
@@ -43,7 +44,7 @@ pub(crate) struct DeliveryJob {
 }
 
 impl DeliveryJob {
-    fn spawn(
+    pub(super) fn spawn(
         label: String,
         ctx: &egui::Context,
         work: impl FnOnce() -> JobOutcome + Send + 'static,
@@ -74,7 +75,7 @@ impl DeliveryJob {
 
 /// Estado do publicador no momento do pedido (o trabalho usa uma cópia).
 pub(crate) struct PublishInput {
-    pub worktree: PathBuf,
+    pub candidate: CandidateBuild,
     pub preview: PublishPreview,
     pub committed_sha: Option<String>,
     pub pushed: bool,
@@ -83,8 +84,13 @@ pub(crate) struct PublishInput {
 }
 
 fn run_publish(step: PublishStep, input: PublishInput, lang: Language) -> JobOutcome {
+    if matches!(step, PublishStep::Commit)
+        && let Err(e) = input.candidate.verify()
+    {
+        return JobOutcome::Commit(Err(e.to_string()));
+    }
     let mut publisher = Publisher::new(CliGitHubService {
-        worktree: input.worktree,
+        worktree: input.candidate.worktree,
     });
     publisher.committed_sha = input.committed_sha;
     publisher.pushed = input.pushed;
@@ -120,14 +126,25 @@ fn run_publish(step: PublishStep, input: PublishInput, lang: Language) -> JobOut
     }
 }
 
-fn run_assemble(
-    base: BaseSnapshot,
-    sources: Vec<(TaskId, SessionKey, PathBuf, Option<String>)>,
-) -> JobOutcome {
+struct Source {
+    task: TaskId,
+    session: SessionKey,
+    worktree: PathBuf,
+    event: Option<String>,
+    paths: Vec<String>,
+}
+fn run_assemble(base: BaseSnapshot, sources: Vec<Source>) -> JobOutcome {
     let mut changesets = Vec::new();
     let mut events = Vec::new();
-    for (task, session, worktree, event) in sources {
-        match workspace::collect_changeset(task, session, &worktree, &base.base_rev, &[]) {
+    for Source {
+        task,
+        session,
+        worktree,
+        event,
+        paths,
+    } in sources
+    {
+        match workspace::collect_changeset(task, session, &worktree, &base.base_rev, &paths) {
             Ok(cs) => {
                 if !cs.changes.is_empty()
                     && let Some(id) = event
@@ -138,6 +155,11 @@ fn run_assemble(
             }
             Err(e) => return JobOutcome::Candidate(Err(format!("Bloqueado na coleta: {e:#}"))),
         }
+    }
+    if changesets.iter().all(|cs| cs.changes.is_empty()) {
+        return JobOutcome::Candidate(Err(
+            "Nenhuma alteração de tarefa concluída para integrar.".into()
+        ));
     }
     let dest = crate::config::data_dir()
         .unwrap_or_else(std::env::temp_dir)
@@ -179,11 +201,8 @@ impl PrumoApp {
                 run.driver
                     .task_worktrees()
                     .iter()
-                    .map(|(&session, path)| {
-                        let task = run
-                            .driver
-                            .task_for_session(session)
-                            .unwrap_or(TaskId(session.0));
+                    .filter_map(|(&session, path)| {
+                        let (task, paths) = run.driver.delivery_scope(session)?;
                         // Congela a medição junto com a origem. Turnos posteriores não
                         // podem receber crédito pela candidata já montada.
                         let event = run
@@ -193,7 +212,13 @@ impl PrumoApp {
                             .rev()
                             .find(|t| t.session == session)
                             .map(|t| t.event_id.clone());
-                        (task, session, path.clone(), event)
+                        Some(Source {
+                            task,
+                            session,
+                            worktree: path.clone(),
+                            event,
+                            paths,
+                        })
                     })
                     .collect()
             })
@@ -241,7 +266,8 @@ impl PrumoApp {
     /// Aplica os trabalhos de entrega que terminaram (chamado a cada quadro, sem bloquear).
     pub(in crate::app) fn poll_delivery_jobs(&mut self) {
         let lang = self.config.language;
-        for ds in self.orch.delivery.values_mut() {
+        let mut reviewed = vec![];
+        for (id, ds) in &mut self.orch.delivery {
             let Some(result) = ds.job.as_ref().and_then(DeliveryJob::take) else {
                 continue;
             };
@@ -254,6 +280,11 @@ impl PrumoApp {
                 }
             };
             match outcome {
+                JobOutcome::Review(Ok(review)) => {
+                    ds.review = Some(review);
+                    reviewed.push(id.clone());
+                }
+                JobOutcome::Review(Err(e)) => ds.review_status = Some(Err(e)),
                 JobOutcome::Candidate(Ok((build, events))) => {
                     ds.candidate_events = events;
                     // Candidata nova: revisão, commit, push, PR e CI anteriores não valem mais.
@@ -300,6 +331,9 @@ impl PrumoApp {
                 | JobOutcome::Pr(Err(e))
                 | JobOutcome::Ci(Err(e)) => ds.publish.notice = Some(e),
             }
+        }
+        for id in reviewed {
+            self.validate_run_review(&id, lang);
         }
     }
 }

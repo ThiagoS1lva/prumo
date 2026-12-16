@@ -157,7 +157,7 @@ impl OrchestrationView {
                     .iter()
                     .find(|a| a.provider == t.target)
                     .and_then(|a| a.model.clone()),
-                attempt: t.attempt,
+                attempt: AttemptId(t.attempts.max(1).into()),
                 state: t.state.clone(),
                 column,
                 depends_on: t.depends_on.clone(),
@@ -310,6 +310,7 @@ mod tests {
         );
         assert_eq!(view.status, RunStatus::Active);
         assert_eq!(view.running_count(), 1);
+        assert_eq!(view.tasks[0].attempt, AttemptId(1));
         assert_eq!(view.waiting_count(), 0);
         assert_eq!(view.tasks[0].model.as_deref(), Some("gpt-5"));
 

@@ -41,6 +41,15 @@ impl<F: SessionFactory> Driver<F> {
         let role = roles::resolve_role(&team.roles, &req.role)
             .map_err(ToolError::InvalidRequest)?
             .clone();
+        if !req.paths.is_empty()
+            && !role
+                .capabilities
+                .contains(&super::teams::Capability::WriteFiles)
+        {
+            return Err(ToolError::Forbidden(
+                "Papel sem permissão para reservar caminhos de escrita".into(),
+            ));
+        }
         req.role = role.name.clone();
         req.role_instructions = role.effective_instructions();
 
@@ -281,6 +290,7 @@ mod tests {
             context: context.into(),
             deadline_ms: None,
             role_instructions: String::new(),
+            paths: vec![],
             depends_on: Vec::new(),
             can_delegate: false,
             account: String::new(),

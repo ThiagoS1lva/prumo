@@ -285,15 +285,7 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 Itens conscientemente deixados de fora (conferidos contra o código em 12/12/2026, na v0.27.2). Mantenha esta lista atualizada.
 
 - **[Modo Orquestração](orquestracao.md) (proposta de 14/12/2026):** implementar e homologar a matriz de 16 pares. O plano cobre PR e CI da entrega de integração. Ficam para depois o funcionamento com o app fechado, a sincronização entre máquinas e a automação de merge, fechamento de issues e releases.
-- **Orquestração: achados do teste E2E de 15/12/2026** (Codex como raiz, um executor Codex, projeto descartável). O fluxo funcionou de ponta a ponta. Faltam ajustes:
-  - Aprovações e faixa "Bloqueio" mostram o comando com barras duplicadas (`C:\\Windows\\...`) e o caminho da worktree com o prefixo `\\?\`.
-  - O cartão mostra "tentativa a4" na primeira tentativa da tarefa, porque o número é global.
-  - O título da conversa do subagente é o texto cru do pedido (`[Prumo] Tarefa t2 delegada…`).
-  - O painel lateral alarga ao abrir o editor de equipes e não volta ao fechá-lo.
-  - O executor sem Python tentou listar `$HOME\.codex` e `AppData` atrás do interpretador: o pedido do executor deveria limitar a busca à worktree.
-  - A métrica "1ª rev: 100%" conta o parecer registrado mesmo com a tarefa terminada como falha.
-  - Um clique no nome do projeto não recolhe o grupo; só a seta recolhe.
-- **Orquestração: ainda fora da Fatia 6.** Reserva de caminhos por tarefa: `PathReservations` não é usado e `collect_changeset` recebe `&[]` em `allowed_prefixes`. O parecer de revisão ainda é manual, com `reviewer: SessionKey(u64::MAX)` em `delivery.rs`, sem uma sessão revisora real ligada à candidata.
+- **Orquestração (16/12/2026).** Repetir o ensaio E2E de 15/12 com os ajustes de aprovações, tentativas por tarefa, títulos, largura do editor, busca na worktree, métrica de primeira revisão e clique no nome do projeto. Incluir uma delegação com escopo de escrita e uma revisão real da candidata conforme o [fluxo de entrega](orquestracao.md).
 - **Worktrees:** PR e CI por worktree, arquivamento após merge, recuperação assistida de pastas movidas e ações em lote. [Plano](worktrees.md). Atenção: [`github.md`](github.md) lista "PR e CI por worktree" como fora do escopo (decisão); decidir qual dos dois vale antes de implementar.
 - **Imagens antigas do Antigravity, o que ficou fora (feito em 06/12/2026):** só as imagens das mensagens do usuário (PNG/JPEG) são recuperadas, casando por ordem com os passos `step_type = 14`; se as contagens divergirem, nada é anexado. As imagens de ferramentas (`step_type = 132`) e o conteúdo WebP não entram. O formato do banco é privado: se uma versão do `agy` mudar, o histórico volta só com o texto.
 - **Edição de imagem antes de enviar** (recortar). Outros arquivos (PDF, texto, planilhas etc.) já anexam por caminho; o que ficou fora é enviar o conteúdo nativamente (bloco `document` do Claude, `resource` do ACP, `localFile` do Codex) e pastas inteiras. Colar arquivo copiado no Explorer (`CF_HDROP`) já funciona para imagens (`composer/clipboard_files.rs`: o egui descarta o Ctrl+V sem texto nem imagem, então o atalho é detectado por `GetAsyncKeyState` e a lista vem do `arboard`); falta o teste manual.

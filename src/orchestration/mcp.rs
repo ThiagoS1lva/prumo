@@ -45,7 +45,7 @@ pub const AFTER_DELEGATE: &str = "Encerre o turno agora. O Prumo envia o resulta
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolCall {
     ListAgents,
-    Delegate(DelegateRequest),
+    Delegate(Box<DelegateRequest>),
     Status(TaskId),
     Result(TaskId),
     SendMessage {
@@ -175,6 +175,7 @@ fn tools() -> Value {
                     "objective": { "type": "string" },
                     "context": { "type": "string", "description": "Fatos e limites que o executor precisa." },
                     "deadline_seconds": { "type": "integer", "minimum": 1 },
+                    "paths": {"type":"array","items":{"type":"string"},"description":"Arquivos ou diretórios relativos exclusivos para escrita. Ausente ou vazio = somente leitura."},
                     "depends_on": { "type": "array", "items": { "type": "string" }, "description": "IDs de tarefas delegadas por esta conversa (ex.: t2) que precisam terminar antes desta começar. O resultado delas segue junto." },
                 },
                 "required": ["request_id", "target", "role", "objective"],
@@ -359,7 +360,7 @@ pub fn parse_call(name: &str, args: &Value) -> Result<ToolCall, ToolError> {
                     "role é obrigatório (nome de um papel executor da equipe)",
                 ));
             }
-            Ok(ToolCall::Delegate(DelegateRequest {
+            Ok(ToolCall::Delegate(Box::new(DelegateRequest {
                 request_id: text_arg(args, "request_id")?,
                 target,
                 role,
@@ -367,6 +368,7 @@ pub fn parse_call(name: &str, args: &Value) -> Result<ToolCall, ToolError> {
                 context: text_arg(args, "context")?,
                 deadline_ms,
                 role_instructions: String::new(),
+                paths: str_list_arg(args, "paths")?,
                 depends_on: str_list_arg(args, "depends_on")?
                     .iter()
                     .map(|raw| {
@@ -379,7 +381,7 @@ pub fn parse_call(name: &str, args: &Value) -> Result<ToolCall, ToolError> {
                     .collect::<Result<_, _>>()?,
                 can_delegate: false,
                 account: String::new(),
-            }))
+            })))
         }
         other => Err(invalid(format!("ferramenta desconhecida: {other}"))),
     }
@@ -499,7 +501,7 @@ mod tests {
         assert_eq!(id, json!(7));
         assert_eq!(
             call,
-            Ok(ToolCall::Delegate(DelegateRequest {
+            Ok(ToolCall::Delegate(Box::new(DelegateRequest {
                 request_id: "r1".into(),
                 target: Provider::Codex,
                 role: "Implementação".into(),
@@ -507,10 +509,11 @@ mod tests {
                 context: "pasta descartável".into(),
                 deadline_ms: Some(90_000),
                 role_instructions: String::new(),
+                paths: vec![],
                 depends_on: Vec::new(),
                 can_delegate: false,
                 account: String::new(),
-            }))
+            })))
         );
     }
 

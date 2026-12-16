@@ -472,7 +472,7 @@ impl FrozenTeam {
              quando houver um papel executor disponível."
                 .into(),
             "Regras da ponte MCP `prumo_orquestracao`:".into(),
-            "- Use `list_agents` para confirmar destinos disponíveis e `delegate_task` (com `request_id` único, `target`, `role`, `objective` e `context`) para delegar. `role` deve ser exatamente o nome de um dos papéis executores abaixo.".into(),
+            "- Use `list_agents` para confirmar destinos disponíveis e `delegate_task` (com `request_id` único, `target`, `role`, `objective` e `context`) para delegar. Declare em paths os arquivos ou diretórios relativos exclusivos de cada escritor. Sem caminhos, a tarefa é somente leitura. `role` deve ser exatamente o nome de um dos papéis executores abaixo.".into(),
             "- Após chamar `delegate_task`, ENCERRE ESTE TURNO imediatamente sem chamar `get_status` em laço; o Prumo entregará o retorno de cada tarefa numa próxima mensagem.".into(),
             "- Só peça esclarecimento ao usuário se faltar informação indispensável para definir o plano.".into(),
             String::new(),

@@ -136,7 +136,10 @@ impl MetricsLedger {
     pub fn record_first_review(&mut self, ids: &[String], accepted: bool) -> bool {
         let mut changed = false;
         for event in &mut self.events {
-            if event.accepted_first_review.is_none() && ids.contains(&event.event_id) {
+            if !event.failed
+                && event.accepted_first_review.is_none()
+                && ids.contains(&event.event_id)
+            {
                 event.accepted_first_review = Some(accepted);
                 changed = true;
             }
@@ -244,6 +247,7 @@ impl MetricsLedger {
 
                 let reviewed: Vec<bool> = list
                     .iter()
+                    .filter(|e| !e.failed)
                     .filter_map(|e| e.accepted_first_review)
                     .collect();
                 let accepted_count = reviewed.iter().filter(|&&ok| ok).count();
@@ -316,7 +320,10 @@ mod tests {
         assert!(ledger.record_first_review(&["a".into()], false));
         assert!(!ledger.record_first_review(&["a".into()], true));
         assert!(ledger.record_first_review(&["b".into()], true));
+        ledger.events[2].failed = true;
+        assert!(!ledger.record_first_review(&["fora".into()], true));
         assert_eq!(ledger.events[2].accepted_first_review, None);
+        ledger.events[2].accepted_first_review = Some(true); // Histórico anterior à correção.
         let path = std::env::temp_dir().join(format!("{}.jsonl", uuid::Uuid::new_v4()));
         ledger.save(&path).unwrap();
         let loaded = MetricsLedger::load(&path);

@@ -138,7 +138,7 @@ pub fn teams_editor(
     actions: &mut Vec<TeamAction>,
     lang: Language,
 ) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .button(
                 RichText::new(lang.t("+ Nova equipe", "+ New team"))
@@ -455,11 +455,11 @@ fn show_edit_form(
 ) {
     ui.add_space(6.0);
     ui.separator();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(lang.t("Nome:", "Name:")).size(11.5));
-        ui.text_edit_singleline(&mut state.draft_name);
+        ui.add(egui::TextEdit::singleline(&mut state.draft_name).desired_width(180.0));
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(lang.t("Max tarefas:", "Max tasks:")).size(11.5));
         ui.add(egui::DragValue::new(&mut state.draft_max_tasks).range(1..=TeamLimits::MAX_TASKS));
         ui.label(RichText::new(lang.t("Nível:", "Depth:")).size(11.5));
@@ -471,7 +471,7 @@ fn show_edit_form(
     for (idx, role) in state.draft_roles.iter_mut().enumerate() {
         let prev_target = role.preferred;
         let is_coord = role.archetype == RoleArchetype::Coordination;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut role.name).desired_width(110.0));
             if is_coord {
                 // A coordenação é a conversa raiz: arquétipo e destino fixos, sem remoção.
@@ -518,7 +518,7 @@ fn show_edit_form(
     }
 
     let prev_new_target = state.new_role_target;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add(
             egui::TextEdit::singleline(&mut state.new_role_name)
                 .desired_width(110.0)
@@ -557,7 +557,7 @@ fn show_edit_form(
     instructions_field(ui, &mut state.new_role_instructions, new_archetype);
 
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .button(RichText::new(lang.t("Salvar", "Save")).color(style::PRUMO))
             .clicked()

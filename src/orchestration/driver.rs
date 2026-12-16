@@ -412,7 +412,7 @@ impl<F: SessionFactory> Driver<F> {
                     None => match self.apply_delegation_policy(from, &mut req) {
                         Ok(()) => self
                             .orch
-                            .delegate_with_fingerprint(from, req, fingerprint)
+                            .delegate_with_fingerprint(from, *req, fingerprint)
                             .map(|r| mcp::receipt_json(&r)),
                         Err(e) => Err(e),
                     },
@@ -679,7 +679,7 @@ impl<F: SessionFactory> Driver<F> {
 }
 
 /// Última resposta em texto do turno.
-fn final_text(items: &[Item]) -> String {
+pub(crate) fn final_text(items: &[Item]) -> String {
     items
         .iter()
         .rev()

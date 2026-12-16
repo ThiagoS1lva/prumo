@@ -176,6 +176,8 @@ pub struct DelegateRequest {
     pub deadline_ms: Option<u64>,
     /// Instruções do papel resolvidas pela política da equipe (nunca vêm do pedido do agente).
     pub role_instructions: String,
+    /// Escopo de escrita relativo à base. Vazio para leitores.
+    pub paths: Vec<String>,
     /// Tarefas (delegadas pela mesma sessão) que precisam terminar antes desta começar.
     pub depends_on: Vec<TaskId>,
     /// O papel resolvido pode delegar (vem da política, nunca do pedido do agente).
@@ -188,8 +190,14 @@ impl DelegateRequest {
     /// Conteúdo comparado ao repetir a mesma chave (tudo menos a própria chave).
     pub(super) fn fingerprint(&self) -> String {
         format!(
-            "{:?}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{:?}\u{1f}{:?}",
-            self.target, self.role, self.objective, self.context, self.deadline_ms, self.depends_on
+            "{:?}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}",
+            self.target,
+            self.role,
+            self.objective,
+            self.context,
+            self.deadline_ms,
+            self.depends_on,
+            self.paths
         )
     }
 }

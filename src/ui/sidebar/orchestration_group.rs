@@ -257,7 +257,18 @@ fn draw_child_row(
                     };
                     let title = match thread {
                         Some(t) if !t.title.trim().is_empty() => {
-                            format!("{prefix} — {}", t.title.trim())
+                            let title = t.title.trim();
+                            let title = if title.starts_with("[Prumo] Tarefa ") {
+                                title.split_once("Objetivo: ").map_or("", |(_, s)| s)
+                            } else {
+                                title
+                                    .strip_prefix(&format!("{} · ", child.role))
+                                    .unwrap_or(title)
+                            };
+                            match title.lines().next() {
+                                Some(line) => format!("{prefix} — {line}"),
+                                None => prefix,
+                            }
                         }
                         Some(_) => prefix,
                         None if live => format!("{prefix} ({})", lang.t("ao vivo", "live")),

@@ -420,6 +420,8 @@ impl PrumoApp {
                                     .font(egui::FontId::new(13.5, style::bold_family()))
                                     .color(style::TEXT_PRIMARY),
                             )
+                            .selectable(false)
+                            .sense(Sense::hover())
                             .truncate(),
                         );
                     });

@@ -163,6 +163,10 @@ A autoridade efetiva é a interseção do que o usuário aprovou, do que o pai p
 4. Registrar o hash do conteúdo combinado. Uma sessão sem histórico do implementador recebe critérios, base e candidata. Exigir evidência por critério e testes sobre essa mesma combinação. Nova alteração invalida aprovações, testes e revisão afetados.
 5. Entregar a pasta e o diff ao usuário. Para incorporar ao projeto, pedir aprovação, conferir base e limpeza novamente e interromper se houver divergência. Remoção de worktrees continua seguindo as [proteções existentes](worktrees.md). Cancelamento ou falha nunca remove trabalho automaticamente.
 
+**Uso na aba Entrega (16/12/2026).** Em `delegate_task`, escritores declaram em `paths` os arquivos ou diretórios relativos à raiz. Cada reserva cobre os descendentes e vale para as tentativas da mesma tarefa. Uma tarefa sem caminhos é tratada como leitora na integração. O Prumo verifica o diff das tentativas concluídas com sucesso e bloqueia mudanças fora do escopo. A orientação para buscar ferramentas apenas na worktree é uma instrução ao executor, sem isolamento adicional do sistema de arquivos.
+
+Depois de montar a candidata, preencha o critério de aceite e escolha **Solicitar revisão independente**. O Prumo usa uma sessão nova do primeiro papel de revisão da equipe congelada. O parecer deve identificar a candidata, apresentar evidência e informar o resultado dos testes. Uma solicitação de permissão interrompe essa revisão. O Prumo confere o conteúdo antes e depois da revisão e antes do commit. Mudar o critério ou remontar a candidata exige novo parecer.
+
 ### Issues, PRs e CI
 
 Aceitar objetivo digitado, issue selecionada ou PR existente para revisão. Registrar repositório, número, revisão e instante da leitura. Preparar localmente resumo, corpo de PR em rascunho, testes e vínculo à issue. Mostrar prévia antes de cada efeito externo. Commit, push e criação ou atualização de PR exigem aprovações separadas. Revalidar remoto, branch, base e conteúdo. Em resposta ambígua, consultar o estado remoto antes de oferecer nova tentativa.
