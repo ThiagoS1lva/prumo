@@ -364,3 +364,29 @@ fn historico_da_raiz_reaberta_entra_no_chat_que_ainda_nao_foi_usado() {
         }
     }
 }
+
+#[test]
+fn reabrir_execucao_ja_aberta_so_seleciona_a_raiz() {
+    let ctx = egui::Context::default();
+    let (workers, _updates) = Workers::with_test_updates();
+    let mut app = PrumoApp::with_workers(&ctx, Config::default(), std::env::temp_dir(), workers);
+    live_run(&mut app, &ctx, "raiz-aberta");
+    let path = std::env::temp_dir().join("execucao-aberta.sqlite");
+    app.orch.live.get_mut("raiz-aberta").unwrap().db_path = Some(path.clone());
+
+    app.reopen_saved_run(None, &path, &ctx);
+    assert!(
+        app.orch.errors.is_empty(),
+        "nem abre o banco travado de novo"
+    );
+    assert_eq!(app.orch.live.len(), 1);
+    assert!(matches!(
+        app.actions.last(),
+        Some(Action::Select(Provider::Claude, id)) if id == "raiz-aberta"
+    ));
+    app.apply_actions(&ctx);
+    assert_eq!(
+        app.selected(),
+        Some(&(Provider::Claude, "raiz-aberta".to_string()))
+    );
+}

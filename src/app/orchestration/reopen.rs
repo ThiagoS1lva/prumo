@@ -23,6 +23,21 @@ impl PrumoApp {
     ) {
         let origin = selected.clone().unwrap_or_else(|| "nova".into());
         let lang = self.config.language;
+        // Já aberta (o `.sqlite` fica travado pela execução viva): só leva à conversa raiz.
+        if let Some((chat_id, run)) = self
+            .orch
+            .live
+            .iter()
+            .find(|(_, run)| run.db_path.as_deref() == Some(path))
+        {
+            self.actions.push(crate::app::Action::Select(
+                run.root_provider,
+                chat_id.clone(),
+            ));
+            self.orch.errors.remove(&origin);
+            self.side_pane = Some(SidePane::Orchestration);
+            return;
+        }
         let providers = self.orchestration_providers(self.config.last_provider);
         if !self.orch.accounts.ready(providers.iter().copied()) {
             let cwd = self
@@ -142,6 +157,7 @@ impl PrumoApp {
         self.orch
             .recovery_choices
             .insert(chat_id.clone(), RecoveryChoices::default());
+        let chat_id_for_select = chat_id.clone();
         self.orch.live.insert(
             chat_id,
             LiveRun {
@@ -162,6 +178,12 @@ impl PrumoApp {
             },
         );
         self.orch.errors.remove(&origin);
+        // O painel mostra a execução da conversa selecionada: sem selecionar a raiz, a
+        // reabertura não aparecia quando nenhuma (ou outra) conversa estava aberta.
+        self.actions.push(crate::app::Action::Select(
+            root_provider,
+            chat_id_for_select,
+        ));
         self.side_pane = Some(SidePane::Orchestration);
         ctx.request_repaint();
     }

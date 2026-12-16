@@ -415,8 +415,24 @@ impl PrumoApp {
                 });
                 let mut reopen_path = None;
                 for info in self.orch.saved_runs.iter().take(6) {
+                    let open = self
+                        .orch
+                        .live
+                        .values()
+                        .any(|run| run.db_path.as_deref() == Some(info.path.as_path()));
                     ui.horizontal_wrapped(|ui| {
-                        if ui.small_button(lang.t("Reabrir", "Reopen")).clicked() {
+                        let button = ui
+                            .add_enabled(
+                                !open,
+                                egui::Button::new(lang.t("Reabrir", "Reopen")).small(),
+                            )
+                            .on_disabled_hover_text(
+                                lang.t(
+                                    "Esta execução já está aberta.",
+                                    "This run is already open.",
+                                ),
+                            );
+                        if button.clicked() {
                             reopen_path = Some(info.path.clone());
                         }
                         ui.add(
