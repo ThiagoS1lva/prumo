@@ -55,6 +55,7 @@ impl<F: SessionFactory> Driver<F> {
             team: None,
             routing_log: Vec::new(),
             base_snapshot: None,
+            pool: Default::default(),
             task_worktrees: HashMap::new(),
             preparing: HashMap::new(),
             open_errors: HashMap::new(),

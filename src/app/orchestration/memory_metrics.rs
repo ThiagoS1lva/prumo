@@ -432,6 +432,7 @@ impl PrumoApp {
             out.extend(run.driver.task_worktrees().values().cloned());
         }
         for ds in self.orch.delivery.values() {
+            out.extend(ds.retained.iter().map(|c| c.worktree.clone()));
             if let Some(cand) = &ds.candidate {
                 out.insert(cand.worktree.clone());
             }

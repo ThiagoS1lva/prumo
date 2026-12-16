@@ -119,9 +119,15 @@ impl<F: SessionFactory> Driver<F> {
         self.previous = saved.previous;
         self.recovery_summary = saved.summary;
         self.orch = saved.orch;
+        if let Some(raw) = saved.store.get_metadata("worktree_pool")? {
+            self.pool = super::pool::Pool::restore(&raw)?;
+        }
         self.store = Some(saved.store);
         self.team = saved.team;
-        self.base_snapshot = saved.base;
+        if let Some(base) = saved.base {
+            self.pool.recover_idle(&base);
+            self.enable_worktrees(base);
+        }
         Ok(self)
     }
 
@@ -159,6 +165,7 @@ impl<F: SessionFactory> Driver<F> {
         let Some(store) = &mut self.store else {
             return Ok(());
         };
+        store.set_metadata("worktree_pool", &serde_json::to_string(&self.pool)?)?;
         if let Some(team) = team {
             store.set_metadata(META_TEAM, &team)?;
         }
@@ -193,6 +200,7 @@ impl<F: SessionFactory> Driver<F> {
             }
             self.bridge.revoke(session);
         }
+        self.finish_all_worktrees();
         if let Some(slot) = self.slots.get_mut(&root)
             && slot.chat.running
         {

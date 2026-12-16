@@ -14,7 +14,7 @@ use anyhow::{Context, Result, bail, ensure};
 use super::domain::{SessionKey, TaskId};
 
 /// Serializa operações que alteram o diretório Git comum (`worktree add`).
-static GIT_COMMON_LOCK: Mutex<()> = Mutex::new(());
+pub(super) static GIT_COMMON_LOCK: Mutex<()> = Mutex::new(());
 
 /// Retrato da base Git antes de iniciar escritores.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -123,7 +123,7 @@ impl ReviewVerdict {
     }
 }
 
-fn run_git(cwd: &Path, args: &[&str]) -> Result<String> {
+pub(super) fn run_git(cwd: &Path, args: &[&str]) -> Result<String> {
     let out = Command::new("git")
         .arg("--no-optional-locks")
         .args(args)
@@ -283,6 +283,17 @@ pub fn collect_changeset(
     base_rev: &str,
     allowed_prefixes: &[String],
 ) -> Result<TaskChangeset> {
+    let cs = read_changes(task, session, worktree, base_rev)?;
+    validate_scope(&cs, allowed_prefixes)?;
+    Ok(cs)
+}
+
+pub(super) fn read_changes(
+    task: TaskId,
+    session: SessionKey,
+    worktree: &Path,
+    base_rev: &str,
+) -> Result<TaskChangeset> {
     ensure!(worktree.is_dir(), "worktree da tarefa {task} ausente");
     // Compara com a revisão base, não só com o índice: o que o executor commitou dentro da
     // própria worktree também entra (o `status` sozinho via zero mudanças nesse caso).
@@ -295,24 +306,12 @@ pub fn collect_changeset(
         &["ls-files", "--others", "--exclude-standard", "-z"],
     )?;
     let mut changes = BTreeMap::new();
-    let allowed: Vec<String> = allowed_prefixes
-        .iter()
-        .map(|p| normalize_rel(p))
-        .collect::<Result<_>>()?;
-
     for raw in tracked
         .split('\0')
         .chain(untracked.split('\0'))
         .filter(|s| !s.is_empty())
     {
         let norm = normalize_rel(raw)?;
-        let permitted = allowed
-            .iter()
-            .any(|prefix| norm == *prefix || norm.starts_with(&format!("{prefix}/")));
-        ensure!(
-            permitted,
-            "alteração fora do escopo autorizado da tarefa {task}: {norm}"
-        );
         let full = ensure_inside_root(worktree, Path::new(&norm))?;
         if full.exists() {
             let bytes = std::fs::read(&full)?;
@@ -328,6 +327,27 @@ pub fn collect_changeset(
         worktree: worktree.to_path_buf(),
         changes,
     })
+}
+
+pub(super) fn validate_scope(cs: &TaskChangeset, allowed_prefixes: &[String]) -> Result<()> {
+    let task = cs.task;
+    let allowed: Vec<String> = allowed_prefixes
+        .iter()
+        .map(|p| normalize_rel(p))
+        .collect::<Result<_>>()?;
+
+    for name in cs.changes.keys() {
+        let norm = normalize_rel(name)?;
+        ensure!(&norm == name, "caminho não canônico");
+        let permitted = allowed
+            .iter()
+            .any(|prefix| norm == *prefix || norm.starts_with(&format!("{prefix}/")));
+        ensure!(
+            permitted,
+            "alteração fora do escopo autorizado da tarefa {task}: {norm}"
+        );
+    }
+    Ok(())
 }
 
 /// Monta uma candidata em worktree de integração separada na ordem das dependências.
@@ -417,7 +437,7 @@ impl CandidateBuild {
     }
 }
 
-fn normalize_rel(raw: &str) -> Result<String> {
+pub(super) fn normalize_rel(raw: &str) -> Result<String> {
     let clean = raw.replace('\\', "/");
     let trimmed = clean.trim_start_matches("./").trim_end_matches('/');
     ensure!(

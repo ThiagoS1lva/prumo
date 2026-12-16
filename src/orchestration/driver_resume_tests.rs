@@ -196,3 +196,89 @@ fn escopo_tolera_executor_deslogado_mas_nao_a_raiz() {
     assert!(full.verify(&logged_out, &dir).is_ok());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn pool_entrega_apos_fechar_e_reabrir_o_diario() {
+    use super::{pool, workspace};
+    let dir = temp_dir();
+    let repo = dir.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    workspace::run_git(&repo, &["init", "-q"]).unwrap();
+    workspace::run_git(
+        &repo,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=t@test.local",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "base",
+        ],
+    )
+    .unwrap();
+    let base = workspace::inspect_base(&repo).unwrap();
+    let mut driver = external(repo);
+    driver.configure_pool(pool::Options {
+        writers: 1,
+        cleanup: false,
+        ..Default::default()
+    });
+    driver.enable_worktrees(base.clone());
+    let file = dir.join("execucao.sqlite");
+    driver
+        .persist_external(
+            &file,
+            Provider::Claude,
+            "raiz",
+            Some("conta@exemplo.local".into()),
+        )
+        .unwrap();
+    let mut req = request("primeira", Provider::Codex);
+    req.paths = vec!["novo".into()];
+    let task = driver.orch.delegate(driver.root(), req).unwrap().task;
+    let child = driver.orch.state.tasks[&task].child;
+    driver
+        .orch
+        .outbox
+        .retain(|(_, action)| matches!(action, super::journal::Action::OpenSession { .. }));
+    driver.drain();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while driver.preparing_sessions() > 0 {
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        driver.poll_preparing();
+    }
+    let wt = driver.task_worktrees()[&child].clone();
+    std::fs::write(wt.join("novo"), "feito").unwrap();
+    driver.orch.signal(
+        child,
+        Signal::TurnDone {
+            final_text: "feito".into(),
+        },
+    );
+    driver.drain();
+    while driver.pool_status().2 > 0 {
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(driver.pool_status().3, None);
+    let artifact = driver.artifact_path(child);
+    assert!(artifact.exists());
+    driver.pause_and_save().unwrap();
+    drop(driver);
+    let (driver, _) =
+        Driver::reopen_external(factory(), &file, egui::Context::default(), &[]).unwrap();
+    assert_eq!(driver.pool_options().writers, 1);
+    assert_eq!(driver.artifact_path(child), artifact);
+    let (id, scope) = driver.delivery_scope(child).unwrap();
+    let cs = pool::load_for_delivery(&artifact, &base, id, child, &scope).unwrap();
+    assert_eq!(
+        cs.changes["novo"],
+        workspace::FileChange::Write(b"feito".to_vec())
+    );
+    drop(driver);
+    std::fs::remove_dir_all(artifact.parent().unwrap()).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}

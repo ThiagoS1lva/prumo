@@ -48,7 +48,7 @@ impl<C: Clock> Orchestrator<C> {
                 .depends_on
                 .iter()
                 .all(|dep| self.state.tasks[dep].state == TaskState::Done);
-            if !ready || !self.has_slot(&t.account) {
+            if !ready || !self.has_slot(&t.account) || !self.has_worktree(t.paths.is_empty()) {
                 continue;
             }
             if self.state.turns_used + 2 > self.state.limits.max_turns {
@@ -74,6 +74,22 @@ impl<C: Clock> Orchestrator<C> {
                 text,
             });
         }
+    }
+
+    fn has_worktree(&self, reader: bool) -> bool {
+        let Some(writers) = self.writers else {
+            return true;
+        };
+        let active = self
+            .state
+            .tasks
+            .values()
+            .filter(|t| {
+                matches!(t.state, TaskState::Running | TaskState::Canceling)
+                    && t.paths.is_empty() == reader
+            })
+            .count();
+        active < if reader { 1 } else { writers }
     }
 
     /// Há vaga para mais um executor em turno (na execução e na conta).
@@ -125,6 +141,7 @@ impl<C: Clock> Orchestrator<C> {
             .find(|dep| self.state.tasks[*dep].state != TaskState::Done)
         {
             Some(dep) => format!("aguardando {dep}"),
+            None if !self.has_worktree(t.paths.is_empty()) => "aguardando worktree".into(),
             None => "aguardando vaga de execução".into(),
         }
     }

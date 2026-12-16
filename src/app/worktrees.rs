@@ -450,6 +450,13 @@ impl PrumoApp {
     }
 
     fn worktree_in_use(&self, path: &Path) -> bool {
+        self.worktree_open_in_app(path)
+            || self
+                .orchestration_paths_in_use()
+                .iter()
+                .any(|p| norm(p) == norm(path))
+    }
+    pub(super) fn worktree_open_in_app(&self, path: &Path) -> bool {
         let key = norm(path);
         self.terminal_panel.is_open_in(path)
             || self

@@ -23,6 +23,7 @@ pub mod mcp;
 pub mod memory;
 pub mod metrics;
 pub mod policy;
+pub mod pool;
 pub mod projection;
 pub mod reconcile;
 pub mod recovery;

@@ -20,6 +20,7 @@ impl<C: Clock> Orchestrator<C> {
             state,
             clock,
             journal,
+            writers: None,
             outbox: Vec::new(),
         };
         orch.log(Entry::Restarted);

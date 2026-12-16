@@ -364,3 +364,32 @@ fn reserva_antes_do_despacho_e_preserva_escopo_no_diario() {
     req.paths = vec!["src2".into()];
     assert!(o.delegate(root, req).is_ok());
 }
+
+#[test]
+fn espera_por_worktree_nao_gasta_turnos_e_leitor_tem_vaga_propria() {
+    let mut o = orch(Limits::default());
+    o.writers = Some(1);
+    let root = o.root();
+    let mut a = request("a", Provider::Codex);
+    a.paths = vec!["a".into()];
+    let t = o.delegate(root, a).unwrap().task;
+    let mut b = request("b", Provider::Codex);
+    b.paths = vec!["b".into()];
+    let u = o.delegate(root, b).unwrap().task;
+    assert_eq!(o.waiting_reason(u), "aguardando worktree");
+    let v = o
+        .delegate(root, request("leitor", Provider::Claude))
+        .unwrap()
+        .task;
+    let w = o
+        .delegate(root, request("leitor2", Provider::Claude))
+        .unwrap()
+        .task;
+    assert_eq!(state(&o, v), TaskState::Running);
+    assert_eq!(state(&o, w), TaskState::Waiting);
+    assert_eq!(state(&o, u), TaskState::Waiting);
+    let c = child(&o, t);
+    done(&mut o, c, "feito");
+    assert_eq!(state(&o, u), TaskState::Running);
+    assert_eq!(state(&o, w), TaskState::Waiting);
+}

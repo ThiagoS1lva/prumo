@@ -122,6 +122,7 @@ pub struct Driver<F: SessionFactory> {
     pub(super) team: Option<super::teams::FrozenTeam>,
     pub(super) routing_log: Vec<String>,
     pub(super) base_snapshot: Option<super::workspace::BaseSnapshot>,
+    pub(super) pool: super::pool::Pool,
     pub(super) task_worktrees: HashMap<SessionKey, PathBuf>,
     /// Sessões de tarefa esperando a worktree (criada em thread).
     pub(super) preparing: HashMap<SessionKey, super::driver_open::Preparing>,
@@ -183,6 +184,7 @@ impl<F: SessionFactory> Driver<F> {
             team: None,
             routing_log: Vec::new(),
             base_snapshot: None,
+            pool: Default::default(),
             task_worktrees: HashMap::new(),
             preparing: HashMap::new(),
             open_errors: HashMap::new(),
@@ -301,6 +303,9 @@ impl<F: SessionFactory> Driver<F> {
 
     /// Um passo: chamadas da ponte, eventos das conversas, prazos e as ações que resultarem.
     pub fn poll(&mut self) {
+        if self.preparing.is_empty() {
+            self.pool.clean_idle();
+        }
         if self.storage_error.is_some() || self.orch.paused() {
             return;
         }
@@ -370,6 +375,7 @@ impl<F: SessionFactory> Driver<F> {
             self.bridge.revoke(*session);
         }
         self.slots.clear();
+        self.finish_all_worktrees();
     }
 
     /// Cancelamento pedido pelo usuário (fora da ponte).
@@ -560,6 +566,7 @@ impl<F: SessionFactory> Driver<F> {
                 if let Some(mut slot) = self.slots.remove(&session) {
                     slot.chat.shutdown();
                 }
+                self.finish_worktree(session);
                 self.bridge.revoke(session);
                 self.open_errors.remove(&session);
             }

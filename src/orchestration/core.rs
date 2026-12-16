@@ -95,6 +95,8 @@ pub struct Orchestrator<C: Clock> {
     pub(super) clock: C,
     pub(super) state: RunState,
     pub(super) journal: Journal,
+    /// Limite físico da execução com base Git. A reserva continua durante esperas por filhos.
+    pub(super) writers: Option<usize>,
     pub(super) outbox: Vec<(u64, Action)>,
 }
 
@@ -106,6 +108,7 @@ impl<C: Clock> Orchestrator<C> {
             clock,
             state,
             journal: Journal::default(),
+            writers: None,
             outbox: Vec::new(),
         };
         orch.log(Entry::RunStarted {

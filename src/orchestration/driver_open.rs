@@ -10,11 +10,13 @@ use crossbeam_channel::Receiver;
 use super::domain::{SessionKey, Signal};
 use super::driver::{Driver, SessionFactory, Slot};
 use super::journal::Entry;
+use super::pool::Lease;
+type Prepared = Result<(PathBuf, Lease), String>;
 use crate::model::Provider;
 
 /// Sessão esperando a worktree.
 pub(super) struct Preparing {
-    rx: Receiver<Result<PathBuf, String>>,
+    rx: Option<Receiver<Prepared>>,
     provider: Provider,
     open_seq: u64,
     /// Envios (sequência da ação e texto) que chegaram antes da sessão abrir.
@@ -30,53 +32,85 @@ impl<F: SessionFactory> Driver<F> {
         provider: Provider,
         cwd: &Path,
     ) -> bool {
-        let Some(base) = self
-            .base_snapshot
-            .clone()
-            .filter(|_| session != self.root())
-        else {
+        if self.base_snapshot.is_none() || session == self.root() {
             return self.open_now(session, provider, cwd);
-        };
-        let dest = crate::config::data_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("orchestration")
-            .join("worktrees")
-            .join(format!("{}-s{}", uuid::Uuid::new_v4(), session.0));
-        let (tx, rx) = crossbeam_channel::bounded(1);
-        let ctx = self.ctx.clone();
-        let spawned = std::thread::Builder::new()
-            .name("orquestracao-worktree".into())
-            .spawn(move || {
-                let result =
-                    super::workspace::create_worktree(&base.repo_root, &base.base_rev, &dest)
-                        .map_err(|e| {
-                            format!("worktree isolada da tarefa não pôde ser criada: {e:#}")
-                        });
-                if let Err(unsent) = tx.send(result) {
-                    // Ninguém espera mais (tarefa cancelada, execução fechada): não deixa órfã.
-                    if let Ok(path) = unsent.into_inner() {
-                        let _ = super::workspace::remove_worktree(&path);
-                    }
-                }
-                ctx.request_repaint();
-            });
-        if let Err(e) = spawned {
-            self.open_errors.insert(
-                session,
-                format!("worktree isolada da tarefa não pôde ser criada: {e}"),
-            );
-            return false;
         }
         self.preparing.insert(
             session,
             Preparing {
-                rx,
+                rx: None,
                 provider,
                 open_seq: seq,
                 queued: Vec::new(),
             },
         );
+        self.start_waiting();
         false
+    }
+
+    fn start_waiting(&mut self) {
+        let Some(base) = self.base_snapshot.as_ref() else {
+            return;
+        };
+        let mut queue: Vec<_> = self
+            .preparing
+            .iter()
+            .filter(|(_, p)| p.rx.is_none())
+            .map(|(&s, p)| (p.open_seq, s))
+            .collect();
+        queue.sort_unstable();
+        for (_, session) in queue {
+            let writer = self
+                .task_for_session(session)
+                .is_none_or(|id| !self.orch.state.tasks[&id].paths.is_empty());
+            let Some(mut lease) = self.pool.reserve(writer, &self.ctx) else {
+                continue;
+            };
+            let base = base.clone();
+            let dir = self.pool.dir();
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            let ctx = self.ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name("orquestracao-worktree".into())
+                .spawn(move || {
+                    let result = lease
+                        .prepare(&base, &dir, session)
+                        .map(|path| (path, lease))
+                        .map_err(|e| {
+                            format!("worktree isolada da tarefa não pôde ser criada: {e:#}")
+                        });
+                    let _ = tx.send(result);
+                    ctx.request_repaint();
+                });
+            self.preparing.get_mut(&session).unwrap().rx = Some(rx);
+        }
+    }
+
+    pub(super) fn finish_all_worktrees(&mut self) {
+        for session in self.task_worktrees.keys().copied().collect::<Vec<_>>() {
+            self.finish_worktree(session);
+        }
+    }
+
+    pub(super) fn finish_worktree(&mut self, session: SessionKey) {
+        let Some(path) = self.task_worktrees.remove(&session) else {
+            return;
+        };
+        if let Some(base) = self.base_snapshot.clone()
+            && let Some(id) = self.task_for_session(session)
+        {
+            let task = &self.orch.state.tasks[&id];
+            self.pool.finish(
+                base,
+                path,
+                id,
+                session,
+                task.paths.clone(),
+                task.state != super::domain::TaskState::Done,
+            );
+        } else {
+            self.pool.active.remove(&session);
+        }
     }
 
     /// Guarda o envio de uma sessão que ainda espera a worktree. `false`: a sessão não espera.
@@ -96,17 +130,12 @@ impl<F: SessionFactory> Driver<F> {
     }
 
     /// A sessão sai antes de abrir (cancelamento, pausa, fim): os envios na fila falham e a
-    /// worktree já criada é removida em segundo plano.
+    /// reserva de worktree volta ao pool.
     pub(super) fn discard_preparing(&mut self, session: SessionKey, reason: &str) {
         let Some(p) = self.preparing.remove(&session) else {
             return;
         };
-        if let Ok(Ok(path)) = p.rx.try_recv() {
-            let _ = std::thread::Builder::new()
-                .name("orquestracao-worktree".into())
-                .spawn(move || super::workspace::remove_worktree(&path));
-        }
-        // Com a fila descartada a thread acha o canal fechado e limpa sozinha.
+        // A reserva volta ao pool pelo Drop, mesmo se a thread ainda não terminou.
         drop(p.rx);
         if !p.queued.is_empty() && !self.orch.is_canceled() && !self.orch.paused() {
             self.orch.signal(session, Signal::SendFailed(reason.into()));
@@ -115,9 +144,11 @@ impl<F: SessionFactory> Driver<F> {
 
     /// Abre as sessões cujas worktrees ficaram prontas e envia o que esperava por elas.
     pub(super) fn poll_preparing(&mut self) {
+        self.start_waiting();
         let mut ready = Vec::new();
         for (session, p) in &self.preparing {
-            match p.rx.try_recv() {
+            let Some(rx) = &p.rx else { continue };
+            match rx.try_recv() {
                 Ok(result) => ready.push((*session, result)),
                 Err(crossbeam_channel::TryRecvError::Empty) => {}
                 Err(crossbeam_channel::TryRecvError::Disconnected) => ready.push((
@@ -131,7 +162,9 @@ impl<F: SessionFactory> Driver<F> {
                 continue;
             };
             match result {
-                Ok(path) => {
+                Ok((path, mut lease)) => {
+                    lease.attach();
+                    self.pool.active.insert(session, lease);
                     self.task_worktrees.insert(session, path.clone());
                     if self.open_now(session, p.provider, &path) {
                         self.orch.log(Entry::Confirmed { seq: p.open_seq });

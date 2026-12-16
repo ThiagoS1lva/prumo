@@ -129,7 +129,7 @@ fn run_publish(step: PublishStep, input: PublishInput, lang: Language) -> JobOut
 struct Source {
     task: TaskId,
     session: SessionKey,
-    worktree: PathBuf,
+    artifact: PathBuf,
     event: Option<String>,
     paths: Vec<String>,
 }
@@ -139,12 +139,13 @@ fn run_assemble(base: BaseSnapshot, sources: Vec<Source>) -> JobOutcome {
     for Source {
         task,
         session,
-        worktree,
+        artifact,
         event,
         paths,
     } in sources
     {
-        match workspace::collect_changeset(task, session, &worktree, &base.base_rev, &paths) {
+        match crate::orchestration::pool::load_for_delivery(&artifact, &base, task, session, &paths)
+        {
             Ok(cs) => {
                 if !cs.changes.is_empty()
                     && let Some(id) = event
@@ -193,15 +194,23 @@ impl PrumoApp {
         if self.delivery_busy(chat_id).is_some() {
             return;
         }
+        if self
+            .orch
+            .live
+            .get(chat_id)
+            .is_some_and(|r| r.driver.pool_status().2 > 0)
+        {
+            return;
+        }
         let sources: Vec<_> = self
             .orch
             .live
             .get(chat_id)
             .map(|run| {
                 run.driver
-                    .task_worktrees()
-                    .iter()
-                    .filter_map(|(&session, path)| {
+                    .completed_sessions()
+                    .into_iter()
+                    .filter_map(|session| {
                         let (task, paths) = run.driver.delivery_scope(session)?;
                         // Congela a medição junto com a origem. Turnos posteriores não
                         // podem receber crédito pela candidata já montada.
@@ -215,7 +224,7 @@ impl PrumoApp {
                         Some(Source {
                             task,
                             session,
-                            worktree: path.clone(),
+                            artifact: run.driver.artifact_path(session),
                             event,
                             paths,
                         })
@@ -267,6 +276,7 @@ impl PrumoApp {
     pub(in crate::app) fn poll_delivery_jobs(&mut self) {
         let lang = self.config.language;
         let mut reviewed = vec![];
+        let mut superseded = Vec::new();
         for (id, ds) in &mut self.orch.delivery {
             let Some(result) = ds.job.as_ref().and_then(DeliveryJob::take) else {
                 continue;
@@ -288,7 +298,19 @@ impl PrumoApp {
                 JobOutcome::Candidate(Ok((build, events))) => {
                     ds.candidate_events = events;
                     // Candidata nova: revisão, commit, push, PR e CI anteriores não valem mais.
-                    ds.candidate = Some(build);
+                    if let Some(old) = ds.candidate.replace(build) {
+                        ds.retained.push_back(old);
+                        if let Some(run) = self.orch.live.get(id)
+                            && let Some(base) = run.driver.base_snapshot()
+                            && run.driver.pool_options().cleanup
+                        {
+                            let keep = run.driver.pool_options().retain_candidates as usize;
+                            while ds.retained.len() > keep {
+                                let old = ds.retained.pop_front().unwrap();
+                                superseded.push((base.clone(), old));
+                            }
+                        }
+                    }
                     ds.review = None;
                     ds.review_status = None;
                     ds.publish.reset_progress();
@@ -331,6 +353,20 @@ impl PrumoApp {
                 | JobOutcome::Pr(Err(e))
                 | JobOutcome::Ci(Err(e)) => ds.publish.notice = Some(e),
             }
+        }
+        for (base, old) in superseded {
+            if self.worktree_open_in_app(&old.worktree) {
+                continue;
+            }
+            let dir = crate::config::data_dir()
+                .unwrap_or_else(std::env::temp_dir)
+                .join("orchestration")
+                .join("candidates");
+            let _ = std::thread::Builder::new()
+                .name("pool-candidata".into())
+                .spawn(move || {
+                    let _ = crate::orchestration::pool::retire_candidate(&base, &dir, &old);
+                });
         }
         for id in reviewed {
             self.validate_run_review(&id, lang);

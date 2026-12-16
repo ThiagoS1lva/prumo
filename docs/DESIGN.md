@@ -385,3 +385,7 @@ Itens que aparecem na maquete só como ilustração e **não** fazem parte da v0
 - "Abrir pasta de dados" em Sobre;
 - "Ligar o GitHub em todos os projetos";
 - tema claro.
+
+### Worktrees da orquestração
+
+Em Geral, o modo de orquestração revela controles compactos para novas execuções. Usar os mesmos seletores numéricos e interruptores da seção. A aba Entrega mostra, em texto secundário, as worktrees de escrita e de leitura, as operações de preservação e falhas. Desabilitar a montagem enquanto os resultados estão sendo salvos.

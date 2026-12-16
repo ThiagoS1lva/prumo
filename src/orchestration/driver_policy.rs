@@ -32,9 +32,25 @@ impl<F: SessionFactory> Driver<F> {
     /// daqui com o nome canônico do papel e as instruções dele.
     pub(super) fn apply_delegation_policy(
         &mut self,
-        _from: SessionKey,
+        from: SessionKey,
         req: &mut DelegateRequest,
     ) -> Result<(), ToolError> {
+        // Não estaciona todos os pais à espera de filhos sem vaga física.
+        if self.base_snapshot.is_some() && from != self.root() {
+            let writer = !req.paths.is_empty();
+            let occupied = self
+                .orch
+                .state
+                .tasks
+                .values()
+                .filter(|t| !t.state.is_final() && t.paths.is_empty() != writer)
+                .count();
+            if occupied >= self.pool.limit(writer) {
+                return Err(ToolError::Unavailable(
+                    "Sem worktree livre para subtarefa. Devolva a pendência à coordenação.".into(),
+                ));
+            }
+        }
         let Some(team) = self.team.clone() else {
             return Ok(());
         };

@@ -118,6 +118,8 @@ pub struct Config {
     /// Ativa o Modo Orquestração (desligado por padrão durante a validação).
     #[serde(default)]
     pub orchestration_enabled: bool,
+    #[serde(default)]
+    pub worktree_pool: crate::orchestration::pool::Options,
     /// Pastas que não aparecem mais nas sugestões.
     #[serde(default)]
     pub ignored_suggestions: Vec<PathBuf>,
@@ -273,6 +275,7 @@ impl Default for Config {
             tool_noise: ToolNoise::ShowAll,
             manual_project_order: false,
             orchestration_enabled: false,
+            worktree_pool: Default::default(),
             ignored_suggestions: Vec::new(),
             pinned: Vec::new(),
             archived: Vec::new(),

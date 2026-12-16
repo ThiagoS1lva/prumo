@@ -246,8 +246,9 @@ impl PrumoApp {
                     );
                     self.save_config();
                 }
-                Action::ToggleOrchestration => {
-                    self.config.orchestration_enabled = !self.config.orchestration_enabled;
+                Action::SetOrchestration(enabled, options) => {
+                    self.config.orchestration_enabled = enabled;
+                    self.config.worktree_pool = options;
                     if !self.config.orchestration_enabled {
                         self.disable_orchestration_safely();
                     }

@@ -217,7 +217,7 @@ pub enum Action {
     /// Relê PR e CI do projeto agora (botão "Atualizar" no card do GitHub).
     RefreshGithub(PathBuf),
     ToggleGithubEnabled,
-    ToggleOrchestration,
+    SetOrchestration(bool, crate::orchestration::pool::Options),
     SetGithubRefreshMinutes(u64),
     ToggleProjectGithub(PathBuf),
     /// Busca `gh run view <id> --log-failed` em thread e insere no compositor (nunca envia sozinho).

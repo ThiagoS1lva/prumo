@@ -70,6 +70,7 @@ pub(crate) struct DeliveryState {
     pub base: Option<BaseSnapshot>,
     pub candidate: Option<CandidateBuild>,
     pub candidate_events: Vec<String>,
+    pub retained: std::collections::VecDeque<CandidateBuild>,
     pub review: Option<ReviewVerdict>,
     pub review_status: Option<Result<String, String>>,
     pub review_criterion: String,
@@ -134,21 +135,31 @@ impl PrumoApp {
             }),
         );
 
-        let wt_count = self
-            .orch
-            .live
-            .get(chat_id)
-            .map(|r| r.driver.task_worktrees().len())
-            .unwrap_or(0);
-        if wt_count > 0 {
-            ui.label(
-                egui::RichText::new(format!(
-                    "{}: {wt_count}",
-                    lang.t("Worktrees de executores", "Executor worktrees")
-                ))
-                .size(11.0)
-                .color(crate::ui::style::TEXT_MUTED),
-            );
+        let mut saving = false;
+        if let Some(run) = self.orch.live.get(chat_id) {
+            let (writers, readers, active, error) = run.driver.pool_status();
+            let max = run.driver.pool_options().writers;
+            ui.weak(format!(
+                "Worktrees · {} {writers}/{max} · {} {readers}/1",
+                lang.t("escrita", "writing"),
+                lang.t("leitura", "reading")
+            ));
+            saving = active > 0;
+            if saving {
+                ui.weak(format!(
+                    "{} · {active}",
+                    lang.t("Salvando alterações", "Saving changes")
+                ));
+            }
+            if let Some(err) = error {
+                ui.colored_label(
+                    crate::ui::style::AMBER,
+                    format!(
+                        "{} · {err}",
+                        lang.t("Verifique a worktree", "Check worktree")
+                    ),
+                );
+            }
         }
 
         let busy = self.delivery_busy(chat_id);
@@ -157,7 +168,7 @@ impl PrumoApp {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
-                    busy.is_none(),
+                    busy.is_none() && !saving,
                     egui::Button::new(lang.t("Montar candidata", "Assemble candidate")).small(),
                 )
                 .clicked()
@@ -434,7 +445,7 @@ impl PrumoApp {
             .orch
             .live
             .get(chat_id)
-            .map(|r| r.driver.task_worktrees().keys().copied().collect())
+            .map(|r| r.driver.completed_sessions().into_iter().collect())
             .unwrap_or_default();
         let ds = self.orch.delivery.entry(chat_id.to_string()).or_default();
         let Some(cand) = &ds.candidate else {

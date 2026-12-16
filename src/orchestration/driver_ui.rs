@@ -20,7 +20,31 @@ impl<F: SessionFactory> Driver<F> {
 
     /// Ativa isolamento por worktrees para sessões filhas sobre a base Git inspecionada.
     pub fn enable_worktrees(&mut self, base: super::workspace::BaseSnapshot) {
+        self.orch.writers = Some(self.pool.limit(true));
         self.base_snapshot = Some(base);
+    }
+
+    pub fn configure_pool(&mut self, opts: super::pool::Options) {
+        self.pool = super::pool::Pool::new(opts)
+    }
+    pub fn pool_options(&self) -> super::pool::Options {
+        self.pool.options
+    }
+    pub fn pool_status(&self) -> (usize, usize, usize, Option<String>) {
+        self.pool.status()
+    }
+
+    pub fn completed_sessions(&self) -> Vec<SessionKey> {
+        self.orch
+            .state
+            .tasks
+            .values()
+            .filter(|t| t.state == super::domain::TaskState::Done)
+            .map(|t| t.child)
+            .collect()
+    }
+    pub fn artifact_path(&self, s: SessionKey) -> PathBuf {
+        self.pool.artifact(s)
     }
 
     /// Retrato da base Git vinculada à execução, quando disponível.

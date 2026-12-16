@@ -165,6 +165,7 @@ impl PrumoApp {
                 self.orch.delivery.remove(chat_id);
                 driver.executor_context = memory_note.as_ref().ok().cloned().flatten();
                 if let Some(base) = base_snapshot {
+                    driver.configure_pool(self.config.worktree_pool);
                     driver.enable_worktrees(base.clone());
                     let ds = self.orch.delivery.entry(chat_id.to_string()).or_default();
                     ds.base = Some(base);
