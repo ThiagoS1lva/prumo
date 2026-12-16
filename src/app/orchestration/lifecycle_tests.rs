@@ -311,3 +311,56 @@ fn resumo_de_retomada_so_e_consumido_quando_a_conversa_visivel_aceita() {
         }
     }
 }
+
+#[test]
+fn historico_da_raiz_reaberta_entra_no_chat_que_ainda_nao_foi_usado() {
+    use crate::model::Thread;
+    use crate::sources::claude_transcript::Item;
+    use crate::transcript::Transcript;
+
+    let ctx = egui::Context::default();
+    let (workers, _updates) = Workers::with_test_updates();
+    let cwd = std::env::temp_dir();
+    let mut app = PrumoApp::with_workers(&ctx, Config::default(), cwd.clone(), workers);
+    let historico = vec![
+        Item::User {
+            text: "pedido anterior".into(),
+            images: vec![],
+        },
+        Item::Assistant {
+            text: "resposta anterior".into(),
+        },
+    ];
+    for (id, running) in [("raiz-livre", false), ("raiz-ocupada", true)] {
+        let thread = Thread {
+            provider: Provider::Claude,
+            account_id: None,
+            id: id.into(),
+            title: "Raiz".into(),
+            cwd: cwd.clone(),
+            created_at: None,
+            last_activity: chrono::Utc::now(),
+            model: None,
+            cost_usd: None,
+        };
+        app.threads.push(thread.clone());
+        app.ensure_chat(id);
+        let chat = app.chats.get_mut(id).unwrap();
+        assert!(chat.items().is_empty(), "o chat nasce sem histórico");
+        chat.draft = "rascunho".into();
+        chat.running = running;
+        // O histórico já lido (sem arquivo de verdade, `refresh` não o troca).
+        let mut transcript = Transcript::new(&thread, None);
+        transcript.items = Some(Ok(std::sync::Arc::new(historico.clone())));
+        app.orch.root_history = Some(transcript);
+        app.resume_deferred_orchestration(&ctx);
+        assert!(app.orch.root_history.is_none(), "a leitura é consumida");
+        let chat = &app.chats[id];
+        assert_eq!(chat.draft, "rascunho", "o rascunho é preservado");
+        if running {
+            assert!(chat.items().is_empty(), "chat em uso não é recriado");
+        } else {
+            assert_eq!(chat.items().len(), 2, "o histórico entra no chat");
+        }
+    }
+}
