@@ -290,8 +290,11 @@ impl PrumoApp {
         let searching = !query.is_empty();
         let selected = self.selected().cloned();
         let status = self.chat_statuses();
-        let existing_roots = orchestration_group::existing_root_ids(&self.threads, &self.chats);
-        let by_key = orchestration_group::threads_by_key(&self.threads);
+        let deleted: HashSet<String> = self.config.deleted.iter().cloned().collect();
+        let hidden_roots: HashSet<String> = deleted.union(&archived).cloned().collect();
+        let existing_roots =
+            orchestration_group::existing_root_ids(&self.threads, &self.chats, &hidden_roots);
+        let by_key = orchestration_group::threads_by_key(&self.threads, &deleted);
         let mut any_match = false;
         let listings: Vec<_> = self
             .views
@@ -327,7 +330,7 @@ impl PrumoApp {
                 );
                 orchestration_group::subagent_dropdown(
                     ui,
-                    &thread.id,
+                    (thread.provider, &thread.id),
                     &self.orch.links,
                     &mut self.orch.expanded_groups,
                     &by_key,
@@ -550,7 +553,7 @@ impl PrumoApp {
                 );
                 orchestration_group::subagent_dropdown(
                     ui,
-                    &thread.id,
+                    (thread.provider, &thread.id),
                     &self.orch.links,
                     &mut self.orch.expanded_groups,
                     &by_key,

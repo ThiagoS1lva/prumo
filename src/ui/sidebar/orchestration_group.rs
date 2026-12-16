@@ -18,25 +18,68 @@ use crate::orchestration::links::{ChildLink, LinkIndex};
 use crate::orchestration::projection::UiCommand;
 use crate::ui::style;
 
-/// Conjunto de IDs de conversas existentes (carregadas do histórico ou abertas ao vivo).
+/// IDs das conversas que podem agrupar subagentes: existentes (histórico ou ao vivo) e
+/// visíveis na lista. Pai apagado ou arquivado não esconde os filhos, que voltam à lista.
 pub(super) fn existing_root_ids<'a>(
     threads: &'a [Thread],
     chats: &'a HashMap<String, ChatSession>,
+    hidden: &HashSet<String>,
 ) -> HashSet<&'a str> {
+    let key = |provider: Provider, id: &str| format!("{}:{id}", provider.slug());
     threads
         .iter()
+        .filter(|t| !hidden.contains(&t.key()))
         .map(|t| t.id.as_str())
-        .chain(chats.keys().map(String::as_str))
+        .chain(
+            chats
+                .iter()
+                .filter(|(id, c)| !hidden.contains(&key(c.provider, id)))
+                .map(|(id, _)| id.as_str()),
+        )
         .collect()
 }
 
 /// Índice global de threads por `(provider, id)` para resolver subagentes mesmo em worktrees ou
-/// providers diferentes do projeto pai.
-pub(super) fn threads_by_key(threads: &[Thread]) -> HashMap<(Provider, &str), &Thread> {
+/// providers diferentes do projeto pai. Conversas apagadas ficam de fora.
+pub(super) fn threads_by_key<'a>(
+    threads: &'a [Thread],
+    deleted: &HashSet<String>,
+) -> HashMap<(Provider, &'a str), &'a Thread> {
     threads
         .iter()
+        .filter(|t| !deleted.contains(&t.key()))
         .map(|t| ((t.provider, t.id.as_str()), t))
         .collect()
+}
+
+/// Chave em `expanded_groups` que marca o grupo fechado à mão com um filho selecionado.
+fn collapsed_key(parent_id: &str) -> String {
+    format!("-{parent_id}")
+}
+
+/// O grupo abre sozinho quando um filho está selecionado, mas o usuário ainda pode fechá-lo.
+fn group_is_open(expanded: &HashSet<String>, parent_id: &str, child_selected: bool) -> bool {
+    expanded.contains(parent_id)
+        || (child_selected && !expanded.contains(&collapsed_key(parent_id)))
+}
+
+/// Alterna o grupo a partir do estado mostrado agora.
+fn toggle_group(expanded: &mut HashSet<String>, parent_id: &str, child_selected: bool) {
+    if group_is_open(expanded, parent_id, child_selected) {
+        expanded.remove(parent_id);
+        expanded.insert(collapsed_key(parent_id));
+    } else {
+        expanded.remove(&collapsed_key(parent_id));
+        expanded.insert(parent_id.to_string());
+    }
+}
+
+/// `t3` (rótulo do núcleo) ou `T3` (vínculos antigos) vira a tarefa 3.
+fn parse_task_label(label: &str) -> Option<TaskId> {
+    label
+        .strip_prefix(['t', 'T'])
+        .and_then(|s| s.parse::<u64>().ok())
+        .map(TaskId)
 }
 
 /// Indica se uma conversa deve ser ocultada da lista principal porque está agrupada sob o pai.
@@ -53,7 +96,7 @@ pub(super) fn is_hidden_subagent(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn subagent_dropdown(
     ui: &mut egui::Ui,
-    parent_id: &str,
+    parent: (Provider, &str),
     links: &LinkIndex,
     expanded_groups: &mut HashSet<String>,
     by_key: &HashMap<(Provider, &str), &Thread>,
@@ -63,6 +106,7 @@ pub(super) fn subagent_dropdown(
     actions: &mut Vec<Action>,
     orch_commands: &mut Vec<UiCommand>,
 ) {
+    let (parent_provider, parent_id) = parent;
     let children = links.children_of(parent_id);
     if children.is_empty() {
         return;
@@ -71,7 +115,7 @@ pub(super) fn subagent_dropdown(
     let child_selected = selected
         .as_ref()
         .is_some_and(|(p, id)| children.iter().any(|c| c.provider == *p && c.id == *id));
-    let is_open = child_selected || expanded_groups.contains(parent_id);
+    let is_open = group_is_open(expanded_groups, parent_id, child_selected);
 
     let count = children.len();
     let label = match (lang, count) {
@@ -80,32 +124,26 @@ pub(super) fn subagent_dropdown(
         (Language::En, 1) => "1 subagent".to_string(),
         (Language::En, n) => format!("{n} subagents"),
     };
-    let chevron = if is_open { "▾" } else { "▸" };
-
-    ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        let toggle = ui
-            .add(
-                egui::Label::new(
-                    RichText::new(format!("{chevron} {label}"))
-                        .size(11.0)
-                        .color(if is_open {
-                            style::PRUMO
-                        } else {
-                            style::TEXT_MUTED
-                        }),
-                )
-                .sense(Sense::click()),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if toggle.clicked() {
-            if expanded_groups.contains(parent_id) {
-                expanded_groups.remove(parent_id);
-            } else {
-                expanded_groups.insert(parent_id.to_string());
-            }
-        }
-    });
+    // A fonte padrão do egui não tem ▸/▾: a seta é desenhada.
+    let toggle = ui
+        .horizontal(|ui| {
+            ui.add_space(16.0);
+            crate::ui::widgets::collapse_arrow(ui, !is_open);
+            ui.add(
+                egui::Label::new(RichText::new(label).size(11.0).color(if is_open {
+                    style::PRUMO
+                } else {
+                    style::TEXT_MUTED
+                }))
+                .selectable(false),
+            );
+        })
+        .response
+        .interact(Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if toggle.clicked() {
+        toggle_group(expanded_groups, parent_id, child_selected);
+    }
 
     if !is_open {
         return;
@@ -114,7 +152,7 @@ pub(super) fn subagent_dropdown(
     for child in children {
         draw_child_row(
             ui,
-            parent_id,
+            (parent_provider, parent_id),
             child,
             by_key.get(&(child.provider, child.id.as_str())).copied(),
             selected,
@@ -130,7 +168,7 @@ pub(super) fn subagent_dropdown(
 #[allow(clippy::too_many_arguments)]
 fn draw_child_row(
     ui: &mut egui::Ui,
-    parent_id: &str,
+    parent: (Provider, &str),
     child: &ChildLink,
     thread: Option<&Thread>,
     selected: &Option<(Provider, String)>,
@@ -225,14 +263,13 @@ fn draw_child_row(
         if resp.clicked() {
             if thread.is_some() {
                 actions.push(Action::Select(child.provider, child.id.clone()));
-            } else if let Some(task_num) = child
-                .task_label
-                .strip_prefix('T')
-                .and_then(|s| s.parse::<u64>().ok())
-            {
+            } else if let Some(task) = parse_task_label(&child.task_label) {
+                // Subagente ao vivo: a conversa da tarefa aparece no painel do pai, então o pai
+                // precisa estar selecionado.
+                actions.push(Action::Select(parent.0, parent.1.to_string()));
                 orch_commands.push(UiCommand::OpenTaskChat {
-                    run_id: parent_id.to_string(),
-                    task: TaskId(task_num),
+                    run_id: parent.1.to_string(),
+                    task,
                 });
             }
         }
@@ -283,7 +320,7 @@ mod tests {
             let mut out = ctx.run_ui(raw, |ui| {
                 subagent_dropdown(
                     ui,
-                    "root-1",
+                    (Provider::Claude, "root-1"),
                     &links,
                     &mut expanded,
                     &by_key,
@@ -296,5 +333,62 @@ mod tests {
             });
             out.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn grupo_com_filho_selecionado_ainda_fecha_e_rotulo_minusculo_abre_a_tarefa() {
+        let mut expanded = HashSet::new();
+        assert!(
+            group_is_open(&expanded, "raiz", true),
+            "abre com filho selecionado"
+        );
+        toggle_group(&mut expanded, "raiz", true);
+        assert!(
+            !group_is_open(&expanded, "raiz", true),
+            "o usuário fecha mesmo assim"
+        );
+        toggle_group(&mut expanded, "raiz", true);
+        assert!(group_is_open(&expanded, "raiz", false));
+        toggle_group(&mut expanded, "raiz", false);
+        assert!(!group_is_open(&expanded, "raiz", false));
+
+        assert_eq!(parse_task_label("t3"), Some(TaskId(3)));
+        assert_eq!(parse_task_label("T12"), Some(TaskId(12)));
+        assert_eq!(parse_task_label("x1"), None);
+    }
+
+    #[test]
+    fn pai_apagado_ou_arquivado_nao_esconde_os_subagentes() {
+        let thread = |id: &str| Thread {
+            provider: Provider::Claude,
+            account_id: None,
+            id: id.into(),
+            title: String::new(),
+            cwd: std::env::temp_dir(),
+            created_at: None,
+            last_activity: Utc::now(),
+            model: None,
+            cost_usd: None,
+        };
+        let threads = vec![thread("raiz"), thread("filho")];
+        let chats = HashMap::new();
+        let mut links = LinkIndex::default();
+        links.record_child(
+            "raiz",
+            ChildLink {
+                provider: Provider::Claude,
+                id: "filho".into(),
+                role: "Implementação".into(),
+                task_label: "t1".into(),
+            },
+        );
+        let none = HashSet::new();
+        let roots = existing_root_ids(&threads, &chats, &none);
+        assert!(is_hidden_subagent(&links, &threads[1], false, &roots));
+        let hidden: HashSet<String> = ["claude:raiz".to_string()].into();
+        let roots = existing_root_ids(&threads, &chats, &hidden);
+        assert!(!is_hidden_subagent(&links, &threads[1], false, &roots));
+        let deleted: HashSet<String> = ["claude:filho".to_string()].into();
+        assert!(!threads_by_key(&threads, &deleted).contains_key(&(Provider::Claude, "filho")));
     }
 }
