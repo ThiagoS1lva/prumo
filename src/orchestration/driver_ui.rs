@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 use crate::chat::backend::Answer;
 use crate::chat::request::RequestKind;
-use crate::chat::session::Outgoing;
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
 
@@ -52,6 +51,7 @@ impl<F: SessionFactory> Driver<F> {
                 id,
                 role,
                 task_label: tid.to_string(),
+                run: String::new(),
             });
         }
         out
@@ -118,6 +118,7 @@ impl<F: SessionFactory> Driver<F> {
                     action: ap.summary.clone(),
                     target_path: slot.chat.cwd.clone(),
                     scope,
+                    is_question: matches!(ap.kind, RequestKind::Questions(_)),
                 });
             }
         }
@@ -144,7 +145,12 @@ impl<F: SessionFactory> Driver<F> {
             let Some(task) = self.orch.state.tasks.get(&TaskId(task_num)) else {
                 return false;
             };
-            if task.state.is_final() || task.attempt.0 != attempt_num || task.child != session {
+            // Tarefa cancelando também recusa: a aprovação faria o executor continuar.
+            if task.state.is_final()
+                || task.state == super::domain::TaskState::Canceling
+                || task.attempt.0 != attempt_num
+                || task.child != session
+            {
                 return false;
             }
         }
@@ -208,25 +214,25 @@ impl<F: SessionFactory> Driver<F> {
     }
 
     /// Envia orientação humana diretamente para a sessão aberta de uma tarefa.
-    pub fn send_task_guidance(&mut self, task_id: TaskId, text: &str) -> bool {
+    /// Orientação do usuário a um executor. Entra na fila de mensagens do núcleo: chega no
+    /// próximo turno livre e segura o fim da tarefa até ser lida (o executor não é fechado antes).
+    pub fn send_task_guidance(&mut self, task_id: TaskId, text: &str) -> Result<(), String> {
         let text = text.trim();
         if text.is_empty() {
-            return false;
+            return Err("orientação vazia".into());
         }
-        let Some(child) = self.orch.state.tasks.get(&task_id).map(|t| t.child) else {
-            return false;
-        };
-        let Some(slot) = self.slots.get_mut(&child) else {
-            return false;
-        };
-        slot.chat.send(
-            Outgoing {
-                text: text.to_string(),
-                ..Default::default()
-            },
-            &self.ctx,
+        if self.closed || self.storage_error.is_some() {
+            return Err("execução fechada".into());
+        }
+        let root = self.root();
+        let result = self.orch.send_message(
+            root,
+            super::domain::Recipient::Task(task_id),
+            "orientação do usuário",
+            text,
         );
-        true
+        self.drain();
+        result.map(|_| ()).map_err(|e| e.message().to_string())
     }
 }
 
@@ -301,5 +307,60 @@ mod tests {
         assert!(driver.answer_approval(&pending[0].id, false));
         assert_eq!(driver.denied_approvals, 1);
         assert!(driver.pending_approvals("run-1").is_empty());
+    }
+
+    #[test]
+    fn tarefa_cancelando_nao_aceita_aprovacao_e_orientacao_invalida_devolve_erro() {
+        let dir = std::env::temp_dir().join("prumo_orch_aprovacao_test");
+        let _ = std::fs::create_dir_all(&dir);
+        let mut driver = Driver::start(
+            DummyFactory,
+            Provider::Claude,
+            dir.clone(),
+            vec![AgentInfo {
+                provider: Provider::Codex,
+                model: None,
+            }],
+            Limits::default(),
+            egui::Context::default(),
+        )
+        .unwrap();
+        driver.interactive_approvals = true;
+        let root = driver.root();
+        // Sem `drain`: nenhuma conversa real sobe.
+        let task = driver
+            .orch
+            .delegate(
+                root,
+                crate::orchestration::sim::request("r", Provider::Codex),
+            )
+            .unwrap()
+            .task;
+        let child = driver.orch.state.tasks[&task].child;
+        let mut chat = DummyFactory.open(Provider::Codex, &dir).unwrap();
+        chat.approvals.push(Approval::request(
+            "req-9".into(),
+            RequestKind::Permission,
+            "Apagar pasta".into(),
+        ));
+        driver.slots.insert(
+            child,
+            crate::orchestration::driver::Slot {
+                chat,
+                turn_start: 0,
+                turn_started_at: None,
+            },
+        );
+        driver
+            .orch
+            .cancel_task(crate::orchestration::domain::Actor::User, task)
+            .unwrap();
+        let pending = driver.pending_approvals("run-1");
+        assert_eq!(pending.len(), 1);
+        assert!(!driver.answer_approval(&pending[0].id, true), "cancelando");
+
+        let missing = driver.send_task_guidance(crate::orchestration::domain::TaskId(99), "oi");
+        assert!(missing.unwrap_err().contains("não existe"));
+        assert!(driver.send_task_guidance(task, "  ").is_err());
     }
 }

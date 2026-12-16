@@ -18,6 +18,10 @@ pub struct ChildLink {
     pub role: String,
     #[serde(default)]
     pub task_label: String,
+    /// Execução que criou o vínculo: o rótulo `t2` recomeça em cada execução, então só vale
+    /// para casar a mesma tarefa dentro da mesma execução. Vazio em vínculos antigos.
+    #[serde(default)]
+    pub run: String,
 }
 
 /// Mapa persistido `root_chat_id -> subagentes delegados`.
@@ -44,9 +48,10 @@ impl LinkIndex {
         let json = serde_json::to_string_pretty(self)?;
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, json)?;
-        let _ = std::fs::rename(&tmp, path)
-            .or_else(|_| std::fs::write(path, serde_json::to_string_pretty(self)?));
-        let _ = std::fs::remove_file(&tmp);
+        if let Err(e) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(anyhow::anyhow!("links.json não foi gravado: {e}"));
+        }
         Ok(())
     }
 
@@ -70,9 +75,11 @@ impl LinkIndex {
         // Se a mesma tarefa (`task_label`) mudou de ID (ex.: ACP atribuindo ID real ao filho),
         // atualiza o ID em vez de duplicar a entrada.
         if !child.task_label.is_empty()
-            && let Some(existing) = list
-                .iter_mut()
-                .find(|c| c.provider == child.provider && c.task_label == child.task_label)
+            && let Some(existing) = list.iter_mut().find(|c| {
+                c.provider == child.provider
+                    && c.task_label == child.task_label
+                    && c.run == child.run
+            })
         {
             if existing.id != child.id || existing.role != child.role {
                 existing.id = child.id;
@@ -87,7 +94,8 @@ impl LinkIndex {
 
     /// Move os vínculos quando o ID da conversa raiz é trocado pelo provider (ex.: ACP).
     pub fn rekey_root(&mut self, old_root_id: &str, new_root_id: &str) -> bool {
-        if old_root_id == new_root_id {
+        // ID vazio não é uma conversa: mover para ele apagaria os filhos.
+        if old_root_id == new_root_id || new_root_id.is_empty() {
             return false;
         }
         let Some(old_children) = self.groups.remove(old_root_id) else {
@@ -141,6 +149,7 @@ mod tests {
                 id: "child-1".into(),
                 role: "Implementação".into(),
                 task_label: "T1".into(),
+                run: "exec-1".into(),
             }
         ));
         // Troca de ID real do filho (mesma task_label) não duplica.
@@ -151,6 +160,7 @@ mod tests {
                 id: "child-real".into(),
                 role: "Implementação".into(),
                 task_label: "T1".into(),
+                run: "exec-1".into(),
             }
         ));
         assert_eq!(idx.children_of("root-temp").len(), 1);
@@ -178,5 +188,32 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert_eq!(loaded.children_of("root-real").len(), 1);
         assert_eq!(loaded.children_of("root-real")[0].role, "Implementação");
+    }
+
+    #[test]
+    fn segunda_execucao_na_mesma_conversa_nao_toma_o_vinculo_da_primeira() {
+        let mut idx = LinkIndex::default();
+        let link = |id: &str, run: &str| ChildLink {
+            provider: Provider::Codex,
+            id: id.into(),
+            role: "Testes".into(),
+            task_label: "t2".into(),
+            run: run.into(),
+        };
+        assert!(idx.record_child("raiz", link("filho-a", "exec-1")));
+        assert!(idx.record_child("raiz", link("filho-b", "exec-2")));
+        assert_eq!(
+            idx.children_of("raiz").len(),
+            2,
+            "o t2 da primeira continua"
+        );
+        assert!(!idx.rekey_root("raiz", ""), "ID vazio não apaga os filhos");
+        assert_eq!(idx.children_of("raiz").len(), 2);
+        // Gravação que falha devolve erro (a pasta é um arquivo).
+        let blocker =
+            std::env::temp_dir().join(format!("prumo_links_bloq_{}", uuid::Uuid::new_v4()));
+        std::fs::write(&blocker, "x").unwrap();
+        assert!(idx.save(&blocker.join("links.json")).is_err());
+        let _ = std::fs::remove_file(&blocker);
     }
 }

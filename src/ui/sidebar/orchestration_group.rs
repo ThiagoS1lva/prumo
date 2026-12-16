@@ -298,6 +298,7 @@ mod tests {
                 id: "child-1".into(),
                 role: "Implementação".into(),
                 task_label: "T1".into(),
+                run: String::new(),
             },
         );
         let mut expanded = HashSet::new();
@@ -380,6 +381,7 @@ mod tests {
                 id: "filho".into(),
                 role: "Implementação".into(),
                 task_label: "t1".into(),
+                run: String::new(),
             },
         );
         let none = HashSet::new();

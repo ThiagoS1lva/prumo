@@ -96,6 +96,26 @@ impl<C: Clock> Orchestrator<C> {
             && same_account < self.state.limits.max_concurrent_per_account
     }
 
+    /// Tempo que a tarefa da sessão esperou na fila (da criação ao despacho), pelo diário.
+    pub fn queue_wait_ms(&self, session: SessionKey) -> u64 {
+        let Some(task) = self.state.sessions.get(&session).and_then(|s| s.task) else {
+            return 0;
+        };
+        let mut created = None;
+        let mut dispatched = None;
+        for r in self.journal.records() {
+            match &r.entry {
+                Entry::TaskCreated { task: t, .. } if *t == task => created = Some(r.at),
+                Entry::TaskDispatched { task: t, .. } if *t == task => dispatched = Some(r.at),
+                _ => {}
+            }
+        }
+        match (created, dispatched) {
+            (Some(c), Some(d)) => d.0.saturating_sub(c.0),
+            _ => 0,
+        }
+    }
+
     /// Por que a tarefa ainda está na fila.
     pub fn waiting_reason(&self, task: TaskId) -> String {
         let t = &self.state.tasks[&task];

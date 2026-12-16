@@ -32,6 +32,7 @@ fn live_run(app: &mut PrumoApp, ctx: &egui::Context, chat_id: &str) {
         LiveRun {
             driver,
             db_path: None,
+            run_tag: "exec-teste".into(),
             team,
             root_provider: Provider::Claude,
             persisted: false,

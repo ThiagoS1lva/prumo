@@ -262,6 +262,9 @@ pub struct TeamRegistry {
     pub teams: Vec<TeamTemplate>,
     #[serde(default)]
     pub project_defaults: BTreeMap<PathBuf, String>,
+    /// Aviso da leitura: `teams.json` ilegível foi guardado à parte e as equipes padrão entraram.
+    #[serde(skip)]
+    pub load_warning: Option<String>,
 }
 
 impl TeamRegistry {
@@ -269,6 +272,7 @@ impl TeamRegistry {
         Self {
             teams: vec![TeamTemplate::development()],
             project_defaults: BTreeMap::new(),
+            load_warning: None,
         }
     }
 
@@ -276,8 +280,25 @@ impl TeamRegistry {
         let Ok(raw) = std::fs::read_to_string(path) else {
             return Self::with_defaults();
         };
-        let Ok(mut reg) = serde_json::from_str::<Self>(&raw) else {
-            return Self::with_defaults();
+        let mut reg = match serde_json::from_str::<Self>(&raw) {
+            Ok(reg) => reg,
+            Err(e) => {
+                // Nunca troca o arquivo do usuário pelo padrão em silêncio: a próxima gravação
+                // apagaria as equipes. Guarda uma cópia e avisa.
+                let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+                let backup = path.with_file_name(format!("teams.invalido-{stamp}.json"));
+                let saved = std::fs::copy(path, &backup).is_ok();
+                let mut reg = Self::with_defaults();
+                reg.load_warning = Some(if saved {
+                    format!(
+                        "teams.json ilegível ({e}); cópia em {}. Equipes padrão em uso.",
+                        backup.display()
+                    )
+                } else {
+                    format!("teams.json ilegível ({e}); a cópia de segurança falhou.")
+                });
+                return reg;
+            }
         };
         if reg.teams.is_empty() {
             reg.teams.push(TeamTemplate::development());
@@ -426,6 +447,17 @@ impl FrozenTeam {
     /// limpos no histórico do CLI) e delimitando as instruções da equipe e da ponte MCP num bloco
     /// `<prumo-orchestration>` oculto na interface do Prumo.
     pub fn coordinator_kickoff(&self, available: &[AgentInfo], user_request: &str) -> String {
+        self.coordinator_kickoff_with_memory(available, user_request, None)
+    }
+
+    /// Como `coordinator_kickoff`, com as decisões aprovadas do projeto (`memory::prompt_section`)
+    /// dentro do bloco oculto.
+    pub fn coordinator_kickoff_with_memory(
+        &self,
+        available: &[AgentInfo],
+        user_request: &str,
+        memory: Option<&str>,
+    ) -> String {
         let mut lines = vec![
             user_request.trim().to_string(),
             String::new(),
@@ -483,6 +515,10 @@ impl FrozenTeam {
             ));
         }
 
+        if let Some(memory) = memory.map(str::trim).filter(|m| !m.is_empty()) {
+            lines.push(String::new());
+            lines.push(memory.to_string());
+        }
         lines.push("</prumo-orchestration>".into());
         lines.join("\n")
     }
@@ -629,5 +665,28 @@ mod tests {
         }];
         clean_thread_titles(&mut threads);
         assert_eq!(threads[0].title, "Corrigir o login");
+    }
+
+    #[test]
+    fn teams_json_ilegivel_vira_copia_e_aviso_sem_perder_o_arquivo() {
+        let dir = std::env::temp_dir().join(format!("prumo-equipes-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("teams.json");
+        std::fs::write(&path, "{ \"teams\": [ cortado").unwrap();
+        let reg = TeamRegistry::load_or_default(&path);
+        assert!(!reg.teams.is_empty(), "equipes padrão em uso");
+        let warning = reg.load_warning.expect("avisa");
+        assert!(warning.contains("teams.invalido-"), "{warning}");
+        let backups = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("teams.invalido-")
+            })
+            .count();
+        assert_eq!(backups, 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -504,10 +504,16 @@ impl PrumoApp {
                             .desired_width((ui.available_width() - 120.0).max(100.0))
                             .hint_text(lang.t("Enviar orientação...", "Send guidance...")),
                     );
-                    if ui.small_button(lang.t("Enviar", "Send")).clicked() {
-                        let text = std::mem::take(&mut self.orch.guidance_draft);
-                        if let Some(run_mut) = self.orch.live.get_mut(run_id) {
-                            run_mut.driver.send_task_guidance(task_id, &text);
+                    if ui.small_button(lang.t("Enviar", "Send")).clicked()
+                        && let Some(run_mut) = self.orch.live.get_mut(run_id)
+                    {
+                        // O rascunho só some quando a orientação entrou na fila.
+                        match run_mut
+                            .driver
+                            .send_task_guidance(task_id, &self.orch.guidance_draft)
+                        {
+                            Ok(()) => self.orch.guidance_draft.clear(),
+                            Err(e) => self.orch.last_error = Some(e),
                         }
                     }
                 });

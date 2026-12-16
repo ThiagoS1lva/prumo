@@ -64,6 +64,7 @@ impl<F: SessionFactory> Driver<F> {
             executor_context: None,
             denied_approvals: 0,
             interactive_approvals: true,
+            root_turn_started_at: None,
         };
         Ok((driver, grant))
     }
@@ -130,6 +131,7 @@ impl<F: SessionFactory> Driver<F> {
             self.orch.log(Entry::UserMessage(text.to_owned()));
         }
         self.orch.signal(root, Signal::TurnStarted);
+        self.root_turn_started_at = Some(std::time::Instant::now());
         let _ = self.checkpoint();
     }
 
@@ -139,21 +141,24 @@ impl<F: SessionFactory> Driver<F> {
         provider: Provider,
         effective_model: Option<String>,
         effort: Option<String>,
-        tokens: Option<u64>,
-        active_ms: u64,
         outcome: Result<String, String>,
     ) {
         if self.orch.paused() || self.storage_error.is_some() {
             return;
         }
         let root = self.root();
+        let active_ms = self
+            .root_turn_started_at
+            .take()
+            .map_or(0, |t| t.elapsed().as_millis() as u64);
         self.turns.push(TurnRecord {
             session: root,
             provider,
             effective_model,
             effort,
-            tokens,
+            tokens: None,
             active_ms,
+            wait_ms: 0,
             outcome: outcome.clone(),
         });
         let signal = match outcome {
@@ -188,6 +193,7 @@ impl<F: SessionFactory> Driver<F> {
             return;
         }
         self.orch.log(Entry::Confirmed { seq });
+        self.root_turn_started_at = Some(std::time::Instant::now());
         let _ = self.checkpoint();
     }
 
@@ -307,14 +313,7 @@ mod tests {
         assert!(confirmed(&driver, seq));
 
         // O fim do turno da entrega libera a raiz sem registro de "sessão já em turno".
-        driver.notify_external_root_turn_done(
-            Provider::Claude,
-            None,
-            None,
-            None,
-            0,
-            Ok("ok".into()),
-        );
+        driver.notify_external_root_turn_done(Provider::Claude, None, None, Ok("ok".into()));
         assert!(!driver.orch.state.sessions[&driver.root()].busy);
         assert!(!driver.orch.journal().records().iter().any(|r| matches!(
             &r.entry,

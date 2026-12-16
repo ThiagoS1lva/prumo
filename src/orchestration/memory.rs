@@ -208,6 +208,28 @@ impl MemoryStore {
     }
 }
 
+/// Trecho do pedido com as decisões aprovadas e válidas do projeto. As obsoletas entram só
+/// como aviso: não podem ser reutilizadas sem revalidar. `None` quando não há nada a dizer.
+pub fn prompt_section(lookup: &MemoryLookup) -> Option<String> {
+    if lookup.valid.is_empty() && lookup.stale.is_empty() {
+        return None;
+    }
+    let mut text = String::from("Decisões aprovadas deste projeto (memória do Prumo):");
+    for e in &lookup.valid {
+        text.push_str(&format!("\n- {} (fonte: {})", e.rationale.trim(), e.source));
+        if !e.files.is_empty() {
+            text.push_str(&format!(" · arquivos: {}", e.files.join(", ")));
+        }
+    }
+    if !lookup.stale.is_empty() {
+        text.push_str("\nObsoletas, não reutilize sem revalidar:");
+        for (e, reason) in &lookup.stale {
+            text.push_str(&format!("\n- {} ({reason})", e.rationale.trim()));
+        }
+    }
+    Some(text)
+}
+
 /// Sufixos dos arquivos auxiliares do SQLite ao lado de um banco.
 const SQLITE_SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 
@@ -451,6 +473,49 @@ mod tests {
                 .unwrap()
                 .valid
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn trecho_do_pedido_traz_aprovadas_e_avisa_as_obsoletas() {
+        let entry = |id: &str, rationale: &str| MemoryEntry {
+            id: id.into(),
+            project_id: "p".into(),
+            source: "PR #12".into(),
+            rationale: rationale.into(),
+            files: vec!["src/a.rs".into()],
+            revision: "abc".into(),
+            expires_at_ms: None,
+            status: MemoryStatus::Approved,
+        };
+        assert_eq!(
+            prompt_section(&MemoryLookup {
+                valid: vec![],
+                stale: vec![],
+            }),
+            None
+        );
+        let text = prompt_section(&MemoryLookup {
+            valid: vec![entry("m1", "Use a fila única de eventos")],
+            stale: vec![(
+                entry("m2", "Cache em disco"),
+                "arquivo fonte alterado".into(),
+            )],
+        })
+        .unwrap();
+        assert!(text.contains("Use a fila única de eventos") && text.contains("PR #12"));
+        assert!(text.contains("não reutilize") && text.contains("Cache em disco"));
+        let frozen = super::super::teams::TeamTemplate::development()
+            .freeze(Path::new("."), &super::super::teams::TeamLimits::default());
+        let kickoff = frozen.coordinator_kickoff_with_memory(&[], "Corrigir", Some(&text));
+        let hidden = kickoff.split("<prumo-orchestration>").nth(1).unwrap();
+        assert!(
+            hidden.contains("Use a fila única de eventos"),
+            "fica no bloco oculto"
+        );
+        assert_eq!(
+            super::super::teams::strip_coordinator_kickoff(&kickoff),
+            "Corrigir"
         );
     }
 }

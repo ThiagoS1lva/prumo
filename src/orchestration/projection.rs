@@ -61,6 +61,8 @@ pub struct ApprovalView {
     pub action: String,
     pub target_path: PathBuf,
     pub scope: String,
+    /// Pergunta ao usuário (não é permitir/negar): responde-se na conversa da tarefa.
+    pub is_question: bool,
 }
 
 /// Projeção completa de uma execução de orquestração para um painel/conversa.

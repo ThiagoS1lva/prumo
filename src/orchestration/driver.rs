@@ -73,8 +73,11 @@ pub struct TurnRecord {
     pub provider: Provider,
     pub effective_model: Option<String>,
     pub effort: Option<String>,
+    /// Tokens gastos no turno, quando o provider informa (o tamanho do contexto não serve).
     pub tokens: Option<u64>,
     pub active_ms: u64,
+    /// Espera na fila antes do primeiro turno da tentativa (0 nos demais turnos e na raiz).
+    pub wait_ms: u64,
     /// Texto final da resposta, ou o motivo da falha.
     pub outcome: Result<String, String>,
 }
@@ -131,6 +134,8 @@ pub struct Driver<F: SessionFactory> {
     pub denied_approvals: usize,
     /// Quando `true`, encaminha pedidos de aprovação para a UI em vez de negar automaticamente.
     pub interactive_approvals: bool,
+    /// Começo do turno corrente da raiz externa (o turno roda na conversa visível).
+    pub(super) root_turn_started_at: Option<std::time::Instant>,
 }
 
 impl<F: SessionFactory> Driver<F> {
@@ -185,6 +190,7 @@ impl<F: SessionFactory> Driver<F> {
             executor_context: None,
             denied_approvals: 0,
             interactive_approvals: false,
+            root_turn_started_at: None,
         })
     }
 
@@ -636,14 +642,19 @@ impl<F: SessionFactory> Driver<F> {
                         .clone()
                         .or_else(|| slot.chat.model.clone());
                     let effort = slot.chat.effort.clone();
-                    let tokens = slot.chat.context.map(|(used, _)| used);
+                    let first_turn = !self.turns.iter().any(|t| t.session == session);
                     self.turns.push(TurnRecord {
                         session,
                         provider: slot.chat.provider,
                         effective_model,
                         effort,
-                        tokens,
+                        tokens: None,
                         active_ms,
+                        wait_ms: if first_turn {
+                            self.orch.queue_wait_ms(session)
+                        } else {
+                            0
+                        },
                         outcome: outcome.clone(),
                     });
                     signals.push(match outcome {

@@ -71,13 +71,64 @@ pub struct MetricsLedger {
 }
 
 impl MetricsLedger {
+    /// Histórico gravado em `metrics.jsonl` (uma medição por linha). Linha ilegível (arquivo
+    /// cortado, versão mais nova) é pulada; repetida é deduplicada pelo `event_id`.
+    pub fn load(path: &std::path::Path) -> Self {
+        let mut ledger = Self::default();
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return ledger;
+        };
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            if let Ok(metric) = serde_json::from_str::<AttemptMetric>(line) {
+                ledger.record(metric);
+            }
+        }
+        ledger
+    }
+
+    /// Acrescenta medições novas ao arquivo. Roda no fim de um turno (raro), não por quadro.
+    pub fn append(path: &std::path::Path, metrics: &[AttemptMetric]) -> std::io::Result<()> {
+        use std::io::Write;
+        if metrics.is_empty() {
+            return Ok(());
+        }
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        let mut buf = String::new();
+        for m in metrics {
+            buf.push_str(&serde_json::to_string(m).map_err(std::io::Error::other)?);
+            buf.push('\n');
+        }
+        file.write_all(buf.as_bytes())
+    }
+
+    /// Regrava o arquivo inteiro (depois de trocar o ID de uma execução), por temporário.
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let tmp = path.with_extension("jsonl.tmp");
+        let _ = std::fs::remove_file(&tmp);
+        Self::append(&tmp, &self.events)?;
+        if self.events.is_empty() {
+            std::fs::write(&tmp, "")?;
+        }
+        std::fs::rename(&tmp, path)
+    }
+
     /// A conversa raiz ganhou o ID real (ACP): as tentativas passam para o ID novo.
-    pub fn rekey_run(&mut self, old: &str, new: &str) {
+    /// Devolve se alguma medição mudou.
+    pub fn rekey_run(&mut self, old: &str, new: &str) -> bool {
+        let mut changed = false;
         for event in &mut self.events {
             if event.run_id == old {
                 event.run_id = new.to_string();
+                changed = true;
             }
         }
+        changed
     }
 
     /// Registra uma medição deduplicando por `event_id`. Retorna `true` se era nova.
@@ -264,5 +315,30 @@ mod tests {
         let cmp = ledger.compare_models("implementacao", "feature");
         assert_eq!(cmp.len(), 1);
         assert!(!cmp[0].promotable);
+    }
+
+    #[test]
+    fn historico_persiste_entre_aberturas_e_acompanha_a_troca_de_id() {
+        let path = std::env::temp_dir()
+            .join(format!("prumo-metricas-{}", uuid::Uuid::new_v4()))
+            .join("metrics.jsonl");
+        let a = sample("e1", "nova", Some(10), None);
+        let b = sample("e2", "nova", None, None);
+        MetricsLedger::append(&path, &[a.clone(), b]).unwrap();
+        // Linha cortada e repetida não estragam a leitura.
+        MetricsLedger::append(&path, &[a]).unwrap();
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, b"{\"event_id\":"))
+            .unwrap();
+        let mut ledger = MetricsLedger::load(&path);
+        assert_eq!(ledger.len(), 2);
+        assert!(ledger.rekey_run("nova", "sessao-real"));
+        ledger.save(&path).unwrap();
+        let reread = MetricsLedger::load(&path);
+        assert_eq!(reread.totals_for_run("sessao-real").attempts, 2);
+        assert_eq!(reread.totals_for_run("nova").attempts, 0);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

@@ -16,7 +16,7 @@ use crate::orchestration::teams::TeamLimits;
 use crate::sources::claude_transcript::Item;
 use crate::ui::side_pane::SidePane;
 
-use super::{AppSessionFactory, LiveRun};
+use super::{AppSessionFactory, LiveRun, now_ms};
 use crate::app::PrumoApp;
 
 /// Executores em turno ao mesmo tempo no app inteiro (cada um é um processo de CLI).
@@ -97,6 +97,21 @@ impl PrumoApp {
             .collect();
         let limits = Limits::from_team(&frozen.limits, APP_SLOTS);
         let base_snapshot = crate::orchestration::workspace::inspect_base(&cwd).ok();
+        // Decisões aprovadas do projeto: entram no pedido do coordenador e no de cada executor.
+        // Os arquivos alterados são os desta pasta (não os de outra execução aberta).
+        let memory_note = match &self.orch.memory {
+            Some(store) => {
+                let dirty = base_snapshot
+                    .as_ref()
+                    .map(|b| b.dirty_files.iter().cloned().collect())
+                    .unwrap_or_default();
+                store
+                    .lookup_reusable(&MemoryStore::project_identity(&cwd), &dirty, now_ms())
+                    .map(|lookup| crate::orchestration::memory::prompt_section(&lookup))
+                    .map_err(|e| format!("Memória do projeto indisponível ({e:#})"))
+            }
+            None => Ok(None),
+        };
         // Aplica overrides explícitos do papel Coordenação diretamente no chat aberto (mantendo o
         // modelo/esforço escolhidos pelo usuário no compositor quando o papel não fixar override).
         if let Some(coord) = frozen.coordinator()
@@ -123,6 +138,7 @@ impl PrumoApp {
         match Driver::start_external_root(factory, cwd, agents.clone(), limits, ctx.clone()) {
             Ok((mut driver, grant)) => {
                 driver.attach_team(frozen.clone());
+                driver.executor_context = memory_note.as_ref().ok().cloned().flatten();
                 if let Some(base) = base_snapshot {
                     driver.enable_worktrees(base.clone());
                     let ds = self.orch.delivery.entry(chat_id.to_string()).or_default();
@@ -130,7 +146,7 @@ impl PrumoApp {
                 }
                 let mut db_path = None;
                 let mut persisted = false;
-                let mut notice = None;
+                let mut notice = memory_note.as_ref().err().cloned();
                 if let Ok(path) = store::new_path() {
                     match driver.persist_external(&path, root_provider, &real_chat_id, root_account)
                     {
@@ -189,7 +205,11 @@ impl PrumoApp {
                     }
                 };
                 let user_context = crate::orchestration::github_flow::untrusted_context(&source);
-                let initial_prompt = frozen.coordinator_kickoff(&agents, &user_context);
+                let initial_prompt = frozen.coordinator_kickoff_with_memory(
+                    &agents,
+                    &user_context,
+                    memory_note.as_ref().ok().and_then(|m| m.as_deref()),
+                );
                 if let Some(chat) = self.chats.get_mut(chat_id) {
                     // Se o processo já estava aberto antes de armar a orquestração, reinicia só o
                     // backend para injetar a ponte privada na mesma conversa sem criar chat novo.
@@ -215,9 +235,10 @@ impl PrumoApp {
                     chat_id.to_string(),
                     LiveRun {
                         driver,
-                        db_path,
                         team: frozen,
                         root_provider,
+                        run_tag: super::run_tag(db_path.as_deref()),
+                        db_path,
                         persisted,
                         turns_recorded: 0,
                         notice,
@@ -269,14 +290,11 @@ impl PrumoApp {
             };
             let new_turns = run.driver.turns().len();
             if new_turns > run.turns_recorded {
+                let mut fresh = Vec::new();
                 let project_id = MemoryStore::project_identity(&run.team.project);
                 for (idx, turn) in run.driver.turns()[run.turns_recorded..].iter().enumerate() {
                     let seq = run.turns_recorded + idx + 1;
-                    let now_ms = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis() as u64)
-                        .unwrap_or(0);
-                    self.orch.metrics.record(AttemptMetric {
+                    let metric = AttemptMetric {
                         event_id: format!("{chat_id}:turn:{seq}"),
                         run_id: chat_id.clone(),
                         project_id: project_id.clone(),
@@ -293,7 +311,7 @@ impl PrumoApp {
                             "executor".into()
                         },
                         task_class: "orquestracao".into(),
-                        wait_ms: 0,
+                        wait_ms: turn.wait_ms,
                         active_ms: turn.active_ms,
                         approvals: run.driver.denied_approvals as u32,
                         tokens: turn.tokens,
@@ -303,18 +321,32 @@ impl PrumoApp {
                         failed: turn.outcome.is_err(),
                         corrections: 0,
                         accepted_first_review: None,
-                        timestamp_ms: now_ms,
-                    });
+                        timestamp_ms: now_ms(),
+                    };
+                    if self.orch.metrics.record(metric.clone()) {
+                        fresh.push(metric);
+                    }
                 }
                 run.turns_recorded = new_turns;
+                if let Some(path) = &self.orch.metrics_path
+                    && let Err(e) =
+                        crate::orchestration::metrics::MetricsLedger::append(path, &fresh)
+                {
+                    run.notice = Some(format!("Métricas não gravadas ({e})"));
+                }
             }
             let bound_children = run.driver.bound_children();
             let mut links_dirty = false;
-            for child in bound_children {
+            let run_tag = run.run_tag.clone();
+            for mut child in bound_children {
+                child.run = run_tag.clone();
                 links_dirty |= self.orch.links.record_child(&chat_id, child);
             }
-            if links_dirty && let Some(path) = self.orch.links_path.as_deref() {
-                let _ = self.orch.links.save(path);
+            if links_dirty
+                && let Some(path) = self.orch.links_path.as_deref()
+                && let Err(e) = self.orch.links.save(path)
+            {
+                run.notice = Some(format!("{e:#}"));
             }
             let approvals: Vec<ApprovalView> = run.driver.pending_approvals(&chat_id);
             let view = run
@@ -500,7 +532,11 @@ impl PrumoApp {
         if let Some(q) = self.orch.queued_root_messages.remove(old_id) {
             self.orch.queued_root_messages.insert(new_id.to_string(), q);
         }
-        self.orch.metrics.rekey_run(old_id, new_id);
+        if self.orch.metrics.rekey_run(old_id, new_id)
+            && let Some(path) = &self.orch.metrics_path
+        {
+            let _ = self.orch.metrics.save(path);
+        }
         for cmd in &mut self.orch.pending {
             let run_id = cmd.run_id_mut();
             if run_id == old_id {
@@ -572,9 +608,8 @@ impl PrumoApp {
         };
         let model = chat.active_model.clone().or_else(|| chat.model.clone());
         let effort = chat.effort.clone();
-        let tokens = chat.context.map(|(used, _)| used);
         run.driver
-            .notify_external_root_turn_done(chat.provider, model, effort, tokens, 0, outcome);
+            .notify_external_root_turn_done(chat.provider, model, effort, outcome);
         // A conversa já começou a próxima mensagem da fila (no mesmo `poll`): agora ela conta.
         if chat.running
             && let Some(text) = self

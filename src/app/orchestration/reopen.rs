@@ -125,6 +125,7 @@ impl PrumoApp {
             chat_id,
             LiveRun {
                 driver,
+                run_tag: super::run_tag(Some(path)),
                 db_path: Some(path.to_path_buf()),
                 team,
                 root_provider,

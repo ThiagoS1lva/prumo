@@ -68,17 +68,23 @@ impl PrumoApp {
     /// revogar, excluir, sinalizar obsolescência e limpeza com prévia/confirmação).
     pub(super) fn memory_tab_section(&mut self, ui: &mut egui::Ui, cwd: &Path, lang: Language) {
         let project_id = self.orch.memory_ui.project_id(cwd);
-        let dirty_files: BTreeSet<String> = self
+        // Base Git de uma execução deste mesmo projeto (nunca a de outra pasta aberta).
+        let base = self
             .orch
             .delivery
             .values()
-            .find_map(|d| d.base.as_ref())
+            .filter_map(|d| d.base.as_ref())
+            .find(|b| cwd.starts_with(&b.repo_root) || b.repo_root.starts_with(cwd))
+            .cloned();
+        let dirty_files: BTreeSet<String> = base
+            .as_ref()
             .map(|b| b.dirty_files.iter().cloned().collect())
             .unwrap_or_default();
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        let revision = base
+            .as_ref()
+            .map(|b| b.base_rev.clone())
+            .unwrap_or_else(|| "HEAD".into());
+        let now_ms = super::now_ms();
 
         // Formulário para propor uma nova decisão durável neste projeto.
         ui.add_space(4.0);
@@ -128,7 +134,7 @@ impl PrumoApp {
                     source,
                     rationale,
                     files,
-                    revision: "HEAD".into(),
+                    revision: revision.clone(),
                     expires_at_ms: None,
                     status: MemoryStatus::Proposed,
                 };
@@ -148,19 +154,35 @@ impl PrumoApp {
         if !self.orch.memory_ui.view_is_fresh(cwd, &dirty_files)
             && let Some(store) = &self.orch.memory
         {
-            let stale = store
+            let read = store
                 .lookup_reusable(&project_id, &dirty_files, now_ms)
-                .map(|lu| lu.stale.into_iter().map(|(e, _)| e.id).collect())
-                .unwrap_or_default();
-            self.orch.memory_ui.view = Some(MemoryView {
-                cwd: cwd.to_path_buf(),
-                dirty: dirty_files.clone(),
-                entries: store.list_project(&project_id).unwrap_or_default(),
-                stale,
-                read_at: Instant::now(),
-            });
+                .and_then(|lu| Ok((lu, store.list_project(&project_id)?)));
+            match read {
+                Ok((lookup, entries)) => {
+                    self.orch.memory_ui.view = Some(MemoryView {
+                        cwd: cwd.to_path_buf(),
+                        dirty: dirty_files.clone(),
+                        entries,
+                        stale: lookup.stale.into_iter().map(|(e, _)| e.id).collect(),
+                        read_at: Instant::now(),
+                    });
+                }
+                Err(e) => {
+                    self.orch.memory_ui.view = None;
+                    self.orch.memory_ui.notice = Some(format!(
+                        "{}: {e:#}",
+                        lang.t("Memória indisponível", "Memory unavailable")
+                    ));
+                }
+            }
         }
         let mut changed = false;
+        let mut failure: Option<String> = None;
+        let mut note = |r: anyhow::Result<()>| {
+            if let Err(e) = r {
+                failure = Some(format!("{e:#}"));
+            }
+        };
         if let Some(store) = &self.orch.memory {
             let (entries, stale_ids) = self
                 .orch
@@ -199,13 +221,13 @@ impl PrumoApp {
                         if entry.status == MemoryStatus::Proposed
                             && ui.small_button(lang.t("Aprovar", "Approve")).clicked()
                         {
-                            let _ = store.approve(&entry.id);
+                            note(store.approve(&entry.id));
                             changed = true;
                         }
                         if entry.status == MemoryStatus::Approved
                             && ui.small_button(lang.t("Revogar", "Revoke")).clicked()
                         {
-                            let _ = store.revoke(&entry.id);
+                            note(store.revoke(&entry.id));
                             changed = true;
                         }
                         if ui.small_button(lang.t("Editar", "Edit")).clicked() {
@@ -213,7 +235,7 @@ impl PrumoApp {
                             self.orch.memory_ui.edit_rationale = entry.rationale.clone();
                         }
                         if ui.small_button(lang.t("Excluir", "Delete")).clicked() {
-                            let _ = store.delete(&entry.id);
+                            note(store.delete(&entry.id));
                             changed = true;
                             if self.orch.memory_ui.editing_id.as_deref() == Some(&entry.id) {
                                 self.orch.memory_ui.editing_id = None;
@@ -223,15 +245,26 @@ impl PrumoApp {
                 }
             }
 
-            if let Some(edit_id) = self.orch.memory_ui.editing_id.clone() {
+            // A edição pertence ao projeto em que começou: trocar de projeto não a mostra aqui.
+            let editing_here = self.orch.memory_ui.editing_id.clone().filter(|id| {
+                self.orch
+                    .memory_ui
+                    .view
+                    .as_ref()
+                    .is_some_and(|v| v.entries.iter().any(|e| &e.id == id))
+            });
+            if let Some(edit_id) = editing_here {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.orch.memory_ui.edit_rationale)
                             .desired_width((ui.available_width() - 130.0).max(100.0)),
                     );
                     if ui.small_button(lang.t("Salvar", "Save")).clicked() {
-                        let _ =
-                            store.correct(&edit_id, &self.orch.memory_ui.edit_rationale, "HEAD");
+                        note(store.correct(
+                            &edit_id,
+                            &self.orch.memory_ui.edit_rationale,
+                            &revision,
+                        ));
                         changed = true;
                         self.orch.memory_ui.editing_id = None;
                     }
@@ -244,6 +277,7 @@ impl PrumoApp {
 
         if changed {
             self.orch.memory_ui.invalidate();
+            self.orch.memory_ui.notice = failure;
         }
 
         // Limpeza de histórico/artefatos do Prumo com prévia e confirmação explícita.

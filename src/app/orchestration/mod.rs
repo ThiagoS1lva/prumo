@@ -30,6 +30,14 @@ use crate::orchestration::teams::{FrozenTeam, TeamRegistry};
 use crate::ui::orchestration::OrchUiState;
 use crate::ui::orchestration_teams::TeamEditorState;
 
+/// Milissegundos desde a época Unix (validade da memória e carimbo das métricas).
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// Fábrica de sessões reais ligada à configuração do Prumo (modelos, esforços, contas e binários).
 pub(crate) struct AppSessionFactory {
     config: Config,
@@ -160,6 +168,16 @@ pub(crate) struct LiveRun {
     pub persisted: bool,
     pub turns_recorded: usize,
     pub notice: Option<String>,
+    /// Identidade da execução nos vínculos da sidebar (`ChildLink::run`).
+    pub run_tag: String,
+}
+
+/// Identidade estável de uma execução: o nome do banco, ou um id novo quando roda em memória.
+pub(crate) fn run_tag(db_path: Option<&Path>) -> String {
+    db_path
+        .and_then(|p| p.file_stem())
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
 }
 
 /// Tipo de origem escolhido no lançador antes de iniciar a orquestração.
@@ -207,6 +225,8 @@ pub(crate) struct OrchController {
     pub memory: Option<MemoryStore>,
     pub memory_ui: memory_metrics::MemoryUiState,
     pub metrics: MetricsLedger,
+    /// `metrics.jsonl`: o histórico das medições sobrevive ao fechar o app.
+    pub metrics_path: Option<PathBuf>,
     /// Conversa de tarefa aberta para inspeção/orientação no painel lateral.
     pub inspecting_task: Option<(String, TaskId)>,
     pub guidance_draft: String,
@@ -242,10 +262,16 @@ impl Default for OrchController {
             .as_deref()
             .map(TeamRegistry::load_or_default)
             .unwrap_or_else(TeamRegistry::with_defaults);
+        let teams_warning = teams.load_warning.clone();
         let links_path = orch_dir.as_ref().map(|d| d.join("links.json"));
         let links = links_path
             .as_deref()
             .map(LinkIndex::load_or_empty)
+            .unwrap_or_default();
+        let metrics_path = orch_dir.as_ref().map(|d| d.join("metrics.jsonl"));
+        let metrics = metrics_path
+            .as_deref()
+            .map(MetricsLedger::load)
             .unwrap_or_default();
         let memory = orch_dir
             .map(|d| d.join("memory.sqlite"))
@@ -268,10 +294,11 @@ impl Default for OrchController {
             pending: Vec::new(),
             memory,
             memory_ui: memory_metrics::MemoryUiState::default(),
-            metrics: MetricsLedger::default(),
+            metrics,
+            metrics_path,
             inspecting_task: None,
             guidance_draft: String::new(),
-            last_error: None,
+            last_error: teams_warning,
             accounts: accounts::AccountCache::default(),
             deferred: None,
             queued_root_messages: HashMap::new(),

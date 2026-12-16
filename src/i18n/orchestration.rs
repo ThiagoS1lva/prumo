@@ -53,6 +53,17 @@ pub fn cancel(lang: Language) -> &'static str {
     lang.t("Cancelar", "Cancel")
 }
 
+pub fn task_attempt(lang: Language, task: &str, attempt: &str) -> String {
+    match lang {
+        Language::PtBr => format!("Tarefa {task} · tentativa {attempt}"),
+        Language::En => format!("Task {task} · attempt {attempt}"),
+    }
+}
+
+pub fn answer_in_chat(lang: Language) -> &'static str {
+    lang.t("Responder na conversa da tarefa", "Answer in the task chat")
+}
+
 pub fn approve(lang: Language) -> &'static str {
     lang.t("Aprovar", "Approve")
 }

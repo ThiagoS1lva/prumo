@@ -501,6 +501,29 @@ fn show_approvals(
                         .size(11.5)
                         .color(style::TEXT_SECONDARY),
                 );
+                if let (Some(task), Some(attempt)) = (item.task, item.attempt) {
+                    ui.label(
+                        RichText::new(t::task_attempt(
+                            lang,
+                            &task.to_string(),
+                            &attempt.to_string(),
+                        ))
+                        .size(11.0)
+                        .color(style::TEXT_MUTED),
+                    );
+                }
+                if item.is_question {
+                    // Pergunta tem opções: responde-se na conversa da tarefa, não com Permitir.
+                    if let Some(task) = item.task
+                        && ui.button(t::answer_in_chat(lang)).clicked()
+                    {
+                        commands.push(UiCommand::OpenTaskChat {
+                            run_id: item.run_id.clone(),
+                            task,
+                        });
+                    }
+                    return;
+                }
                 ui.horizontal(|ui| {
                     if ui.button(t::approve(lang)).clicked() {
                         commands.push(UiCommand::ApproveItem {
@@ -605,6 +628,7 @@ mod tests {
                 action: "Rodar cargo test".into(),
                 target_path: PathBuf::from(r"D:\projetos\exemplo"),
                 scope: "workspace".into(),
+                is_question: false,
             }],
             storage_error: None,
             recovery_summary: None,
