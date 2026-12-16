@@ -17,7 +17,7 @@ use super::domain::{SessionKey, TaskId};
 static GIT_COMMON_LOCK: Mutex<()> = Mutex::new(());
 
 /// Retrato da base Git antes de iniciar escritores.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BaseSnapshot {
     pub repo_root: PathBuf,
     pub base_rev: String,

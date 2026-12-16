@@ -11,6 +11,7 @@ pub mod domain;
 pub mod driver;
 mod driver_external;
 mod driver_policy;
+mod driver_resume;
 mod driver_ui;
 pub mod github_flow;
 pub mod journal;
@@ -34,6 +35,8 @@ pub mod workspace;
 mod acceptance_tests;
 #[cfg(test)]
 mod discovery;
+#[cfg(test)]
+mod driver_resume_tests;
 #[cfg(test)]
 mod driver_tests;
 #[cfg(test)]

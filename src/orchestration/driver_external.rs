@@ -95,7 +95,7 @@ impl<F: SessionFactory> Driver<F> {
                 return Err(error);
             }
         }
-        Ok(())
+        self.finish_persist()
     }
 
     /// Registra o vínculo atual de ID/conta da conversa raiz externa (inclusive após troca de ID ACP).

@@ -17,7 +17,6 @@ use super::core::{Limits, Orchestrator};
 use super::domain::{Actor, AgentInfo, SessionKey, Signal, TaskId, TaskState, ToolError};
 use super::journal::{Action, Entry};
 use super::mcp::{self, ToolCall};
-use super::recovery::DeliveryDecision;
 use super::state::RunState;
 use super::store::Store;
 use crate::chat::backend::Answer;
@@ -196,91 +195,7 @@ impl<F: SessionFactory> Driver<F> {
                 return Err(error);
             }
         }
-        Ok(())
-    }
-
-    /// Abre uma raiz nova com credencial nova. A fila fica parada até a retomada explícita.
-    pub fn reopen(factory: F, path: &Path, ctx: egui::Context) -> anyhow::Result<Self> {
-        Self::reopen_with_history(factory, path, ctx, &[])
-    }
-
-    pub fn reopen_with_history(
-        factory: F,
-        path: &Path,
-        ctx: egui::Context,
-        threads: &[crate::model::Thread],
-    ) -> anyhow::Result<Self> {
-        let (mut store, provider, journal) = Store::open(path)?;
-        let previous = super::reconcile::history(&journal, threads)?;
-        let orch = Orchestrator::recover(SystemClock::new(), journal)?;
-        let state = &orch.state;
-        anyhow::ensure!(state.cwd.is_dir(), "pasta da execução indisponível");
-        super::reconcile::scope(orch.journal())
-            .ok_or_else(|| anyhow::anyhow!("diário sem identidade de projeto"))?
-            .verify(&factory, &state.cwd)?;
-        let mut driver = Self::start(
-            factory,
-            provider,
-            state.cwd.clone(),
-            state.agents.clone(),
-            state.limits.clone(),
-            ctx,
-        )?;
-        store.append(orch.journal())?;
-        driver.previous = previous;
-        driver.recovery_summary = super::reconcile::summary(orch.journal());
-        driver.orch = orch;
-        driver.store = Some(store);
-        Ok(driver)
-    }
-
-    pub fn resume(
-        &mut self,
-        retry: &[TaskId],
-        decision: Option<DeliveryDecision>,
-    ) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self.storage_error.is_none() && self.store.is_some(),
-            "reabra a execução após corrigir a gravação"
-        );
-        super::reconcile::scope(self.orch.journal())
-            .ok_or_else(|| anyhow::anyhow!("execução sem projeto"))?
-            .verify(&self.factory, &self.orch.state.cwd)?;
-        self.orch.resume(retry, decision)?;
-        self.bind(self.root());
-        self.drain();
-        if let Some(error) = &self.storage_error {
-            anyhow::bail!("{error}");
-        }
-        Ok(())
-    }
-
-    /// Envia o resumo aprovado da sessão anterior para a nova raiz após a retomada.
-    pub fn send_recovery_summary(&mut self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            !self.orch.paused() && !self.orch.is_canceled(),
-            "retome a execução antes de enviar o resumo"
-        );
-        anyhow::ensure!(self.storage_error.is_none(), "gravação interrompida");
-        anyhow::ensure!(
-            !self.recovery_summary.trim().is_empty(),
-            "nenhum resumo de retomada pendente"
-        );
-        let root = self.root();
-        anyhow::ensure!(
-            !self.orch.state.sessions[&root].busy,
-            "a sessão raiz está ocupada"
-        );
-        let text = format!(
-            "Retomada de execução interrompida (resumo aprovado pelo usuário):\n\n{}",
-            self.recovery_summary
-        );
-        self.send_user(&text);
-        if let Some(error) = &self.storage_error {
-            anyhow::bail!("{error}");
-        }
-        self.recovery_summary.clear();
-        Ok(())
+        self.finish_persist()
     }
 
     pub fn storage_error(&self) -> Option<&str> {
@@ -564,7 +479,7 @@ impl<F: SessionFactory> Driver<F> {
         }
     }
 
-    fn bind(&mut self, session: SessionKey) {
+    pub(super) fn bind(&mut self, session: SessionKey) {
         let Some(slot) = self.slots.get(&session) else {
             return;
         };

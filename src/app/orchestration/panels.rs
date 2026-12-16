@@ -401,7 +401,8 @@ impl PrumoApp {
                 }
                 if let Some(path) = reopen_path {
                     let ctx = ui.ctx().clone();
-                    self.reopen_saved_run(chat_id, &path, &ctx);
+                    let selected = self.selected().map(|(_, id)| id.clone());
+                    self.reopen_saved_run(selected, &path, &ctx);
                 }
 
                 self.delivery_metrics_section(ui, chat_id, cwd, lang);

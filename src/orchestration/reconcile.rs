@@ -26,15 +26,20 @@ impl Scope {
             .map(|p| p.canonicalize())
             .transpose()?;
         let revision = crate::sources::git::status(cwd)?.and_then(|s| s.head_oid);
+        // O primeiro provider é o da raiz: sem conta verificável não há execução. Os demais
+        // podem estar deslogados (ou sem identidade exposta) e só ficam de fora do registro;
+        // a sessão deles falha ao abrir, se algum dia for usada.
         let mut accounts = std::collections::BTreeMap::new();
-        for provider in providers {
+        for (index, provider) in providers.into_iter().enumerate() {
             if let std::collections::btree_map::Entry::Vacant(e) = accounts.entry(provider) {
-                let account = factory.account(provider, cwd)?;
-                ensure!(
-                    !account.trim().is_empty(),
-                    "conta sem identidade verificável"
-                );
-                e.insert(account);
+                match factory.account(provider, cwd) {
+                    Ok(account) if !account.trim().is_empty() => {
+                        e.insert(account);
+                    }
+                    Ok(_) if index == 0 => anyhow::bail!("conta sem identidade verificável"),
+                    Err(error) if index == 0 => return Err(error),
+                    _ => {}
+                }
             }
         }
         Ok(Self {
@@ -45,15 +50,39 @@ impl Scope {
         })
     }
 
+    /// Confere pasta, repositório e contas. O HEAD que andou não bloqueia (veja
+    /// `revision_changed`); conta que agora não se identifica também não, só conta diferente.
     pub fn verify(&self, factory: &impl SessionFactory, cwd: &Path) -> Result<()> {
-        let now = Self::capture(factory, cwd, self.accounts.iter().map(|(p, _)| *p))?;
+        let project = cwd.canonicalize()?;
+        ensure!(project.is_dir(), "pasta indisponível");
+        let git = crate::sources::git::find_git_dir(cwd)
+            .map(|p| p.canonicalize())
+            .transpose()?;
         ensure!(
-            self.project == now.project && self.git == now.git,
+            self.project == project && self.git == git,
             "a pasta ou o repositório mudou"
         );
-        ensure!(self.revision == now.revision, "a revisão do projeto mudou");
-        ensure!(self.accounts == now.accounts, "a conta do provedor mudou");
+        for (provider, recorded) in &self.accounts {
+            if let Ok(now) = factory.account(*provider, cwd)
+                && !now.trim().is_empty()
+            {
+                ensure!(
+                    now == *recorded,
+                    "a conta do provedor {} mudou",
+                    provider.label()
+                );
+            }
+        }
         Ok(())
+    }
+
+    /// O HEAD do projeto não é mais o do início da execução.
+    pub fn revision_changed(&self, cwd: &Path) -> bool {
+        let now = crate::sources::git::status(cwd)
+            .ok()
+            .flatten()
+            .and_then(|s| s.head_oid);
+        now != self.revision
     }
 }
 
@@ -114,13 +143,19 @@ pub fn history(journal: &Journal, threads: &[Thread]) -> Result<Vec<Link>> {
 
 /// Prévia local. Inclui apenas o vínculo à sessão anterior, o objetivo e a situação de cada
 /// tarefa, sem transcrições.
+/// Último ID de conversa vinculado à raiz (muda quando o ACP troca o ID provisório).
+pub fn bound_root(journal: &Journal) -> Option<&str> {
+    journal.records().iter().rev().find_map(|r| match &r.entry {
+        Entry::Bound { session, id, .. } if *session == super::state::RunState::ROOT => {
+            Some(id.as_str())
+        }
+        _ => None,
+    })
+}
+
 pub fn summary(journal: &Journal) -> String {
     let mut lines = Vec::new();
-    let root_id = journal.records().iter().rev().find_map(|r| match &r.entry {
-        Entry::Bound { session, id, .. } if session.0 == 0 => Some(id.as_str()),
-        _ => None,
-    });
-    if let Some(id) = root_id {
+    if let Some(id) = bound_root(journal) {
         lines.push(format!("Sessão anterior: {id}"));
     }
     if let Some(text) = journal.records().iter().find_map(|r| match &r.entry {

@@ -1,7 +1,5 @@
 //! Despacho dos `UiCommand` emitidos pela faixa e pelo painel lateral de Orquestração.
 
-use eframe::egui;
-
 use crate::orchestration::domain::TaskState;
 use crate::orchestration::projection::{BoardColumn, RunStatus, UiCommand};
 use crate::ui::side_pane::SidePane;
@@ -10,7 +8,7 @@ use crate::app::PrumoApp;
 
 impl PrumoApp {
     /// Aplica os comandos emitidos pela faixa ou pelo painel lateral de Orquestração.
-    pub(in crate::app) fn apply_orchestration_commands(&mut self, ctx: &egui::Context) {
+    pub(in crate::app) fn apply_orchestration_commands(&mut self) {
         for cmd in std::mem::take(&mut self.orch.pending) {
             match cmd {
                 UiCommand::OpenPanel { .. } => {
@@ -19,57 +17,33 @@ impl PrumoApp {
                     }
                 }
                 UiCommand::PauseRun { run_id } => {
-                    if let Some(run) = self.orch.live.get_mut(&run_id)
-                        && run.persisted
-                        && let Err(e) = run.driver.pause_and_save()
-                    {
-                        self.orch.last_error = Some(format!("{e:#}"));
-                    }
-                    if let Some(v) = self.orch.views.get_mut(&run_id) {
-                        v.status = RunStatus::Paused;
+                    // Pausa em execução: fecha só as filhas e mantém o diário aberto.
+                    if let Some(run) = self.orch.live.get_mut(&run_id) {
+                        match run.driver.pause() {
+                            Ok(()) => {
+                                let approvals = run.driver.pending_approvals(&run_id);
+                                let view = run.driver.view(
+                                    &run_id,
+                                    &run.team.team_name,
+                                    run.root_provider,
+                                    approvals,
+                                );
+                                self.orch.views.insert(run_id.clone(), view);
+                            }
+                            Err(e) => self.orch.last_error = Some(format!("{e:#}")),
+                        }
                     }
                 }
                 UiCommand::ResumeRun { run_id } => {
-                    let needs_reopen = self.orch.live.get(&run_id).and_then(|r| {
-                        if r.driver.orchestrator().paused() {
-                            r.db_path.clone()
-                        } else {
-                            None
-                        }
-                    });
-                    if let Some(path) = needs_reopen {
-                        // Se já estava pausado sem pendências incertas, retoma; caso contrário
-                        // abre a reconciliação explícita antes de despachar qualquer tarefa.
-                        let has_uncertain = self
-                            .orch
-                            .live
-                            .get(&run_id)
-                            .map(|r| {
-                                !r.driver.orchestrator().uncertain_tasks().is_empty()
-                                    || r.driver.orchestrator().uncertain_delivery().is_some()
-                            })
-                            .unwrap_or(false);
-                        if has_uncertain {
-                            self.confirm_recovery_resume(&run_id);
-                        } else {
-                            self.reopen_saved_run(&run_id, &path, ctx);
-                            let still_uncertain = self
-                                .orch
-                                .live
-                                .get(&run_id)
-                                .map(|r| {
-                                    !r.driver.orchestrator().uncertain_tasks().is_empty()
-                                        || r.driver.orchestrator().uncertain_delivery().is_some()
-                                })
-                                .unwrap_or(false);
-                            if !still_uncertain {
-                                self.confirm_recovery_resume(&run_id);
-                            }
-                        }
-                    } else if let Some(v) = self.orch.views.get_mut(&run_id)
-                        && v.status == RunStatus::Paused
-                    {
-                        v.status = RunStatus::Active;
+                    // Com tarefas ou entrega incertas, as escolhas do painel de reconciliação
+                    // decidem; sem elas a retomada é direta.
+                    let paused = self
+                        .orch
+                        .live
+                        .get(&run_id)
+                        .is_some_and(|r| r.driver.orchestrator().paused());
+                    if paused {
+                        self.confirm_recovery_resume(&run_id);
                     }
                 }
                 UiCommand::CancelRun { run_id } => {

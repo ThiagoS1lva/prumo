@@ -221,11 +221,13 @@ fn reconciliacao_confere_revisao_conta_e_historico() {
     // Outra pasta bloqueia.
     assert!(scope.verify(&factory, &other).is_err());
 
-    // Revisão alterada bloqueia.
+    // HEAD que andou não bloqueia a reabertura; só vira aviso.
+    assert!(!scope.revision_changed(&dir));
     std::fs::write(dir.join("a.txt"), "v2").unwrap();
     git(&["add", "a.txt"]);
     git(&["commit", "-q", "-m", "segundo"]);
-    assert!(scope.verify(&factory, &dir).is_err());
+    assert!(scope.verify(&factory, &dir).is_ok());
+    assert!(scope.revision_changed(&dir));
 
     // Histórico: reconcilia ID trocado (ACP) e rejeita sessão de outra pasta.
     let mut journal = super::journal::Journal::default();
@@ -233,7 +235,7 @@ fn reconciliacao_confere_revisao_conta_e_historico() {
     journal.push(
         super::clock::Tick(1),
         Entry::Bound {
-            session: super::domain::SessionKey(0),
+            session: super::state::RunState::ROOT,
             provider: Provider::Claude,
             id: "provisorio".into(),
             account: None,
@@ -242,7 +244,7 @@ fn reconciliacao_confere_revisao_conta_e_historico() {
     journal.push(
         super::clock::Tick(2),
         Entry::Bound {
-            session: super::domain::SessionKey(0),
+            session: super::state::RunState::ROOT,
             provider: Provider::Claude,
             id: "real-acp".into(),
             account: None,
