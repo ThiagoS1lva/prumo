@@ -19,6 +19,7 @@ use super::tasks::{BackgroundTask, TaskKind, TaskStatus};
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
 
+pub use helpers::REVIEW_MODE;
 use helpers::{SandboxPolicy, action_request, approval_key, permission_policy, user_inputs};
 
 struct ConnectionResult {

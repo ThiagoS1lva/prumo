@@ -61,7 +61,7 @@ pub(crate) struct FakeBackend {
     items: Vec<Item>,
     sent: Vec<String>,
     answered: Vec<(String, String)>,
-    events: VecDeque<BackendEvent>,
+    pub(crate) events: VecDeque<BackendEvent>,
 }
 
 impl FakeBackend {

@@ -1,6 +1,7 @@
 //! Uma sessão nova por parecer, sem histórico nem ponte de delegação.
 use super::delivery_jobs::{DeliveryJob, JobOutcome};
 use crate::app::PrumoApp;
+use crate::chat::backend::Answer;
 use crate::chat::session::{Notice, Outgoing};
 use crate::orchestration::{
     domain::SessionKey,
@@ -11,6 +12,9 @@ use crate::orchestration::{
 use anyhow::{Result, bail, ensure};
 use eframe::egui;
 use std::time::{Duration, Instant};
+
+/// Pedidos recusados antes de desistir: a revisora que só pede permissão não chega a um parecer.
+const MAX_DENIED: usize = 8;
 
 #[derive(serde::Deserialize)]
 struct Report {
@@ -88,6 +92,10 @@ impl PrumoApp {
                     role.preferred_model.as_deref(),
                     role.preferred_effort.as_deref(),
                 )?;
+                if provider == crate::model::Provider::Codex {
+                    // Sandbox só leitura: lê e roda os testes sem pedir permissão.
+                    chat.set_mode(crate::chat::codex::REVIEW_MODE);
+                }
                 let result = review_turn(
                     &mut chat,
                     &context,
@@ -139,11 +147,23 @@ Responda apenas em JSON com os campos {{"candidate_hash":"{hash}","accepted":boo
         ctx,
     );
     let start = Instant::now();
+    let mut denied = 0;
     while chat.running && start.elapsed() < Duration::from_secs(600) {
         for notice in chat.poll(ctx) {
             match notice {
+                // Nada é autorizado: a revisora segue sem a ferramenta e relata o que faltou.
                 Notice::NeedsApproval(_) => {
-                    bail!("A revisão solicitou permissão e foi interrompida sem autorização.")
+                    while !chat.approvals.is_empty() {
+                        chat.approvals[0].reason = "A revisão independente não aceita aprovações; \
+                             siga sem esta ação e registre na evidência o que não pôde verificar."
+                            .into();
+                        chat.answer(0, Answer::Deny, ctx);
+                        denied += 1;
+                    }
+                    ensure!(
+                        denied <= MAX_DENIED,
+                        "A revisão insistiu em pedir permissão ({denied} pedidos recusados)."
+                    );
                 }
                 Notice::TurnDone { failed: false } => {
                     return verdict(&final_text(chat.items()), key, hash, criterion);
@@ -209,4 +229,51 @@ fn turno_independente_usa_a_candidata_e_nao_reutiliza_o_chat() {
     let review = run().unwrap();
     assert!(!review.criteria[0].1);
     assert!(run().is_err());
+}
+
+#[test]
+fn pedido_de_permissao_e_recusado_sem_interromper_a_revisao() {
+    use crate::chat::backend::{Approval, BackendEvent};
+    use crate::chat::session::{ChatSession, FakeBackend};
+    let mut fake = FakeBackend::new();
+    fake.events
+        .push_back(BackendEvent::Approval(Approval::permission(
+            "1".into(),
+            "Rodou".into(),
+            "python teste.py".into(),
+            None,
+            false,
+            true,
+        )));
+    fake.reply = Some(
+        r#"{"candidate_hash":"abc","accepted":true,"tests_passed":false,"evidence":"li o diff; teste recusado"}"#
+            .into(),
+    );
+    let candidate = CandidateBuild {
+        content_hash: "abc".into(),
+        base_rev: "base".into(),
+        worktree: "worktree".into(),
+        touched_files: vec!["arquivo".into()],
+    };
+    let mut chat = ChatSession::new(
+        "nova".into(),
+        candidate.worktree.clone(),
+        true,
+        Box::new(fake),
+        None,
+        None,
+        "default".into(),
+    );
+    let ctx = egui::Context::default();
+    let review = review_turn(
+        &mut chat,
+        &ctx,
+        &candidate,
+        SessionKey(7),
+        "testes".into(),
+        String::new(),
+    )
+    .unwrap();
+    assert!(!review.tests_passed);
+    assert!(chat.approvals.is_empty());
 }

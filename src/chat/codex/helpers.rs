@@ -72,11 +72,16 @@ impl SandboxPolicy {
     }
 }
 
+/// Modo interno (fora do seletor) da sessão revisora da orquestração.
+pub const REVIEW_MODE: &str = "orchestrationReview";
+
 pub(super) fn permission_policy(mode: &str) -> (&'static str, SandboxPolicy) {
     match mode {
         "default" => ("untrusted", SandboxPolicy::WorkspaceWrite),
         "acceptEdits" => ("on-request", SandboxPolicy::WorkspaceWrite),
         "bypassPermissions" => ("never", SandboxPolicy::DangerFullAccess),
+        // Sessão revisora da orquestração: roda comandos e testes sem pedir, sem poder gravar.
+        REVIEW_MODE => ("never", SandboxPolicy::ReadOnly),
         _ => ("on-request", SandboxPolicy::ReadOnly),
     }
 }
@@ -93,6 +98,7 @@ mod tests {
     fn modos_do_prumo_mapeiam_para_politica_e_sandbox_codex() {
         for (mode, approval, thread_mode, turn_type) in [
             ("plan", "on-request", "read-only", "readOnly"),
+            (super::REVIEW_MODE, "never", "read-only", "readOnly"),
             ("default", "untrusted", "workspace-write", "workspaceWrite"),
             (
                 "acceptEdits",
