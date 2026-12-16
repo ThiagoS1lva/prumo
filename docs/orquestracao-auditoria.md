@@ -229,6 +229,7 @@ Antes de corrigir cada bloco, criar o teste automatizado que reproduz o defeito 
 
 - **Editor validado no app (15/12/2026):** build de debug isolado com `PRUMO_DEV_DIR`. `+ Nova equipe` abre preenchida, a recusa aparece em vermelho, o papel digitado sem `+` entra ao salvar e o `teams.json` grava o arquétipo.
 - **Fatia 2 — concluída (15/12/2026):** `9ae4b1e` (limpeza só lista bancos de execuções fechadas e worktrees/candidatas órfãs, `workspace::remove_worktree`, falha ao criar worktree de tarefa não cai mais na pasta do projeto) e `02c2eb1` (commit exige candidata + revisão válida e recusa checkout principal, aprovação guardada para push/PR, reset ao remontar, `parse_ci_runs` sem falso-verde, `gh pr edit` em PR existente, `RemoteError::Ambiguous` em erro de rede, `collect_changeset` contra a revisão base). Ficaram de fora do C2.6: `allowed_prefixes`/`PathReservations` (sem reserva de caminhos por tarefa ainda) e o veredito de revisão amarrado a uma sessão revisora real (`reviewer: SessionKey(u64::MAX)` continua manual) — entram na Fatia 6.
+- **Fatia 3 — concluída (15/12/2026):** `b06ab34` (C4: entrega à raiz externa só confirmada no diário quando a conversa visível começa o turno; envio recusado volta à fila com espera; `shutdown`/`cancel_task`/`open_children` com `slots` vazio), `616b0ed` (C5: `Driver::pause` fecha só as filhas e mantém o `.sqlite`; `resume` vale para execução em memória; `reopen_external` sem raiz escondida, ligada à conversa do diário ou à selecionada do mesmo projeto, recusando conversa com execução ativa; `FrozenTeam` e `BaseSnapshot` nos metadados; `RunState::ROOT` no resumo; `Scope` tolera executor deslogado e HEAD movido, que vira aviso), `acef96d` (C8/A5.6: apagar ou recarregar a raiz pausa ou cancela a execução e limpa o estado da conversa; `running_chats` conta execuções com filhas abertas) e `6a17f74` (A4.1–A4.3: corpo lido só depois de origem, `Host`, caminho e credencial, teto de 4 MiB, 16 conexões, `Origin: null` recusado, chamada vencida abandonada atomicamente). Descoberta real (Codex e OpenCode) conecta na ponte endurecida. Ficou para a Fatia 4: o A4.4 (ferramentas por sessão), junto com o M1, que mexe na mesma delegação recursiva.
 
 ### Ordem recomendada (começar por 1 caso representativo e expandir só depois de verde)
 
@@ -243,7 +244,7 @@ Antes de corrigir cada bloco, criar o teste automatizado que reproduz o defeito 
 
 ## 7. Notas rápidas de armadilhas já conhecidas
 
-- `src/app/mod.rs` tem **799 linhas** — extraia para `src/app/orchestration/*.rs` ou `src/app/actions.rs` em vez de crescer `mod.rs`.
+- `src/app/mod.rs` tem **800 linhas** (no limite) — extraia para `src/app/orchestration/*.rs` ou `src/app/actions.rs` em vez de crescer `mod.rs`.
 - `ChatSession` expõe `uses_working_directory()` (não `is_alive()`, que fica em `ChatBackend`).
 - `Orchestrator` inicia raiz em `SessionKey(1)` (`RunState::ROOT`), enquanto `Scheduler::new` inicia em `SessionKey(0)` — se unificar (Escopo 3), alinhe ambos para `SessionKey(1)` de uma vez.
 - No PowerShell 5.1 deste ambiente, não use `&&` nem `||` (use `;` e cheque `$LASTEXITCODE`) e reconverta `.rs`/`.md` alterados para CRLF após `cargo fmt`.
