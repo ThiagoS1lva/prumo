@@ -14,8 +14,17 @@ pub const RAIL_WIDTH: f32 = 48.0;
 const BUTTON: f32 = 34.0;
 /// Botões da barra do painel lateral (mais baixa que a faixa de projetos).
 const TOOLBAR_BUTTON: f32 = 28.0;
-/// Largura da barra com os quatro botões (e o espaço de 2 px entre eles).
-pub(crate) const TOOLBAR_WIDTH: f32 = TOOLBAR_BUTTON * 4.0 + 6.0;
+/// Largura da barra com `buttons` botões (e o espaço de 2 px entre eles): quatro fixos e o
+/// da Orquestração quando o modo está ligado.
+pub(crate) fn toolbar_width(buttons: usize) -> f32 {
+    let n = buttons as f32;
+    TOOLBAR_BUTTON * n + 2.0 * (n - 1.0).max(0.0)
+}
+
+/// Botões da barra no estado atual.
+pub(crate) fn toolbar_buttons(orchestration_enabled: bool) -> usize {
+    if orchestration_enabled { 5 } else { 4 }
+}
 
 /// Marcador no canto de um botão da faixa.
 enum Badge {
@@ -112,6 +121,15 @@ impl PrumoApp {
     /// Botões do painel lateral. `compact` encolhe a barra quando ela divide a coluna com as
     /// conversas (sem painel lateral aberto).
     pub(crate) fn side_pane_toolbar(&mut self, ui: &mut Ui, inset: f32, compact: bool) {
+        // Uma vez por quadro: ao fechar o painel com uma conversa aberta, a barra passa para o
+        // cabeçalho da conversa no mesmo quadro, e os botões de lá têm o mesmo id. O clique
+        // chegaria às duas cópias e o painel reabriria.
+        let pass = ui.ctx().cumulative_pass_nr();
+        let drawn_id = egui::Id::unique("side_pane_toolbar_pass");
+        if ui.ctx().data(|d| d.get_temp::<u64>(drawn_id)) == Some(pass) {
+            return;
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(drawn_id, pass));
         let lang = self.config.language;
         let before = self.side_pane;
         // Mesmo tamanho aberto ou fechado: os botões não saem do lugar ao alternar o painel.
@@ -128,6 +146,19 @@ impl PrumoApp {
             let files_shown = self.side_pane == Some(SidePane::Files)
                 && self.changes.open
                 && !(self.md_viewer.open && self.changes.show_markdown);
+            if self.config.orchestration_enabled
+                && pane_button(
+                    ui,
+                    size,
+                    SolarIcon::Orchestration,
+                    self.side_pane == Some(SidePane::Orchestration),
+                    crate::i18n::orchestration::title(lang),
+                    Badge::None,
+                )
+                .clicked()
+            {
+                self.side_pane = side_pane::toggle(self.side_pane, SidePane::Orchestration);
+            }
             if pane_button(
                 ui,
                 size,

@@ -116,6 +116,28 @@ pub struct SessionConfig {
     /// Conta isolada do Antigravity (`None` = conta padrão).
     pub agy_account: Option<String>,
     pub skill: Option<super::codex_protocol::SkillInvocation>,
+    /// Servidores MCP só desta sessão (ponte da orquestração). Hoje só o Claude os usa.
+    pub private_mcp: Vec<PrivateMcp>,
+}
+
+/// Servidor MCP HTTP local que entra só na configuração de uma sessão, com as próprias
+/// ferramentas liberadas sem pedido de aprovação. Os cabeçalhos levam a credencial da sessão.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrivateMcp {
+    pub name: String,
+    pub url: String,
+    pub headers: std::collections::BTreeMap<String, String>,
+    /// Ferramentas liberadas, sem o prefixo `mcp__<nome>__`.
+    pub tools: Vec<String>,
+}
+
+impl PrivateMcp {
+    /// Nomes no formato do `--allowedTools` do Claude.
+    pub fn allowed_tools(&self) -> impl Iterator<Item = String> + '_ {
+        self.tools
+            .iter()
+            .map(|tool| format!("mcp__{}__{tool}", self.name))
+    }
 }
 
 /// Detalhamento do uso de contexto devolvido por `get_context_usage` (Claude Code).
@@ -148,6 +170,8 @@ pub enum BackendEvent {
     Approval(Approval),
     /// Tokens usados e tamanho da janela de contexto.
     Context(u64, u64),
+    /// Total acumulado de tokens da conversa (Codex `thread/tokenUsage/updated`).
+    ThreadTokens(u64),
     /// Estado do cache de prompt (Claude: 5 min ou 1 h).
     CacheState(super::cache_ttl::CacheState),
     /// Título atualizado pelo provider (ex.: `session_info_update` do ACP).

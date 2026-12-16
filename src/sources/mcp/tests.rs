@@ -621,6 +621,22 @@ fn gera_configs_por_projeto_claude_e_acp() {
     assert_eq!(acp_list[0]["name"], "supa-app");
     assert_eq!(acp_list[0]["env"][0]["name"], "TOKEN");
     assert_eq!(acp_list[0]["env"][0]["value"], "abc");
+
+    // Sessão com servidor privado: entra junto dos do Claude e vence um nome repetido.
+    let headers = BTreeMap::from([("Authorization".to_string(), "Bearer t".to_string())]);
+    let private = vec![(
+        "supa".to_string(),
+        McpTransport::Http {
+            url: "http://127.0.0.1:1/mcp".into(),
+            headers,
+        },
+    )];
+    let session = super::cli::claude_session_config(&servers, &[], &private);
+    let map = session["mcpServers"].as_object().unwrap();
+    assert_eq!(map.len(), 2);
+    assert_eq!(map["supa"]["type"], "http");
+    assert_eq!(map["supa"]["headers"]["Authorization"], "Bearer t");
+    assert!(map.contains_key("outro"));
 }
 
 #[test]

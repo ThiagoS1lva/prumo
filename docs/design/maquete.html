@@ -1227,7 +1227,33 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
 </span><span class="badge"></span></button>
         <button class="iconbtn" data-side-tab="changes" title="Alterações (Ctrl+Shift+G)"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 10v5M9.5 12.5h5"/><path d="M9.5 17.5h5"/></g></svg>
 </span><span class="count">5</span></button>
+        <button class="iconbtn" data-side-tab="orch" title="Orquestração · Equipe Desenvolvimento"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><circle cx="12" cy="5" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M12 7.5V12m0 0-5 3.5m5-3.5 5 3.5"/></g></svg></span></button>
       </nav>
+      <!-- Orquestração -->
+      <div class="pane hide" data-pane="orch" style="display:flex;flex-direction:column;height:100%">
+        <div class="side-head">
+          <div class="tabs"><button class="tab on">Orquestração</button></div>
+          <span class="sp"></span>
+          <span class="pill amber">Desenvolvimento</span>
+        </div>
+        <div class="side-body scroll" style="display:flex;flex-direction:column;gap:10px;padding:12px">
+          <div class="muted" style="font-size:12px">Worktrees · escrita 2/3 · leitura 1/1</div>
+          <div class="seg" style="flex-wrap:wrap"><button class="on">Árvore</button><button>Quadro</button><button>Aprovações (1)</button><button>Equipes</button><button>Memória</button><button>Entrega</button></div>
+          <div class="ucard">
+            <div class="h" style="flex-wrap:wrap"><span class="dot green"></span><strong>t1 · Implementação</strong><span class="pill" style="white-space:nowrap">Codex</span><span class="sp"></span><span class="muted">concluída</span></div>
+            <div class="muted" style="font-size:12px">Emissão de eventos em src/events/ · 2 arquivos · testes passaram</div>
+          </div>
+          <div class="ucard" style="border-color:#F59E0B">
+            <div class="h" style="flex-wrap:wrap"><span class="dot amber"></span><strong>t2 · Interface</strong><span class="pill" style="white-space:nowrap">Antigravity</span><span class="sp"></span><span class="muted">aguardando aprovação</span></div>
+            <div class="muted" style="font-size:12px">Preferências em src/ui/prefs/ · depende de t1</div>
+            <div style="display:flex;gap:6px;margin-top:8px"><button class="btn primary sm">Abrir aprovação</button><button class="btn ghost sm">Pausar</button><button class="btn danger-ghost sm">Cancelar</button></div>
+          </div>
+          <div class="ucard">
+            <div class="h" style="flex-wrap:wrap"><span class="dot gray"></span><strong>t3 · Revisão</strong><span class="pill" style="white-space:nowrap">Claude · nova</span><span class="sp"></span><span class="muted">bloqueada por t1, t2</span></div>
+            <div class="muted" style="font-size:12px">Validar candidata combinada e critérios de aceite</div>
+          </div>
+        </div>
+      </div>
       <div class="pane terminal hide" data-pane="terminal">
         <div class="terminal-header"><span>PowerShell <span class="muted">prumo</span></span><button class="btn ghost" id="terminalAction">Encerrar terminal</button></div>
         <pre><strong>PS C:\projetos\prumo&gt;</strong> git status --short

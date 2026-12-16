@@ -1,6 +1,8 @@
 //! Backend de chat Codex: um app-server exclusivo por conversa.
 
+mod command_display;
 mod helpers;
+pub(crate) mod private_mcp;
 mod requests;
 
 use std::collections::HashMap;
@@ -18,6 +20,7 @@ use super::tasks::{BackgroundTask, TaskKind, TaskStatus};
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
 
+pub use helpers::REVIEW_MODE;
 use helpers::{SandboxPolicy, action_request, approval_key, permission_policy, user_inputs};
 
 struct ConnectionResult {
@@ -112,10 +115,13 @@ impl CodexBackend {
             return Ok(());
         }
         // Hub de MCPs ligado: os MCPs stdio viram a ponte para a instância do projeto.
-        let (overrides, leases) = crate::mcp_hub::codex_overrides(&cfg.cwd);
-        let mut rpc = crate::sources::codex_rpc::CodexRpc::spawn_with_overrides(
+        let (mut overrides, leases) = crate::mcp_hub::codex_overrides(&cfg.cwd);
+        let (private, env) = private_mcp::overrides(&cfg.private_mcp)?;
+        overrides.extend(private);
+        let mut rpc = crate::sources::codex_rpc::CodexRpc::spawn_with(
             self.binary.as_deref(),
             &overrides,
+            &env,
             &cfg.cwd,
             ctx,
         )?;
@@ -588,6 +594,9 @@ impl ChatBackend for CodexBackend {
                     if let Some((used, window)) = super::codex_protocol::parse_context_usage(params)
                     {
                         out.push(BackendEvent::Context(used, window));
+                    }
+                    if let Some(total) = super::codex_protocol::parse_thread_tokens(params) {
+                        out.push(BackendEvent::ThreadTokens(total));
                     }
                 }
                 "account/rateLimits/updated" => {

@@ -58,6 +58,9 @@ impl Quote {
 #[derive(Debug, Clone, Default)]
 pub struct Outgoing {
     pub text: String,
+    /// Texto alternativo exibido no balão do usuário (quando `text` carrega instruções internas
+    /// da orquestração que não devem poluir a transcrição).
+    pub display_text: Option<String>,
     pub images: Vec<Attachment>,
     pub skill: Option<SkillInvocation>,
 }
@@ -106,6 +109,8 @@ pub struct ChatSession {
     pub title: Option<String>,
     /// Tokens usados e janela de contexto.
     pub context: Option<(u64, u64)>,
+    /// Total de tokens da conversa informado pelo provider (só o Codex informa).
+    pub thread_tokens: Option<u64>,
     pub context_breakdown: Option<ContextBreakdown>,
     /// Estado do cache de prompt (Claude).
     pub cache: Option<super::cache_ttl::CacheState>,
@@ -133,6 +138,8 @@ pub struct ChatSession {
     pub mcp_needs_auth: Vec<String>,
     /// Tarefas e subagentes em background desta sessão.
     pub tasks: TaskTracker,
+    /// Servidores MCP só desta sessão (ponte da orquestração); valem ao abrir o processo.
+    pub private_mcp: Vec<super::backend::PrivateMcp>,
 }
 
 /// Depois do último evento, escritas no disco ainda são do próprio chat por este tempo.
@@ -169,6 +176,7 @@ impl ChatSession {
             active_model: None,
             title: None,
             context: None,
+            thread_tokens: None,
             context_breakdown: None,
             cache: None,
             cache_warn_dismissed: false,
@@ -185,6 +193,7 @@ impl ChatSession {
             mcp_enabled: Vec::new(),
             mcp_needs_auth: Vec::new(),
             tasks: TaskTracker::default(),
+            private_mcp: Vec::new(),
         }
     }
 
@@ -316,6 +325,10 @@ impl ChatSession {
     pub fn send(&mut self, msg: Outgoing, ctx: &egui::Context) {
         let msg = Outgoing {
             text: msg.text.trim().to_string(),
+            display_text: msg
+                .display_text
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
             images: msg.images,
             skill: msg.skill,
         };
@@ -341,6 +354,7 @@ impl ChatSession {
             mcp_enabled: self.mcp_enabled.clone(),
             agy_account: self.agy_account.clone(),
             skill: None,
+            private_mcp: self.private_mcp.clone(),
         }
     }
 
@@ -390,7 +404,8 @@ impl ChatSession {
     fn accept_send(&mut self, msg: Outgoing) {
         // Daqui em diante a sessão já existe: reabrir retoma a conversa.
         self.is_new = false;
-        self.backend.push_user_message(msg.text, msg.images);
+        let visible = msg.display_text.unwrap_or(msg.text);
+        self.backend.push_user_message(visible, msg.images);
         self.running = true;
         self.last_activity = Instant::now();
     }
@@ -457,6 +472,7 @@ impl ChatSession {
             self.send(
                 Outgoing {
                     text,
+                    display_text: None,
                     images: Vec::new(),
                     skill: None,
                 },
@@ -571,6 +587,7 @@ impl ChatSession {
                 self.approvals.push(approval);
             }
             BackendEvent::Context(used, max) => self.context = Some((used, max)),
+            BackendEvent::ThreadTokens(total) => self.thread_tokens = Some(total),
             BackendEvent::CacheState(state) => {
                 self.cache = Some(state);
                 self.cache_warn_dismissed = false;
@@ -644,3 +661,5 @@ impl ChatSession {
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::FakeBackend;

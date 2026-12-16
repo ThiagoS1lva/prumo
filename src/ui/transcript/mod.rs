@@ -78,6 +78,10 @@ impl PrumoApp {
                             self.config.language,
                         );
                     }
+                    // Sem compositor não há como armar nem iniciar: a faixa só confundiria.
+                    if !read_only && self.worktree_available(id) {
+                        self.orchestration_strip(ui, id);
+                    }
                     if read_only {
                         ui.weak(chat_i18n::opencode_read_only(self.config.language));
                     } else if self.worktree_available(id) {
@@ -368,7 +372,7 @@ impl PrumoApp {
             .unwrap_or_default();
         let title = thread
             .map(|t| t.title.clone())
-            .or_else(|| self.chats.get(id).and_then(|c| c.title.clone()))
+            .or_else(|| self.live_chat_title(id))
             .unwrap_or_else(|| lang.t("Nova conversa", "New conversation").to_string());
         let key = format!("{}:{id}", provider.slug());
         let pinned = self.config.pinned.contains(&key);
@@ -384,7 +388,9 @@ impl PrumoApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if toolbar {
                     ui.add_space(6.0);
-                    let size = egui::vec2(crate::ui::rail::TOOLBAR_WIDTH, 28.0);
+                    let buttons =
+                        crate::ui::rail::toolbar_buttons(self.config.orchestration_enabled);
+                    let size = egui::vec2(crate::ui::rail::toolbar_width(buttons), 28.0);
                     let layout = egui::Layout::right_to_left(egui::Align::Center);
                     ui.allocate_ui_with_layout(size, layout, |ui| {
                         self.side_pane_toolbar(ui, 0.0, true);

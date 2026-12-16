@@ -11,6 +11,7 @@ pub enum SidePane {
     Github,
     Usage,
     Terminal,
+    Orchestration,
 }
 
 /// Alternar um painel pelo cabeçalho: o mesmo recolhe, outro troca.

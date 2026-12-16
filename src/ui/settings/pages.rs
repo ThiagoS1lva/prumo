@@ -121,6 +121,76 @@ impl PrumoApp {
                     }
                 },
             );
+            divider(ui);
+            let mut orch_on = self.config.orchestration_enabled;
+            row(
+                ui,
+                lang.t("Modo Orquestração", "Orchestration mode"),
+                Some(lang.t(
+                    "Ativa o painel e a faixa de orquestração multiagente (experimental).",
+                    "Enables the multi-agent orchestration panel and strip (experimental).",
+                )),
+                |ui| {
+                    style::toggle(ui, &mut orch_on);
+                },
+            );
+            let mut options = self.config.worktree_pool;
+            if orch_on {
+                divider(ui);
+                row(
+                    ui,
+                    lang.t("Worktrees de escrita", "Writer worktrees"),
+                    Some(lang.t(
+                        "Limite por nova execução. Os leitores se alternam em uma worktree separada.",
+                        "Limit for each new run. Readers take turns in a separate worktree.",
+                    )),
+                    |ui| {
+                        ui.add(egui::DragValue::new(&mut options.writers).range(1..=16));
+                    },
+                );
+                row(
+                    ui,
+                    lang.t("Limpeza automática", "Automatic cleanup"),
+                    Some(lang.t(
+                        "Libera worktrees limpas após 30 s sem uso e remove candidatas substituídas sem edições extras.",
+                        "Release clean worktrees after 30 idle seconds and remove superseded candidates without extra edits.",
+                    )),
+                    |ui| {
+                        style::toggle(ui, &mut options.cleanup);
+                    },
+                );
+                if options.cleanup {
+                    row(
+                        ui,
+                        lang.t("Candidatas anteriores", "Previous candidates"),
+                        Some(lang.t(
+                            "Quantas manter além da candidata atual.",
+                            "How many to keep besides the current candidate.",
+                        )),
+                        |ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut options.retain_candidates).range(0..=20),
+                            );
+                        },
+                    );
+                }
+                row(
+                    ui,
+                    lang.t("Preservar falhas", "Keep failed attempts"),
+                    Some(lang.t(
+                        "Guarda também tentativas sem alterações. Mudanças são sempre preservadas.",
+                        "Keep attempts even without edits. Changes are always preserved.",
+                    )),
+                    |ui| {
+                        style::toggle(ui, &mut options.keep_failed);
+                    },
+                );
+            }
+            if options != self.config.worktree_pool || orch_on != self.config.orchestration_enabled
+            {
+                self.actions
+                    .push(Action::SetOrchestration(orch_on, options));
+            }
         });
         ui.add_space(16.0);
         self.deleted_conversations_group(ui);

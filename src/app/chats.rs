@@ -14,6 +14,13 @@ use crate::projects;
 
 use super::PrumoApp;
 
+/// Histórico, estado do cache e contexto com que um chat nasce.
+pub(super) type ChatSeed = (
+    Vec<crate::sources::claude_transcript::Item>,
+    Option<crate::chat::cache_ttl::CacheState>,
+    Option<(u64, u64)>,
+);
+
 impl PrumoApp {
     pub(super) fn send_chat(&mut self, id: &str, ctx: &egui::Context) {
         if !self.worktree_available(id) {
@@ -70,6 +77,23 @@ impl PrumoApp {
             return;
         }
 
+        // Conversa armada: o compositor é a única entrada e o envio inicia a orquestração
+        // com o texto como objetivo (não sai como turno comum).
+        if let Some(team_id) = self.orch.armed.get(id).cloned()
+            && !trimmed.is_empty()
+        {
+            let objective = trimmed.to_string();
+            self.start_orchestration_run(id, &team_id, &objective, ctx);
+            if !self.orch.errors.contains_key(id) {
+                match self.chats.get_mut(id) {
+                    Some(c) => c.draft.clear(),
+                    None => self.workspace.idle_mut(id).draft.clear(),
+                }
+            }
+            return;
+        }
+
+        let mut sent_for_orch: Option<(String, bool)> = None;
         self.ensure_chat(id);
         if let Some(chat) = self.chats.get_mut(id) {
             if chat.provider == Provider::Codex {
@@ -141,14 +165,21 @@ impl PrumoApp {
                 .take()
                 .filter(|skill| skill.matches_draft(&draft));
             let text = attachment::with_files(Quote::compose(&quotes, &draft), &files);
+            let queued_before = chat.queue.len();
+            let orch_text = text.clone();
             chat.send(
                 Outgoing {
                     text,
+                    display_text: None,
                     images,
                     skill,
                 },
                 ctx,
             );
+            sent_for_orch = Some((orch_text, chat.queue.len() > queued_before));
+        }
+        if let Some((sent_text, queued)) = sent_for_orch {
+            self.notify_orchestration_root_user_message(id, &sent_text, queued);
         }
     }
 
@@ -310,6 +341,11 @@ impl PrumoApp {
     }
 
     pub(super) fn ensure_chat(&mut self, id: &str) {
+        self.ensure_chat_seeded(id, None);
+    }
+
+    /// Como `ensure_chat`, com o histórico vindo de `seed` em vez do painel em foco.
+    pub(super) fn ensure_chat_seeded(&mut self, id: &str, seed: Option<ChatSeed>) {
         if !self.chats.contains_key(id) {
             let Some(thread) = self.threads.iter().find(|t| t.id == id).cloned() else {
                 return;
@@ -318,22 +354,23 @@ impl PrumoApp {
                 .binding(id)
                 .map(|binding| binding.path.clone())
                 .unwrap_or_else(|| thread.cwd.clone());
-            let (history, transcript_cache, transcript_context) = self
-                .workspace
-                .focused()
-                .transcript
-                .as_ref()
-                .filter(|t| t.id == id)
-                .map(|t| {
-                    let items = t
-                        .items
-                        .as_ref()
-                        .and_then(|r| r.as_ref().ok())
-                        .map(|items| items.as_ref().clone())
-                        .unwrap_or_default();
-                    (items, t.cache, t.context)
-                })
-                .unwrap_or_default();
+            let (history, transcript_cache, transcript_context) = seed.unwrap_or_else(|| {
+                self.workspace
+                    .focused()
+                    .transcript
+                    .as_ref()
+                    .filter(|t| t.id == id)
+                    .map(|t| {
+                        let items = t
+                            .items
+                            .as_ref()
+                            .and_then(|r| r.as_ref().ok())
+                            .map(|items| items.as_ref().clone())
+                            .unwrap_or_default();
+                        (items, t.cache, t.context)
+                    })
+                    .unwrap_or_default()
+            });
             let mut session = match thread.provider {
                 Provider::Claude => ChatSession::new_claude(
                     id.to_string(),

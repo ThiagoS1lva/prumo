@@ -149,11 +149,29 @@ pub fn session_mcp_dir() -> PathBuf {
     dir
 }
 
-/// Grava o arquivo temporário `--mcp-config` para uma sessão do Claude.
+/// Conteúdo do `--mcp-config` de uma sessão: os servidores do Claude menos os desligados no
+/// projeto, mais os privados da sessão (que vencem um nome repetido).
+pub fn claude_session_config(
+    servers: &[McpServer],
+    disabled: &[String],
+    private: &[(String, McpTransport)],
+) -> Value {
+    let mut val = build_claude_strict_config(servers, disabled);
+    if let Some(map) = val["mcpServers"].as_object_mut() {
+        for (name, transport) in private {
+            map.insert(name.clone(), transport.to_claude_json());
+        }
+    }
+    val
+}
+
+/// Grava o arquivo temporário `--mcp-config` para uma sessão do Claude. `private` são servidores
+/// só desta sessão (a ponte da orquestração), acrescentados por último.
 pub fn write_claude_session_mcp_config(
     session_id: &str,
     servers: &[McpServer],
     disabled: &[String],
+    private: &[(String, McpTransport)],
 ) -> anyhow::Result<PathBuf> {
     let safe_id: String = session_id
         .chars()
@@ -166,7 +184,7 @@ pub fn write_claude_session_mcp_config(
         })
         .collect();
     let path = session_mcp_dir().join(format!("claude-{safe_id}.json"));
-    let val = build_claude_strict_config(servers, disabled);
+    let val = claude_session_config(servers, disabled, private);
     std::fs::write(&path, serde_json::to_vec_pretty(&val)?)
         .with_context(|| format!("gravar {}", path.display()))?;
     Ok(path)

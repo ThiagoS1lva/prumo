@@ -167,6 +167,7 @@ impl PrumoApp {
                                 self.config.deleted.push(k.clone());
                             }
                             if let Some((_, id)) = k.split_once(':') {
+                                self.end_orchestration_for_chat(id);
                                 self.chats.remove(id);
                             }
                         }
@@ -243,6 +244,14 @@ impl PrumoApp {
                         self.config.github_enabled,
                         self.config.github_refresh_minutes,
                     );
+                    self.save_config();
+                }
+                Action::SetOrchestration(enabled, options) => {
+                    self.config.orchestration_enabled = enabled;
+                    self.config.worktree_pool = options;
+                    if !self.config.orchestration_enabled {
+                        self.disable_orchestration_safely();
+                    }
                     self.save_config();
                 }
                 Action::SetGithubRefreshMinutes(m) => {
@@ -570,7 +579,9 @@ impl PrumoApp {
                 }
                 Action::CancelClose => self.confirm_close = false,
                 Action::ReloadChat(id) => {
-                    // Derrubar a sessão encerra o processo; a transcrição relê o arquivo.
+                    // Derrubar a sessão encerra o processo; a transcrição relê o arquivo. Uma
+                    // execução com raiz nesta conversa perderia a ponte: é pausada antes.
+                    self.end_orchestration_for_chat(&id);
                     self.chats.remove(&id);
                     self.workspace.focused_mut().transcript = None;
                 }

@@ -141,6 +141,13 @@ impl PrumoApp {
         let archived: HashSet<String> = self.config.archived.iter().cloned().collect();
         let manual_order = self.config.manual_project_order;
         let now = chrono::Utc::now();
+        let deleted: HashSet<String> = self.config.deleted.iter().cloned().collect();
+        let hidden_roots: HashSet<String> = deleted.union(&archived).cloned().collect();
+        let existing_roots = super::orchestration_group::existing_root_ids(
+            &self.threads,
+            &self.chats,
+            &hidden_roots,
+        );
         ui.spacing_mut().item_spacing.y = 4.0;
 
         for view in &self.views {
@@ -241,6 +248,15 @@ impl PrumoApp {
                         .pinned
                         .iter()
                         .chain(&listing.normal)
+                        // Subagentes ficam agrupados sob o pai na sidebar aberta; aqui somem.
+                        .filter(|t| {
+                            !super::orchestration_group::is_hidden_subagent(
+                                &self.orch.links,
+                                t,
+                                false,
+                                &existing_roots,
+                            )
+                        })
                         .take(THREADS_PER_PROJECT)
                         .collect();
                     if threads.is_empty() {

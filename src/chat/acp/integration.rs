@@ -205,6 +205,7 @@ fn cfg(new: bool) -> SessionConfig {
         mcp_enabled: vec!["nao-injetar".into()],
         agy_account: Some("nao-usar".into()),
         skill: None,
+        private_mcp: vec![],
     }
 }
 
@@ -529,6 +530,7 @@ fn opencode_chat_completo_novo_e_reaberto() {
         chat.send(
             Outgoing {
                 text: "pergunta".into(),
+                display_text: None,
                 images: vec![],
                 skill: None,
             },

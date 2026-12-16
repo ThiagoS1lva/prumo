@@ -2880,6 +2880,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "similar",
  "tauri-winrt-notification",
  "toml",

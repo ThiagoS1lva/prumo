@@ -73,6 +73,7 @@ impl PrumoApp {
                             }
                         }
                     }
+                    crate::orchestration::teams::clean_thread_titles(&mut self.threads);
                     crate::model::localize_untitled(&mut self.threads, self.config.language);
                     self.threads_loaded = true;
                     self.restore_panes();
@@ -427,6 +428,7 @@ impl PrumoApp {
         let mut agy_turns: Vec<Option<String>> = Vec::new();
         // O agente provavelmente mexeu nos arquivos: relê o Git das pastas destes chats.
         let mut git_turns: Vec<PathBuf> = Vec::new();
+        let mut orch_root_turns: Vec<(String, bool)> = Vec::new();
         let mut rekey: Vec<(String, String, Provider)> = Vec::new();
         for (id, chat) in &mut self.chats {
             // Visível: algum painel a mostra e a janela tem o foco.
@@ -440,8 +442,11 @@ impl PrumoApp {
                     toasts.push((title, chat.id.clone()));
                 }
                 match notice {
-                    Notice::TurnDone { .. } => {
+                    Notice::TurnDone { failed } => {
                         git_turns.push(chat.cwd.clone());
+                        if self.orch.live.contains_key(id) {
+                            orch_root_turns.push((chat.id.clone(), failed));
+                        }
                         if chat.provider == Provider::Antigravity {
                             agy_turns.push(chat.agy_account.clone());
                         }
@@ -479,8 +484,12 @@ impl PrumoApp {
             if let Some(chat) = self.chats.remove(&old_id) {
                 self.chats.insert(new_id.clone(), chat);
             }
+            self.rekey_orchestration(provider, &old_id, &new_id);
             self.workspace
                 .rename_conversation(&(provider, old_id), (provider, new_id));
+        }
+        for (chat_id, failed) in orch_root_turns {
+            self.on_orchestration_root_turn_done(&chat_id, failed);
         }
         if worktree_rekeyed {
             self.save_config();
@@ -503,7 +512,7 @@ impl PrumoApp {
                 .iter()
                 .find(|t| t.id == id)
                 .map(|t| t.title.clone())
-                .or_else(|| self.chats.get(&id).and_then(|c| c.title.clone()))
+                .or_else(|| self.live_chat_title(&id))
                 .unwrap_or_else(|| {
                     crate::i18n::common::new_conversation(self.config.language).into()
                 });

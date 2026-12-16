@@ -120,6 +120,8 @@ fn decision(answer: Answer) -> &'static str {
     }
 }
 
+use super::command_display::display_command;
+
 fn tool_approval(
     lang: Language,
     key: String,
@@ -153,6 +155,11 @@ fn tool_approval(
             str_of(params, "reason").to_owned(),
             None,
         )
+    };
+    let (summary, detail) = if method.contains("commandExecution") {
+        (display_command(&summary), display_command(&detail))
+    } else {
+        (summary, detail)
     };
     Approval::permission(key, summary, detail, diff, offers_session(params), false)
 }

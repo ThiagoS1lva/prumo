@@ -58,6 +58,15 @@ fn find<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
 
 /// Lê o corpo por `Content-Length` ou `Transfer-Encoding: chunked`.
 fn read_body(r: &mut impl BufRead, headers: &[(String, String)]) -> std::io::Result<Vec<u8>> {
+    read_body_max(r, headers, MAX_BODY)
+}
+
+/// Como `read_body`, com teto próprio (a ponte da orquestração aceita bem menos que o hub).
+pub(crate) fn read_body_max(
+    r: &mut impl BufRead,
+    headers: &[(String, String)],
+    max: usize,
+) -> std::io::Result<Vec<u8>> {
     let chunked = find(headers, "transfer-encoding")
         .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
     if chunked {
@@ -71,7 +80,7 @@ fn read_body(r: &mut impl BufRead, headers: &[(String, String)]) -> std::io::Res
                 while !read_line(r)?.is_empty() {}
                 return Ok(body);
             }
-            if body.len() + size > MAX_BODY {
+            if body.len() + size > max {
                 return Err(bad("corpo grande demais"));
             }
             let start = body.len();
@@ -84,7 +93,7 @@ fn read_body(r: &mut impl BufRead, headers: &[(String, String)]) -> std::io::Res
         Some(v) => v.parse().map_err(|_| bad("Content-Length inválido"))?,
         None => 0,
     };
-    if len > MAX_BODY {
+    if len > max {
         return Err(bad("corpo grande demais"));
     }
     let mut body = vec![0; len];
@@ -93,6 +102,14 @@ fn read_body(r: &mut impl BufRead, headers: &[(String, String)]) -> std::io::Res
 }
 
 pub(crate) fn read_request(r: &mut impl BufRead) -> std::io::Result<Request> {
+    let mut req = read_head(r)?;
+    req.body = read_body(r, &req.headers)?;
+    Ok(req)
+}
+
+/// Só a linha de requisição e os cabeçalhos (corpo vazio): quem chama valida origem e
+/// credencial antes de aceitar ler o corpo, com `read_body_max`.
+pub(crate) fn read_head(r: &mut impl BufRead) -> std::io::Result<Request> {
     let first = read_line(r)?;
     let mut parts = first.split_whitespace();
     let (Some(method), Some(path)) = (parts.next(), parts.next()) else {
@@ -100,12 +117,11 @@ pub(crate) fn read_request(r: &mut impl BufRead) -> std::io::Result<Request> {
     };
     let (method, path) = (method.to_string(), path.to_string());
     let headers = read_headers(r)?;
-    let body = read_body(r, &headers)?;
     Ok(Request {
         method,
         path,
         headers,
-        body,
+        body: Vec::new(),
     })
 }
 
@@ -114,9 +130,12 @@ fn reason(status: u16) -> &'static str {
         200 => "OK",
         202 => "Accepted",
         400 => "Bad Request",
+        401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        413 => "Content Too Large",
+        503 => "Service Unavailable",
         _ => "Error",
     }
 }

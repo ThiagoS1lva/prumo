@@ -5,7 +5,7 @@ mod elicitation;
 mod events;
 #[cfg(test)]
 mod integration;
-mod manage;
+pub(crate) mod manage;
 mod process;
 mod profile;
 #[cfg(test)]
@@ -138,6 +138,8 @@ pub struct AcpBackend {
     commands: Vec<SlashCommand>,
     /// Servidores MCP do Antigravity (desabilitados globalmente) a injetar via ACP `mcpServers`.
     mcp_enabled: Vec<String>,
+    /// Servidores só desta sessão (ponte da orquestração), por HTTP.
+    private_mcp: Vec<crate::chat::backend::PrivateMcp>,
     profile: Profile,
     capabilities: sessions::Capabilities,
     resume: bool,
@@ -228,6 +230,7 @@ impl AcpBackend {
                 .collect(),
             commands: Vec::new(),
             mcp_enabled: Vec::new(),
+            private_mcp: Vec::new(),
             profile,
             capabilities: Default::default(),
             resume: false,

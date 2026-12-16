@@ -373,15 +373,35 @@ impl ChatBackend for ClaudeBackend {
                     direct
                 })
             };
+            let private: Vec<(String, mcp::McpTransport)> = cfg
+                .private_mcp
+                .iter()
+                .map(|p| {
+                    let transport = mcp::McpTransport::Http {
+                        url: p.url.clone(),
+                        headers: p.headers.clone(),
+                    };
+                    (p.name.clone(), transport)
+                })
+                .collect();
+            let plan = match plan {
+                None if !private.is_empty() => Some((Vec::new(), false)),
+                plan => plan,
+            };
             let (mcp_config, strict_mcp_config) = match plan {
                 Some((list, strict)) => match mcp::write_claude_session_mcp_config(
                     &cfg.session_id,
                     &list,
                     &cfg.mcp_disabled,
+                    &private,
                 ) {
                     Ok(path) => {
                         self.temp_mcp_config = Some(path.clone());
                         (Some(path), strict)
+                    }
+                    // Sem a ponte privada a sessão não cumpriria o papel: falha o envio.
+                    Err(e) if !private.is_empty() => {
+                        return Err(e.context("gravar a configuração MCP da sessão"));
                     }
                     Err(_) => (None, false),
                 },
@@ -396,6 +416,11 @@ impl ChatBackend for ClaudeBackend {
                 permission_mode: cfg.mode.clone(),
                 mcp_config,
                 strict_mcp_config,
+                allowed_tools: cfg
+                    .private_mcp
+                    .iter()
+                    .flat_map(|p| p.allowed_tools())
+                    .collect(),
             };
             self.process = Some(ClaudeProcess::spawn(&opts, ctx)?);
         }
