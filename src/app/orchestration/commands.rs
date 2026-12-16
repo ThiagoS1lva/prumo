@@ -9,6 +9,7 @@ use crate::app::PrumoApp;
 impl PrumoApp {
     /// Aplica os comandos emitidos pela faixa ou pelo painel lateral de Orquestração.
     pub(in crate::app) fn apply_orchestration_commands(&mut self) {
+        self.poll_delivery_jobs();
         for cmd in std::mem::take(&mut self.orch.pending) {
             match cmd {
                 UiCommand::OpenPanel { .. } => {

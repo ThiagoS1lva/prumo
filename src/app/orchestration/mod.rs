@@ -4,6 +4,7 @@
 
 mod commands;
 mod delivery;
+mod delivery_jobs;
 #[cfg(test)]
 mod lifecycle_tests;
 mod memory_metrics;
