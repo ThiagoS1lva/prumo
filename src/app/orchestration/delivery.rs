@@ -213,9 +213,13 @@ impl PrumoApp {
                     .color(crate::ui::style::GREEN),
                 );
                 ui.label(
-                    egui::RichText::new(cand.worktree.display().to_string())
-                        .size(10.5)
-                        .color(crate::ui::style::TEXT_MUTED),
+                    egui::RichText::new(
+                        crate::orchestration::workspace::display_path(&cand.worktree)
+                            .display()
+                            .to_string(),
+                    )
+                    .size(10.5)
+                    .color(crate::ui::style::TEXT_MUTED),
                 );
 
                 ui.add_space(4.0);

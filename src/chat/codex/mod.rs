@@ -1,5 +1,6 @@
 //! Backend de chat Codex: um app-server exclusivo por conversa.
 
+mod command_display;
 mod helpers;
 pub(crate) mod private_mcp;
 mod requests;

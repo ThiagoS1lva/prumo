@@ -120,22 +120,7 @@ fn decision(answer: Answer) -> &'static str {
     }
 }
 
-// Só na apresentação de caminhos de unidade escapados. Preserva UNC e argumentos literais.
-fn display_command(command: &str) -> String {
-    static DRIVE: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r#"[A-Za-z]:\\\\[^\s"'`]*"#).unwrap());
-    DRIVE
-        .replace_all(command, |m: &regex::Captures<'_>| m[0].replace(r"\\", r"\"))
-        .into_owned()
-}
-
-#[test]
-fn comando_exibido_preserva_unc_e_argumentos() {
-    assert_eq!(
-        display_command(r"C:\\Windows\\pwsh.exe \\host\share \\d"),
-        r"C:\Windows\pwsh.exe \\host\share \\d"
-    );
-}
+use super::command_display::display_command;
 
 fn tool_approval(
     lang: Language,

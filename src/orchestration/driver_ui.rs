@@ -288,14 +288,7 @@ impl<F: SessionFactory> Driver<F> {
     }
 }
 
-fn display_path(path: &std::path::Path) -> PathBuf {
-    let s = path.to_string_lossy();
-    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{unc}").into();
-    }
-    s.strip_prefix(r"\\?\")
-        .map_or_else(|| path.to_owned(), PathBuf::from)
-}
+use super::workspace::display_path;
 
 #[test]
 fn caminho_da_aprovacao_sem_prefixo_verbatim() {

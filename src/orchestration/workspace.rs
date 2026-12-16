@@ -123,17 +123,35 @@ impl ReviewVerdict {
     }
 }
 
+/// Caminho para mostrar ao usuário, sem o prefixo `\\?\` que o `canonicalize` põe.
+pub fn display_path(path: &std::path::Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc}").into();
+    }
+    s.strip_prefix(r"\\?\")
+        .map_or_else(|| path.to_owned(), PathBuf::from)
+}
+
+/// Argumentos do Git como se digitam, para as mensagens de erro.
+fn shown_args(args: &[&str]) -> String {
+    args.iter()
+        .map(|a| display_path(Path::new(a)).to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub(super) fn run_git(cwd: &Path, args: &[&str]) -> Result<String> {
     let out = Command::new("git")
         .arg("--no-optional-locks")
         .args(args)
         .current_dir(cwd)
         .output()
-        .with_context(|| format!("falha ao executar git {args:?}"))?;
+        .with_context(|| format!("falha ao executar git {}", shown_args(args)))?;
     ensure!(
         out.status.success(),
-        "git {:?} falhou: {}",
-        args,
+        "git {} falhou: {}",
+        shown_args(args),
         String::from_utf8_lossy(&out.stderr).trim()
     );
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
