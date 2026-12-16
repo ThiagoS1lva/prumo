@@ -4,6 +4,8 @@
 
 mod commands;
 mod delivery;
+#[cfg(test)]
+mod lifecycle_tests;
 mod memory_metrics;
 mod panels;
 mod run;

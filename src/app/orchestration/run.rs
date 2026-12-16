@@ -653,6 +653,51 @@ impl PrumoApp {
         self.orch.live.clear();
     }
 
+    /// A conversa raiz saiu do app (apagada ou recarregada): a execução ligada a ela não pode
+    /// seguir com filhas e ponte órfãs. Persistida, pausa e salva (pode ser reaberta); em
+    /// memória, cancela. O estado de interface da conversa também sai.
+    pub(in crate::app) fn end_orchestration_for_chat(&mut self, chat_id: &str) {
+        if let Some(mut run) = self.orch.live.remove(chat_id) {
+            run.driver.revoke_root_bridge();
+            if run.persisted {
+                let _ = run.driver.pause_and_save();
+            } else {
+                run.driver.shutdown();
+            }
+        }
+        self.orch.views.remove(chat_id);
+        self.orch.ui_state.remove(chat_id);
+        self.orch.delivery.remove(chat_id);
+        self.orch.armed.remove(chat_id);
+        self.orch.draft_objective.remove(chat_id);
+        self.orch.recovery_choices.remove(chat_id);
+        self.orch.expanded_groups.remove(chat_id);
+        if self
+            .orch
+            .inspecting_task
+            .as_ref()
+            .is_some_and(|(rid, _)| rid == chat_id)
+        {
+            self.orch.inspecting_task = None;
+        }
+    }
+
+    /// Execuções com sessões filhas abertas cuja conversa raiz está parada: também contam como
+    /// trabalho em andamento (manter a máquina acordada, confirmar ao fechar).
+    pub(in crate::app) fn orchestration_runs_working(&self) -> usize {
+        self.orch
+            .live
+            .iter()
+            .filter(|(id, run)| {
+                run.driver.open_children() > 0
+                    && !self
+                        .chats
+                        .get(id.as_str())
+                        .is_some_and(|c| c.running || c.tasks.has_active())
+            })
+            .count()
+    }
+
     /// Desativa o Modo Orquestração com segurança: pausa e salva execuções persistentes, encerra
     /// execuções em memória (revogando todas as pontes MCP privadas) e preserva histórico/arquivos.
     pub(in crate::app) fn disable_orchestration_safely(&mut self) {

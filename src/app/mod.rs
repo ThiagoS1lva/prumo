@@ -795,5 +795,6 @@ impl PrumoApp {
             .values()
             .filter(|c| c.running || c.tasks.has_active())
             .count()
+            + self.orchestration_runs_working()
     }
 }
