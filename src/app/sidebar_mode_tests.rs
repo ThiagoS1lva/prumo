@@ -593,3 +593,31 @@ fn esc_na_busca_da_sidebar_limpa_o_texto() {
     render(&ctx, &mut app, &mut eframe_frame, Vec::new());
     assert!(app.search.is_empty(), "Esc deveria limpar a busca");
 }
+
+#[test]
+fn icone_fecha_o_painel_direito_com_a_conversa_aberta() {
+    use crate::ui::side_pane::SidePane;
+    use crate::ui::widgets::SolarIcon;
+
+    let (ctx, mut app) = com_projeto();
+    let mut eframe_frame = eframe::Frame::_new_kittest();
+    app.threads = app.views[0].threads.clone();
+    app.set_selected(Some((Provider::Claude, "conversa-exemplo".into())));
+    app.side_pane = Some(SidePane::Usage);
+    render(&ctx, &mut app, &mut eframe_frame, vec![]);
+    let gauge = egui::Id::unique(("navigation_button", SolarIcon::Gauge));
+    let pos = ctx
+        .read_response(gauge)
+        .expect("botão das Cotas")
+        .rect
+        .center();
+    // Ao fechar, a barra passa para o cabeçalho da conversa no mesmo quadro: o clique não
+    // pode chegar também à cópia de lá e reabrir o painel.
+    clicar(&ctx, &mut app, &mut eframe_frame, pos);
+    render(&ctx, &mut app, &mut eframe_frame, vec![]);
+    assert_eq!(app.side_pane, None);
+    assert!(
+        app.toolbar_in_header(),
+        "a barra foi para o cabeçalho da conversa"
+    );
+}

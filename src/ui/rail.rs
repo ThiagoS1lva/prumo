@@ -121,6 +121,15 @@ impl PrumoApp {
     /// Botões do painel lateral. `compact` encolhe a barra quando ela divide a coluna com as
     /// conversas (sem painel lateral aberto).
     pub(crate) fn side_pane_toolbar(&mut self, ui: &mut Ui, inset: f32, compact: bool) {
+        // Uma vez por quadro: ao fechar o painel com uma conversa aberta, a barra passa para o
+        // cabeçalho da conversa no mesmo quadro, e os botões de lá têm o mesmo id. O clique
+        // chegaria às duas cópias e o painel reabriria.
+        let pass = ui.ctx().cumulative_pass_nr();
+        let drawn_id = egui::Id::unique("side_pane_toolbar_pass");
+        if ui.ctx().data(|d| d.get_temp::<u64>(drawn_id)) == Some(pass) {
+            return;
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(drawn_id, pass));
         let lang = self.config.language;
         let before = self.side_pane;
         // Mesmo tamanho aberto ou fechado: os botões não saem do lugar ao alternar o painel.
