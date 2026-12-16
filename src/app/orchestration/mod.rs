@@ -176,7 +176,6 @@ pub(crate) enum LaunchSourceKind {
 pub(crate) struct LaunchDraft {
     pub kind: LaunchSourceKind,
     pub number: String,
-    pub text: String,
 }
 
 /// Escolhas explícitas do usuário para reconciliar tarefas/entregas incertas antes de retomar.
@@ -216,6 +215,9 @@ pub(crate) struct OrchController {
     pub accounts: accounts::AccountCache,
     /// Início ou reabertura esperando as contas ficarem conhecidas.
     pub deferred: Option<Deferred>,
+    /// Mensagens do usuário que entraram na fila da conversa raiz ocupada: o núcleo só é
+    /// avisado quando o turno delas começa de fato.
+    pub queued_root_messages: HashMap<String, std::collections::VecDeque<String>>,
 }
 
 /// Ação que espera a leitura das contas para não bloquear a interface.
@@ -272,6 +274,7 @@ impl Default for OrchController {
             last_error: None,
             accounts: accounts::AccountCache::default(),
             deferred: None,
+            queued_root_messages: HashMap::new(),
         }
     }
 }

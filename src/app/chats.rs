@@ -70,7 +70,23 @@ impl PrumoApp {
             return;
         }
 
-        let mut sent_for_orch: Option<String> = None;
+        // Conversa armada: o compositor é a única entrada e o envio inicia a orquestração
+        // com o texto como objetivo (não sai como turno comum).
+        if let Some(team_id) = self.orch.armed.get(id).cloned()
+            && !trimmed.is_empty()
+        {
+            let objective = trimmed.to_string();
+            self.start_orchestration_run(id, &team_id, &objective, ctx);
+            if self.orch.last_error.is_none() {
+                match self.chats.get_mut(id) {
+                    Some(c) => c.draft.clear(),
+                    None => self.workspace.idle_mut(id).draft.clear(),
+                }
+            }
+            return;
+        }
+
+        let mut sent_for_orch: Option<(String, bool)> = None;
         self.ensure_chat(id);
         if let Some(chat) = self.chats.get_mut(id) {
             if chat.provider == Provider::Codex {
@@ -142,7 +158,8 @@ impl PrumoApp {
                 .take()
                 .filter(|skill| skill.matches_draft(&draft));
             let text = attachment::with_files(Quote::compose(&quotes, &draft), &files);
-            sent_for_orch = Some(text.clone());
+            let queued_before = chat.queue.len();
+            let orch_text = text.clone();
             chat.send(
                 Outgoing {
                     text,
@@ -152,9 +169,10 @@ impl PrumoApp {
                 },
                 ctx,
             );
+            sent_for_orch = Some((orch_text, chat.queue.len() > queued_before));
         }
-        if let Some(sent_text) = sent_for_orch {
-            self.notify_orchestration_root_user_message(id, &sent_text);
+        if let Some((sent_text, queued)) = sent_for_orch {
+            self.notify_orchestration_root_user_message(id, &sent_text, queued);
         }
     }
 

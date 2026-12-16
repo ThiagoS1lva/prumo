@@ -71,6 +71,15 @@ pub struct MetricsLedger {
 }
 
 impl MetricsLedger {
+    /// A conversa raiz ganhou o ID real (ACP): as tentativas passam para o ID novo.
+    pub fn rekey_run(&mut self, old: &str, new: &str) {
+        for event in &mut self.events {
+            if event.run_id == old {
+                event.run_id = new.to_string();
+            }
+        }
+    }
+
     /// Registra uma medição deduplicando por `event_id`. Retorna `true` se era nova.
     pub fn record(&mut self, metric: AttemptMetric) -> bool {
         if !self.seen_ids.insert(metric.event_id.clone()) {

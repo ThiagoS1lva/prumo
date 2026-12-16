@@ -501,6 +501,16 @@ impl PrumoApp {
         if let Some(rc) = self.orch.recovery_choices.remove(old_id) {
             self.orch.recovery_choices.insert(new_id.to_string(), rc);
         }
+        if let Some(q) = self.orch.queued_root_messages.remove(old_id) {
+            self.orch.queued_root_messages.insert(new_id.to_string(), q);
+        }
+        self.orch.metrics.rekey_run(old_id, new_id);
+        for cmd in &mut self.orch.pending {
+            let run_id = cmd.run_id_mut();
+            if run_id == old_id {
+                *run_id = new_id.to_string();
+            }
+        }
         if self.orch.links.rekey_root(old_id, new_id)
             && let Some(path) = self.orch.links_path.as_deref()
         {
@@ -517,9 +527,24 @@ impl PrumoApp {
     }
 
     /// Notifica o `Driver` quando o usuário envia uma nova mensagem na conversa raiz (ex.:
-    /// respondendo a uma pergunta do coordenador no compositor principal).
-    pub(in crate::app) fn notify_orchestration_root_user_message(&mut self, id: &str, text: &str) {
-        if let Some(run) = self.orch.live.get_mut(id) {
+    /// respondendo a uma pergunta do coordenador no compositor principal). Se a mensagem só
+    /// entrou na fila da conversa ocupada, o aviso espera o turno dela começar.
+    pub(in crate::app) fn notify_orchestration_root_user_message(
+        &mut self,
+        id: &str,
+        text: &str,
+        queued: bool,
+    ) {
+        if !self.orch.live.contains_key(id) {
+            return;
+        }
+        if queued {
+            self.orch
+                .queued_root_messages
+                .entry(id.to_string())
+                .or_default()
+                .push_back(text.to_string());
+        } else if let Some(run) = self.orch.live.get_mut(id) {
             run.driver.notify_external_root_turn_started(Some(text));
         }
     }
@@ -554,6 +579,17 @@ impl PrumoApp {
         let tokens = chat.context.map(|(used, _)| used);
         run.driver
             .notify_external_root_turn_done(chat.provider, model, effort, tokens, 0, outcome);
+        // A conversa já começou a próxima mensagem da fila (no mesmo `poll`): agora ela conta.
+        if chat.running
+            && let Some(text) = self
+                .orch
+                .queued_root_messages
+                .get_mut(id)
+                .and_then(|q| q.pop_front())
+            && let Some(run) = self.orch.live.get_mut(id)
+        {
+            run.driver.notify_external_root_turn_started(Some(&text));
+        }
     }
 
     /// Pausa e salva execuções persistentes ao encerrar o Prumo.

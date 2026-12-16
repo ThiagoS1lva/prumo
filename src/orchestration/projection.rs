@@ -91,6 +91,23 @@ pub enum UiCommand {
     SendRecoverySummary { run_id: String },
 }
 
+impl UiCommand {
+    /// Execução a que o comando se refere.
+    pub fn run_id_mut(&mut self) -> &mut String {
+        match self {
+            Self::OpenPanel { run_id }
+            | Self::PauseRun { run_id }
+            | Self::ResumeRun { run_id }
+            | Self::CancelRun { run_id }
+            | Self::CancelTask { run_id, .. }
+            | Self::ApproveItem { run_id, .. }
+            | Self::DenyItem { run_id, .. }
+            | Self::OpenTaskChat { run_id, .. }
+            | Self::SendRecoverySummary { run_id } => run_id,
+        }
+    }
+}
+
 impl OrchestrationView {
     pub(super) fn from_state(
         run_id: impl Into<String>,

@@ -1,4 +1,5 @@
-//! Apagar ou recarregar a conversa raiz encerra a execução ligada a ela (auditoria, C8).
+//! Ciclo de vida da execução ligada à conversa raiz: apagar ou recarregar encerra a execução
+//! (auditoria, C8), o compositor armado inicia a equipe e a fila da raiz avisa no turno certo (C7).
 
 use eframe::egui;
 
@@ -61,4 +62,99 @@ fn apagar_ou_recarregar_a_raiz_encerra_a_execucao() {
     assert!(app.orch.live.is_empty());
     assert!(app.orch.views.is_empty());
     assert_eq!(app.running_chats(), 0);
+}
+
+#[test]
+fn compositor_armado_inicia_a_orquestracao_em_vez_de_um_turno_comum() {
+    let ctx = egui::Context::default();
+    let (workers, _updates) = Workers::with_test_updates();
+    let mut app = PrumoApp::with_workers(&ctx, Config::default(), std::env::temp_dir(), workers);
+    app.orch
+        .armed
+        .insert("nova".into(), "desenvolvimento".into());
+    app.workspace.idle_mut("nova").draft = "  corrigir o bug do login  ".into();
+
+    app.send_chat("nova", &ctx);
+
+    // As contas ainda não foram lidas: o início fica adiado com o texto do compositor.
+    match &app.orch.deferred {
+        Some(super::Deferred::Start {
+            chat_id,
+            team_id,
+            objective,
+        }) => {
+            assert_eq!(chat_id, "nova");
+            assert_eq!(team_id, "desenvolvimento");
+            assert_eq!(objective, "corrigir o bug do login");
+        }
+        _ => panic!("o envio armado deveria iniciar (ou adiar) a orquestração"),
+    }
+    assert!(app.orch.last_error.is_none());
+    let draft = match app.chats.get("nova") {
+        Some(c) => c.draft.clone(),
+        None => app.workspace.idle("nova").draft.clone(),
+    };
+    assert!(draft.is_empty(), "o objetivo saiu do compositor");
+    assert!(
+        app.chats
+            .get("nova")
+            .is_none_or(|c| !c.running && c.items().is_empty()),
+        "nada foi enviado como turno comum"
+    );
+}
+
+#[test]
+fn mensagem_na_fila_da_raiz_espera_o_turno_e_acompanha_a_troca_de_id() {
+    use crate::orchestration::metrics::AttemptMetric;
+    use crate::orchestration::projection::UiCommand;
+
+    let ctx = egui::Context::default();
+    let (workers, _updates) = Workers::with_test_updates();
+    let mut app = PrumoApp::with_workers(&ctx, Config::default(), std::env::temp_dir(), workers);
+    live_run(&mut app, &ctx, "nova");
+
+    app.notify_orchestration_root_user_message("nova", "segunda mensagem", true);
+    assert_eq!(app.orch.queued_root_messages["nova"].len(), 1);
+    app.notify_orchestration_root_user_message("nova", "imediata", false);
+    assert_eq!(
+        app.orch.queued_root_messages["nova"].len(),
+        1,
+        "mensagem que já começou não entra na fila"
+    );
+
+    app.orch.metrics.record(AttemptMetric {
+        event_id: "e1".into(),
+        run_id: "nova".into(),
+        project_id: "p".into(),
+        team_id: "desenvolvimento".into(),
+        provider: Provider::Claude,
+        effective_model: "m".into(),
+        effort: None,
+        role: "raiz".into(),
+        task_class: "geral".into(),
+        wait_ms: 0,
+        active_ms: 0,
+        approvals: 0,
+        tokens: None,
+        equivalent_cost_usd: None,
+        measurement_source: "teste".into(),
+        already_included_in_parent: false,
+        failed: false,
+        corrections: 0,
+        accepted_first_review: None,
+        timestamp_ms: 0,
+    });
+    app.orch.pending.push(UiCommand::PauseRun {
+        run_id: "nova".into(),
+    });
+
+    app.rekey_orchestration("nova", "sessao-real");
+    assert!(!app.orch.queued_root_messages.contains_key("nova"));
+    assert_eq!(app.orch.queued_root_messages["sessao-real"].len(), 1);
+    assert_eq!(app.orch.metrics.totals_for_run("nova").attempts, 0);
+    assert_eq!(app.orch.metrics.totals_for_run("sessao-real").attempts, 1);
+    assert!(matches!(
+        &app.orch.pending[0],
+        UiCommand::PauseRun { run_id } if run_id == "sessao-real"
+    ));
 }

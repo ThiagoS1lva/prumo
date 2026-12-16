@@ -56,7 +56,6 @@ impl PrumoApp {
             .and_then(|cwd| self.orch.teams.default_for(&cwd))
             .or_else(|| self.orch.teams.active_teams().first().copied())
             .map(|t| t.id.clone());
-        let mut launch: Option<(String, String)> = None;
         let max_outer_w = ui.available_width();
         egui::Frame::new()
             .fill(crate::ui::style::BG_PANEL)
@@ -184,28 +183,20 @@ impl PrumoApp {
                             );
                         }
                     });
+                    // O compositor é a única entrada: a próxima mensagem enviada
+                    // vira o objetivo (ou o resumo da issue/PR) da equipe.
                     ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        let input_w = (inner_w - 86.0).max(80.0);
-                        ui.add(
-                            egui::TextEdit::singleline(&mut draft.text)
-                                .desired_width(input_w)
-                                .hint_text(lang.t(
-                                    "Objetivo, resumo da issue ou PR para a equipe...",
-                                    "Objective, issue or PR summary for the team...",
-                                )),
-                        );
-                        if ui
-                            .button(
-                                egui::RichText::new(lang.t("Iniciar", "Start"))
-                                    .color(crate::ui::style::PRUMO)
-                                    .strong(),
-                            )
-                            .clicked()
-                        {
-                            launch = Some((team_id, draft.text.clone()));
-                        }
-                    });
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(lang.t(
+                                "Escreva o objetivo no campo de mensagem e envie para iniciar a equipe.",
+                                "Write the objective in the message box and send it to start the team.",
+                            ))
+                            .size(11.0)
+                            .color(crate::ui::style::TEXT_SECONDARY),
+                        )
+                        .wrap(),
+                    );
                     if matches!(
                         &self.orch.deferred,
                         Some(super::Deferred::Start { chat_id: id, .. }) if id == chat_id
@@ -235,10 +226,6 @@ impl PrumoApp {
                 }
             });
         ui.add_space(6.0);
-        if let Some((team_id, objective)) = launch {
-            let ctx = ui.ctx().clone();
-            self.start_orchestration_run(chat_id, &team_id, &objective, &ctx);
-        }
     }
 
     /// Desenha o painel lateral de Orquestração para a conversa em foco.
