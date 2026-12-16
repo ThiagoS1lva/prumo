@@ -160,6 +160,7 @@ fn start(pair: Pair, name: &str, secret: Option<String>) -> Round {
     let limits = Limits {
         max_tasks: 1,
         default_deadline_ms: ROUND_LIMIT.as_millis() as u64,
+        ..Limits::default()
     };
     let mut driver = Driver::start(
         factory,

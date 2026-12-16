@@ -7,6 +7,7 @@
 pub mod bridge;
 pub mod clock;
 pub mod core;
+mod core_sched;
 pub mod domain;
 pub mod driver;
 mod driver_external;
@@ -25,7 +26,6 @@ pub mod projection;
 pub mod reconcile;
 pub mod recovery;
 pub mod roles;
-pub mod scheduler;
 mod signals;
 mod state;
 pub mod store;
@@ -34,6 +34,8 @@ pub mod workspace;
 
 #[cfg(test)]
 mod acceptance_tests;
+#[cfg(test)]
+mod core_sched_tests;
 #[cfg(test)]
 mod discovery;
 #[cfg(test)]

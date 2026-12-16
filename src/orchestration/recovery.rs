@@ -65,6 +65,10 @@ impl<C: Clock> Orchestrator<C> {
             ids == self.uncertain_tasks(),
             "decida quais tarefas repetir ou cancelar"
         );
+        let max = self.state.limits.max_attempts_per_task;
+        if let Some(spent) = ids.iter().find(|id| self.state.tasks[id].attempts >= max) {
+            anyhow::bail!("a tarefa {spent} já usou as {max} tentativas permitidas; cancele-a");
+        }
         let session = self.root();
         match (self.uncertain_delivery(), decision) {
             (Some(tasks), Some(DeliveryDecision::Redeliver)) => self.log(Entry::DeliveryReturned {
@@ -88,8 +92,8 @@ impl<C: Clock> Orchestrator<C> {
                 attempt,
                 deadline,
             });
+            let text = self.send_text(task);
             let t = &self.state.tasks[&task];
-            let text = t.prompt.clone();
             self.act(Action::OpenSession {
                 session: child,
                 provider: t.target,

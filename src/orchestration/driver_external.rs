@@ -53,7 +53,6 @@ impl<F: SessionFactory> Driver<F> {
             pending_root_interrupt: false,
             closed: false,
             team: None,
-            scheduler: None,
             routing_log: Vec::new(),
             base_snapshot: None,
             task_worktrees: HashMap::new(),

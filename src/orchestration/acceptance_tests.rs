@@ -20,9 +20,8 @@ use super::github_flow::{
 use super::memory::{MemoryEntry, MemoryStatus, MemoryStore};
 use super::metrics::{AttemptMetric, MetricsLedger};
 use super::projection::{BoardColumn, OrchestrationView, RunStatus, TaskView};
-use super::scheduler::{ResultSubmission, Scheduler};
 use super::sim::request;
-use super::teams::{TeamLimits, TeamRegistry, TeamTemplate};
+use super::teams::{TeamRegistry, TeamTemplate};
 use super::workspace::ReviewVerdict;
 use crate::i18n::Language;
 use crate::model::Provider;
@@ -160,49 +159,65 @@ fn t8_dados_e_custos_duas_equipes_projetos_homonimos_e_deduplicacao() {
 
 #[test]
 fn t10_uso_real_simulado_e_desempenho_100_tarefas_1000_eventos() {
-    // Fluxo ponta a ponta com 3 níveis, equipe Desenvolvimento e fluxo GitHub simulado.
-    let mut sched = Scheduler::new(TeamLimits::default(), 4, "conta-a".into());
-    let t_impl = sched
-        .delegate(sched.root, Provider::Codex, "conta-b".into(), true, vec![])
-        .unwrap();
-    let t_ui = sched
-        .delegate(
-            sched.root,
-            Provider::Antigravity,
-            "conta-c".into(),
-            false,
-            vec![],
-        )
-        .unwrap();
-    let t_rev = sched
-        .delegate(
-            sched.root,
-            Provider::Claude,
-            "conta-a".into(),
-            false,
-            vec![t_impl, t_ui],
-        )
-        .unwrap();
-    let dispatched = sched.dispatch_ready();
-    assert_eq!(dispatched.len(), 2);
-    for (_, sess, att) in dispatched {
-        sched
-            .submit_result(
-                sess,
-                ResultSubmission {
-                    attempt: att,
-                    accepted: true,
-                    summary: "ok".into(),
-                    tests: vec!["cargo test".into()],
-                    files: vec![],
-                    pending: vec![],
-                },
-            )
-            .unwrap();
+    // Fluxo ponta a ponta no núcleo: implementação e interface em paralelo, revisão dependente
+    // das duas (grafo), equipe Desenvolvimento e fluxo GitHub simulado.
+    let agents = [Provider::Codex, Provider::Antigravity, Provider::Claude]
+        .into_iter()
+        .map(|provider| AgentInfo {
+            provider,
+            model: None,
+        })
+        .collect();
+    let mut orch = Orchestrator::new(
+        ManualClock::default(),
+        Limits::default(),
+        agents,
+        PathBuf::from(r"D:\projetos\exemplo"),
+    );
+    let root = orch.root();
+    let t_impl = orch
+        .delegate(root, request("impl", Provider::Codex))
+        .unwrap()
+        .task;
+    let t_ui = orch
+        .delegate(root, request("ui", Provider::Antigravity))
+        .unwrap()
+        .task;
+    let mut rev = request("rev", Provider::Claude);
+    rev.depends_on = vec![t_impl, t_ui];
+    let t_rev = orch.delegate(root, rev).unwrap();
+    assert_eq!(t_rev.state, TaskState::Waiting, "revisão espera as duas");
+    let sends = |orch: &mut Orchestrator<ManualClock>| {
+        orch.take_actions()
+            .into_iter()
+            .filter_map(|a| match a {
+                super::journal::Action::SendTask { session, text, .. } => Some((session, text)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = sends(&mut orch);
+    assert_eq!(first.len(), 2);
+    for (session, _) in first {
+        orch.signal(
+            session,
+            super::domain::Signal::TurnDone {
+                final_text: "ok".into(),
+            },
+        );
     }
-    let rev_disp = sched.dispatch_ready();
-    assert_eq!(rev_disp.len(), 1);
-    assert_eq!(rev_disp[0].0, t_rev);
+    let review = sends(&mut orch);
+    assert_eq!(
+        review.len(),
+        1,
+        "revisão despachada depois dos pré-requisitos"
+    );
+    assert!(
+        review[0]
+            .1
+            .contains(&format!("Resultado do pré-requisito {t_impl}"))
+    );
+    assert!(orch.replay_matches());
 
     // Issue + publicação simulada.
     let ctx_str = untrusted_context(&RunSource::Issue {

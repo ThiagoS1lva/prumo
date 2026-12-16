@@ -2,9 +2,10 @@
 //! sessão por tarefa, recolhe o fim do turno do executor e entrega o resultado ao coordenador
 //! quando a sessão dele estiver livre. Tudo que sai daqui é uma `Action` no diário.
 //!
-//! Nesta etapa só a raiz delega (sem recursão), cada tarefa tem uma tentativa ativa por vez e não há
-//! dependências entre tarefas. O estado (`RunState`) só muda por `log`, que registra o fato e
-//! o aplica; a mesma dobra reconstrói a execução a partir do diário.
+//! A raiz e os executores cujo papel delega pedem tarefas até `Limits::max_depth`; cada tarefa
+//! tem uma tentativa ativa por vez e entra numa fila com pré-requisitos e vagas (`core_sched`).
+//! O estado (`RunState`) só muda por `log`, que registra o fato e o aplica; a mesma dobra
+//! reconstrói a execução a partir do diário.
 
 use std::path::PathBuf;
 
@@ -19,12 +20,41 @@ use super::state::{RunState, Task};
 /// Tamanho máximo do objetivo e do contexto de um pedido.
 const MAX_REQUEST_CHARS: usize = 16_000;
 
+/// Tetos da execução. Os campos com padrão próprio reproduzem o comportamento dos diários
+/// gravados antes deles (só a raiz delegava e nada esperava vaga).
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
     /// Tarefas além da raiz.
     pub max_tasks: usize,
     /// Prazo padrão de cada tentativa.
     pub default_deadline_ms: u64,
+    /// Níveis de delegação abaixo da raiz (1: só a raiz delega).
+    #[serde(default = "legacy_depth")]
+    pub max_depth: u8,
+    /// Executores em turno ao mesmo tempo.
+    #[serde(default = "unlimited")]
+    pub max_concurrent: usize,
+    /// Executores em turno ao mesmo tempo na mesma conta.
+    #[serde(default = "unlimited")]
+    pub max_concurrent_per_account: usize,
+    /// Turnos da execução inteira (raiz, executores e entregas).
+    #[serde(default = "unlimited")]
+    pub max_turns: usize,
+    /// Tentativas de uma tarefa (a primeira mais as repetições pedidas na recuperação).
+    #[serde(default = "unlimited_attempts")]
+    pub max_attempts_per_task: u8,
+}
+
+fn legacy_depth() -> u8 {
+    1
+}
+
+fn unlimited() -> usize {
+    usize::MAX
+}
+
+fn unlimited_attempts() -> u8 {
+    u8::MAX
 }
 
 impl Default for Limits {
@@ -32,6 +62,26 @@ impl Default for Limits {
         Self {
             max_tasks: 12,
             default_deadline_ms: 60 * 60 * 1000,
+            max_depth: 2,
+            max_concurrent: 4,
+            max_concurrent_per_account: 2,
+            max_turns: 64,
+            max_attempts_per_task: 2,
+        }
+    }
+}
+
+impl Limits {
+    /// Tetos de uma equipe congelada. `app_slots` limita os executores em turno no app inteiro.
+    pub fn from_team(team: &super::teams::TeamLimits, app_slots: usize) -> Self {
+        Self {
+            max_tasks: team.max_tasks,
+            default_deadline_ms: team.active_budget_ms,
+            max_depth: team.max_depth.max(1),
+            max_concurrent: team.max_concurrent_per_run.min(app_slots).max(1),
+            max_concurrent_per_account: team.max_concurrent_per_account.max(1),
+            max_turns: team.max_turns.max(2),
+            max_attempts_per_task: team.max_attempts_per_task.max(1),
         }
     }
 }
@@ -117,20 +167,41 @@ impl<C: Clock> Orchestrator<C> {
         from: SessionKey,
         req: DelegateRequest,
     ) -> Result<Receipt, ToolError> {
+        let fingerprint = req.fingerprint();
+        self.delegate_with_fingerprint(from, req, fingerprint)
+    }
+
+    /// Pedido já visto com a mesma chave: o recibo antigo, ou conflito se o conteúdo mudou.
+    /// O condutor consulta antes da política, para que repetir um pedido não mude nada.
+    pub fn seen_request(
+        &self,
+        from: SessionKey,
+        request_id: &str,
+        fingerprint: &str,
+    ) -> Option<Result<Receipt, ToolError>> {
+        let (seen, task) = self.state.requests.get(&(from, request_id.to_string()))?;
+        Some(if seen == fingerprint {
+            Ok(self.receipt(*task))
+        } else {
+            Err(ToolError::Conflict(format!(
+                "request_id {request_id} já usado com outro conteúdo"
+            )))
+        })
+    }
+
+    /// Cria a tarefa na fila e despacha o que puder. `fingerprint` é o do pedido original do
+    /// agente (antes da política), para a idempotência não depender da rota escolhida.
+    pub fn delegate_with_fingerprint(
+        &mut self,
+        from: SessionKey,
+        req: DelegateRequest,
+        fingerprint: String,
+    ) -> Result<Receipt, ToolError> {
         if self.state.paused {
             return Err(ToolError::Forbidden("execução pausada".into()));
         }
-        let key = (from, req.request_id.clone());
-        let fingerprint = req.fingerprint();
-        if let Some((seen, task)) = self.state.requests.get(&key) {
-            return if *seen == fingerprint {
-                Ok(self.receipt(*task))
-            } else {
-                Err(ToolError::Conflict(format!(
-                    "request_id {} já usado com outro conteúdo",
-                    req.request_id
-                )))
-            };
+        if let Some(seen) = self.seen_request(from, &req.request_id, &fingerprint) {
+            return seen;
         }
         self.validate(from, &req)?;
 
@@ -141,31 +212,28 @@ impl<C: Clock> Orchestrator<C> {
             .deadline_ms
             .unwrap_or(self.state.limits.default_deadline_ms);
         let deadline = self.clock.now().plus_ms(timeout_ms);
-        let prompt = task_prompt(task, &req);
+        let depth = self.state.sessions[&from].depth + 1;
+        let may_delegate = req.can_delegate && depth < self.state.limits.max_depth;
+        let prompt = task_prompt(task, &req, may_delegate);
         self.log(Entry::TaskCreated {
             task,
             parent: from,
             child,
             attempt,
             target: req.target,
-            request_id: key.1,
+            request_id: req.request_id.clone(),
             fingerprint,
             timeout_ms,
             deadline,
-            prompt: prompt.clone(),
+            prompt,
             role: req.role.trim().to_string(),
             objective: req.objective.trim().to_string(),
+            depends_on: req.depends_on.clone(),
+            can_delegate: req.can_delegate,
+            account: req.account.clone(),
+            queued: true,
         });
-        self.act(Action::OpenSession {
-            session: child,
-            provider: req.target,
-            cwd: self.state.cwd.clone(),
-        });
-        self.act(Action::SendTask {
-            session: child,
-            attempt,
-            text: prompt,
-        });
+        self.dispatch();
         Ok(self.receipt(task))
     }
 
@@ -173,10 +241,28 @@ impl<C: Clock> Orchestrator<C> {
         if self.state.canceled {
             return Err(ToolError::Forbidden("execução cancelada".into()));
         }
+        let Some(session) = self.state.sessions.get(&from) else {
+            return Err(ToolError::Forbidden("sessão fora da execução".into()));
+        };
         if from != self.state.root {
-            return Err(ToolError::Forbidden(
-                "só a conversa raiz delega nesta versão".into(),
-            ));
+            let task = session.task.and_then(|id| self.state.tasks.get(&id));
+            let Some(task) = task.filter(|t| t.state == TaskState::Running && session.open) else {
+                return Err(ToolError::Forbidden(
+                    "só delega quem executa uma tarefa ativa".into(),
+                ));
+            };
+            if !task.can_delegate {
+                return Err(ToolError::Forbidden(format!(
+                    "o papel {} não delega",
+                    task.display_role()
+                )));
+            }
+        }
+        if session.depth + 1 > self.state.limits.max_depth {
+            return Err(ToolError::LimitReached(format!(
+                "nível máximo de delegação ({}) atingido",
+                self.state.limits.max_depth
+            )));
         }
         if req.request_id.trim().is_empty()
             || req.role.trim().is_empty()
@@ -186,9 +272,33 @@ impl<C: Clock> Orchestrator<C> {
                 "request_id, role e objective são obrigatórios".into(),
             ));
         }
-        if req.objective.len() + req.context.len() > MAX_REQUEST_CHARS {
+        if req.objective.chars().count() + req.context.chars().count() > MAX_REQUEST_CHARS {
             return Err(ToolError::InvalidRequest(format!(
                 "objetivo e contexto passam de {MAX_REQUEST_CHARS} caracteres"
+            )));
+        }
+        for dep in &req.depends_on {
+            match self.state.tasks.get(dep) {
+                None => {
+                    return Err(ToolError::InvalidRequest(format!(
+                        "dependência desconhecida: {dep}"
+                    )));
+                }
+                // Só tarefas da própria sessão: um ancestral nunca vira pré-requisito (ele
+                // espera esta subárvore), e o grafo continua sem ciclos.
+                Some(t) if t.parent != from => {
+                    return Err(ToolError::Cycle(format!(
+                        "{dep} não foi delegada por esta sessão; dependências só entre irmãs"
+                    )));
+                }
+                Some(_) => {}
+            }
+        }
+        // Um turno para a tarefa e outro reservado para a síntese da raiz.
+        if self.state.turns_used + 2 > self.state.limits.max_turns {
+            return Err(ToolError::LimitReached(format!(
+                "limite de {} turnos atingido (um fica reservado para a síntese)",
+                self.state.limits.max_turns
             )));
         }
         if !self.state.agents.iter().any(|a| a.provider == req.target) {
@@ -217,6 +327,13 @@ impl<C: Clock> Orchestrator<C> {
 
     pub fn status(&self, actor: Actor, task: TaskId) -> Result<TaskStatus, ToolError> {
         let t = self.authorized(actor, task)?;
+        let reason = match &t.state {
+            TaskState::Waiting => Some(self.waiting_reason(task)),
+            TaskState::Canceling | TaskState::Canceled if !t.cancel_reason.is_empty() => {
+                Some(t.cancel_reason.clone())
+            }
+            _ => None,
+        };
         Ok(TaskStatus {
             task,
             target: t.target,
@@ -226,6 +343,8 @@ impl<C: Clock> Orchestrator<C> {
                 (TaskState::Done, Some(Outcome::Done(text))) => Some(text.clone()),
                 _ => None,
             },
+            submission: t.submitted.clone(),
+            reason,
         })
     }
 
@@ -247,13 +366,26 @@ impl<C: Clock> Orchestrator<C> {
     /// Pede o cancelamento. O estado final só vira `Canceled` quando o executor confirmar o fim
     /// do turno; nada da tarefa é entregue depois deste pedido.
     pub fn cancel_task(&mut self, actor: Actor, task: TaskId) -> Result<TaskState, ToolError> {
+        self.cancel_task_because(actor, task, String::new())
+    }
+
+    /// Cancela a tarefa e a subárvore dela (as subtarefas delegadas pelo executor).
+    pub fn cancel_task_because(
+        &mut self,
+        actor: Actor,
+        task: TaskId,
+        reason: String,
+    ) -> Result<TaskState, ToolError> {
         let state = self.authorized(actor, task)?.state.clone();
         if state.is_final() || state == TaskState::Canceling {
             return Ok(state);
         }
         // O `apply` tira o resultado da caixa do pai e decide entre `Canceling` (executor em
         // turno, a interromper) e `Canceled`.
-        self.log(Entry::TaskCanceled { task });
+        self.log(Entry::TaskCanceled {
+            task,
+            reason: reason.trim().to_string(),
+        });
         let t = &self.state.tasks[&task];
         let (child, new_state) = (t.child, t.state.clone());
         if new_state == TaskState::Canceling {
@@ -261,6 +393,8 @@ impl<C: Clock> Orchestrator<C> {
         } else {
             self.close(child);
         }
+        self.cancel_descendants(child, "tarefa pai cancelada");
+        self.pump();
         Ok(new_state)
     }
 
@@ -294,7 +428,7 @@ impl<C: Clock> Orchestrator<C> {
 
 /// Pedido enviado ao executor: papel, objetivo, instruções do papel, contexto e a forma esperada
 /// da resposta. O texto é só para o executor: papel e objetivo ficam guardados à parte na tarefa.
-fn task_prompt(task: TaskId, req: &DelegateRequest) -> String {
+fn task_prompt(task: TaskId, req: &DelegateRequest, may_delegate: bool) -> String {
     let mut text = format!(
         "[Prumo] Tarefa {task} delegada pelo coordenador.\nPapel: {}\nObjetivo: {}\n",
         req.role.trim(),
@@ -309,9 +443,12 @@ fn task_prompt(task: TaskId, req: &DelegateRequest) -> String {
     if !req.context.trim().is_empty() {
         text.push_str(&format!("Contexto:\n{}\n", req.context));
     }
-    text.push_str(
-        "Responda ao final com a síntese do resultado em até dez linhas. \
-         Não delegue esta tarefa a outro agente.",
-    );
+    text.push_str("Responda ao final com a síntese do resultado em até dez linhas. ");
+    text.push_str(if may_delegate {
+        "Você pode delegar partes a outros agentes com delegate_task; depois de delegar, \
+         encerre o turno: os resultados chegam numa nova mensagem."
+    } else {
+        "Não delegue esta tarefa a outro agente."
+    });
     text
 }

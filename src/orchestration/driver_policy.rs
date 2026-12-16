@@ -1,6 +1,7 @@
-//! Ligação de `FrozenTeam`, `policy::select_target` e `Scheduler` ao `Driver` ao vivo:
-//! roteamento por papel/alternativas, registro de exclusões, controle de recursão (nível <= 2),
-//! concessão de ponte privada a filhos autorizados e registro de mensagens laterais.
+//! Ligação de `FrozenTeam` e `policy::select_target` ao `Driver` ao vivo: roteamento por
+//! papel/alternativas, registro de exclusões e concessão da ponte privada (completa a quem
+//! delega, só `send_message`/`submit_result` aos demais executores). Fila, vagas, recursão e
+//! mensagens ficam no núcleo (`core_sched`).
 //!
 //! O papel de cada tarefa é resolvido na equipe congelada ao delegar e guardado estruturado na
 //! tarefa. Privilégios (ponte privada, modelo e esforço do papel) saem só desse campo, nunca do
@@ -12,15 +13,13 @@ use super::domain::{DelegateRequest, SessionKey, ToolError};
 use super::driver::{Driver, SessionFactory};
 use super::policy::{self, CandidateAgent, SelectionRequest};
 use super::roles;
-use super::scheduler::Scheduler;
 use super::teams::{FrozenTeam, RoleSpec};
 
 impl<F: SessionFactory> Driver<F> {
-    /// Vincula a equipe congelada e inicializa o agendador (vagas, DAG e recursão) para esta execução.
-    pub fn attach_team(&mut self, team: FrozenTeam, root_account: String) {
-        let sched = Scheduler::new(team.limits.clone(), 4, root_account);
+    /// Vincula a equipe congelada (papéis, alternativas e modelos). Os tetos dela entram no
+    /// núcleo pelos `Limits` da execução (`Limits::from_team`).
+    pub fn attach_team(&mut self, team: FrozenTeam) {
         self.team = Some(team);
-        self.scheduler = Some(sched);
     }
 
     /// Registro legível das decisões de roteamento e exclusão tomadas pela política.
@@ -33,7 +32,7 @@ impl<F: SessionFactory> Driver<F> {
     /// daqui com o nome canônico do papel e as instruções dele.
     pub(super) fn apply_delegation_policy(
         &mut self,
-        from: SessionKey,
+        _from: SessionKey,
         req: &mut DelegateRequest,
     ) -> Result<(), ToolError> {
         let Some(team) = self.team.clone() else {
@@ -112,20 +111,8 @@ impl<F: SessionFactory> Driver<F> {
             chosen.provider.label(),
         ));
 
-        if let Some(sched) = &mut self.scheduler {
-            let sched_from = if from == self.orch.root() {
-                sched.root
-            } else {
-                from
-            };
-            let _ = sched.delegate(
-                sched_from,
-                chosen.provider,
-                chosen.account,
-                role.can_delegate,
-                Vec::new(),
-            )?;
-        }
+        req.can_delegate = role.can_delegate;
+        req.account = format!("{}:{}", chosen.provider.label(), chosen.account);
         Ok(())
     }
 
@@ -203,31 +190,30 @@ impl<F: SessionFactory> Driver<F> {
             .unwrap_or((None, None))
     }
 
-    /// Indica se uma sessão recém-aberta pode receber ponte MCP privada (recursão até nível 2).
+    /// A sessão de tarefa pode delegar: papel que delega e nível abaixo do teto da execução.
     pub(super) fn should_grant_child_bridge(&self, session: SessionKey) -> bool {
-        let Some(team) = &self.team else {
-            return false;
-        };
-        if team.limits.max_depth < 2 || session == self.orch.root() {
+        if self.team.is_none() || session == self.orch.root() {
             return false;
         }
-        self.role_of_session(session)
-            .is_some_and(|r| r.can_delegate)
+        let depth = self
+            .orch
+            .state
+            .sessions
+            .get(&session)
+            .map_or(u8::MAX, |s| s.depth);
+        depth < self.orch.state.limits.max_depth
+            && self
+                .role_of_session(session)
+                .is_some_and(|r| r.can_delegate)
     }
 
-    /// Registra mensagem lateral no agendador quando ativo.
-    pub(super) fn record_lateral_message(
-        &mut self,
-        from: SessionKey,
-        to: SessionKey,
-        topic: String,
-        body: String,
-        references: Vec<String>,
-    ) -> Result<(), ToolError> {
-        if let Some(sched) = &mut self.scheduler {
-            sched.send_message(from, to, topic, body, references)?;
+    /// Ferramentas da ponte privada de uma sessão de tarefa recém-aberta.
+    pub(super) fn child_tools(&self, session: SessionKey) -> &'static [&'static str] {
+        if self.should_grant_child_bridge(session) {
+            &super::mcp::TOOLS
+        } else {
+            &super::mcp::CHILD_TOOLS
         }
-        Ok(())
     }
 }
 
@@ -282,10 +268,7 @@ mod tests {
             egui::Context::default(),
         )
         .unwrap();
-        driver.attach_team(
-            team.freeze(&dir, &TeamLimits::default()),
-            "dev@prumo.local".into(),
-        );
+        driver.attach_team(team.freeze(&dir, &TeamLimits::default()));
         driver
     }
 
@@ -298,6 +281,9 @@ mod tests {
             context: context.into(),
             deadline_ms: None,
             role_instructions: String::new(),
+            depends_on: Vec::new(),
+            can_delegate: false,
+            account: String::new(),
         }
     }
 
@@ -360,6 +346,11 @@ mod tests {
             "Testes não delega, diga o contexto o que disser"
         );
         assert_eq!(
+            driver.child_tools(child),
+            &crate::orchestration::mcp::CHILD_TOOLS,
+            "sem delegate_task, mas com send_message e submit_result"
+        );
+        assert_eq!(
             driver.role_overrides_for_session(child).0.as_deref(),
             Some("modelo-testes")
         );
@@ -391,6 +382,10 @@ mod tests {
         assert!(prompt.contains(RoleArchetype::Implementation.base_prompt()));
         assert!(prompt.contains("Rode cargo test antes de responder."));
         assert!(driver.should_grant_child_bridge(driver.orch.state.tasks[&task].child));
+        assert_eq!(
+            driver.child_tools(driver.orch.state.tasks[&task].child),
+            &crate::orchestration::mcp::TOOLS
+        );
     }
 
     /// Codex sem login, Claude com a leitura da conta ainda em andamento.
@@ -432,10 +427,7 @@ mod tests {
             egui::Context::default(),
         )
         .unwrap();
-        driver.attach_team(
-            TeamTemplate::development().freeze(&dir, &TeamLimits::default()),
-            "padrao".into(),
-        );
+        driver.attach_team(TeamTemplate::development().freeze(&dir, &TeamLimits::default()));
         let root = driver.root();
         let mut to_codex = req("Implementação", Provider::Codex, "");
         let routed = driver.apply_delegation_policy(root, &mut to_codex);

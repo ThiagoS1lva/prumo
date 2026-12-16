@@ -131,7 +131,9 @@ impl OrchestrationView {
             let column = match &t.state {
                 TaskState::Running if has_approval => BoardColumn::Waiting,
                 TaskState::Running => BoardColumn::Running,
-                TaskState::Uncertain(_) | TaskState::Canceling => BoardColumn::Waiting,
+                TaskState::Waiting | TaskState::Uncertain(_) | TaskState::Canceling => {
+                    BoardColumn::Waiting
+                }
                 TaskState::Done => BoardColumn::Done,
                 TaskState::Failed(_) => BoardColumn::Failed,
                 TaskState::Canceled => BoardColumn::Canceled,
@@ -156,7 +158,7 @@ impl OrchestrationView {
                 attempt: t.attempt,
                 state: t.state.clone(),
                 column,
-                depends_on: Vec::new(),
+                depends_on: t.depends_on.clone(),
                 cwd: state.cwd.clone(),
                 result_summary,
             });

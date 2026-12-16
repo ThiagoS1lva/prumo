@@ -7,7 +7,9 @@ use std::path::PathBuf;
 
 use super::clock::Tick;
 use super::core::Limits;
-use super::domain::{AgentInfo, AttemptId, DeliveryId, Outcome, SessionKey, TaskId, TaskState};
+use super::domain::{
+    AgentInfo, AttemptId, DeliveryId, Outcome, SessionKey, Submission, TaskId, TaskState,
+};
 use super::journal::{Action, Entry, Record};
 use crate::model::Provider;
 
@@ -23,6 +25,10 @@ pub(super) struct Session {
     pub(super) delivery: Option<InFlight>,
     /// Entrega interrompida por um reinício: aguarda decisão do usuário.
     pub(super) uncertain_delivery: Option<InFlight>,
+    /// Nível de delegação (0 na raiz).
+    pub(super) depth: u8,
+    /// Mensagens laterais aguardando o próximo turno livre da sessão.
+    pub(super) messages: Vec<String>,
 }
 
 /// Entrega de resultados em andamento.
@@ -36,14 +42,16 @@ pub(super) struct InFlight {
 }
 
 impl Session {
-    fn new(task: Option<TaskId>) -> Self {
+    fn new(task: Option<TaskId>, depth: u8, open: bool) -> Self {
         Self {
             task,
             busy: false,
-            open: true,
+            open,
             inbox: Vec::new(),
             delivery: None,
             uncertain_delivery: None,
+            depth,
+            messages: Vec::new(),
         }
     }
 }
@@ -67,6 +75,16 @@ pub(super) struct Task {
     /// Registro do envio da tentativa corrente e se o adaptador o confirmou.
     pub(super) sent: Option<u64>,
     pub(super) send_confirmed: bool,
+    /// Pré-requisitos, delegação permitida ao papel e conta do destino.
+    pub(super) depends_on: Vec<TaskId>,
+    pub(super) can_delegate: bool,
+    pub(super) account: String,
+    /// Tentativas despachadas (a primeira e as repetições).
+    pub(super) attempts: u8,
+    /// Resultado estruturado da tentativa corrente (`submit_result`).
+    pub(super) submitted: Option<Submission>,
+    /// Motivo do cancelamento, quando houver.
+    pub(super) cancel_reason: String,
 }
 
 impl Task {
@@ -111,6 +129,8 @@ pub(super) struct RunState {
     pub(super) canceled: bool,
     /// Depois de um reinício nada é despachado até o usuário decidir e retomar.
     pub(super) paused: bool,
+    /// Turnos começados na execução (raiz, executores e entregas).
+    pub(super) turns_used: usize,
 }
 
 impl RunState {
@@ -118,7 +138,7 @@ impl RunState {
 
     pub(super) fn new(agents: Vec<AgentInfo>, limits: Limits, cwd: PathBuf) -> Self {
         let mut sessions = BTreeMap::new();
-        sessions.insert(Self::ROOT, Session::new(None));
+        sessions.insert(Self::ROOT, Session::new(None, 0, true));
         Self {
             agents,
             limits,
@@ -130,6 +150,7 @@ impl RunState {
             next_id: 2,
             canceled: false,
             paused: false,
+            turns_used: 0,
         }
     }
 
@@ -181,6 +202,7 @@ impl RunState {
                 for id in [child.0, attempt.0] {
                     self.see_id(id);
                 }
+                let mut depth = 1;
                 if let Some(t) = self.tasks.get_mut(task) {
                     t.child = *child;
                     t.attempt = *attempt;
@@ -189,8 +211,12 @@ impl RunState {
                     t.outcome = None;
                     t.sent = None;
                     t.send_confirmed = false;
+                    t.submitted = None;
+                    t.attempts = t.attempts.saturating_add(1);
+                    depth = self.sessions.get(&t.parent).map_or(0, |p| p.depth) + 1;
                 }
-                self.sessions.insert(*child, Session::new(Some(*task)));
+                self.sessions
+                    .insert(*child, Session::new(Some(*task), depth, true));
             }
             Entry::DeliveryReturned { session, .. } => {
                 if let Some(s) = self.sessions.get_mut(session)
@@ -210,6 +236,29 @@ impl RunState {
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.busy = true;
                 }
+                self.turns_used += 1;
+            }
+            Entry::TaskDispatched { task, deadline } => {
+                if let Some(t) = self.tasks.get_mut(task) {
+                    t.state = TaskState::Running;
+                    t.deadline = *deadline;
+                    t.attempts = t.attempts.saturating_add(1);
+                    if let Some(s) = self.sessions.get_mut(&t.child) {
+                        s.open = true;
+                    }
+                }
+            }
+            Entry::ResultSubmitted {
+                task, submission, ..
+            } => {
+                if let Some(t) = self.tasks.get_mut(task) {
+                    t.submitted = Some(submission.clone());
+                }
+            }
+            Entry::MessageQueued { to, text, .. } => {
+                if let Some(s) = self.sessions.get_mut(to) {
+                    s.messages.push(text.clone());
+                }
             }
             Entry::TaskCreated {
                 task,
@@ -224,10 +273,15 @@ impl RunState {
                 prompt,
                 role,
                 objective,
+                depends_on,
+                can_delegate,
+                account,
+                queued,
             } => {
                 for id in [task.0, child.0, attempt.0] {
                     self.see_id(id);
                 }
+                let depth = self.sessions.get(parent).map_or(0, |p| p.depth) + 1;
                 self.tasks.insert(
                     *task,
                     Task {
@@ -235,7 +289,11 @@ impl RunState {
                         child: *child,
                         attempt: *attempt,
                         target: *target,
-                        state: TaskState::Running,
+                        state: if *queued {
+                            TaskState::Waiting
+                        } else {
+                            TaskState::Running
+                        },
                         deadline: *deadline,
                         timeout_ms: *timeout_ms,
                         outcome: None,
@@ -244,9 +302,16 @@ impl RunState {
                         objective: objective.clone(),
                         sent: None,
                         send_confirmed: false,
+                        depends_on: depends_on.clone(),
+                        can_delegate: *can_delegate,
+                        account: account.clone(),
+                        attempts: u8::from(!*queued),
+                        submitted: None,
+                        cancel_reason: String::new(),
                     },
                 );
-                self.sessions.insert(*child, Session::new(Some(*task)));
+                self.sessions
+                    .insert(*child, Session::new(Some(*task), depth, !*queued));
                 let key = (*parent, request_id.clone());
                 self.requests.insert(key, (fingerprint.clone(), *task));
             }
@@ -277,7 +342,7 @@ impl RunState {
                     t.state = TaskState::Canceled;
                 }
             }
-            Entry::TaskCanceled { task } => {
+            Entry::TaskCanceled { task, reason } => {
                 let Some(t) = self.tasks.get(task) else {
                     return;
                 };
@@ -287,6 +352,7 @@ impl RunState {
                 }
                 let busy = self.sessions.get(&child).is_some_and(|s| s.busy);
                 let t = self.tasks.get_mut(task).expect("tarefa conferida");
+                t.cancel_reason = reason.clone();
                 t.state = if busy {
                     TaskState::Canceling
                 } else {
@@ -344,16 +410,21 @@ impl RunState {
                         t.send_confirmed = false;
                     }
                 }
+                self.turns_used += 1;
             }
             Action::Deliver {
                 session,
                 delivery,
                 items,
+                messages,
                 ..
             } => {
                 self.see_id(delivery.0);
+                self.turns_used += 1;
                 if let Some(s) = self.sessions.get_mut(session) {
                     s.busy = true;
+                    let n = (*messages).min(s.messages.len());
+                    s.messages.drain(..n);
                     s.inbox.retain(|id| !items.iter().any(|(t, _)| t == id));
                     s.delivery = Some(InFlight {
                         delivery: *delivery,

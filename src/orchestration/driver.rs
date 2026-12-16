@@ -115,7 +115,6 @@ pub struct Driver<F: SessionFactory> {
     /// Execução encerrada (`shutdown`) ou pausada e fechada (`pause_and_save`).
     pub(super) closed: bool,
     pub(super) team: Option<super::teams::FrozenTeam>,
-    pub(super) scheduler: Option<super::scheduler::Scheduler>,
     pub(super) routing_log: Vec<String>,
     pub(super) base_snapshot: Option<super::workspace::BaseSnapshot>,
     pub(super) task_worktrees: HashMap<SessionKey, PathBuf>,
@@ -175,7 +174,6 @@ impl<F: SessionFactory> Driver<F> {
             pending_root_interrupt: false,
             closed: false,
             team: None,
-            scheduler: None,
             routing_log: Vec::new(),
             base_snapshot: None,
             task_worktrees: HashMap::new(),
@@ -385,19 +383,25 @@ impl<F: SessionFactory> Driver<F> {
             Ok(ToolCall::Result(_)) => "get_result",
             Ok(ToolCall::SendMessage { .. }) => "send_message",
             Ok(ToolCall::SubmitResult { .. }) => "submit_result",
-            Ok(ToolCall::Cancel(_)) => "cancel_task",
+            Ok(ToolCall::Cancel { .. }) => "cancel_task",
             Err(_) => "invalida",
         };
         let result = match incoming.call.clone() {
             Err(e) => Err(e),
             Ok(ToolCall::ListAgents) => Ok(mcp::agents_json(&self.orch.list_agents(from))),
             Ok(ToolCall::Delegate(mut req)) => {
-                match self.apply_delegation_policy(from, &mut req) {
-                    Ok(()) => self
-                        .orch
-                        .delegate(from, req)
-                        .map(|r| mcp::receipt_json(&r)),
-                    Err(e) => Err(e),
+                // Repetição do mesmo pedido responde antes da política: a rota não muda nem
+                // gasta nada na segunda vez.
+                let fingerprint = req.fingerprint();
+                match self.orch.seen_request(from, &req.request_id, &fingerprint) {
+                    Some(seen) => seen.map(|r| mcp::receipt_json(&r)),
+                    None => match self.apply_delegation_policy(from, &mut req) {
+                        Ok(()) => self
+                            .orch
+                            .delegate_with_fingerprint(from, req, fingerprint)
+                            .map(|r| mcp::receipt_json(&r)),
+                        Err(e) => Err(e),
+                    },
                 }
             }
             Ok(ToolCall::Status(task)) | Ok(ToolCall::Result(task)) => self
@@ -410,59 +414,39 @@ impl<F: SessionFactory> Driver<F> {
                 body,
                 references,
             }) => {
-                if !self.orch.state.sessions.contains_key(&recipient) || recipient == from {
-                    Err(ToolError::Forbidden("destinatário não autorizado".into()))
+                let body = if references.is_empty() {
+                    body
                 } else {
-                    let _ = self.record_lateral_message(
-                        from,
-                        recipient,
-                        topic.clone(),
-                        body,
-                        references,
-                    );
-                    Ok(serde_json::json!({
-                        "status": "queued",
-                        "recipient": recipient.to_string(),
-                        "topic": topic,
-                    }))
-                }
+                    format!("{body}\nReferências: {}", references.join(", "))
+                };
+                self.orch
+                    .send_message(from, recipient, &topic, &body)
+                    .map(|to| {
+                        serde_json::json!({
+                            "status": "queued",
+                            "recipient": to.to_string(),
+                            "topic": topic,
+                            "delivery": "na próxima mensagem do destinatário, quando o turno dele estiver livre",
+                        })
+                    })
             }
             Ok(ToolCall::SubmitResult {
                 attempt,
-                accepted,
-                summary,
-                ..
-            }) => {
-                let task_opt = self
-                    .orch
-                    .state
-                    .sessions
-                    .get(&from)
-                    .and_then(|s| s.task)
-                    .and_then(|id| self.orch.state.tasks.get(&id));
-                match task_opt {
-                    Some(t) if t.attempt == attempt && !t.state.is_final() => {
-                        let signal = if accepted {
-                            Signal::TurnDone {
-                                final_text: summary,
-                            }
-                        } else {
-                            Signal::TurnFailed(summary)
-                        };
-                        self.orch.signal(from, signal);
-                        Ok(serde_json::json!({ "accepted": true, "attempt": attempt.to_string() }))
-                    }
-                    Some(_) => Err(ToolError::StaleAttempt(format!(
-                        "tentativa {attempt} não está ativa"
-                    ))),
-                    None => Err(ToolError::Forbidden(
-                        "sessão não está vinculada a uma tarefa".into(),
-                    )),
-                }
-            }
-            Ok(ToolCall::Cancel(task)) => self
+                submission,
+            }) => self
                 .orch
-                .cancel_task(Actor::Session(from), task)
+                .submit_result(from, attempt, submission)
+                .map(|task| {
+                    serde_json::json!({
+                        "accepted": true,
+                        "task_id": task.to_string(),
+                        "attempt": attempt.to_string(),
+                        "next": "Termine a resposta; o resultado vale quando o turno acabar.",
+                    })
+                }),
+            Ok(ToolCall::Cancel { task, reason }) => self
+                .orch
+                .cancel_task_because(Actor::Session(from), task, reason)
                 .map(|state| {
                     serde_json::json!({ "task_id": task.to_string(), "state": mcp::state_json(&state) })
                 }),

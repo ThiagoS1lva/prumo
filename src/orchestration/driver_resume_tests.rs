@@ -143,7 +143,7 @@ fn reabre_pausada_na_conversa_do_diario_com_equipe_e_base_salvas() {
         dirty_files: vec!["a.txt".into()],
     };
     let mut driver = external(dir.clone());
-    driver.attach_team(team.clone(), "padrao".into());
+    driver.attach_team(team.clone());
     driver.enable_worktrees(base.clone());
     driver
         .persist_external(&file, Provider::Claude, "conversa-raiz", None)

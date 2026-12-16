@@ -62,6 +62,7 @@ impl<C: Clock> Orchestrator<C> {
             } else {
                 self.close(child);
             }
+            self.cancel_descendants(child, "prazo da tarefa pai esgotado");
         }
         self.pump();
     }
@@ -87,7 +88,23 @@ impl<C: Clock> Orchestrator<C> {
             return;
         };
         match before {
-            TaskState::Running => self.finish_task(task, outcome),
+            TaskState::Running => {
+                let t = &self.state.tasks[&task];
+                let s = &self.state.sessions[&session];
+                let waiting_for_more = !s.inbox.is_empty()
+                    || !s.messages.is_empty()
+                    || !self.live_children(session).is_empty();
+                let outcome = match t.submitted.clone() {
+                    // O resultado registrado vale, diga o texto final o que disser.
+                    Some(sub) => sub.outcome(),
+                    // Delegou (ou tem mensagem) e ainda espera: a sessão fica estacionada, sem
+                    // vaga, até a próxima entrega; a tarefa continua em execução.
+                    None if waiting_for_more && matches!(outcome, Outcome::Done(_)) => return,
+                    None => outcome,
+                };
+                self.finish_task(task, outcome);
+                self.cancel_descendants(session, "a tarefa pai terminou");
+            }
             TaskState::Canceling => self.ignore(session, "tarefa cancelada"),
             _ => self.ignore(session, "tentativa encerrada"),
         }
@@ -105,26 +122,36 @@ impl<C: Clock> Orchestrator<C> {
         if self.state.paused || self.state.canceled {
             return;
         }
+        self.dispatch();
         let ready: Vec<SessionKey> = self
             .state
             .sessions
             .iter()
-            .filter(|(_, s)| s.open && !s.busy && !s.inbox.is_empty())
+            .filter(|(_, s)| s.open && !s.busy && (!s.inbox.is_empty() || !s.messages.is_empty()))
             .map(|(k, _)| *k)
             .collect();
         for session in ready {
-            let tasks = self.state.sessions[&session].inbox.clone();
+            let s = &self.state.sessions[&session];
+            let (tasks, messages) = (s.inbox.clone(), s.messages.clone());
             let delivery = DeliveryId(self.fresh_id());
             let items = tasks
                 .iter()
                 .map(|t| (*t, self.state.tasks[t].attempt))
                 .collect();
-            let text = self.delivery_text(&tasks);
+            let mut text = if tasks.is_empty() {
+                String::from("[Prumo] Mensagens de outros membros da execução.")
+            } else {
+                self.delivery_text(&tasks)
+            };
+            for m in &messages {
+                text.push_str(&format!("\n--- Mensagem {m}"));
+            }
             self.act(Action::Deliver {
                 session,
                 delivery,
                 items,
                 text,
+                messages: messages.len(),
             });
         }
     }

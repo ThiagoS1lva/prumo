@@ -5,8 +5,8 @@
 use serde_json::{Value, json};
 
 use super::domain::{
-    AgentInfo, AttemptId, DelegateRequest, Receipt, SessionKey, TaskId, TaskState, TaskStatus,
-    ToolError,
+    AgentInfo, AttemptId, DelegateRequest, Receipt, Recipient, SessionKey, Submission, TaskId,
+    TaskState, TaskStatus, ToolError,
 };
 use crate::model::Provider;
 
@@ -21,6 +21,9 @@ pub const TOOLS: [&str; 7] = [
     "submit_result",
     "cancel_task",
 ];
+
+/// Ferramentas de um executor que não delega: falar com a equipe e entregar o resultado.
+pub const CHILD_TOOLS: [&str; 2] = ["send_message", "submit_result"];
 
 /// Ferramentas da raiz: ela não executa tarefa, então não envia resultado de tarefa.
 pub const ROOT_TOOLS: [&str; 6] = [
@@ -46,20 +49,19 @@ pub enum ToolCall {
     Status(TaskId),
     Result(TaskId),
     SendMessage {
-        recipient: SessionKey,
+        recipient: Recipient,
         topic: String,
         body: String,
         references: Vec<String>,
     },
     SubmitResult {
         attempt: AttemptId,
-        accepted: bool,
-        summary: String,
-        tests: Vec<String>,
-        files: Vec<String>,
-        pending: Vec<String>,
+        submission: Submission,
     },
-    Cancel(TaskId),
+    Cancel {
+        task: TaskId,
+        reason: String,
+    },
 }
 
 /// O que fazer com uma mensagem JSON-RPC recebida.
@@ -173,6 +175,7 @@ fn tools() -> Value {
                     "objective": { "type": "string" },
                     "context": { "type": "string", "description": "Fatos e limites que o executor precisa." },
                     "deadline_seconds": { "type": "integer", "minimum": 1 },
+                    "depends_on": { "type": "array", "items": { "type": "string" }, "description": "IDs de tarefas delegadas por esta conversa (ex.: t2) que precisam terminar antes desta começar. O resultado delas segue junto." },
                 },
                 "required": ["request_id", "target", "role", "objective"],
                 "additionalProperties": false,
@@ -204,7 +207,7 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "recipient": { "type": "string", "description": "Sessão destino, ex.: s1." },
+                    "recipient": { "type": "string", "description": "Tarefa (ex.: t2) ou sessão (ex.: s1) que recebe a mensagem no próximo turno livre." },
                     "topic": { "type": "string" },
                     "text": { "type": "string" },
                     "references": { "type": "array", "items": { "type": "string" } },
@@ -294,7 +297,12 @@ pub fn parse_call(name: &str, args: &Value) -> Result<ToolCall, ToolError> {
         "get_status" => task_arg(args).map(ToolCall::Status),
         "get_result" => task_arg(args).map(ToolCall::Result),
         "send_message" => {
-            let recipient = SessionKey(prefixed_id(args, "recipient", 's')?);
+            let raw = text_arg(args, "recipient")?;
+            let recipient = if raw.trim().starts_with('t') {
+                Recipient::Task(TaskId(prefixed_id(args, "recipient", 't')?))
+            } else {
+                Recipient::Session(SessionKey(prefixed_id(args, "recipient", 's')?))
+            };
             let topic = text_arg(args, "topic")?;
             let body = text_arg(args, "text")?;
             if topic.trim().is_empty() || body.trim().is_empty() || body.chars().count() > 4000 {
@@ -319,17 +327,22 @@ pub fn parse_call(name: &str, args: &Value) -> Result<ToolCall, ToolError> {
             }
             Ok(ToolCall::SubmitResult {
                 attempt,
-                accepted,
-                summary,
-                tests: str_list_arg(args, "tests")?,
-                files: str_list_arg(args, "files")?,
-                pending: str_list_arg(args, "pending")?,
+                submission: Submission {
+                    accepted,
+                    summary,
+                    tests: str_list_arg(args, "tests")?,
+                    files: str_list_arg(args, "files")?,
+                    pending: str_list_arg(args, "pending")?,
+                },
             })
         }
-        "cancel_task" => task_arg(args).map(ToolCall::Cancel),
+        "cancel_task" => Ok(ToolCall::Cancel {
+            task: task_arg(args)?,
+            reason: text_arg(args, "reason")?,
+        }),
         "delegate_task" => {
             let target = text_arg(args, "target")?;
-            let target: Provider = serde_json::from_value(json!(target.trim()))
+            let target: Provider = serde_json::from_value(json!(target.trim().to_lowercase()))
                 .map_err(|_| invalid(format!("target desconhecido: {target:?}")))?;
             let deadline_ms = match args.get("deadline_seconds") {
                 None | Some(Value::Null) => None,
@@ -354,6 +367,18 @@ pub fn parse_call(name: &str, args: &Value) -> Result<ToolCall, ToolError> {
                 context: text_arg(args, "context")?,
                 deadline_ms,
                 role_instructions: String::new(),
+                depends_on: str_list_arg(args, "depends_on")?
+                    .iter()
+                    .map(|raw| {
+                        raw.trim()
+                            .strip_prefix('t')
+                            .and_then(|n| n.parse().ok())
+                            .map(TaskId)
+                            .ok_or_else(|| invalid(format!("depends_on inválido: {raw:?}")))
+                    })
+                    .collect::<Result<_, _>>()?,
+                can_delegate: false,
+                account: String::new(),
             }))
         }
         other => Err(invalid(format!("ferramenta desconhecida: {other}"))),
@@ -366,6 +391,7 @@ fn provider_key(p: Provider) -> Value {
 
 pub fn state_json(state: &TaskState) -> Value {
     match state {
+        TaskState::Waiting => json!("waiting"),
         TaskState::Uncertain(reason) => json!({ "uncertain": reason }),
         TaskState::Running => json!("running"),
         TaskState::Done => json!("done"),
@@ -399,6 +425,14 @@ pub fn status_json(s: &TaskStatus) -> Value {
         "attempt": s.attempt.to_string(),
         "state": state_json(&s.state),
         "result": s.result,
+        "reason": s.reason,
+        "submission": s.submission.as_ref().map(|sub| json!({
+            "accepted": sub.accepted,
+            "summary": sub.summary,
+            "tests": sub.tests,
+            "files": sub.files,
+            "pending": sub.pending,
+        })),
     })
 }
 
@@ -473,6 +507,9 @@ mod tests {
                 context: "pasta descartável".into(),
                 deadline_ms: Some(90_000),
                 role_instructions: String::new(),
+                depends_on: Vec::new(),
+                can_delegate: false,
+                account: String::new(),
             }))
         );
     }
@@ -508,7 +545,13 @@ mod tests {
         else {
             panic!()
         };
-        assert_eq!(parsed, Ok(ToolCall::Cancel(TaskId(4))));
+        assert_eq!(
+            parsed,
+            Ok(ToolCall::Cancel {
+                task: TaskId(4),
+                reason: String::new(),
+            })
+        );
 
         let Handled::Call { call: parsed, .. } =
             handle(&call("get_result", json!({ "task_id": "t9" })))
@@ -526,7 +569,7 @@ mod tests {
         assert_eq!(
             parsed,
             Ok(ToolCall::SendMessage {
-                recipient: SessionKey(2),
+                recipient: Recipient::Session(SessionKey(2)),
                 topic: "contrato".into(),
                 body: "ok".into(),
                 references: vec!["a.rs".into()],
@@ -543,13 +586,62 @@ mod tests {
             parsed,
             Ok(ToolCall::SubmitResult {
                 attempt: AttemptId(5),
-                accepted: true,
-                summary: "concluido".into(),
-                tests: vec![],
-                files: vec!["src/x.rs".into()],
-                pending: vec![],
+                submission: Submission {
+                    accepted: true,
+                    summary: "concluido".into(),
+                    tests: vec![],
+                    files: vec!["src/x.rs".into()],
+                    pending: vec![],
+                },
             })
         );
+    }
+
+    #[test]
+    fn alvo_sem_caixa_motivo_do_cancelamento_destino_por_tarefa_e_dependencias() {
+        let parse = |name: &str, args: Value| {
+            let Handled::Call { call, .. } = handle(&call(name, args)) else {
+                panic!()
+            };
+            call
+        };
+        let Ok(ToolCall::Delegate(req)) = parse(
+            "delegate_task",
+            json!({ "request_id": "r", "target": "Codex", "role": "Testes", "objective": "x",
+                    "depends_on": ["t2", "t3"] }),
+        ) else {
+            panic!("Codex com maiúscula é aceito")
+        };
+        assert_eq!(req.target, Provider::Codex);
+        assert_eq!(req.depends_on, vec![TaskId(2), TaskId(3)]);
+        assert!(matches!(
+            parse(
+                "delegate_task",
+                json!({ "request_id": "r", "target": "codex", "role": "Testes", "objective": "x",
+                        "depends_on": ["2"] }),
+            ),
+            Err(ToolError::InvalidRequest(_))
+        ));
+        assert_eq!(
+            parse(
+                "cancel_task",
+                json!({ "task_id": "t4", "reason": "escopo mudou" })
+            ),
+            Ok(ToolCall::Cancel {
+                task: TaskId(4),
+                reason: "escopo mudou".into(),
+            })
+        );
+        assert!(matches!(
+            parse(
+                "send_message",
+                json!({ "recipient": "t7", "topic": "contrato", "text": "ok" })
+            ),
+            Ok(ToolCall::SendMessage {
+                recipient: Recipient::Task(TaskId(7)),
+                ..
+            })
+        ));
     }
 
     #[test]

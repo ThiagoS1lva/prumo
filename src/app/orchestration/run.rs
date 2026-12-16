@@ -19,6 +19,9 @@ use crate::ui::side_pane::SidePane;
 use super::{AppSessionFactory, LiveRun};
 use crate::app::PrumoApp;
 
+/// Executores em turno ao mesmo tempo no app inteiro (cada um é um processo de CLI).
+const APP_SLOTS: usize = 4;
+
 impl PrumoApp {
     /// Inicia uma execução real de orquestração reutilizando a conversa já aberta (`chat_id`)
     /// como raiz: preserva o provider/modelo/esforço escolhidos no compositor, não cria chat
@@ -92,10 +95,7 @@ impl PrumoApp {
                 model: self.model_for_provider(provider),
             })
             .collect();
-        let limits = Limits {
-            max_tasks: frozen.limits.max_tasks,
-            default_deadline_ms: frozen.limits.active_budget_ms,
-        };
+        let limits = Limits::from_team(&frozen.limits, APP_SLOTS);
         let base_snapshot = crate::orchestration::workspace::inspect_base(&cwd).ok();
         // Aplica overrides explícitos do papel Coordenação diretamente no chat aberto (mantendo o
         // modelo/esforço escolhidos pelo usuário no compositor quando o papel não fixar override).
@@ -122,11 +122,7 @@ impl PrumoApp {
         let factory = self.session_factory();
         match Driver::start_external_root(factory, cwd, agents.clone(), limits, ctx.clone()) {
             Ok((mut driver, grant)) => {
-                let root_acc_label = root_account
-                    .clone()
-                    .or_else(|| self.config.agy_default_account.clone())
-                    .unwrap_or_else(|| "padrao".into());
-                driver.attach_team(frozen.clone(), root_acc_label);
+                driver.attach_team(frozen.clone());
                 if let Some(base) = base_snapshot {
                     driver.enable_worktrees(base.clone());
                     let ds = self.orch.delivery.entry(chat_id.to_string()).or_default();

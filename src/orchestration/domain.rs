@@ -41,9 +41,11 @@ id_type!(
     "d"
 );
 
-/// Estado de uma tarefa nesta etapa (sem dependências nem revisão).
+/// Estado de uma tarefa.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskState {
+    /// Na fila: espera os pré-requisitos ou uma vaga de execução. Nenhuma sessão aberta ainda.
+    Waiting,
     /// Pedido enviado ao executor, aguardando o fim do turno.
     Running,
     /// O processo terminou sem registrar o resultado da tentativa.
@@ -60,6 +62,47 @@ impl TaskState {
     pub fn is_final(&self) -> bool {
         matches!(self, Self::Done | Self::Failed(_) | Self::Canceled)
     }
+}
+
+/// Resultado estruturado enviado pelo executor com `submit_result`.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct Submission {
+    pub accepted: bool,
+    pub summary: String,
+    #[serde(default)]
+    pub tests: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub pending: Vec<String>,
+}
+
+impl Submission {
+    /// Como a tentativa termina quando o turno acabar.
+    pub fn outcome(&self) -> Outcome {
+        let mut text = self.summary.trim().to_string();
+        for (label, list) in [
+            ("Testes", &self.tests),
+            ("Arquivos", &self.files),
+            ("Pendências", &self.pending),
+        ] {
+            if !list.is_empty() {
+                text.push_str(&format!("\n{label}: {}", list.join(", ")));
+            }
+        }
+        if self.accepted {
+            Outcome::Done(text)
+        } else {
+            Outcome::Failed(text)
+        }
+    }
+}
+
+/// Destino de uma mensagem lateral: a sessão (`s3`) ou a tarefa cuja sessão a recebe (`t3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recipient {
+    Session(SessionKey),
+    Task(TaskId),
 }
 
 /// Como terminou uma tentativa.
@@ -133,14 +176,20 @@ pub struct DelegateRequest {
     pub deadline_ms: Option<u64>,
     /// Instruções do papel resolvidas pela política da equipe (nunca vêm do pedido do agente).
     pub role_instructions: String,
+    /// Tarefas (delegadas pela mesma sessão) que precisam terminar antes desta começar.
+    pub depends_on: Vec<TaskId>,
+    /// O papel resolvido pode delegar (vem da política, nunca do pedido do agente).
+    pub can_delegate: bool,
+    /// Conta do destino escolhido pela política (vagas por conta).
+    pub account: String,
 }
 
 impl DelegateRequest {
     /// Conteúdo comparado ao repetir a mesma chave (tudo menos a própria chave).
     pub(super) fn fingerprint(&self) -> String {
         format!(
-            "{:?}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{:?}",
-            self.target, self.role, self.objective, self.context, self.deadline_ms
+            "{:?}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{:?}\u{1f}{:?}",
+            self.target, self.role, self.objective, self.context, self.deadline_ms, self.depends_on
         )
     }
 }
@@ -161,6 +210,10 @@ pub struct TaskStatus {
     pub attempt: AttemptId,
     pub state: TaskState,
     pub result: Option<String>,
+    /// Resultado estruturado (`submit_result`) da tentativa corrente.
+    pub submission: Option<Submission>,
+    /// Por que a tarefa espera ou foi cancelada.
+    pub reason: Option<String>,
 }
 
 /// Quem pede uma operação: uma sessão autenticada pela ponte ou o usuário pela interface.

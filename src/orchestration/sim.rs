@@ -250,5 +250,8 @@ pub fn request(id: &str, target: Provider) -> DelegateRequest {
         context: String::new(),
         deadline_ms: None,
         role_instructions: String::new(),
+        depends_on: Vec::new(),
+        can_delegate: false,
+        account: String::new(),
     }
 }

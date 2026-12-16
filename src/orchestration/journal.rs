@@ -30,6 +30,9 @@ pub enum Action {
         delivery: DeliveryId,
         items: Vec<(TaskId, AttemptId)>,
         text: String,
+        /// Quantas mensagens laterais pendentes da sessão saem nesta entrega.
+        #[serde(default)]
+        messages: usize,
     },
     Interrupt {
         session: SessionKey,
@@ -90,6 +93,35 @@ pub enum Entry {
         role: String,
         #[serde(default)]
         objective: String,
+        /// Pré-requisitos (tarefas da mesma sessão). Vazio em diários antigos.
+        #[serde(default)]
+        depends_on: Vec<TaskId>,
+        /// O papel pode delegar (resolvido pela política, nunca pelo texto do pedido).
+        #[serde(default)]
+        can_delegate: bool,
+        #[serde(default)]
+        account: String,
+        /// A tarefa entra na fila (`Waiting`) e só começa com `TaskDispatched`. Diários antigos
+        /// despachavam na criação.
+        #[serde(default)]
+        queued: bool,
+    },
+    /// A tarefa saiu da fila: pré-requisitos concluídos e vaga livre.
+    TaskDispatched {
+        task: TaskId,
+        deadline: Tick,
+    },
+    /// O executor registrou o resultado estruturado da tentativa (vale no fim do turno).
+    ResultSubmitted {
+        task: TaskId,
+        attempt: AttemptId,
+        submission: super::domain::Submission,
+    },
+    /// Mensagem lateral aguardando o próximo turno livre do destinatário.
+    MessageQueued {
+        from: SessionKey,
+        to: SessionKey,
+        text: String,
     },
     AttemptEnded {
         attempt: AttemptId,
@@ -102,6 +134,8 @@ pub enum Entry {
     /// Cancelamento pedido: nada da tarefa pode ser entregue depois disto.
     TaskCanceled {
         task: TaskId,
+        #[serde(default)]
+        reason: String,
     },
     /// A execução foi cancelada: nenhuma delegação nova é aceita.
     RunCanceled,
@@ -218,7 +252,7 @@ impl Checker {
             Entry::AttemptEnded { attempt, .. } => {
                 self.ended.insert(*attempt);
             }
-            Entry::TaskCanceled { task } => {
+            Entry::TaskCanceled { task, .. } => {
                 self.canceled.insert(*task);
             }
             Entry::TurnStarted { session } => self.start_turn(seq, *session),
@@ -249,6 +283,9 @@ impl Checker {
             | Entry::Confirmed { .. }
             | Entry::DeliveryDismissed { .. }
             | Entry::Resumed
+            | Entry::TaskDispatched { .. }
+            | Entry::ResultSubmitted { .. }
+            | Entry::MessageQueued { .. }
             | Entry::Ignored { .. } => {}
         }
     }
@@ -356,6 +393,10 @@ mod tests {
                 prompt: "tarefa".into(),
                 role: "Implementação".into(),
                 objective: "tarefa".into(),
+                depends_on: Vec::new(),
+                can_delegate: false,
+                account: String::new(),
+                queued: false,
             },
             Entry::Action(Action::OpenSession {
                 session: CHILD,
@@ -388,6 +429,7 @@ mod tests {
             delivery: DeliveryId(delivery),
             items: vec![(TASK, attempt)],
             text: "resultado".into(),
+            messages: 0,
         })
     }
 
@@ -468,7 +510,10 @@ mod tests {
     #[test]
     fn acusa_entrega_depois_do_cancelamento() {
         let mut e = open_and_send();
-        e.push(Entry::TaskCanceled { task: TASK });
+        e.push(Entry::TaskCanceled {
+            task: TASK,
+            reason: String::new(),
+        });
         e.extend(finish_child());
         e.push(deliver(ROOT, ATTEMPT, 1));
         let v = check(&journal(e));

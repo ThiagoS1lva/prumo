@@ -111,10 +111,7 @@ impl PrumoApp {
                 })
                 .freeze(&cwd, &TeamLimits::app_ceiling())
         });
-        let root_acc = root_account
-            .or_else(|| self.config.agy_default_account.clone())
-            .unwrap_or_else(|| "padrao".into());
-        driver.attach_team(team.clone(), root_acc);
+        driver.attach_team(team.clone());
         if let Some(base) = driver.base_snapshot().cloned() {
             self.orch.delivery.entry(chat_id.clone()).or_default().base = Some(base);
         }

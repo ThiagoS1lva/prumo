@@ -163,8 +163,9 @@ impl<F: SessionFactory> Driver<F> {
             role_effort.as_deref(),
         ) {
             Ok(mut chat) => {
-                if self.should_grant_child_bridge(session) {
-                    chat.private_mcp = vec![self.bridge.grant(session)];
+                if session != self.root() {
+                    let tools = self.child_tools(session);
+                    chat.private_mcp = vec![self.bridge.grant_tools(session, tools)];
                 }
                 self.slots.insert(
                     session,
