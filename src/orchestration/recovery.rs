@@ -59,6 +59,7 @@ impl<C: Clock> Orchestrator<C> {
             self.paused() && !self.is_canceled(),
             "execução não pode ser retomada"
         );
+        ensure!(!self.budget_spent(), "tempo ativo esgotado");
         let mut ids = retry.to_vec();
         ids.sort();
         ensure!(

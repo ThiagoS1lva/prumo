@@ -39,10 +39,27 @@ impl<C: Clock> Orchestrator<C> {
         self.pump();
     }
 
+    pub fn budget_spent(&self) -> bool {
+        self.state
+            .limits
+            .active_budget_ms
+            .is_some_and(|ms| self.state.active_at(self.clock.now()) >= ms)
+    }
+
     /// Confere os prazos: tentativa vencida falha, o executor é interrompido e o coordenador
     /// recebe a falha.
     pub fn tick(&mut self) {
         if self.state.paused {
+            return;
+        }
+        if !self.state.canceled && self.budget_spent() {
+            self.cancel_run();
+            let root = &self.state.sessions[&self.root()];
+            if root.busy && root.delivery.as_ref().is_none_or(|d| d.confirmed) {
+                self.act(Action::Interrupt {
+                    session: self.root(),
+                });
+            }
             return;
         }
         let now = self.clock.now();
@@ -119,7 +136,7 @@ impl<C: Clock> Orchestrator<C> {
 
     /// Entrega os resultados prontos às sessões livres, agrupados num turno por sessão.
     pub(super) fn pump(&mut self) {
-        if self.state.paused || self.state.canceled {
+        if self.state.paused || self.state.canceled || self.budget_spent() {
             return;
         }
         self.dispatch();
@@ -173,4 +190,81 @@ impl<C: Clock> Orchestrator<C> {
         }
         text
     }
+}
+
+#[cfg(test)]
+#[test]
+fn orcamento_acumula_turnos_sem_cobrar_pausa_ou_ociosidade() {
+    use super::clock::ManualClock;
+    use super::core::Limits;
+    let clock = ManualClock::default();
+    let mut run = Orchestrator::new(
+        clock.clone(),
+        Limits {
+            active_budget_ms: Some(100),
+            ..Default::default()
+        },
+        vec![],
+        Default::default(),
+    );
+    let root = run.root();
+    clock.advance(1000);
+    run.signal(root, Signal::TurnStarted);
+    clock.advance(60);
+    run.log(Entry::Paused);
+    clock.advance(2000);
+    run.resume(&[], None).unwrap();
+    run.signal(root, Signal::TurnStarted);
+    clock.advance(39);
+    run.tick();
+    assert!(!run.is_canceled());
+    clock.advance(1);
+    run.tick();
+    assert!(run.is_canceled());
+    assert!(
+        run.take_actions()
+            .contains(&Action::Interrupt { session: root })
+    );
+    assert!(run.replay_matches());
+}
+
+#[cfg(test)]
+#[test]
+fn orcamento_soma_turnos_paralelos_apenas_depois_da_confirmacao() {
+    use super::core::Limits;
+    use super::sim::{Sim, request};
+    use crate::model::Provider;
+    let mut sim = Sim::new(
+        &[Provider::Codex],
+        Limits {
+            active_budget_ms: Some(100),
+            ..Default::default()
+        },
+    );
+    let root = sim.root();
+    sim.orch.signal(root, Signal::TurnStarted);
+    sim.orch
+        .delegate(root, request("r", Provider::Codex))
+        .unwrap();
+    let seq = sim
+        .orch
+        .outbox
+        .iter()
+        .find(|(_, a)| matches!(a, Action::SendTask { .. }))
+        .unwrap()
+        .0;
+    sim.clock.advance(20);
+    sim.orch.log(Entry::Confirmed { seq });
+    sim.clock.advance(39);
+    sim.orch.tick();
+    assert!(!sim.orch.is_canceled());
+    sim.clock.advance(1);
+    assert!(
+        sim.orch
+            .delegate(root, request("r2", Provider::Codex))
+            .is_err()
+    );
+    sim.orch.tick();
+    assert!(sim.orch.is_canceled());
+    assert!(sim.orch.replay_matches());
 }

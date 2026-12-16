@@ -59,7 +59,11 @@ impl PrumoApp {
                                 );
                                 self.orch.views.insert(run_id.clone(), view);
                             }
-                            Err(e) => self.orch.last_error = Some(format!("{e:#}")),
+                            Err(e) => {
+                                self.orch
+                                    .errors
+                                    .insert(run_id.to_string(), format!("{e:#}"));
+                            }
                         }
                     }
                 }

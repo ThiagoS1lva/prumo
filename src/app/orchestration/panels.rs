@@ -90,7 +90,7 @@ impl PrumoApp {
                         } else if let Some(default_id) = armed_default.clone() {
                             self.orch.armed.insert(chat_id.to_string(), default_id);
                         } else {
-                            self.orch.last_error = Some(
+                            self.orch.errors.insert(chat_id.to_string(),
                                 lang.t(
                                     "Nenhuma equipe ativa: restaure ou crie uma na aba Equipes.",
                                     "No active team: restore or create one in the Teams tab.",
@@ -231,7 +231,7 @@ impl PrumoApp {
                             );
                         });
                     }
-                    if let Some(err) = &self.orch.last_error {
+                    if let Some(err) = self.orch.errors.get(chat_id).or(self.orch.teams_warning.as_ref()) {
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(err)
@@ -532,7 +532,9 @@ impl PrumoApp {
                             .send_task_guidance(task_id, &self.orch.guidance_draft)
                         {
                             Ok(()) => self.orch.guidance_draft.clear(),
-                            Err(e) => self.orch.last_error = Some(e),
+                            Err(e) => {
+                                self.orch.errors.insert(chat_id.to_string(), e);
+                            }
                         }
                     }
                 });

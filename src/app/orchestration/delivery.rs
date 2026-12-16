@@ -69,6 +69,7 @@ impl Default for PublishUiState {
 pub(crate) struct DeliveryState {
     pub base: Option<BaseSnapshot>,
     pub candidate: Option<CandidateBuild>,
+    pub candidate_events: Vec<String>,
     pub review: Option<ReviewVerdict>,
     pub review_status: Option<Result<String, String>>,
     pub review_criterion: String,
@@ -472,6 +473,19 @@ impl PrumoApp {
                 .into()));
             return;
         };
+        if let Some(accepted) = verdict.first_review_outcome(&cand.content_hash, &implementers)
+            && self
+                .orch
+                .metrics
+                .record_first_review(&ds.candidate_events, accepted)
+            && let Some(path) = &self.orch.metrics_path
+            && let Err(e) = self.orch.metrics.save(path)
+        {
+            ds.workspace_notice = Some(format!(
+                "{} ({e})",
+                lang.t("Métricas não gravadas", "Metrics not saved")
+            ));
+        }
         ds.review_status = Some(match verdict.validate(&cand.content_hash, &implementers) {
             Ok(()) => Ok(lang
                 .t(

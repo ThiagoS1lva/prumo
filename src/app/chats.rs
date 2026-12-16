@@ -77,7 +77,7 @@ impl PrumoApp {
         {
             let objective = trimmed.to_string();
             self.start_orchestration_run(id, &team_id, &objective, ctx);
-            if self.orch.last_error.is_none() {
+            if !self.orch.errors.contains_key(id) {
                 match self.chats.get_mut(id) {
                     Some(c) => c.draft.clear(),
                     None => self.workspace.idle_mut(id).draft.clear(),

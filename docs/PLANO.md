@@ -282,8 +282,6 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 
 ## 9. Depois
 
-- **Orquestração** — [pendências da Fatia 6](orquestracao-auditoria.md#pendências-confirmadas-na-revisão-da-fatia-6). Aplicar a política de sessão nova e o orçamento acumulado de tempo ativo, medir aceite na primeira revisão, informar falhas de gravação ao trocar o ID da raiz, separar vínculos por provedor e erros por conversa.
-
 Itens conscientemente deixados de fora (conferidos contra o código em 12/12/2026, na v0.27.2). Mantenha esta lista atualizada.
 
 - **[Modo Orquestração](orquestracao.md) (proposta de 14/12/2026):** implementar e homologar a matriz de 16 pares. O plano cobre PR e CI da entrega de integração. Ficam para depois o funcionamento com o app fechado, a sincronização entre máquinas e a automação de merge, fechamento de issues e releases.

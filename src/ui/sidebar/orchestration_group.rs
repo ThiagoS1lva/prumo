@@ -20,23 +20,37 @@ use crate::ui::style;
 
 /// IDs das conversas que podem agrupar subagentes: existentes (histórico ou ao vivo) e
 /// visíveis na lista. Pai apagado ou arquivado não esconde os filhos, que voltam à lista.
-pub(super) fn existing_root_ids<'a>(
-    threads: &'a [Thread],
-    chats: &'a HashMap<String, ChatSession>,
+pub(super) fn existing_root_ids(
+    threads: &[Thread],
+    chats: &HashMap<String, ChatSession>,
     hidden: &HashSet<String>,
-) -> HashSet<&'a str> {
-    let key = |provider: Provider, id: &str| format!("{}:{id}", provider.slug());
-    threads
+) -> HashSet<String> {
+    use crate::orchestration::links::root_key;
+    let mut roots = HashSet::new();
+    let mut owners = HashMap::new();
+    for (provider, id) in threads
         .iter()
-        .filter(|t| !hidden.contains(&t.key()))
-        .map(|t| t.id.as_str())
-        .chain(
-            chats
-                .iter()
-                .filter(|(id, c)| !hidden.contains(&key(c.provider, id)))
-                .map(|(id, _)| id.as_str()),
-        )
-        .collect()
+        .map(|t| (t.provider, t.id.as_str()))
+        .chain(chats.iter().map(|(id, c)| (c.provider, id.as_str())))
+    {
+        let key = root_key(provider, id);
+        // Só agrupa vínculos antigos se o ID não for ambíguo, mesmo com um pai oculto.
+        let owner = owners.entry(id).or_insert(Some(provider));
+        if *owner != Some(provider) {
+            *owner = None;
+        }
+        if !hidden.contains(&key) {
+            roots.insert(key);
+        }
+    }
+    for (id, owner) in owners {
+        if let Some(provider) = owner
+            && roots.contains(&root_key(provider, id))
+        {
+            roots.insert(id.to_owned());
+        }
+    }
+    roots
 }
 
 /// Índice global de threads por `(provider, id)` para resolver subagentes mesmo em worktrees ou
@@ -97,7 +111,7 @@ pub(super) fn is_hidden_subagent(
     links: &LinkIndex,
     thread: &Thread,
     searching: bool,
-    existing_roots: &HashSet<&str>,
+    existing_roots: &HashSet<String>,
 ) -> bool {
     !searching && links.is_grouped_child(thread.provider, &thread.id, existing_roots)
 }
@@ -108,6 +122,7 @@ pub(super) fn subagent_dropdown(
     ui: &mut egui::Ui,
     parent: (Provider, &str),
     links: &LinkIndex,
+    existing_roots: &HashSet<String>,
     expanded_groups: &mut HashSet<String>,
     by_key: &HashMap<(Provider, &str), &Thread>,
     selected: &Option<(Provider, String)>,
@@ -118,15 +133,29 @@ pub(super) fn subagent_dropdown(
     orch_commands: &mut Vec<UiCommand>,
 ) {
     let (parent_provider, parent_id) = parent;
-    let children = links.children_of(parent_id);
-    if children.is_empty() {
+    let key = crate::orchestration::links::root_key(parent_provider, parent_id);
+    let scoped = links.children_of(&key);
+    let legacy = if existing_roots.contains(parent_id) {
+        links.children_of(parent_id)
+    } else {
+        &[]
+    };
+    if scoped.is_empty() && legacy.is_empty() {
         return;
     }
+    let children: Vec<_> = scoped
+        .iter()
+        .chain(legacy.iter().filter(|old| {
+            !scoped
+                .iter()
+                .any(|c| c.id == old.id && c.provider == old.provider)
+        }))
+        .collect();
 
     let child_selected = selected
         .as_ref()
         .is_some_and(|(p, id)| children.iter().any(|c| c.provider == *p && c.id == *id));
-    let is_open = group_is_open(expanded_groups, parent_id, child_selected);
+    let is_open = group_is_open(expanded_groups, &key, child_selected);
 
     let count = children.len();
     let label = match (lang, count) {
@@ -153,7 +182,7 @@ pub(super) fn subagent_dropdown(
         .interact(Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     if toggle.clicked() {
-        toggle_group(expanded_groups, parent_id, child_selected);
+        toggle_group(expanded_groups, &key, child_selected);
     }
 
     if !is_open {
@@ -306,7 +335,7 @@ mod tests {
     fn dropdown_de_subagentes_renderiza_fechado_e_aberto_sem_panico() {
         let mut links = LinkIndex::default();
         links.record_child(
-            "root-1",
+            "claude:root-1",
             ChildLink {
                 provider: Provider::Codex,
                 id: "child-1".into(),
@@ -322,7 +351,7 @@ mod tests {
 
         for open in [false, true] {
             if open {
-                expanded.insert("root-1".into());
+                expanded.insert("claude:root-1".into());
             }
             let ctx = egui::Context::default();
             let raw = egui::RawInput {
@@ -337,6 +366,7 @@ mod tests {
                     ui,
                     (Provider::Claude, "root-1"),
                     &links,
+                    &HashSet::new(),
                     &mut expanded,
                     &by_key,
                     &None,
@@ -405,6 +435,22 @@ mod tests {
         let hidden: HashSet<String> = ["claude:raiz".to_string()].into();
         let roots = existing_root_ids(&threads, &chats, &hidden);
         assert!(!is_hidden_subagent(&links, &threads[1], false, &roots));
+        let mut other = thread("raiz");
+        other.provider = Provider::Codex;
+        let mut both = threads.clone();
+        both.push(other);
+        let roots = existing_root_ids(&both, &chats, &none);
+        assert!(
+            !is_hidden_subagent(&links, &threads[1], false, &roots),
+            "vínculo antigo ambíguo"
+        );
+        assert!(links.rekey_root("raiz", "claude:raiz"));
+        assert!(is_hidden_subagent(&links, &threads[1], false, &roots));
+        let roots = existing_root_ids(&both, &chats, &hidden);
+        assert!(
+            !is_hidden_subagent(&links, &threads[1], false, &roots),
+            "outra raiz com o mesmo ID"
+        );
         let deleted: HashSet<String> = ["claude:filho".to_string()].into();
         assert!(!threads_by_key(&threads, &deleted).contains_key(&(Provider::Claude, "filho")));
     }

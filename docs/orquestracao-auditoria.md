@@ -237,13 +237,18 @@ Antes de corrigir cada bloco, criar o teste automatizado que reproduz o defeito 
 - **Retomada (C5)** — `993b9e7` envia o resumo aprovado pela conversa visível e avisa o núcleo quando o turno começa. Se a conversa estiver ocupada ou recusar o envio, a faixa informa o erro e o resumo continua disponível. O teste `resumo_de_retomada_so_e_consumido_quando_a_conversa_visivel_aceita` reproduziu a falha antes da correção e cobre nova tentativa sem alterar o rascunho.
 - **Validação local** — `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` e `cargo test` passaram (855 testes aprovados, 32 ignorados). O teste novo usa um backend simulado. O critério de envio é o início do turno em `ChatSession`, sem esperar a resposta do provedor.
 
-#### Pendências confirmadas na revisão da Fatia 6
+#### Fechamento da Fatia 6
 
-O fechamento dos quatro commits acima ainda deixa itens do contrato em aberto. Acompanhar também em [Depois](PLANO.md#9-depois).
+As seis pendências da revisão foram tratadas em 15/12/2026.
 
-- **M1** — `fresh_session` é configurado nos papéis, mas o despacho não consulta a opção. `active_budget_ms` alimenta `default_deadline_ms` em `core.rs`. Falta distinguir o prazo de uma tarefa do tempo ativo acumulado da execução.
-- **M2** — `run.rs` ainda registra `accepted_first_review: None`. Na troca de ID da raiz, erros de gravação de métricas e vínculos são descartados. `LinkIndex::groups` em `links.rs` ainda usa apenas o ID da raiz, com risco de colisão entre provedores.
-- **M3** — `last_error` em `app/orchestration/mod.rs` ainda é compartilhado entre conversas. O aviso do resumo de retomada já pertence à execução.
+1. **Sessão nova (M1).** Antes de conceder a ponte, o despacho consulta `fresh_session` no papel da equipe congelada. Recusa conversas com histórico, atividade, envio pendente, ID vazio ou ID já usado pelo mesmo provedor na execução.
+2. **Tempo ativo (M1).** `active_budget_ms` limita a soma dos turnos da raiz e dos executores. Dois turnos paralelos de 10 s consomem 20 s. A espera pela confirmação do envio, a pausa e a ociosidade ficam de fora. O diário permite reconstruir o consumo até o último registro. Ao esgotar o tempo, o núcleo bloqueia novas delegações e cancela a execução. Cada tentativa conserva seu prazo próprio. Diários anteriores sem o novo campo mantêm os limites originais.
+3. **Primeira revisão (M2).** Ao montar a candidata, a entrega guarda o identificador do último turno de cada sessão que forneceu alterações. O primeiro parecer independente com evidência para o hash atual registra o aceite ou a reprovação desses turnos em `metrics.jsonl`. Revalidar preserva o primeiro resultado. Sem parecer aplicável, o valor continua ausente.
+4. **Gravação na troca de ID (M2).** Falhas ao salvar métricas e vínculos aparecem no status e na conversa de destino. Os dois avisos podem coexistir.
+5. **Vínculos (M2).** A chave da raiz e o estado de expansão usam provedor e ID. Quando um vínculo antigo não identifica o provedor e há dois pais possíveis, o filho continua visível fora do grupo.
+6. **Erros por conversa (M3).** Mensagens de erro acompanham o ID da conversa e saem ao encerrá-la. O aviso de leitura do arquivo de equipes continua global.
+
+**Validação do fechamento.** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` e `cargo test` passaram com 860 testes aprovados e 32 ignorados. A validação local usou relógio controlado e sessões simuladas, sem consumir cota de provedores.
 
 ### Ordem recomendada (começar por 1 caso representativo e expandir só depois de verde)
 

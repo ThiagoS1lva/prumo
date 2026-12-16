@@ -131,6 +131,8 @@ pub(super) struct RunState {
     pub(super) paused: bool,
     /// Turnos começados na execução (raiz, executores e entregas).
     pub(super) turns_used: usize,
+    active_ms: u64,
+    last_at: Tick,
 }
 
 impl RunState {
@@ -151,6 +153,8 @@ impl RunState {
             canceled: false,
             paused: false,
             turns_used: 0,
+            active_ms: 0,
+            last_at: Tick(0),
         }
     }
 
@@ -167,7 +171,7 @@ impl RunState {
         };
         let mut state = Self::new(agents.clone(), limits.clone(), cwd.clone());
         for r in rest {
-            state.apply(r.seq, &r.entry);
+            state.apply(r.seq, r.at, &r.entry);
         }
         Some(state)
     }
@@ -181,8 +185,33 @@ impl RunState {
         tasks.find(|(_, t)| t.attempt == attempt).map(|(id, _)| *id)
     }
 
-    /// Aplica o registro de número `seq`.
-    pub(super) fn apply(&mut self, seq: u64, entry: &Entry) {
+    pub(super) fn active_at(&self, now: Tick) -> u64 {
+        if self.paused || self.canceled || self.limits.active_budget_ms.is_none() {
+            return self.active_ms;
+        }
+        // Abrir worktree e esperar a conversa externa ficar livre não são turnos.
+        let busy = self
+            .sessions
+            .values()
+            .filter(|s| {
+                s.open
+                    && s.busy
+                    && match &s.delivery {
+                        Some(delivery) => delivery.confirmed,
+                        None => s.task.is_none_or(|task| self.tasks[&task].send_confirmed),
+                    }
+            })
+            .count() as u64;
+        self.active_ms
+            .saturating_add(now.0.saturating_sub(self.last_at.0).saturating_mul(busy))
+    }
+
+    /// Acumula antes de alterar as sessões. Reiniciar troca a origem do relógio.
+    pub(super) fn apply(&mut self, seq: u64, now: Tick, entry: &Entry) {
+        if !matches!(entry, Entry::Restarted) {
+            self.active_ms = self.active_at(now);
+        }
+        self.last_at = now;
         match entry {
             Entry::RunStarted { .. }
             | Entry::Bound { .. }

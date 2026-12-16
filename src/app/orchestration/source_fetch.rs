@@ -18,7 +18,7 @@ pub(crate) struct SourceFetch {
 
 impl PrumoApp {
     /// Origem pronta para iniciar. `None`: a leitura começou agora (ou falhou, com o erro em
-    /// `last_error`) e o início deve parar aqui.
+    /// `errors`) e o início deve parar aqui.
     pub(super) fn launch_source(
         &mut self,
         chat_id: &str,
@@ -43,7 +43,9 @@ impl PrumoApp {
         let number = match github_source::parse_number(&draft.number) {
             Ok(n) => n,
             Err(e) => {
-                self.orch.last_error = Some(format!("Issue/PR: {e}"));
+                self.orch
+                    .errors
+                    .insert(chat_id.to_string(), format!("Issue/PR: {e}"));
                 return None;
             }
         };
@@ -77,10 +79,12 @@ impl PrumoApp {
                 ctx2.request_repaint();
             });
         if let Err(e) = spawned {
-            self.orch.last_error = Some(format!("Issue/PR: {e}"));
+            self.orch
+                .errors
+                .insert(chat_id.to_string(), format!("Issue/PR: {e}"));
             return None;
         }
-        self.orch.last_error = None;
+        self.orch.errors.remove(chat_id);
         self.orch.source_fetch = Some(SourceFetch {
             chat_id: chat_id.to_string(),
             team_id: team_id.to_string(),
@@ -110,7 +114,11 @@ impl PrumoApp {
                     .insert(fetch.chat_id.clone(), source);
                 self.start_orchestration_run(&fetch.chat_id, &fetch.team_id, &fetch.objective, ctx);
             }
-            Err(e) => self.orch.last_error = Some(format!("Issue/PR: {e}")),
+            Err(e) => {
+                self.orch
+                    .errors
+                    .insert(fetch.chat_id, format!("Issue/PR: {e}"));
+            }
         }
     }
 }

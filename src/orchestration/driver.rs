@@ -69,6 +69,8 @@ pub trait SessionFactory {
 /// Fim de um turno observado pelo condutor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnRecord {
+    /// Identidade do turno, independente da troca de ID da conversa e do contador local.
+    pub event_id: String,
     pub session: SessionKey,
     pub provider: Provider,
     pub effective_model: Option<String>,
@@ -279,6 +281,7 @@ impl<F: SessionFactory> Driver<F> {
     pub fn send_user(&mut self, text: &str) {
         let root = self.root();
         if self.orch.paused()
+            || self.orch.budget_spent()
             || self.orch.is_canceled()
             || self.storage_error.is_some()
             || self.orch.state.sessions[&root].busy
@@ -300,6 +303,11 @@ impl<F: SessionFactory> Driver<F> {
     pub fn poll(&mut self) {
         if self.storage_error.is_some() || self.orch.paused() {
             return;
+        }
+        if !self.orch.is_canceled() && self.orch.budget_spent() {
+            self.orch.tick();
+            self.drain();
+            self.pending_root_deliveries.clear();
         }
         while let Some(incoming) = self.bridge.try_recv() {
             if self.storage_error.is_some() {
@@ -644,6 +652,7 @@ impl<F: SessionFactory> Driver<F> {
                     let effort = slot.chat.effort.clone();
                     let first_turn = !self.turns.iter().any(|t| t.session == session);
                     self.turns.push(TurnRecord {
+                        event_id: uuid::Uuid::new_v4().to_string(),
                         session,
                         provider: slot.chat.provider,
                         effective_model,

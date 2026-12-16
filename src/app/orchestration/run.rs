@@ -7,6 +7,7 @@ use crate::model::Provider;
 use crate::orchestration::core::Limits;
 use crate::orchestration::domain::AgentInfo;
 use crate::orchestration::driver::Driver;
+use crate::orchestration::links::root_key;
 use crate::orchestration::memory::MemoryStore;
 use crate::orchestration::metrics::AttemptMetric;
 use crate::orchestration::projection::{ApprovalView, RunStatus};
@@ -35,7 +36,8 @@ impl PrumoApp {
     ) {
         let objective = objective.trim();
         if objective.is_empty() {
-            self.orch.last_error = Some(
+            self.orch.errors.insert(
+                chat_id.to_string(),
                 self.config
                     .language
                     .t(
@@ -69,7 +71,7 @@ impl PrumoApp {
         let providers = self.orchestration_providers(root_provider);
         if !self.orch.accounts.ready(providers.iter().copied()) {
             self.orch.accounts.request_all(providers, &cwd, ctx);
-            self.orch.last_error = None;
+            self.orch.errors.remove(chat_id);
             self.orch.deferred = Some(super::Deferred::Start {
                 chat_id: chat_id.to_string(),
                 team_id: team_id.to_string(),
@@ -87,7 +89,8 @@ impl PrumoApp {
             .or_else(|| self.orch.teams.default_for(&cwd))
             .cloned()
         else {
-            self.orch.last_error = Some(
+            self.orch.errors.insert(
+                chat_id.to_string(),
                 self.config
                     .language
                     .t("Nenhuma equipe ativa encontrada.", "No active team found.")
@@ -104,6 +107,19 @@ impl PrumoApp {
             })
             .collect();
         let limits = Limits::from_team(&frozen.limits, APP_SLOTS);
+        if limits.active_budget_ms == Some(0) {
+            self.orch.errors.insert(
+                chat_id.into(),
+                self.config
+                    .language
+                    .t(
+                        "A equipe não tem tempo ativo disponível.",
+                        "The team has no active time available.",
+                    )
+                    .into(),
+            );
+            return;
+        }
         let base_snapshot = crate::orchestration::workspace::inspect_base(&cwd).ok();
         // Decisões aprovadas do projeto: entram no pedido do coordenador e no de cada executor.
         // Os arquivos alterados são os desta pasta (não os de outra execução aberta).
@@ -227,12 +243,14 @@ impl PrumoApp {
                 );
                 self.orch.armed.remove(chat_id);
                 self.orch.draft_objective.remove(chat_id);
-                self.orch.last_error = None;
+                self.orch.errors.remove(chat_id);
                 self.side_pane = Some(SidePane::Orchestration);
                 ctx.request_repaint();
             }
             Err(e) => {
-                self.orch.last_error = Some(format!("{e:#}"));
+                self.orch
+                    .errors
+                    .insert(chat_id.to_string(), format!("{e:#}"));
             }
         }
     }
@@ -258,6 +276,17 @@ impl PrumoApp {
                 continue;
             };
             run.driver.poll();
+            if run.driver.orchestrator().is_canceled() && run.driver.orchestrator().budget_spent() {
+                run.notice = Some(
+                    self.config
+                        .language
+                        .t(
+                            "Execução cancelada por esgotar o tempo ativo.",
+                            "Run canceled because the active time budget was exhausted.",
+                        )
+                        .into(),
+                );
+            }
             if run.driver.take_root_interrupt()
                 && let Some(chat) = self.chats.get_mut(&chat_id)
             {
@@ -273,10 +302,9 @@ impl PrumoApp {
             if new_turns > run.turns_recorded {
                 let mut fresh = Vec::new();
                 let project_id = MemoryStore::project_identity(&run.team.project);
-                for (idx, turn) in run.driver.turns()[run.turns_recorded..].iter().enumerate() {
-                    let seq = run.turns_recorded + idx + 1;
+                for turn in &run.driver.turns()[run.turns_recorded..] {
                     let metric = AttemptMetric {
-                        event_id: format!("{chat_id}:turn:{seq}"),
+                        event_id: turn.event_id.clone(),
                         run_id: chat_id.clone(),
                         project_id: project_id.clone(),
                         team_id: run.team.team_id.clone(),
@@ -321,7 +349,10 @@ impl PrumoApp {
             let run_tag = run.run_tag.clone();
             for mut child in bound_children {
                 child.run = run_tag.clone();
-                links_dirty |= self.orch.links.record_child(&chat_id, child);
+                links_dirty |= self
+                    .orch
+                    .links
+                    .record_child(&root_key(run.root_provider, &chat_id), child);
             }
             if links_dirty
                 && let Some(path) = self.orch.links_path.as_deref()
@@ -469,7 +500,7 @@ impl PrumoApp {
             Ok(()) => {
                 run.notice = None;
                 self.orch.recovery_choices.remove(chat_id);
-                self.orch.last_error = None;
+                self.orch.errors.remove(chat_id);
                 let approvals = run.driver.pending_approvals(chat_id);
                 let view =
                     run.driver
@@ -477,83 +508,10 @@ impl PrumoApp {
                 self.orch.views.insert(chat_id.to_string(), view);
             }
             Err(e) => {
-                self.orch.last_error = Some(format!("{e:#}"));
+                self.orch
+                    .errors
+                    .insert(chat_id.to_string(), format!("{e:#}"));
             }
-        }
-    }
-
-    /// Reindexa todos os mapas de orquestração quando o provider (ex.: ACP) atribui o ID real da
-    /// conversa após o primeiro turno.
-    pub(in crate::app) fn rekey_orchestration(&mut self, old_id: &str, new_id: &str) {
-        if old_id == new_id {
-            return;
-        }
-        if let Some(mut run) = self.orch.live.remove(old_id) {
-            if let Some(chat) = self.chats.get(new_id) {
-                run.driver.notify_external_root_bound(
-                    new_id,
-                    chat.provider,
-                    chat.agy_account.clone(),
-                );
-            }
-            self.orch.live.insert(new_id.to_string(), run);
-        }
-        if let Some(mut view) = self.orch.views.remove(old_id) {
-            view.run_id = new_id.to_string();
-            for ap in &mut view.approvals {
-                ap.run_id = new_id.to_string();
-            }
-            self.orch.views.insert(new_id.to_string(), view);
-        }
-        if let Some(st) = self.orch.ui_state.remove(old_id) {
-            self.orch.ui_state.insert(new_id.to_string(), st);
-        }
-        if let Some(d) = self.orch.delivery.remove(old_id) {
-            self.orch.delivery.insert(new_id.to_string(), d);
-        }
-        if let Some(a) = self.orch.armed.remove(old_id) {
-            self.orch.armed.insert(new_id.to_string(), a);
-        }
-        if let Some(o) = self.orch.draft_objective.remove(old_id) {
-            self.orch.draft_objective.insert(new_id.to_string(), o);
-        }
-        if let Some(rc) = self.orch.recovery_choices.remove(old_id) {
-            self.orch.recovery_choices.insert(new_id.to_string(), rc);
-        }
-        if let Some(src) = self.orch.fetched_sources.remove(old_id) {
-            self.orch.fetched_sources.insert(new_id.to_string(), src);
-        }
-        if let Some(fetch) = &mut self.orch.source_fetch
-            && fetch.chat_id == old_id
-        {
-            fetch.chat_id = new_id.to_string();
-        }
-        if let Some(q) = self.orch.queued_root_messages.remove(old_id) {
-            self.orch.queued_root_messages.insert(new_id.to_string(), q);
-        }
-        if self.orch.metrics.rekey_run(old_id, new_id)
-            && let Some(path) = &self.orch.metrics_path
-        {
-            let _ = self.orch.metrics.save(path);
-        }
-        for cmd in &mut self.orch.pending {
-            let run_id = cmd.run_id_mut();
-            if run_id == old_id {
-                *run_id = new_id.to_string();
-            }
-        }
-        if self.orch.links.rekey_root(old_id, new_id)
-            && let Some(path) = self.orch.links_path.as_deref()
-        {
-            let _ = self.orch.links.save(path);
-        }
-        if self.orch.expanded_groups.remove(old_id) {
-            self.orch.expanded_groups.insert(new_id.to_string());
-        }
-        if let Some((rid, _)) = &mut self.orch.inspecting_task
-            && rid == old_id
-        {
-            *rid = new_id.to_string();
         }
     }
 
@@ -650,13 +608,17 @@ impl PrumoApp {
                 run.driver.shutdown();
             }
         }
-        self.orch.views.remove(chat_id);
+        self.orch.errors.remove(chat_id);
+        if let Some(view) = self.orch.views.remove(chat_id) {
+            let key = root_key(view.root_provider, chat_id);
+            self.orch.expanded_groups.remove(&key);
+            self.orch.expanded_groups.remove(&format!("-{key}"));
+        }
         self.orch.ui_state.remove(chat_id);
         self.orch.delivery.remove(chat_id);
         self.orch.armed.remove(chat_id);
         self.orch.draft_objective.remove(chat_id);
         self.orch.recovery_choices.remove(chat_id);
-        self.orch.expanded_groups.remove(chat_id);
         if self
             .orch
             .inspecting_task

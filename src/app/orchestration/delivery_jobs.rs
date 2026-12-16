@@ -28,7 +28,7 @@ pub(crate) enum PublishStep {
 /// O que o trabalho devolve para a interface aplicar.
 #[derive(Debug)]
 pub(crate) enum JobOutcome {
-    Candidate(Result<CandidateBuild, String>),
+    Candidate(Result<(CandidateBuild, Vec<String>), String>),
     Commit(Result<(String, PublishApproval), String>),
     Push(Result<(), String>),
     Pr(Result<DraftPr, String>),
@@ -120,11 +120,22 @@ fn run_publish(step: PublishStep, input: PublishInput, lang: Language) -> JobOut
     }
 }
 
-fn run_assemble(base: BaseSnapshot, sources: Vec<(TaskId, SessionKey, PathBuf)>) -> JobOutcome {
+fn run_assemble(
+    base: BaseSnapshot,
+    sources: Vec<(TaskId, SessionKey, PathBuf, Option<String>)>,
+) -> JobOutcome {
     let mut changesets = Vec::new();
-    for (task, session, worktree) in sources {
+    let mut events = Vec::new();
+    for (task, session, worktree, event) in sources {
         match workspace::collect_changeset(task, session, &worktree, &base.base_rev, &[]) {
-            Ok(cs) => changesets.push(cs),
+            Ok(cs) => {
+                if !cs.changes.is_empty()
+                    && let Some(id) = event
+                {
+                    events.push(id);
+                }
+                changesets.push(cs);
+            }
             Err(e) => return JobOutcome::Candidate(Err(format!("Bloqueado na coleta: {e:#}"))),
         }
     }
@@ -135,6 +146,7 @@ fn run_assemble(base: BaseSnapshot, sources: Vec<(TaskId, SessionKey, PathBuf)>)
         .join(uuid::Uuid::new_v4().to_string());
     JobOutcome::Candidate(
         workspace::assemble_candidate(&base.repo_root, &base.base_rev, &dest, &changesets)
+            .map(|build| (build, events))
             .map_err(|e| format!("Integração bloqueada: {e:#}")),
     )
 }
@@ -172,7 +184,16 @@ impl PrumoApp {
                             .driver
                             .task_for_session(session)
                             .unwrap_or(TaskId(session.0));
-                        (task, session, path.clone())
+                        // Congela a medição junto com a origem. Turnos posteriores não
+                        // podem receber crédito pela candidata já montada.
+                        let event = run
+                            .driver
+                            .turns()
+                            .iter()
+                            .rev()
+                            .find(|t| t.session == session)
+                            .map(|t| t.event_id.clone());
+                        (task, session, path.clone(), event)
                     })
                     .collect()
             })
@@ -233,7 +254,8 @@ impl PrumoApp {
                 }
             };
             match outcome {
-                JobOutcome::Candidate(Ok(build)) => {
+                JobOutcome::Candidate(Ok((build, events))) => {
+                    ds.candidate_events = events;
                     // Candidata nova: revisão, commit, push, PR e CI anteriores não valem mais.
                     ds.candidate = Some(build);
                     ds.review = None;

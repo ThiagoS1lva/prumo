@@ -21,6 +21,7 @@ impl PrumoApp {
         path: &Path,
         ctx: &egui::Context,
     ) {
+        let origin = selected.clone().unwrap_or_else(|| "nova".into());
         let lang = self.config.language;
         let providers = self.orchestration_providers(self.config.last_provider);
         if !self.orch.accounts.ready(providers.iter().copied()) {
@@ -28,7 +29,7 @@ impl PrumoApp {
                 .current_working_directory()
                 .unwrap_or_else(std::env::temp_dir);
             self.orch.accounts.request_all(providers, &cwd, ctx);
-            self.orch.last_error = None;
+            self.orch.errors.remove(&origin);
             self.orch.deferred = Some(super::Deferred::Reopen {
                 selected,
                 path: path.to_path_buf(),
@@ -40,7 +41,9 @@ impl PrumoApp {
             match Driver::reopen_external(factory, path, ctx.clone(), &self.threads) {
                 Ok(pair) => pair,
                 Err(e) => {
-                    self.orch.last_error = Some(format!("{e:#}"));
+                    self.orch
+                        .errors
+                        .insert(origin.to_string(), format!("{e:#}"));
                     return;
                 }
             };
@@ -53,7 +56,8 @@ impl PrumoApp {
             .map(str::to_string)
             .or_else(|| selected.filter(|id| known(self, id)));
         let Some(chat_id) = target else {
-            self.orch.last_error = Some(
+            self.orch.errors.insert(
+                origin.to_string(),
                 lang.t(
                     "Selecione a conversa do projeto onde reabrir a execução.",
                     "Select the project conversation where the run should reopen.",
@@ -63,7 +67,8 @@ impl PrumoApp {
             return;
         };
         if self.orch.live.contains_key(&chat_id) {
-            self.orch.last_error = Some(
+            self.orch.errors.insert(
+                origin.to_string(),
                 lang.t(
                     "Essa conversa já tem uma execução ativa.",
                     "That conversation already has an active run.",
@@ -82,7 +87,8 @@ impl PrumoApp {
             .get_mut(&chat_id)
             .filter(|c| same_project(&c.cwd, driver.cwd()))
         else {
-            self.orch.last_error = Some(
+            self.orch.errors.insert(
+                origin.to_string(),
                 lang.t(
                     "A conversa escolhida não é do projeto desta execução.",
                     "The chosen conversation is not from this run's project.",
@@ -140,7 +146,7 @@ impl PrumoApp {
                 ),
             },
         );
-        self.orch.last_error = None;
+        self.orch.errors.remove(&origin);
         self.side_pane = Some(SidePane::Orchestration);
         ctx.request_repaint();
     }

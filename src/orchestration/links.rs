@@ -24,11 +24,17 @@ pub struct ChildLink {
     pub run: String,
 }
 
-/// Mapa persistido `root_chat_id -> subagentes delegados`.
+/// Mesma chave usada pela lista de conversas, inclusive para raízes de provedores distintos
+/// que receberam o mesmo ID.
+pub fn root_key(provider: Provider, id: &str) -> String {
+    format!("{}:{id}", provider.slug())
+}
+
+/// Mapa persistido `provedor:id -> subagentes delegados`. Chaves antigas não têm provedor.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LinkIndex {
     #[serde(default)]
-    pub groups: BTreeMap<String, Vec<ChildLink>>,
+    groups: BTreeMap<String, Vec<ChildLink>>,
 }
 
 impl LinkIndex {
@@ -57,7 +63,10 @@ impl LinkIndex {
 
     /// Registra ou atualiza um subagente sob `root_id`. Retorna `true` se houve alteração.
     pub fn record_child(&mut self, root_id: &str, child: ChildLink) -> bool {
-        if root_id.is_empty() || child.id.is_empty() || child.id == root_id {
+        if root_id.is_empty()
+            || child.id.is_empty()
+            || root_key(child.provider, &child.id) == root_id
+        {
             return false;
         }
         let list = self.groups.entry(root_id.to_string()).or_default();
@@ -114,6 +123,7 @@ impl LinkIndex {
     }
 
     /// Retorna o `root_id` pai deste `(provider, id)`, se houver.
+    #[cfg(test)]
     pub fn parent_of(&self, provider: Provider, id: &str) -> Option<&str> {
         self.groups.iter().find_map(|(root, list)| {
             list.iter()
@@ -128,10 +138,14 @@ impl LinkIndex {
         &self,
         provider: Provider,
         id: &str,
-        existing_roots: &HashSet<&str>,
+        existing_roots: &HashSet<String>,
     ) -> bool {
-        self.parent_of(provider, id)
-            .is_some_and(|root| existing_roots.contains(root))
+        self.groups.iter().any(|(root, children)| {
+            existing_roots.contains(root)
+                && children
+                    .iter()
+                    .any(|c| c.provider == provider && c.id == id)
+        })
     }
 }
 
@@ -176,7 +190,7 @@ mod tests {
 
         // Com pai presente, é ocultado como filho agrupado; sem pai, volta a aparecer solto.
         let mut roots = HashSet::new();
-        roots.insert("root-real");
+        roots.insert("root-real".into());
         assert!(idx.is_grouped_child(Provider::Codex, "child-real", &roots));
         roots.clear();
         assert!(!idx.is_grouped_child(Provider::Codex, "child-real", &roots));

@@ -484,7 +484,7 @@ impl PrumoApp {
             if let Some(chat) = self.chats.remove(&old_id) {
                 self.chats.insert(new_id.clone(), chat);
             }
-            self.rekey_orchestration(&old_id, &new_id);
+            self.rekey_orchestration(provider, &old_id, &new_id);
             self.workspace
                 .rename_conversation(&(provider, old_id), (provider, new_id));
         }

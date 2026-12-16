@@ -58,7 +58,42 @@ pub struct ReviewVerdict {
     pub tests_passed: bool,
 }
 
+#[test]
+fn parecer_incompleto_ou_de_outra_candidata_nao_conta_como_reprovacao() {
+    let mut verdict = ReviewVerdict {
+        candidate_hash: "abc".into(),
+        reviewer: SessionKey(2),
+        criteria: vec![],
+        tests_passed: false,
+    };
+    let authors = BTreeSet::from([SessionKey(1)]);
+    assert_eq!(verdict.first_review_outcome("abc", &authors), None);
+    verdict.criteria.push(("teste".into(), true, "log".into()));
+    assert_eq!(verdict.first_review_outcome("outro", &authors), None);
+    assert_eq!(verdict.first_review_outcome("abc", &authors), Some(false));
+    verdict.tests_passed = true;
+    assert_eq!(verdict.first_review_outcome("abc", &authors), Some(true));
+    verdict.reviewer = SessionKey(1);
+    assert_eq!(verdict.first_review_outcome("abc", &authors), None);
+}
+
 impl ReviewVerdict {
+    /// Um parecer incompleto, parcial ou sobre outra candidata não é uma reprovação.
+    pub fn first_review_outcome(
+        &self,
+        hash: &str,
+        implementers: &BTreeSet<SessionKey>,
+    ) -> Option<bool> {
+        if self.candidate_hash != hash
+            || implementers.contains(&self.reviewer)
+            || self.criteria.is_empty()
+            || self.criteria.iter().any(|(_, _, ev)| ev.trim().is_empty())
+        {
+            return None;
+        }
+        Some(self.tests_passed && self.criteria.iter().all(|(_, ok, _)| *ok))
+    }
+
     /// Verifica se o parecer é independente (revisor fora das sessões implementadoras), completo
     /// e ainda válido para o hash atual da candidata.
     pub fn validate(&self, current_hash: &str, implementers: &BTreeSet<SessionKey>) -> Result<()> {

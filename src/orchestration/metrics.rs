@@ -131,6 +131,19 @@ impl MetricsLedger {
         changed
     }
 
+    /// Registra só o primeiro parecer de cada contribuição. Uma revalidação após
+    /// correções não transforma uma reprovação em aceite na primeira revisão.
+    pub fn record_first_review(&mut self, ids: &[String], accepted: bool) -> bool {
+        let mut changed = false;
+        for event in &mut self.events {
+            if event.accepted_first_review.is_none() && ids.contains(&event.event_id) {
+                event.accepted_first_review = Some(accepted);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Registra uma medição deduplicando por `event_id`. Retorna `true` se era nova.
     pub fn record(&mut self, metric: AttemptMetric) -> bool {
         if !self.seen_ids.insert(metric.event_id.clone()) {
@@ -290,6 +303,28 @@ mod tests {
             accepted_first_review: Some(true),
             timestamp_ms: 1000,
         }
+    }
+
+    #[test]
+    fn primeira_revisao_nao_muda_ao_revalidar_e_so_conta_contribuicoes() {
+        let mut ledger = MetricsLedger::default();
+        for id in ["a", "b", "fora"] {
+            let mut m = sample(id, "run", None, None);
+            m.accepted_first_review = None;
+            ledger.record(m);
+        }
+        assert!(ledger.record_first_review(&["a".into()], false));
+        assert!(!ledger.record_first_review(&["a".into()], true));
+        assert!(ledger.record_first_review(&["b".into()], true));
+        assert_eq!(ledger.events[2].accepted_first_review, None);
+        let path = std::env::temp_dir().join(format!("{}.jsonl", uuid::Uuid::new_v4()));
+        ledger.save(&path).unwrap();
+        let loaded = MetricsLedger::load(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(
+            loaded.compare_models("implementacao", "feature")[0].first_review_accept_rate,
+            Some(0.5)
+        );
     }
 
     #[test]

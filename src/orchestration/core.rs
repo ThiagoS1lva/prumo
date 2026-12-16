@@ -28,6 +28,9 @@ pub struct Limits {
     pub max_tasks: usize,
     /// Prazo padrão de cada tentativa.
     pub default_deadline_ms: u64,
+    /// Soma do tempo em turno de todas as sessões. Diários antigos só tinham prazo por tarefa.
+    #[serde(default)]
+    pub active_budget_ms: Option<u64>,
     /// Níveis de delegação abaixo da raiz (1: só a raiz delega).
     #[serde(default = "legacy_depth")]
     pub max_depth: u8,
@@ -62,6 +65,7 @@ impl Default for Limits {
         Self {
             max_tasks: 12,
             default_deadline_ms: 60 * 60 * 1000,
+            active_budget_ms: None,
             max_depth: 2,
             max_concurrent: 4,
             max_concurrent_per_account: 2,
@@ -76,7 +80,8 @@ impl Limits {
     pub fn from_team(team: &super::teams::TeamLimits, app_slots: usize) -> Self {
         Self {
             max_tasks: team.max_tasks,
-            default_deadline_ms: team.active_budget_ms,
+            default_deadline_ms: Self::default().default_deadline_ms,
+            active_budget_ms: Some(team.active_budget_ms),
             max_depth: team.max_depth.max(1),
             max_concurrent: team.max_concurrent_per_run.min(app_slots).max(1),
             max_concurrent_per_account: team.max_concurrent_per_account.max(1),
@@ -140,7 +145,7 @@ impl<C: Clock> Orchestrator<C> {
     pub(super) fn log(&mut self, entry: Entry) {
         let now = self.clock.now();
         self.state
-            .apply(self.journal.records().len() as u64 + 1, &entry);
+            .apply(self.journal.records().len() as u64 + 1, now, &entry);
         self.journal.push(now, entry);
     }
 
@@ -238,6 +243,9 @@ impl<C: Clock> Orchestrator<C> {
     }
 
     fn validate(&self, from: SessionKey, req: &DelegateRequest) -> Result<(), ToolError> {
+        if self.budget_spent() {
+            return Err(ToolError::Forbidden("tempo ativo esgotado".into()));
+        }
         if self.state.canceled {
             return Err(ToolError::Forbidden("execução cancelada".into()));
         }

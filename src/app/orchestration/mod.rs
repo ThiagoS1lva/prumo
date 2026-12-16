@@ -10,6 +10,7 @@ mod delivery_jobs;
 mod lifecycle_tests;
 mod memory_metrics;
 mod panels;
+mod rekey;
 mod reopen;
 mod run;
 mod source_fetch;
@@ -231,7 +232,8 @@ pub(crate) struct OrchController {
     /// Conversa de tarefa aberta para inspeção/orientação no painel lateral.
     pub inspecting_task: Option<(String, TaskId)>,
     pub guidance_draft: String,
-    pub last_error: Option<String>,
+    pub errors: HashMap<String, String>,
+    pub teams_warning: Option<String>,
     /// Contas dos agentes lidas em segundo plano.
     pub accounts: accounts::AccountCache,
     /// Início ou reabertura esperando as contas ficarem conhecidas.
@@ -302,7 +304,8 @@ impl Default for OrchController {
             metrics_path,
             inspecting_task: None,
             guidance_draft: String::new(),
-            last_error: teams_warning,
+            errors: HashMap::new(),
+            teams_warning,
             accounts: accounts::AccountCache::default(),
             deferred: None,
             queued_root_messages: HashMap::new(),
@@ -320,7 +323,11 @@ impl OrchController {
         cwd: PathBuf,
     ) -> OrchestrationView {
         if let Some(v) = self.views.get(chat_id) {
-            return v.clone();
+            let mut view = v.clone();
+            if view.storage_error.is_none() {
+                view.storage_error = self.errors.get(chat_id).cloned();
+            }
+            return view;
         }
         let team_name = self
             .armed
@@ -337,7 +344,11 @@ impl OrchController {
             status: RunStatus::Idle,
             tasks: Vec::new(),
             approvals: Vec::new(),
-            storage_error: self.last_error.clone(),
+            storage_error: self
+                .errors
+                .get(chat_id)
+                .or(self.teams_warning.as_ref())
+                .cloned(),
             recovery_summary: None,
         }
     }

@@ -166,7 +166,7 @@ impl<F: SessionFactory> Driver<F> {
     }
 
     /// Papel da sessão: a coordenação na raiz e, nas filhas, o papel guardado na tarefa.
-    fn role_of_session(&self, session: SessionKey) -> Option<&RoleSpec> {
+    pub(super) fn role_of_session(&self, session: SessionKey) -> Option<&RoleSpec> {
         let team = self.team.as_ref()?;
         if session == self.orch.root() {
             return team.coordinator();
@@ -319,6 +319,23 @@ mod tests {
                 "{msg}"
             );
         }
+    }
+
+    #[test]
+    fn revisao_recusa_conversa_com_historico() {
+        let mut driver = driver_with(
+            TeamTemplate::development(),
+            &[Provider::Claude, Provider::Codex],
+        );
+        let mut r = req("Revisão", Provider::Claude, "");
+        driver
+            .apply_delegation_policy(driver.root(), &mut r)
+            .unwrap();
+        let task = driver.orch.delegate(driver.root(), r).unwrap().task;
+        let child = driver.orch.state.tasks[&task].child;
+        // A fábrica de teste devolve o mesmo ID da raiz.
+        assert!(!driver.open_now(child, Provider::Claude, &std::env::temp_dir()));
+        assert!(driver.open_errors[&child].contains("sessão nova"));
     }
 
     #[test]

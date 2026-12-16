@@ -90,7 +90,7 @@ fn compositor_armado_inicia_a_orquestracao_em_vez_de_um_turno_comum() {
         }
         _ => panic!("o envio armado deveria iniciar (ou adiar) a orquestração"),
     }
-    assert!(app.orch.last_error.is_none());
+    assert!(app.orch.errors.is_empty());
     let draft = match app.chats.get("nova") {
         Some(c) => c.draft.clone(),
         None => app.workspace.idle("nova").draft.clone(),
@@ -123,6 +123,9 @@ fn mensagem_na_fila_da_raiz_espera_o_turno_e_acompanha_a_troca_de_id() {
         "mensagem que já começou não entra na fila"
     );
 
+    app.orch.teams_warning = None;
+    app.orch.metrics = Default::default();
+    app.orch.links = Default::default();
     app.orch.metrics.record(AttemptMetric {
         event_id: "e1".into(),
         run_id: "nova".into(),
@@ -149,7 +152,57 @@ fn mensagem_na_fila_da_raiz_espera_o_turno_e_acompanha_a_troca_de_id() {
         run_id: "nova".into(),
     });
 
-    app.rekey_orchestration("nova", "sessao-real");
+    use crate::orchestration::links::{ChildLink, root_key};
+    // Um arquivo comum como diretório força as duas gravações a falharem.
+    let blocked = std::env::current_exe().unwrap();
+    app.orch.links_path = Some(blocked.join("links.json"));
+    app.orch.metrics_path = Some(blocked.join("metrics.jsonl"));
+    for (provider, child) in [(Provider::Claude, "filho-a"), (Provider::Codex, "filho-b")] {
+        app.orch.links.record_child(
+            &root_key(provider, "nova"),
+            ChildLink {
+                provider: Provider::Claude,
+                id: child.into(),
+                role: "teste".into(),
+                task_label: "t1".into(),
+                run: "r".into(),
+            },
+        );
+    }
+    app.orch
+        .errors
+        .insert("nova".into(), "aviso anterior".into());
+    app.rekey_orchestration(Provider::Claude, "nova", "sessao-real");
+    assert_eq!(
+        app.orch.links.children_of("claude:sessao-real")[0].id,
+        "filho-a"
+    );
+    assert_eq!(app.orch.links.children_of("codex:nova")[0].id, "filho-b");
+    assert!(!app.orch.errors.contains_key("nova"));
+    let warning = &app.orch.errors["sessao-real"];
+    assert!(warning.contains("aviso anterior"), "{warning:?}");
+    assert!(
+        warning.contains(
+            app.config
+                .language
+                .t("Métricas não gravadas", "Metrics not saved")
+        ),
+        "{warning:?}"
+    );
+    assert!(
+        warning.contains(
+            app.config
+                .language
+                .t("Vínculos não gravados", "Links not saved")
+        ),
+        "{warning:?}"
+    );
+    assert!(
+        app.orch
+            .view_or_idle("outra", Provider::Claude, Default::default())
+            .storage_error
+            .is_none()
+    );
     assert!(!app.orch.queued_root_messages.contains_key("nova"));
     assert_eq!(app.orch.queued_root_messages["sessao-real"].len(), 1);
     assert_eq!(app.orch.metrics.totals_for_run("nova").attempts, 0);
@@ -176,8 +229,8 @@ fn issue_no_lancador_exige_numero_valido_e_usa_o_texto_lido_do_github() {
     );
     assert!(
         app.orch
-            .last_error
-            .as_deref()
+            .errors
+            .get("nova")
             .unwrap()
             .contains("número inválido")
     );

@@ -152,6 +152,7 @@ impl<F: SessionFactory> Driver<F> {
             .take()
             .map_or(0, |t| t.elapsed().as_millis() as u64);
         self.turns.push(TurnRecord {
+            event_id: uuid::Uuid::new_v4().to_string(),
             session: root,
             provider,
             effective_model,
@@ -172,6 +173,9 @@ impl<F: SessionFactory> Driver<F> {
     /// Retira a próxima entrega pendente destinada à conversa raiz externa (nada enquanto a
     /// espera depois de um envio recusado não passar).
     pub fn pop_root_delivery(&mut self) -> Option<(u64, String)> {
+        if self.orch.is_canceled() {
+            return None;
+        }
         if self
             .root_delivery_retry_at
             .is_some_and(|at| std::time::Instant::now() < at)

@@ -164,6 +164,25 @@ impl<F: SessionFactory> Driver<F> {
         ) {
             Ok(mut chat) => {
                 if session != self.root() {
+                    if self
+                        .role_of_session(session)
+                        .is_some_and(|role| role.fresh_session)
+                        && (chat.id.trim().is_empty() || !chat.is_new
+                            || !chat.items().is_empty()
+                            || chat.running
+                            || self.slots.values().any(|slot| {
+                                slot.chat.provider == chat.provider && slot.chat.id == chat.id
+                            })
+                            || chat.pending_send.is_some() || !chat.queue.is_empty()
+                            || self.orch.journal().records().iter().any(|r| matches!(&r.entry,
+                                Entry::Bound { provider, id, .. } if *provider == chat.provider && id == &chat.id)))
+                    {
+                        self.open_errors.insert(
+                            session,
+                            "o papel exige uma sessão nova, sem histórico".into(),
+                        );
+                        return false;
+                    }
                     let tools = self.child_tools(session);
                     chat.private_mcp = vec![self.bridge.grant_tools(session, tools)];
                 }
