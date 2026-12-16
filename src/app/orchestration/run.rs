@@ -243,24 +243,12 @@ impl PrumoApp {
             {
                 chat.interrupt();
             }
-            if let Some(delivery) = run.driver.pop_root_delivery() {
-                match self.chats.get_mut(&chat_id) {
-                    Some(chat) if !chat.running && chat.approvals.is_empty() => {
-                        chat.send(
-                            Outgoing {
-                                text: delivery,
-                                ..Default::default()
-                            },
-                            ctx,
-                        );
-                        run.driver.notify_external_root_turn_started(None);
-                    }
-                    Some(_) => {
-                        run.driver.requeue_root_delivery(delivery);
-                    }
-                    None => {}
-                }
+            if let Some((seq, text)) = run.driver.pop_root_delivery() {
+                self.deliver_to_root(&chat_id, seq, text, ctx);
             }
+            let Some(run) = self.orch.live.get_mut(&chat_id) else {
+                continue;
+            };
             let new_turns = run.driver.turns().len();
             if new_turns > run.turns_recorded {
                 let project_id = MemoryStore::project_identity(&run.team.project);
@@ -324,6 +312,69 @@ impl PrumoApp {
         }
         if any_active {
             ctx.request_repaint();
+        }
+    }
+
+    /// Entrega os resultados à conversa raiz visível. A ação só é confirmada no diário quando o
+    /// turno de fato começa; conversa ocupada devolve à fila, e envio recusado (ou conversa
+    /// que não abre) volta com espera e aviso, sem travar a raiz.
+    fn deliver_to_root(&mut self, chat_id: &str, seq: u64, text: String, ctx: &egui::Context) {
+        if !self.chats.contains_key(chat_id) {
+            self.ensure_chat(chat_id);
+        }
+        let lang = self.config.language;
+        let sent = match self.chats.get_mut(chat_id) {
+            None => Err(lang
+                .t(
+                    "a conversa do coordenador não está aberta",
+                    "the coordinator chat is not open",
+                )
+                .to_string()),
+            Some(chat)
+                if chat.running || chat.pending_send.is_some() || !chat.approvals.is_empty() =>
+            {
+                if let Some(run) = self.orch.live.get_mut(chat_id) {
+                    run.driver.requeue_root_delivery(seq, text);
+                }
+                return;
+            }
+            Some(chat) => {
+                chat.send(
+                    Outgoing {
+                        text: text.clone(),
+                        ..Default::default()
+                    },
+                    ctx,
+                );
+                if chat.running {
+                    Ok(())
+                } else {
+                    Err(chat
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| lang.t("envio recusado", "send refused").to_string()))
+                }
+            }
+        };
+        let Some(run) = self.orch.live.get_mut(chat_id) else {
+            return;
+        };
+        match sent {
+            Ok(()) => {
+                run.driver.confirm_root_delivery(seq);
+                run.notice = None;
+            }
+            Err(reason) => {
+                run.notice = Some(format!(
+                    "{} {reason}",
+                    lang.t(
+                        "Entrega ao coordenador adiada:",
+                        "Delivery to the coordinator postponed:"
+                    )
+                ));
+                run.driver.fail_root_delivery(seq, text, reason);
+                ctx.request_repaint_after(std::time::Duration::from_secs(5));
+            }
         }
     }
 

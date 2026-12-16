@@ -91,8 +91,13 @@ pub struct Driver<F: SessionFactory> {
     pub(super) ctx: egui::Context,
     pub(super) slots: HashMap<SessionKey, Slot>,
     pub(super) external_root: bool,
-    pub(super) pending_root_deliveries: std::collections::VecDeque<String>,
+    /// Entregas à raiz externa ainda não enviadas: `(registro da ação, texto)`.
+    pub(super) pending_root_deliveries: std::collections::VecDeque<(u64, String)>,
+    /// Depois de um envio recusado, a próxima tentativa espera até aqui.
+    pub(super) root_delivery_retry_at: Option<std::time::Instant>,
     pub(super) pending_root_interrupt: bool,
+    /// Execução encerrada (`shutdown`) ou pausada e fechada (`pause_and_save`).
+    pub(super) closed: bool,
     pub(super) team: Option<super::teams::FrozenTeam>,
     pub(super) scheduler: Option<super::scheduler::Scheduler>,
     pub(super) routing_log: Vec<String>,
@@ -148,7 +153,9 @@ impl<F: SessionFactory> Driver<F> {
             slots,
             external_root: false,
             pending_root_deliveries: std::collections::VecDeque::new(),
+            root_delivery_retry_at: None,
             pending_root_interrupt: false,
+            closed: false,
             team: None,
             scheduler: None,
             routing_log: Vec::new(),
@@ -325,7 +332,8 @@ impl<F: SessionFactory> Driver<F> {
 
     /// Sessões filhas ainda abertas.
     pub fn open_children(&self) -> usize {
-        self.slots.len().saturating_sub(1)
+        let root = self.root();
+        self.slots.keys().filter(|k| **k != root).count()
     }
 
     /// Mensagem do usuário na conversa raiz.
@@ -382,11 +390,14 @@ impl<F: SessionFactory> Driver<F> {
 
     /// Cancela a execução e encerra todas as conversas, inclusive a raiz.
     pub fn shutdown(&mut self) {
-        if self.storage_error.is_none() && !self.slots.is_empty() {
+        // Na raiz externa não há slot da raiz: `slots` vazio não quer dizer execução fechada.
+        if self.storage_error.is_none() && !self.closed {
             self.orch.cancel_run();
         }
         self.drain();
         self.close_sessions();
+        self.pending_root_deliveries.clear();
+        self.closed = true;
     }
 
     /// Fecha sem cancelar. A próxima abertura marca os turnos interrompidos como incertos.
@@ -397,6 +408,7 @@ impl<F: SessionFactory> Driver<F> {
         anyhow::ensure!(self.checkpoint(), "falha ao salvar a pausa");
         self.close_sessions();
         self.store = None;
+        self.closed = true;
         Ok(())
     }
 
@@ -410,7 +422,7 @@ impl<F: SessionFactory> Driver<F> {
 
     /// Cancelamento pedido pelo usuário (fora da ponte).
     pub fn cancel_task(&mut self, task: TaskId) -> Result<TaskState, ToolError> {
-        if self.slots.is_empty() {
+        if self.closed || (!self.external_root && self.slots.is_empty()) {
             return Err(ToolError::Forbidden("execução fechada".into()));
         }
         if self.storage_error.is_some() {
@@ -542,7 +554,7 @@ impl<F: SessionFactory> Driver<F> {
                 return;
             }
             for (seq, action) in actions {
-                if self.perform(action) {
+                if self.perform(seq, action) {
                     self.orch.log(Entry::Confirmed { seq });
                 }
                 if !self.checkpoint() {
@@ -568,7 +580,7 @@ impl<F: SessionFactory> Driver<F> {
         }
     }
 
-    fn perform(&mut self, action: Action) -> bool {
+    fn perform(&mut self, seq: u64, action: Action) -> bool {
         match action {
             Action::OpenSession {
                 session,
@@ -618,8 +630,10 @@ impl<F: SessionFactory> Driver<F> {
             }
             Action::Deliver { session, text, .. } => {
                 if self.external_root && session == self.root() {
-                    self.pending_root_deliveries.push_back(text);
-                    return true;
+                    // Só confirma quando a conversa visível começar o turno
+                    // (`confirm_root_delivery`).
+                    self.pending_root_deliveries.push_back((seq, text));
+                    return false;
                 }
                 return self.send(session, text);
             }
