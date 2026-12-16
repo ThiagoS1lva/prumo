@@ -16,6 +16,7 @@ mod driver_policy;
 mod driver_resume;
 mod driver_ui;
 pub mod github_flow;
+pub mod github_source;
 pub mod journal;
 pub mod links;
 pub mod mcp;

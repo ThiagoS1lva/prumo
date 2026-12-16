@@ -10,6 +10,7 @@ impl PrumoApp {
     /// Aplica os comandos emitidos pela faixa ou pelo painel lateral de Orquestração.
     pub(in crate::app) fn apply_orchestration_commands(&mut self, ctx: &eframe::egui::Context) {
         self.poll_delivery_jobs();
+        self.poll_source_fetch(ctx);
         self.resume_deferred_orchestration(ctx);
         for cmd in std::mem::take(&mut self.orch.pending) {
             match cmd {

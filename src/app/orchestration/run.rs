@@ -77,6 +77,9 @@ impl PrumoApp {
             });
             return;
         }
+        let Some(source) = self.launch_source(chat_id, team_id, objective, &cwd, ctx) else {
+            return;
+        };
         let Some(template) = self
             .orch
             .teams
@@ -159,52 +162,20 @@ impl PrumoApp {
                         }
                     }
                 }
-                let draft = self
-                    .orch
-                    .draft_objective
-                    .get(chat_id)
-                    .cloned()
-                    .unwrap_or_default();
-                let source = match draft.kind {
-                    super::LaunchSourceKind::Objective => {
-                        crate::orchestration::github_flow::RunSource::Objective(
-                            objective.to_string(),
-                        )
-                    }
-                    super::LaunchSourceKind::Issue => {
-                        let num = draft.number.trim().parse::<u64>().unwrap_or(0);
-                        let ds = self.orch.delivery.entry(chat_id.to_string()).or_default();
-                        ds.publish.issue_ref = (num > 0).then_some(num);
-                        crate::orchestration::github_flow::RunSource::Issue {
-                            repo: "local".into(),
-                            number: num,
-                            title: objective.to_string(),
-                            body: String::new(),
-                            revision: driver
-                                .base_snapshot()
-                                .map(|b| b.base_rev.clone())
-                                .unwrap_or_else(|| "HEAD".into()),
-                            read_at_ms: 0,
-                        }
-                    }
-                    super::LaunchSourceKind::PullRequest => {
-                        let num = draft.number.trim().parse::<u64>().unwrap_or(0);
-                        crate::orchestration::github_flow::RunSource::PullRequest {
-                            repo: "local".into(),
-                            number: num,
-                            title: objective.to_string(),
-                            body: String::new(),
-                            head_branch: "pr".into(),
-                            base_branch: "main".into(),
-                            revision: driver
-                                .base_snapshot()
-                                .map(|b| b.base_rev.clone())
-                                .unwrap_or_else(|| "HEAD".into()),
-                            read_at_ms: 0,
-                        }
-                    }
+                if let crate::orchestration::github_flow::RunSource::Issue { number, .. } = &source
+                {
+                    let ds = self.orch.delivery.entry(chat_id.to_string()).or_default();
+                    ds.publish.issue_ref = Some(*number);
+                }
+                // O pedido do usuário vem primeiro (vira o título); o texto do GitHub segue
+                // marcado como não confiável.
+                let user_context = match &source {
+                    crate::orchestration::github_flow::RunSource::Objective(text) => text.clone(),
+                    other => format!(
+                        "{objective}\n\n{}",
+                        crate::orchestration::github_flow::untrusted_context(other)
+                    ),
                 };
-                let user_context = crate::orchestration::github_flow::untrusted_context(&source);
                 let initial_prompt = frozen.coordinator_kickoff_with_memory(
                     &agents,
                     &user_context,
@@ -528,6 +499,14 @@ impl PrumoApp {
         }
         if let Some(rc) = self.orch.recovery_choices.remove(old_id) {
             self.orch.recovery_choices.insert(new_id.to_string(), rc);
+        }
+        if let Some(src) = self.orch.fetched_sources.remove(old_id) {
+            self.orch.fetched_sources.insert(new_id.to_string(), src);
+        }
+        if let Some(fetch) = &mut self.orch.source_fetch
+            && fetch.chat_id == old_id
+        {
+            fetch.chat_id = new_id.to_string();
         }
         if let Some(q) = self.orch.queued_root_messages.remove(old_id) {
             self.orch.queued_root_messages.insert(new_id.to_string(), q);

@@ -197,19 +197,34 @@ impl PrumoApp {
                         )
                         .wrap(),
                     );
-                    if matches!(
+                    let waiting = if matches!(
                         &self.orch.deferred,
                         Some(super::Deferred::Start { chat_id: id, .. }) if id == chat_id
                     ) {
+                        Some(lang.t(
+                            "Verificando as contas dos agentes...",
+                            "Checking the agents' accounts...",
+                        ))
+                    } else if self
+                        .orch
+                        .source_fetch
+                        .as_ref()
+                        .is_some_and(|f| f.chat_id == chat_id)
+                    {
+                        Some(lang.t(
+                            "Lendo a issue/PR no GitHub...",
+                            "Reading the issue/PR from GitHub...",
+                        ))
+                    } else {
+                        None
+                    };
+                    if let Some(text) = waiting {
                         ui.horizontal(|ui| {
                             ui.spinner();
                             ui.label(
-                                egui::RichText::new(lang.t(
-                                    "Verificando as contas dos agentes...",
-                                    "Checking the agents' accounts...",
-                                ))
-                                .size(11.0)
-                                .color(crate::ui::style::TEXT_SECONDARY),
+                                egui::RichText::new(text)
+                                    .size(11.0)
+                                    .color(crate::ui::style::TEXT_SECONDARY),
                             );
                         });
                     }

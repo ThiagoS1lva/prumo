@@ -159,3 +159,46 @@ fn mensagem_na_fila_da_raiz_espera_o_turno_e_acompanha_a_troca_de_id() {
         UiCommand::PauseRun { run_id } if run_id == "sessao-real"
     ));
 }
+
+#[test]
+fn issue_no_lancador_exige_numero_valido_e_usa_o_texto_lido_do_github() {
+    use crate::orchestration::github_flow::RunSource;
+    let ctx = egui::Context::default();
+    let (workers, _updates) = Workers::with_test_updates();
+    let mut app = PrumoApp::with_workers(&ctx, Config::default(), std::env::temp_dir(), workers);
+    let cwd = std::env::temp_dir();
+    let draft = app.orch.draft_objective.entry("nova".into()).or_default();
+    draft.kind = super::LaunchSourceKind::Issue;
+    draft.number = "0".into();
+    assert!(
+        app.launch_source("nova", "desenvolvimento", "corrigir", &cwd, &ctx)
+            .is_none()
+    );
+    assert!(
+        app.orch
+            .last_error
+            .as_deref()
+            .unwrap()
+            .contains("número inválido")
+    );
+    assert!(
+        app.orch.source_fetch.is_none(),
+        "nada vai ao gh com número inválido"
+    );
+
+    // Texto já lido do GitHub (para o mesmo número) é usado sem ler de novo.
+    app.orch.draft_objective.get_mut("nova").unwrap().number = "#12".into();
+    let read = RunSource::Issue {
+        repo: "org/projeto-exemplo".into(),
+        number: 12,
+        title: "Erro ao salvar".into(),
+        body: "Passos".into(),
+        revision: "2026-12-01T10:00:00Z".into(),
+        read_at_ms: 1,
+    };
+    app.orch.fetched_sources.insert("nova".into(), read.clone());
+    assert_eq!(
+        app.launch_source("nova", "desenvolvimento", "corrigir", &cwd, &ctx),
+        Some(read)
+    );
+}

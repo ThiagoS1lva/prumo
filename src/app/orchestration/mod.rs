@@ -12,6 +12,7 @@ mod memory_metrics;
 mod panels;
 mod reopen;
 mod run;
+mod source_fetch;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -237,6 +238,9 @@ pub(crate) struct OrchController {
     pub deferred: Option<Deferred>,
     /// Mensagens do usuário que entraram na fila da conversa raiz ocupada: o núcleo só é
     /// avisado quando o turno delas começa de fato.
+    /// Leitura de Issue/PR pelo `gh` em andamento e as já lidas, por conversa.
+    pub source_fetch: Option<source_fetch::SourceFetch>,
+    pub fetched_sources: HashMap<String, crate::orchestration::github_flow::RunSource>,
     pub queued_root_messages: HashMap<String, std::collections::VecDeque<String>>,
 }
 
@@ -302,6 +306,8 @@ impl Default for OrchController {
             accounts: accounts::AccountCache::default(),
             deferred: None,
             queued_root_messages: HashMap::new(),
+            source_fetch: None,
+            fetched_sources: HashMap::new(),
         }
     }
 }
