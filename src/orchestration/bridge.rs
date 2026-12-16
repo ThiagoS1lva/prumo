@@ -58,11 +58,18 @@ impl Incoming {
     }
 }
 
+/// O que uma credencial libera: a sessão e as ferramentas que ela pode ver e chamar.
+#[derive(Clone)]
+struct Grant {
+    session: SessionKey,
+    tools: Vec<&'static str>,
+}
+
 struct Shared {
     port: u16,
     call_timeout: Duration,
     active: AtomicUsize,
-    tokens: Mutex<HashMap<String, SessionKey>>,
+    tokens: Mutex<HashMap<String, Grant>>,
     tx: Sender<Incoming>,
     repaint: Mutex<Option<egui::Context>>,
     closed: AtomicBool,
@@ -107,19 +114,27 @@ impl Bridge {
         *self.shared.repaint.lock().unwrap() = Some(ctx);
     }
 
-    /// Cria a credencial da sessão e devolve o servidor privado para a configuração dela.
+    /// Cria a credencial da sessão com todas as ferramentas.
     pub fn grant(&self, session: SessionKey) -> PrivateMcp {
+        self.grant_tools(session, &mcp::TOOLS)
+    }
+
+    /// Cria a credencial da sessão liberando só estas ferramentas: as outras não aparecem na
+    /// lista e a chamada delas é recusada.
+    pub fn grant_tools(&self, session: SessionKey, tools: &[&'static str]) -> PrivateMcp {
         let token = uuid::Uuid::new_v4().simple().to_string();
-        self.shared
-            .tokens
-            .lock()
-            .unwrap()
-            .insert(token.clone(), session);
+        self.shared.tokens.lock().unwrap().insert(
+            token.clone(),
+            Grant {
+                session,
+                tools: tools.to_vec(),
+            },
+        );
         PrivateMcp {
             name: mcp::SERVER_NAME.into(),
             url: format!("http://127.0.0.1:{}{PATH}", self.port),
             headers: [("Authorization".to_string(), format!("Bearer {token}"))].into(),
-            tools: mcp::TOOLS.iter().map(|t| t.to_string()).collect(),
+            tools: tools.iter().map(|t| t.to_string()).collect(),
         }
     }
 
@@ -129,7 +144,7 @@ impl Bridge {
             .tokens
             .lock()
             .unwrap()
-            .retain(|_, s| *s != session);
+            .retain(|_, g| g.session != session);
     }
 
     /// Próxima chamada ainda à espera; as que venceram o prazo saem da fila sem executar.
@@ -213,8 +228,8 @@ fn serve(shared: &Shared, stream: TcpStream) {
         .header("authorization")
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::trim);
-    let session = token.and_then(|t| shared.tokens.lock().unwrap().get(t).copied());
-    let Some(session) = session else {
+    let grant = token.and_then(|t| shared.tokens.lock().unwrap().get(t).cloned());
+    let Some(grant) = grant else {
         let _ = http::write_response(&mut w, 401, &[], b"");
         return;
     };
@@ -226,7 +241,7 @@ fn serve(shared: &Shared, stream: TcpStream) {
         }
     }
     match req.method.as_str() {
-        "POST" => post(shared, session, &req.body, &mut w),
+        "POST" => post(shared, &grant, &req.body, &mut w),
         "DELETE" => {
             let _ = http::write_response(&mut w, 200, &[], b"");
         }
@@ -237,7 +252,8 @@ fn serve(shared: &Shared, stream: TcpStream) {
     }
 }
 
-fn post(shared: &Shared, session: SessionKey, body: &[u8], w: &mut TcpStream) {
+fn post(shared: &Shared, grant: &Grant, body: &[u8], w: &mut TcpStream) {
+    let session = grant.session;
     let Ok(body) = serde_json::from_slice::<Value>(body) else {
         let err =
             br#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"JSON invalido"}}"#;
@@ -256,8 +272,29 @@ fn post(shared: &Shared, session: SessionKey, body: &[u8], w: &mut TcpStream) {
         }
         match mcp::handle(msg) {
             Handled::NoReply => {}
-            Handled::Reply(v) => out.push(v),
-            Handled::Call { id, call } => out.push(dispatch(shared, session, id, call)),
+            Handled::Reply(mut v) => {
+                // A lista mostra só as ferramentas desta credencial.
+                if let Some(list) = v.pointer_mut("/result/tools").and_then(Value::as_array_mut) {
+                    list.retain(|t| {
+                        t.get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(|n| grant.tools.contains(&n))
+                    });
+                }
+                out.push(v)
+            }
+            Handled::Call { id, call } => {
+                let name = msg
+                    .pointer("/params/name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if grant.tools.contains(&name) {
+                    out.push(dispatch(shared, session, id, call));
+                } else {
+                    let e = ToolError::Forbidden(format!("ferramenta não liberada: {name}"));
+                    out.push(mcp::call_response(&id, Err(e)));
+                }
+            }
         }
     }
     if out.is_empty() {
@@ -463,6 +500,26 @@ mod tests {
             bridge.try_recv().is_none(),
             "efeito fantasma depois do prazo"
         );
+    }
+
+    #[test]
+    fn credencial_da_raiz_nao_ve_nem_chama_submit_result() {
+        let bridge = Bridge::start().unwrap();
+        let root = bridge.grant_tools(SessionKey(1), &mcp::ROOT_TOOLS);
+        assert!(!root.tools.iter().any(|t| t == "submit_result"));
+        let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let names: Vec<String> = body(&post_json(&root, list, &[]))["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(names, mcp::ROOT_TOOLS);
+        let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                           "params": { "name": "submit_result", "arguments": {} } });
+        let r = body(&post_json(&root, call, &[]));
+        assert_eq!(r["result"]["isError"], true);
+        assert!(bridge.try_recv().is_none(), "não chega ao núcleo");
     }
 
     #[test]

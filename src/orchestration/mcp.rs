@@ -22,6 +22,16 @@ pub const TOOLS: [&str; 7] = [
     "cancel_task",
 ];
 
+/// Ferramentas da raiz: ela não executa tarefa, então não envia resultado de tarefa.
+pub const ROOT_TOOLS: [&str; 6] = [
+    "list_agents",
+    "delegate_task",
+    "get_status",
+    "get_result",
+    "send_message",
+    "cancel_task",
+];
+
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
 /// Lembrete devolvido com o recibo: o resultado chega sozinho, sem consultar em laço.

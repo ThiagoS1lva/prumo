@@ -148,7 +148,7 @@ impl<F: SessionFactory> Driver<F> {
         bridge.set_repaint(ctx.clone());
         let orch = Orchestrator::new(SystemClock::new(), limits, agents, cwd.clone());
         let mut root = factory.open(root_provider, &cwd)?;
-        root.private_mcp = vec![bridge.grant(orch.root())];
+        root.private_mcp = vec![bridge.grant_tools(orch.root(), &mcp::ROOT_TOOLS)];
         let mut slots = HashMap::new();
         slots.insert(
             orch.root(),

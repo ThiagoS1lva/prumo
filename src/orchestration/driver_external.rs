@@ -35,7 +35,7 @@ impl<F: SessionFactory> Driver<F> {
         let bridge = Bridge::start()?;
         bridge.set_repaint(ctx.clone());
         let orch = Orchestrator::new(SystemClock::new(), limits, agents, cwd);
-        let grant = bridge.grant(orch.root());
+        let grant = bridge.grant_tools(orch.root(), &super::mcp::ROOT_TOOLS);
         let driver = Self {
             orch,
             store: None,
