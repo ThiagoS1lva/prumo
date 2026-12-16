@@ -346,15 +346,19 @@ impl PrumoApp {
         }
     }
 
-    /// Entrega os resultados à conversa raiz visível. A ação só é confirmada no diário quando o
-    /// turno de fato começa; conversa ocupada devolve à fila, e envio recusado (ou conversa
-    /// que não abre) volta com espera e aviso, sem travar a raiz.
-    fn deliver_to_root(&mut self, chat_id: &str, seq: u64, text: String, ctx: &egui::Context) {
+    /// Inicia um turno sem mexer no rascunho. Se a conversa está ocupada, devolve
+    /// false sem enfileirar: o chamador decide quando tentar novamente.
+    pub(super) fn try_root_turn(
+        &mut self,
+        chat_id: &str,
+        text: &str,
+        ctx: &egui::Context,
+    ) -> Result<bool, String> {
         if !self.chats.contains_key(chat_id) {
             self.ensure_chat(chat_id);
         }
         let lang = self.config.language;
-        let sent = match self.chats.get_mut(chat_id) {
+        match self.chats.get_mut(chat_id) {
             None => Err(lang
                 .t(
                     "a conversa do coordenador não está aberta",
@@ -364,21 +368,18 @@ impl PrumoApp {
             Some(chat)
                 if chat.running || chat.pending_send.is_some() || !chat.approvals.is_empty() =>
             {
-                if let Some(run) = self.orch.live.get_mut(chat_id) {
-                    run.driver.requeue_root_delivery(seq, text);
-                }
-                return;
+                Ok(false)
             }
             Some(chat) => {
                 chat.send(
                     Outgoing {
-                        text: text.clone(),
+                        text: text.to_owned(),
                         ..Default::default()
                     },
                     ctx,
                 );
                 if chat.running {
-                    Ok(())
+                    Ok(true)
                 } else {
                     Err(chat
                         .error
@@ -386,12 +387,21 @@ impl PrumoApp {
                         .unwrap_or_else(|| lang.t("envio recusado", "send refused").to_string()))
                 }
             }
-        };
+        }
+    }
+
+    /// Entrega os resultados à conversa raiz visível. A ação só é confirmada no diário quando o
+    /// turno de fato começa; conversa ocupada devolve à fila, e envio recusado (ou conversa
+    /// que não abre) volta com espera e aviso, sem travar a raiz.
+    fn deliver_to_root(&mut self, chat_id: &str, seq: u64, text: String, ctx: &egui::Context) {
+        let sent = self.try_root_turn(chat_id, &text, ctx);
+        let lang = self.config.language;
         let Some(run) = self.orch.live.get_mut(chat_id) else {
             return;
         };
         match sent {
-            Ok(()) => {
+            Ok(false) => run.driver.requeue_root_delivery(seq, text),
+            Ok(true) => {
                 run.driver.confirm_root_delivery(seq);
                 run.notice = None;
             }

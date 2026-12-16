@@ -202,3 +202,59 @@ fn issue_no_lancador_exige_numero_valido_e_usa_o_texto_lido_do_github() {
         Some(read)
     );
 }
+
+#[test]
+fn resumo_de_retomada_so_e_consumido_quando_a_conversa_visivel_aceita() {
+    use crate::chat::session::{ChatSession, FakeBackend};
+    use crate::orchestration::projection::UiCommand;
+
+    let ctx = egui::Context::default();
+    let (workers, _updates) = Workers::with_test_updates();
+    let cwd = std::env::temp_dir();
+    let mut app = PrumoApp::with_workers(&ctx, Config::default(), cwd.clone(), workers);
+    let id = "raiz";
+    live_run(&mut app, &ctx, id);
+    app.orch.live.get_mut(id).unwrap().driver.recovery_summary = "decisão anterior".into();
+    app.orch.views.get_mut(id).unwrap().recovery_summary = Some("decisão anterior".into());
+    let send = |app: &mut PrumoApp| {
+        app.orch
+            .pending
+            .push(UiCommand::SendRecoverySummary { run_id: id.into() });
+        app.apply_orchestration_commands(&ctx);
+    };
+    for (busy, refuse) in [(true, false), (false, true), (false, false)] {
+        let mut backend = FakeBackend::new();
+        backend.refuse = refuse;
+        let mut chat = ChatSession::new(
+            id.into(),
+            cwd.clone(),
+            true,
+            Box::new(backend),
+            None,
+            None,
+            String::new(),
+        );
+        chat.running = busy;
+        chat.draft = "rascunho".into();
+        app.chats.insert(id.into(), chat);
+        send(&mut app);
+        let run = &app.orch.live[id];
+        let chat = &app.chats[id];
+        assert_eq!(chat.draft, "rascunho");
+        assert!(chat.queue.is_empty());
+        if busy || refuse {
+            assert!(run.notice.is_some());
+            assert!(chat.items().is_empty());
+            assert_eq!(run.driver.recovery_summary, "decisão anterior");
+            assert!(app.orch.views[id].recovery_summary.is_some());
+        } else {
+            assert!(run.notice.is_none());
+            assert!(
+                matches!(chat.items(), [crate::sources::claude_transcript::Item::User { text, .. }] if text.ends_with("decisão anterior"))
+            );
+            assert!(run.driver.recovery_summary.is_empty());
+            assert!(app.orch.views[id].recovery_summary.is_none());
+            assert!(chat.running);
+        }
+    }
+}

@@ -54,7 +54,8 @@ fn mensagem_de_fora_acende_o_aviso_mas_titulo_nao() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-struct FakeBackend {
+pub(crate) struct FakeBackend {
+    pub(crate) refuse: bool,
     provider: Provider,
     items: Vec<Item>,
     sent: Vec<String>,
@@ -63,8 +64,9 @@ struct FakeBackend {
 }
 
 impl FakeBackend {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
+            refuse: false,
             provider: Provider::Antigravity,
             items: Vec::new(),
             sent: Vec::new(),
@@ -94,6 +96,7 @@ impl ChatBackend for FakeBackend {
         _cfg: &SessionConfig,
         _ctx: &egui::Context,
     ) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.refuse, "envio recusado");
         self.sent.push(text.to_string());
         Ok(())
     }

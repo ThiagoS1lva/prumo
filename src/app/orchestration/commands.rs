@@ -7,6 +7,32 @@ use crate::ui::side_pane::SidePane;
 use crate::app::PrumoApp;
 
 impl PrumoApp {
+    fn send_run_summary(&mut self, id: &str, ctx: &eframe::egui::Context) -> anyhow::Result<()> {
+        let Some(run) = self.orch.live.get_mut(id) else {
+            return Ok(());
+        };
+        if !run.driver.has_external_root() {
+            return run.driver.send_recovery_summary();
+        }
+        let text = run.driver.recovery_message()?;
+        let started = self
+            .try_root_turn(id, &text, ctx)
+            .map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(
+            started,
+            "{}",
+            self.config.language.t(
+                "Conversa ocupada. Tente enviar o resumo novamente quando o turno terminar.",
+                "Chat busy. Try sending the summary again when the turn ends."
+            )
+        );
+        if let Some(run) = self.orch.live.get_mut(id) {
+            run.driver.notify_external_root_turn_started(Some(&text));
+            run.driver.mark_recovery_sent();
+        }
+        Ok(())
+    }
+
     /// Aplica os comandos emitidos pela faixa ou pelo painel lateral de Orquestração.
     pub(in crate::app) fn apply_orchestration_commands(&mut self, ctx: &eframe::egui::Context) {
         self.poll_delivery_jobs();
@@ -109,11 +135,17 @@ impl PrumoApp {
                     }
                 }
                 UiCommand::SendRecoverySummary { run_id } => {
+                    let result = self.send_run_summary(&run_id, ctx);
                     if let Some(run) = self.orch.live.get_mut(&run_id) {
-                        let _ = run.driver.send_recovery_summary();
-                    }
-                    if let Some(v) = self.orch.views.get_mut(&run_id) {
-                        v.recovery_summary = None;
+                        match result {
+                            Ok(()) => {
+                                run.notice = None;
+                                if let Some(view) = self.orch.views.get_mut(&run_id) {
+                                    view.recovery_summary = None;
+                                }
+                            }
+                            Err(e) => run.notice = Some(format!("{e:#}")),
+                        }
                     }
                 }
                 UiCommand::OpenTaskChat { run_id, task } => {

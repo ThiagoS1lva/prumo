@@ -228,8 +228,9 @@ impl<F: SessionFactory> Driver<F> {
         Ok(())
     }
 
-    /// Envia o resumo aprovado da sessão anterior para a nova raiz após a retomada.
-    pub fn send_recovery_summary(&mut self) -> anyhow::Result<()> {
+    /// Texto do resumo aprovado da sessão anterior, pronto para a raiz, depois de conferir que a
+    /// execução está retomada e a raiz livre. Não consome o resumo (`mark_recovery_sent`).
+    pub fn recovery_message(&self) -> anyhow::Result<String> {
         anyhow::ensure!(
             !self.orch.paused() && !self.orch.is_canceled(),
             "retome a execução antes de enviar o resumo"
@@ -244,15 +245,40 @@ impl<F: SessionFactory> Driver<F> {
             !self.orch.state.sessions[&root].busy,
             "a sessão raiz está ocupada"
         );
-        let text = format!(
+        Ok(format!(
             "Retomada de execução interrompida (resumo aprovado pelo usuário):\n\n{}",
             self.recovery_summary
+        ))
+    }
+
+    /// A raiz recebeu o resumo: ele não é oferecido de novo.
+    pub fn mark_recovery_sent(&mut self) {
+        self.recovery_summary.clear();
+    }
+
+    /// A raiz é a conversa visível do app (o resumo vai pelo compositor, não por `send_user`).
+    pub fn has_external_root(&self) -> bool {
+        self.external_root
+    }
+
+    /// Envia o resumo aprovado da sessão anterior para a raiz própria após a retomada. Com raiz
+    /// externa quem envia é o app, pela conversa visível (`recovery_message`).
+    pub fn send_recovery_summary(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !self.external_root,
+            "a raiz é a conversa visível: envie o resumo por ela"
         );
+        let text = self.recovery_message()?;
+        let root = self.root();
         self.send_user(&text);
         if let Some(error) = &self.storage_error {
             anyhow::bail!("{error}");
         }
-        self.recovery_summary.clear();
+        anyhow::ensure!(
+            self.orch.state.sessions[&root].busy,
+            "a sessão raiz não aceitou o resumo"
+        );
+        self.mark_recovery_sent();
         Ok(())
     }
 }
