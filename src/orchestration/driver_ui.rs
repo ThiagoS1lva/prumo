@@ -415,6 +415,7 @@ mod tests {
                 chat,
                 turn_start: 0,
                 turn_started_at: None,
+                tokens_at_start: None,
             },
         );
         driver

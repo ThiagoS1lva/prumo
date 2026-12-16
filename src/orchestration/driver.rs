@@ -98,6 +98,8 @@ pub(super) struct Slot {
     /// Itens da transcrição no começo do turno corrente (a resposta final vem depois deles).
     pub(super) turn_start: usize,
     pub(super) turn_started_at: Option<std::time::Instant>,
+    /// Total de tokens da conversa no começo do turno (`None`: desconhecido).
+    pub(super) tokens_at_start: Option<u64>,
 }
 
 pub struct Driver<F: SessionFactory> {
@@ -163,6 +165,7 @@ impl<F: SessionFactory> Driver<F> {
                 chat: root,
                 turn_start: 0,
                 turn_started_at: None,
+                tokens_at_start: None,
             },
         );
         Ok(Self {
@@ -587,6 +590,8 @@ impl<F: SessionFactory> Driver<F> {
         };
         slot.turn_start = slot.chat.items().len();
         slot.turn_started_at = Some(std::time::Instant::now());
+        // Conversa nova começa do zero; retomada sem total conhecido fica sem medida.
+        slot.tokens_at_start = slot.chat.thread_tokens.or(slot.chat.is_new.then_some(0));
         let msg = Outgoing {
             text,
             ..Default::default()
@@ -664,7 +669,11 @@ impl<F: SessionFactory> Driver<F> {
                         provider: slot.chat.provider,
                         effective_model,
                         effort,
-                        tokens: None,
+                        tokens: slot
+                            .chat
+                            .thread_tokens
+                            .zip(slot.tokens_at_start.take())
+                            .map(|(now, start)| now.saturating_sub(start)),
                         active_ms,
                         wait_ms: if first_turn {
                             self.orch.queue_wait_ms(session)

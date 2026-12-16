@@ -105,6 +105,15 @@ pub fn parse_context_usage(params: &Value) -> Option<(u64, u64)> {
     (window > 0).then_some((used, window))
 }
 
+/// Total acumulado da conversa (entrada, inclusive cache, mais saída).
+pub fn parse_thread_tokens(params: &Value) -> Option<u64> {
+    params
+        .get("tokenUsage")?
+        .get("total")?
+        .get("totalTokens")?
+        .as_u64()
+}
+
 pub fn request(id: Value, method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
 }
@@ -137,6 +146,8 @@ mod tests {
             "modelContextWindow": 475_000
         }});
         assert_eq!(parse_context_usage(&params), Some((80_767, 475_000)));
+        // O total acumulado mede o turno da orquestração (diferença entre o fim e o começo).
+        assert_eq!(parse_thread_tokens(&params), Some(1_460_686));
         params["tokenUsage"]["last"] = Value::Null;
         assert_eq!(parse_context_usage(&params), None);
     }

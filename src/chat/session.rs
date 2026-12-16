@@ -109,6 +109,8 @@ pub struct ChatSession {
     pub title: Option<String>,
     /// Tokens usados e janela de contexto.
     pub context: Option<(u64, u64)>,
+    /// Total de tokens da conversa informado pelo provider (só o Codex informa).
+    pub thread_tokens: Option<u64>,
     pub context_breakdown: Option<ContextBreakdown>,
     /// Estado do cache de prompt (Claude).
     pub cache: Option<super::cache_ttl::CacheState>,
@@ -174,6 +176,7 @@ impl ChatSession {
             active_model: None,
             title: None,
             context: None,
+            thread_tokens: None,
             context_breakdown: None,
             cache: None,
             cache_warn_dismissed: false,
@@ -584,6 +587,7 @@ impl ChatSession {
                 self.approvals.push(approval);
             }
             BackendEvent::Context(used, max) => self.context = Some((used, max)),
+            BackendEvent::ThreadTokens(total) => self.thread_tokens = Some(total),
             BackendEvent::CacheState(state) => {
                 self.cache = Some(state);
                 self.cache_warn_dismissed = false;

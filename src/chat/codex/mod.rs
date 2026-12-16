@@ -595,6 +595,9 @@ impl ChatBackend for CodexBackend {
                     {
                         out.push(BackendEvent::Context(used, window));
                     }
+                    if let Some(total) = super::codex_protocol::parse_thread_tokens(params) {
+                        out.push(BackendEvent::ThreadTokens(total));
+                    }
                 }
                 "account/rateLimits/updated" => {
                     let raw = serde_json::to_string(params).unwrap_or_default();
