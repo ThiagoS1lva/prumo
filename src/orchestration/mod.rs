@@ -10,6 +10,7 @@ pub mod core;
 pub mod domain;
 pub mod driver;
 mod driver_external;
+mod driver_open;
 mod driver_policy;
 mod driver_resume;
 mod driver_ui;

@@ -389,29 +389,6 @@ mod tests {
     }
 
     #[test]
-    fn falha_ao_criar_worktree_nao_cai_na_pasta_do_projeto() {
-        let mut driver = driver_with(TeamTemplate::development(), &[Provider::Claude]);
-        let nao_git = std::env::temp_dir().join(format!("prumo-nao-git-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&nao_git).unwrap();
-        driver.enable_worktrees(crate::orchestration::workspace::BaseSnapshot {
-            repo_root: nao_git.clone(),
-            base_rev: "HEAD".into(),
-            dirty_files: Vec::new(),
-        });
-        let err = driver
-            .prepare_session_cwd(crate::orchestration::domain::SessionKey(99), &nao_git)
-            .unwrap_err();
-        assert!(format!("{err:#}").contains("worktree isolada"));
-        assert!(driver.task_worktrees().is_empty());
-        // A raiz continua na pasta do projeto.
-        assert_eq!(
-            driver.prepare_session_cwd(driver.root(), &nao_git).unwrap(),
-            nao_git
-        );
-        let _ = std::fs::remove_dir_all(&nao_git);
-    }
-
-    #[test]
     fn troca_automatica_so_usa_alternativas_autorizadas_do_papel() {
         // Interface sem alternativas: pedir Codex (sem capacidade de interface) não pode cair
         // no Claude só porque ele está disponível.

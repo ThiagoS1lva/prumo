@@ -102,6 +102,8 @@ pub struct Driver<F: SessionFactory> {
     pub(super) routing_log: Vec<String>,
     pub(super) base_snapshot: Option<super::workspace::BaseSnapshot>,
     pub(super) task_worktrees: HashMap<SessionKey, PathBuf>,
+    /// Sessões de tarefa esperando a worktree (criada em thread).
+    pub(super) preparing: HashMap<SessionKey, super::driver_open::Preparing>,
     /// Sessões que não abriram: o envio seguinte falha com este motivo.
     pub(super) open_errors: HashMap<SessionKey, String>,
     pub(super) turns: Vec<TurnRecord>,
@@ -160,6 +162,7 @@ impl<F: SessionFactory> Driver<F> {
             routing_log: Vec::new(),
             base_snapshot: None,
             task_worktrees: HashMap::new(),
+            preparing: HashMap::new(),
             open_errors: HashMap::new(),
             turns: Vec::new(),
             calls: Vec::new(),
@@ -248,7 +251,7 @@ impl<F: SessionFactory> Driver<F> {
     /// Sessões filhas ainda abertas.
     pub fn open_children(&self) -> usize {
         let root = self.root();
-        self.slots.keys().filter(|k| **k != root).count()
+        self.slots.keys().filter(|k| **k != root).count() + self.preparing.len()
     }
 
     /// Mensagem do usuário na conversa raiz.
@@ -284,6 +287,7 @@ impl<F: SessionFactory> Driver<F> {
             self.answer(incoming);
             self.drain();
         }
+        self.poll_preparing();
         let keys: Vec<SessionKey> = self.slots.keys().copied().collect();
         for session in keys {
             if self.storage_error.is_some() {
@@ -327,7 +331,11 @@ impl<F: SessionFactory> Driver<F> {
         Ok(())
     }
 
-    fn close_sessions(&mut self) {
+    pub(super) fn close_sessions(&mut self) {
+        let waiting: Vec<SessionKey> = self.preparing.keys().copied().collect();
+        for session in waiting {
+            self.discard_preparing(session, "execução encerrada");
+        }
         for (session, slot) in self.slots.iter_mut() {
             slot.chat.shutdown();
             self.bridge.revoke(*session);
@@ -502,45 +510,16 @@ impl<F: SessionFactory> Driver<F> {
                 provider,
                 cwd,
             } => {
-                let effective_cwd = match self.prepare_session_cwd(session, &cwd) {
-                    Ok(dir) => dir,
-                    Err(e) => {
-                        self.open_errors.insert(session, format!("{e:#}"));
-                        return false;
-                    }
-                };
-                let (role_model, role_effort) = self.role_overrides_for_session(session);
-                match self.factory.open_with_overrides(
-                    provider,
-                    &effective_cwd,
-                    role_model.as_deref(),
-                    role_effort.as_deref(),
-                ) {
-                    Ok(mut chat) => {
-                        if self.should_grant_child_bridge(session) {
-                            chat.private_mcp = vec![self.bridge.grant(session)];
-                        }
-                        self.slots.insert(
-                            session,
-                            Slot {
-                                chat,
-                                turn_start: 0,
-                                turn_started_at: None,
-                            },
-                        );
-                        self.bind(session);
-                    }
-                    Err(e) => {
-                        self.open_errors.insert(session, format!("{e:#}"));
-                        return false;
-                    }
-                }
+                return self.begin_open(seq, session, provider, &cwd);
             }
             Action::SendTask { session, text, .. } => {
                 let text = match &self.executor_context {
                     Some(extra) => format!("{text}\n\n{extra}"),
                     None => text,
                 };
+                if self.queue_while_preparing(seq, session, &text) {
+                    return false;
+                }
                 return self.send(session, text);
             }
             Action::Deliver { session, text, .. } => {
@@ -553,13 +532,16 @@ impl<F: SessionFactory> Driver<F> {
                 return self.send(session, text);
             }
             Action::Interrupt { session } => {
-                if self.external_root && session == self.root() {
+                if self.preparing.contains_key(&session) {
+                    self.discard_preparing(session, "tarefa interrompida antes de abrir");
+                } else if self.external_root && session == self.root() {
                     self.pending_root_interrupt = true;
                 } else if let Some(slot) = self.slots.get_mut(&session) {
                     slot.chat.interrupt();
                 }
             }
             Action::CloseSession { session } => {
+                self.discard_preparing(session, "sessão encerrada");
                 if let Some(mut slot) = self.slots.remove(&session) {
                     slot.chat.shutdown();
                 }
@@ -571,7 +553,7 @@ impl<F: SessionFactory> Driver<F> {
     }
 
     /// Começa um turno; recusa imediata vira `SendFailed` no núcleo.
-    fn send(&mut self, session: SessionKey, text: String) -> bool {
+    pub(super) fn send(&mut self, session: SessionKey, text: String) -> bool {
         let Some(slot) = self.slots.get_mut(&session) else {
             let reason = self
                 .open_errors

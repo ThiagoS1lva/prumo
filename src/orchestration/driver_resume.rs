@@ -181,6 +181,10 @@ impl<F: SessionFactory> Driver<F> {
         // Ações ainda não executadas viraram incertas com a pausa: não podem sair depois.
         self.orch.outbox.clear();
         anyhow::ensure!(self.checkpoint(), "falha ao salvar a pausa");
+        let waiting: Vec<_> = self.preparing.keys().copied().collect();
+        for session in waiting {
+            self.discard_preparing(session, "execução pausada");
+        }
         let root = self.root();
         let children: Vec<_> = self.slots.keys().copied().filter(|k| *k != root).collect();
         for session in children {
