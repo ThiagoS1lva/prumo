@@ -124,6 +124,10 @@ pub(crate) struct Upstream {
     spawner: Box<dyn Spawner>,
     state: Mutex<State>,
     failed_at: Mutex<Option<Instant>>,
+    /// Encerrado de vez (reap ou pasta liberada): nenhum pedido sobe o servidor de novo.
+    closed: AtomicBool,
+    /// Processo subindo, fora do `state`: o `shutdown` o encerra sem esperar o `initialize`.
+    starting: Mutex<Option<Arc<Conn>>>,
     /// `(sessão, id do cliente)` → id no servidor, para repassar `notifications/cancelled`.
     cancels: Mutex<HashMap<(String, String), u64>>,
 }
@@ -138,6 +142,8 @@ impl Upstream {
             spawner,
             state: Mutex::new(State::default()),
             failed_at: Mutex::new(None),
+            closed: AtomicBool::new(false),
+            starting: Mutex::new(None),
             cancels: Mutex::new(HashMap::new()),
         }
     }
@@ -182,6 +188,13 @@ impl Upstream {
         {
             return Ok((Arc::clone(conn), init.clone()));
         }
+        if self.closed.load(Ordering::SeqCst) {
+            return Err("servidor MCP encerrado pelo Prumo".into());
+        }
+        // Pedidos enfileirados atrás de uma falha não sobem o servidor de novo, um por um.
+        if self.failed_recently() {
+            return Err("o servidor MCP falhou ao iniciar há pouco".into());
+        }
         if let Some(old) = state.conn.take() {
             old.kill();
         }
@@ -212,6 +225,12 @@ impl Upstream {
             alive: AtomicBool::new(true),
             kill: Mutex::new(Some(pipes.kill)),
         });
+        *self.starting.lock().unwrap() = Some(Arc::clone(&conn));
+        if self.closed.load(Ordering::SeqCst) {
+            self.starting.lock().unwrap().take();
+            conn.kill();
+            return Err("servidor MCP encerrado pelo Prumo".into());
+        }
         {
             let conn = Arc::clone(&conn);
             let stdout = pipes.stdout;
@@ -236,10 +255,18 @@ impl Upstream {
                 rx.recv_timeout(INIT_TIMEOUT)
                     .map_err(|_| "o servidor MCP não respondeu ao initialize".to_string())
             })
+            .and_then(|resp| {
+                if self.closed.load(Ordering::SeqCst) {
+                    Err("servidor MCP encerrado pelo Prumo".to_string())
+                } else {
+                    Ok(resp)
+                }
+            })
             .and_then(|resp| match resp.get("result") {
                 Some(result) => Ok(result.clone()),
                 None => Err(format!("initialize recusado: {}", resp["error"])),
             });
+        self.starting.lock().unwrap().take();
         match result {
             Ok(init) => {
                 let _ =
@@ -337,6 +364,12 @@ impl Upstream {
     }
 
     pub(crate) fn shutdown(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        // Quem está no `initialize` segura o `state` por até `INIT_TIMEOUT`: encerra antes.
+        let starting = self.starting.lock().unwrap().take();
+        if let Some(conn) = starting {
+            conn.kill();
+        }
         let mut state = self.state.lock().unwrap();
         if let Some(conn) = state.conn.take() {
             conn.kill();

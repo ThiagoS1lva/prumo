@@ -179,8 +179,9 @@ fn relocate(base: &BaseSnapshot, path: &Path, dest: &Path) -> Result<PathBuf> {
     let _guard = workspace::GIT_COMMON_LOCK
         .lock()
         .map_err(|_| anyhow::anyhow!("lock Git"))?;
-    run_git(
+    workspace::git_on_worktree(
         &base.repo_root,
+        path,
         &[
             "worktree",
             "move",
@@ -398,8 +399,9 @@ pub fn retire_candidate(
     let _guard = workspace::GIT_COMMON_LOCK
         .lock()
         .map_err(|_| anyhow::anyhow!("lock Git"))?;
-    run_git(
+    workspace::git_on_worktree(
         &base.repo_root,
+        path,
         &["worktree", "remove", &path.to_string_lossy()],
     )?;
     Ok(())

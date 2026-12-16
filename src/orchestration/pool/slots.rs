@@ -79,8 +79,9 @@ fn remove_idle(base: &BaseSnapshot, dir: &Path, path: &Path) -> Result<()> {
     let _guard = workspace::GIT_COMMON_LOCK
         .lock()
         .map_err(|_| anyhow::anyhow!("lock Git"))?;
-    run_git(
+    workspace::git_on_worktree(
         &base.repo_root,
+        path,
         &["worktree", "remove", &path.to_string_lossy()],
     )?;
     Ok(())

@@ -150,8 +150,8 @@ fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
 fn sessoes_compartilham_um_servidor_e_ids_iguais_nao_colidem() {
     let hub = Hub::start(Duration::from_secs(60)).unwrap();
     let counters = Counters::default();
-    let a = hub.lease_with("k".into(), fake(&counters)).unwrap();
-    let b = hub.lease_with("k".into(), fake(&counters)).unwrap();
+    let a = hub.lease_with("k".into(), None, fake(&counters)).unwrap();
+    let b = hub.lease_with("k".into(), None, fake(&counters)).unwrap();
     assert_eq!(a.url(), b.url());
 
     let workers: Vec<_> = [("A", 300), ("B", 0), ("C", 150)]
@@ -181,9 +181,9 @@ fn sessoes_compartilham_um_servidor_e_ids_iguais_nao_colidem() {
 fn sem_sessoes_o_servidor_encerra_depois_do_prazo() {
     let hub = Hub::start(Duration::from_millis(150)).unwrap();
     let counters = Counters::default();
-    let lease = hub.lease_with("k".into(), fake(&counters)).unwrap();
+    let lease = hub.lease_with("k".into(), None, fake(&counters)).unwrap();
     wait_until("o servidor subir", || hub.running_count() == 1);
-    let other = hub.lease_with("k".into(), fake(&counters)).unwrap();
+    let other = hub.lease_with("k".into(), None, fake(&counters)).unwrap();
     drop(lease);
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(hub.running_count(), 1, "ainda há uma sessão");
@@ -191,7 +191,7 @@ fn sem_sessoes_o_servidor_encerra_depois_do_prazo() {
     wait_until("o servidor encerrar", || hub.running_count() == 0);
     assert_eq!(counters.kills.load(Ordering::SeqCst), 1);
     // Sessão nova depois disso sobe outro processo.
-    let _again = hub.lease_with("k".into(), fake(&counters)).unwrap();
+    let _again = hub.lease_with("k".into(), None, fake(&counters)).unwrap();
     wait_until("o servidor subir de novo", || hub.running_count() == 1);
     assert_eq!(counters.spawns.load(Ordering::SeqCst), 2);
 }
@@ -206,7 +206,7 @@ fn servidor_que_nao_sobe_devolve_a_sessao_ao_mcp_proprio() {
             init_delay: Duration::ZERO,
         }) as Box<dyn Spawner>
     };
-    let first = hub.lease_with("k".into(), failing()).unwrap();
+    let first = hub.lease_with("k".into(), None, failing()).unwrap();
     // A primeira sessão recebe erro JSON-RPC (não trava); as seguintes nem usam o hub.
     let (resp, _) = rpc(
         first.url(),
@@ -220,7 +220,7 @@ fn servidor_que_nao_sobe_devolve_a_sessao_ao_mcp_proprio() {
             .unwrap()
             .contains("iniciar")
     );
-    assert!(hub.lease_with("k".into(), failing()).is_none());
+    assert!(hub.lease_with("k".into(), None, failing()).is_none());
 }
 
 #[test]
@@ -234,13 +234,13 @@ fn pedir_instancia_nao_espera_o_servidor_subir() {
             init_delay: Duration::from_secs(2),
         }) as Box<dyn Spawner>
     };
-    let _first = hub.lease_with("k".into(), slow()).unwrap();
+    let _first = hub.lease_with("k".into(), None, slow()).unwrap();
     wait_until("o servidor começar a subir", || {
         counters.spawns.load(Ordering::SeqCst) == 1
     });
     // A segunda conversa (thread da UI) não fica presa no `initialize` da primeira.
     let start = Instant::now();
-    let _second = hub.lease_with("k".into(), slow()).unwrap();
+    let _second = hub.lease_with("k".into(), None, slow()).unwrap();
     assert!(
         start.elapsed() < Duration::from_millis(500),
         "lease esperou {:?}",
@@ -268,7 +268,7 @@ fn raw(hub_url: &str, request: &str) -> String {
 fn sse_token_e_origem() {
     let hub = Hub::start(Duration::from_secs(60)).unwrap();
     let counters = Counters::default();
-    let lease = hub.lease_with("k".into(), fake(&counters)).unwrap();
+    let lease = hub.lease_with("k".into(), None, fake(&counters)).unwrap();
     let (_, path) = http::split_url(lease.url()).unwrap();
     let body = r#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{}}"#;
     let request = |path: &str, extra: &str| {
@@ -363,4 +363,45 @@ fn ponte_do_codex_troca_comando_e_args() {
         .filter_map(|v| v.as_str())
         .collect();
     assert_eq!(list, ["--mcp-bridge", "http://127.0.0.1:5/t/k"]);
+}
+
+#[test]
+fn liberar_a_pasta_encerra_o_servidor_sem_esperar_o_initialize() {
+    let hub = Hub::start(Duration::from_secs(60)).unwrap();
+    let counters = Counters::default();
+    let slow = Box::new(Fake {
+        counters: counters.clone(),
+        fail: false,
+        init_delay: Duration::from_secs(30),
+    });
+    let dir = std::path::PathBuf::from(r"C:\dados\pools\exec\s3");
+    let lease = hub.lease_with("k".into(), Some(dir), slow).unwrap();
+    wait_until("o servidor começar a subir", || {
+        counters.spawns.load(Ordering::SeqCst) == 1
+    });
+    let start = Instant::now();
+    hub.release_dir(Path::new(r"\\?\C:\Dados\pools\exec\s3\"));
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(counters.kills.load(Ordering::SeqCst), 1);
+    // A instância saiu do mapa: a ponte de uma sessão antiga recebe 404 e nada sobe de novo.
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+    assert_eq!(
+        http::post(lease.url(), body.as_bytes(), &[])
+            .unwrap()
+            .status,
+        404
+    );
+    assert_eq!(counters.spawns.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn pasta_liberada_compara_sem_prefixo_nem_caixa() {
+    let dir = Path::new(r"C:\Dados\pools\s3");
+    assert!(same_or_inside(Path::new(r"\\?\c:\dados\pools\s3"), dir));
+    assert!(same_or_inside(Path::new("C:/dados/pools/s3/sub"), dir));
+    assert!(!same_or_inside(Path::new(r"C:\dados\pools\s31"), dir));
 }

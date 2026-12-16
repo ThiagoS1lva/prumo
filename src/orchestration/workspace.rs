@@ -238,6 +238,24 @@ pub fn create_worktree(repo: &Path, base_rev: &str, dest: &Path) -> Result<PathB
     Ok(dest.canonicalize()?)
 }
 
+/// `git worktree move/remove` de uma pasta da orquestração. No Windows um processo com a pasta
+/// como diretório atual (MCPs do hub sobem lá) faz o Git falhar com "Permission denied":
+/// encerra-os antes e tenta de novo enquanto o sistema ainda não soltou a pasta.
+pub(super) fn git_on_worktree(repo: &Path, dir: &Path, args: &[&str]) -> Result<String> {
+    crate::mcp_hub::release_dir(dir);
+    let mut tries = 0;
+    loop {
+        match run_git(repo, args) {
+            Ok(out) => return Ok(out),
+            Err(e) if tries >= 10 || !dir.exists() => return Err(e),
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+        }
+    }
+}
+
 /// Remove uma worktree criada pelo Prumo (tarefa ou candidata) e poda o registro dela no
 /// repositório de origem. Worktree órfã (repositório apagado, `.git` quebrado) só tem a pasta
 /// apagada. Nunca é chamada sobre a pasta do projeto: quem chama confere que o caminho está
@@ -259,7 +277,7 @@ pub fn remove_worktree(worktree: &Path) -> Result<()> {
         .filter(|root| root.canonicalize().ok() != worktree.canonicalize().ok());
     if let Some(root) = repo_root {
         let wt = worktree.to_string_lossy().to_string();
-        if run_git(root, &["worktree", "remove", "--force", &wt]).is_ok() {
+        if git_on_worktree(root, worktree, &["worktree", "remove", "--force", &wt]).is_ok() {
             let _ = run_git(root, &["worktree", "prune"]);
             return Ok(());
         }

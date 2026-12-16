@@ -104,13 +104,33 @@ pub fn lease(
     } else {
         cwd.to_path_buf()
     };
+    let dir = (!global_mode).then(|| spawn_cwd.clone());
     let spawner = process::ProcessSpawner {
         command: command.clone(),
         args: args.clone(),
         env: env.clone(),
         cwd: spawn_cwd,
     };
-    global()?.lease_with(key, Box::new(spawner))
+    global()?.lease_with(key, dir, Box::new(spawner))
+}
+
+/// Encerra já as instâncias que rodam dentro de `dir` (worktree da orquestração prestes a ser
+/// movida ou removida). No Windows um processo com a pasta como diretório atual trava o
+/// `git worktree move`; esperar o `IDLE_GRACE` não basta.
+pub fn release_dir(dir: &Path) {
+    if let Some(Some(hub)) = GLOBAL.get() {
+        hub.release_dir(dir);
+    }
+}
+
+fn same_or_inside(path: &Path, dir: &Path) -> bool {
+    let norm = |p: &Path| {
+        let s = p.to_string_lossy().replace('/', "\\").to_lowercase();
+        s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s)
+    };
+    let (path, dir) = (norm(path), norm(dir));
+    let dir = dir.trim_end_matches('\\');
+    path == dir || path.starts_with(&format!("{dir}\\"))
 }
 
 /// Chave estável dentro do processo: o nome só ajuda a ler a URL; quem decide é a config.
@@ -146,6 +166,8 @@ fn instance_key(
 
 struct Instance {
     upstream: Arc<Upstream>,
+    /// Pasta em que o processo roda (`None` na instância global).
+    dir: Option<std::path::PathBuf>,
     leases: AtomicUsize,
     idle_since: Mutex<Option<Instant>>,
 }
@@ -199,6 +221,7 @@ impl Hub {
     pub(crate) fn lease_with(
         self: &Arc<Self>,
         key: String,
+        dir: Option<std::path::PathBuf>,
         spawner: Box<dyn Spawner>,
     ) -> Option<Lease> {
         // A contagem sobe com o mapa travado: senão o `reap` podia remover a instância entre a
@@ -208,6 +231,7 @@ impl Hub {
             let inst = Arc::clone(map.entry(key.clone()).or_insert_with(|| {
                 Arc::new(Instance {
                     upstream: Arc::new(Upstream::new(spawner)),
+                    dir,
                     leases: AtomicUsize::new(0),
                     idle_since: Mutex::new(None),
                 })
@@ -236,6 +260,21 @@ impl Hub {
             && inst.leases.fetch_sub(1, Ordering::SeqCst) == 1
         {
             *inst.idle_since.lock().unwrap() = Some(Instant::now());
+        }
+    }
+
+    fn release_dir(&self, dir: &Path) {
+        let gone: Vec<Arc<Instance>> = {
+            let mut map = self.instances.lock().unwrap();
+            let keys: Vec<String> = map
+                .iter()
+                .filter(|(_, inst)| inst.dir.as_deref().is_some_and(|d| same_or_inside(d, dir)))
+                .map(|(k, _)| k.clone())
+                .collect();
+            keys.iter().filter_map(|k| map.remove(k)).collect()
+        };
+        for inst in gone {
+            inst.upstream.shutdown();
         }
     }
 
