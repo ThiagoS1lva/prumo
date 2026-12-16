@@ -48,10 +48,15 @@ pub(super) enum BarEvent {
 }
 
 impl PrumoApp {
-    pub(super) fn conversation_title(&self, id: &str) -> String {
+    /// Título da conversa aberta, sem o bloco interno da orquestração.
+    pub(crate) fn live_chat_title(&self, id: &str) -> Option<String> {
         self.chats
             .get(id)
-            .and_then(|c| c.title.clone())
+            .and_then(|c| crate::orchestration::teams::clean_title(c.title.as_ref()))
+    }
+
+    pub(super) fn conversation_title(&self, id: &str) -> String {
+        self.live_chat_title(id)
             .or_else(|| {
                 self.threads
                     .iter()

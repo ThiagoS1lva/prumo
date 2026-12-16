@@ -73,6 +73,7 @@ impl PrumoApp {
                             }
                         }
                     }
+                    crate::orchestration::teams::clean_thread_titles(&mut self.threads);
                     crate::model::localize_untitled(&mut self.threads, self.config.language);
                     self.threads_loaded = true;
                     self.restore_panes();
@@ -511,7 +512,7 @@ impl PrumoApp {
                 .iter()
                 .find(|t| t.id == id)
                 .map(|t| t.title.clone())
-                .or_else(|| self.chats.get(&id).and_then(|c| c.title.clone()))
+                .or_else(|| self.live_chat_title(&id))
                 .unwrap_or_else(|| {
                     crate::i18n::common::new_conversation(self.config.language).into()
                 });

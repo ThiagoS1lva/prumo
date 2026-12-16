@@ -369,7 +369,7 @@ impl PrumoApp {
             .unwrap_or_default();
         let title = thread
             .map(|t| t.title.clone())
-            .or_else(|| self.chats.get(id).and_then(|c| c.title.clone()))
+            .or_else(|| self.live_chat_title(id))
             .unwrap_or_else(|| lang.t("Nova conversa", "New conversation").to_string());
         let key = format!("{}:{id}", provider.slug());
         let pinned = self.config.pinned.contains(&key);

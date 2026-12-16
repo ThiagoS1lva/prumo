@@ -372,20 +372,48 @@ impl TeamRegistry {
     }
 }
 
-const ORCH_BLOCK_START: &str = "\n\n<prumo-orchestration>";
+const ORCH_TAG: &str = "<prumo-orchestration>";
+const UNTRUSTED_BANNER: &str = "[DADO NÃO CONFIÁVEL";
 
 /// Remove o bloco interno de instruções de orquestração ao renderizar a bolha do usuário ou o
-/// título de conversas recarregadas do histórico local do provider.
+/// título de conversas. Vale também para títulos achatados numa linha pelo provider (sem as
+/// quebras antes da tag), com `\r\n`, sem a tag de fechamento e para o formato antigo; numa
+/// origem Issue/PR, sobra o título dela em vez do aviso de dado não confiável.
 pub fn strip_coordinator_kickoff(text: &str) -> &str {
-    if let Some((before, _)) = text.split_once(ORCH_BLOCK_START) {
-        return before.trim_end();
-    }
+    let mut text = match text.find(ORCH_TAG) {
+        Some(at) => text[..at].trim_end(),
+        None => text,
+    };
     if text.starts_with("[Modo Orquestração do Prumo")
-        && let Some((_, after)) = text.split_once("\nPedido do usuário:\n")
+        && let Some((_, after)) = text.split_once("Pedido do usuário:")
     {
-        return after.trim_start();
+        text = after.trim_start();
+    }
+    if text.starts_with(UNTRUSTED_BANNER)
+        && let Some((_, after)) = text.split_once("Título: ")
+    {
+        let title = after.split(['\r', '\n']).next().unwrap_or(after).trim();
+        if !title.is_empty() {
+            return title;
+        }
     }
     text
+}
+
+/// Limpa os títulos das conversas carregadas do histórico, num ponto só: sidebar, abas,
+/// cabeçalho, dica, arraste e notificações leem daqui.
+pub fn clean_thread_titles(threads: &mut [crate::model::Thread]) {
+    for thread in threads {
+        let clean = strip_coordinator_kickoff(&thread.title);
+        if clean.len() != thread.title.len() {
+            thread.title = clean.to_string();
+        }
+    }
+}
+
+/// Título de conversa ao vivo sem o bloco de orquestração.
+pub fn clean_title(title: Option<&String>) -> Option<String> {
+    title.map(|t| strip_coordinator_kickoff(t).to_string())
 }
 
 impl FrozenTeam {
@@ -554,5 +582,52 @@ mod tests {
         let impl_role = avail.iter().find(|r| r.role_id == "implementacao").unwrap();
         assert_eq!(impl_role.resolved, Some(Provider::Claude));
         assert!(impl_role.used_fallback);
+    }
+
+    #[test]
+    fn titulo_sem_bloco_de_orquestracao_em_todos_os_formatos() {
+        let team = TeamTemplate::development().freeze(Path::new("."), &TeamLimits::default());
+        let kickoff = team.coordinator_kickoff(&[], "Corrigir o login");
+        assert_eq!(strip_coordinator_kickoff(&kickoff), "Corrigir o login");
+        // Achatado numa linha pelo provider, e com CRLF.
+        let flat = kickoff.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(strip_coordinator_kickoff(&flat), "Corrigir o login");
+        let crlf = kickoff.replace('\n', "\r\n");
+        assert_eq!(strip_coordinator_kickoff(&crlf), "Corrigir o login");
+        // Texto normal (sem a tag) fica intacto.
+        assert_eq!(
+            strip_coordinator_kickoff("Olá, tudo bem?"),
+            "Olá, tudo bem?"
+        );
+        // Formato antigo, também achatado.
+        let old = "[Modo Orquestração do Prumo · Equipe: X] regras Pedido do usuário: Ajustar CI";
+        assert_eq!(strip_coordinator_kickoff(old), "Ajustar CI");
+        // Origem Issue: o título da issue, não o aviso.
+        let issue = crate::orchestration::github_flow::untrusted_context(
+            &crate::orchestration::github_flow::RunSource::Issue {
+                repo: "local".into(),
+                number: 7,
+                title: "Erro ao salvar".into(),
+                body: "corpo".into(),
+                revision: "abc".into(),
+                read_at_ms: 0,
+            },
+        );
+        let kickoff = team.coordinator_kickoff(&[], &issue);
+        assert_eq!(strip_coordinator_kickoff(&kickoff), "Erro ao salvar");
+
+        let mut threads = vec![crate::model::Thread {
+            provider: crate::model::Provider::Claude,
+            account_id: None,
+            id: "c1".into(),
+            title: flat,
+            cwd: std::env::temp_dir(),
+            created_at: None,
+            last_activity: chrono::Utc::now(),
+            model: None,
+            cost_usd: None,
+        }];
+        clean_thread_titles(&mut threads);
+        assert_eq!(threads[0].title, "Corrigir o login");
     }
 }
