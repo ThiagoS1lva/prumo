@@ -385,7 +385,9 @@ impl PrumoApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if toolbar {
                     ui.add_space(6.0);
-                    let size = egui::vec2(crate::ui::rail::TOOLBAR_WIDTH, 28.0);
+                    let buttons =
+                        crate::ui::rail::toolbar_buttons(self.config.orchestration_enabled);
+                    let size = egui::vec2(crate::ui::rail::toolbar_width(buttons), 28.0);
                     let layout = egui::Layout::right_to_left(egui::Align::Center);
                     ui.allocate_ui_with_layout(size, layout, |ui| {
                         self.side_pane_toolbar(ui, 0.0, true);

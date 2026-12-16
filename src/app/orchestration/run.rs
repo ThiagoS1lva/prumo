@@ -110,6 +110,15 @@ impl PrumoApp {
                 .or_else(|| chat.effort.clone());
             chat.set_model_effort(m, e);
         }
+        // Execução anterior desta conversa (já terminada): encerra antes de abrir a nova.
+        if let Some(mut old) = self.orch.live.remove(chat_id) {
+            old.driver.revoke_root_bridge();
+            if old.persisted {
+                let _ = old.driver.pause_and_save();
+            } else {
+                old.driver.shutdown();
+            }
+        }
         let factory = self.session_factory();
         match Driver::start_external_root(factory, cwd, agents.clone(), limits, ctx.clone()) {
             Ok((mut driver, grant)) => {
@@ -188,7 +197,9 @@ impl PrumoApp {
                 if let Some(chat) = self.chats.get_mut(chat_id) {
                     // Se o processo já estava aberto antes de armar a orquestração, reinicia só o
                     // backend para injetar a ponte privada na mesma conversa sem criar chat novo.
-                    if chat.uses_working_directory() && chat.private_mcp.is_empty() {
+                    // Também com um token velho de outra execução: o processo só lê a
+                    // configuração da ponte ao subir.
+                    if chat.uses_working_directory() {
                         chat.shutdown();
                     }
                     chat.private_mcp = vec![grant];

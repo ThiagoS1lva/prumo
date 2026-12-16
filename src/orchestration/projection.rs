@@ -22,6 +22,8 @@ pub enum BoardColumn {
 /// Estado resumido de uma execução.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunStatus {
+    /// Conversa sem execução (só o painel aberto): nada a pausar, retomar ou cancelar.
+    Idle,
     Active,
     Paused,
     NeedsIntervention,

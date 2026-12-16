@@ -298,7 +298,7 @@ impl OrchController {
             team_name,
             root_provider: provider,
             cwd,
-            status: RunStatus::Paused,
+            status: RunStatus::Idle,
             tasks: Vec::new(),
             approvals: Vec::new(),
             storage_error: self.last_error.clone(),
@@ -312,6 +312,16 @@ mod tests {
     use super::*;
     use crate::orchestration::domain::{AttemptId, SessionKey, TaskId, TaskState};
     use crate::orchestration::projection::{BoardColumn, TaskView};
+
+    #[test]
+    fn conversa_sem_execucao_fica_ociosa_e_barra_cabe_os_cinco_botoes() {
+        let ctrl = OrchController::default();
+        let view = ctrl.view_or_idle("sem-execucao", Provider::Claude, PathBuf::from("."));
+        assert_eq!(view.status, RunStatus::Idle, "não é uma execução pausada");
+        let width = crate::ui::rail::toolbar_width;
+        assert_eq!(width(4), 118.0, "largura antiga com quatro botões");
+        assert_eq!(width(crate::ui::rail::toolbar_buttons(true)), 148.0);
+    }
 
     #[test]
     fn comandos_de_orquestracao_isolam_execucoes_por_run_id() {

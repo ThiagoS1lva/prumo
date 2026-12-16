@@ -88,6 +88,10 @@ pub fn status_active(lang: Language) -> &'static str {
     lang.t("Ativa", "Active")
 }
 
+pub fn status_idle(lang: Language) -> &'static str {
+    lang.t("Sem execução", "No run")
+}
+
 pub fn status_paused(lang: Language) -> &'static str {
     lang.t("Pausada", "Paused")
 }

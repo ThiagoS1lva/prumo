@@ -14,8 +14,17 @@ pub const RAIL_WIDTH: f32 = 48.0;
 const BUTTON: f32 = 34.0;
 /// Botões da barra do painel lateral (mais baixa que a faixa de projetos).
 const TOOLBAR_BUTTON: f32 = 28.0;
-/// Largura da barra com os quatro botões (e o espaço de 2 px entre eles).
-pub(crate) const TOOLBAR_WIDTH: f32 = TOOLBAR_BUTTON * 4.0 + 6.0;
+/// Largura da barra com `buttons` botões (e o espaço de 2 px entre eles): quatro fixos e o
+/// da Orquestração quando o modo está ligado.
+pub(crate) fn toolbar_width(buttons: usize) -> f32 {
+    let n = buttons as f32;
+    TOOLBAR_BUTTON * n + 2.0 * (n - 1.0).max(0.0)
+}
+
+/// Botões da barra no estado atual.
+pub(crate) fn toolbar_buttons(orchestration_enabled: bool) -> usize {
+    if orchestration_enabled { 5 } else { 4 }
+}
 
 /// Marcador no canto de um botão da faixa.
 enum Badge {

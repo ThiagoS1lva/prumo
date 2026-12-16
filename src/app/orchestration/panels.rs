@@ -18,6 +18,11 @@ impl PrumoApp {
         }
         let lang = self.config.language;
         if let Some(view) = self.orch.views.get(chat_id).cloned() {
+            let finished = matches!(
+                view.status,
+                crate::orchestration::projection::RunStatus::Completed
+                    | crate::orchestration::projection::RunStatus::Canceled
+            );
             let state = self.orch.ui_state.entry(chat_id.to_string()).or_default();
             strip(ui, &view, state, &mut self.orch.pending, lang);
             if let Some(note) = self
@@ -33,7 +38,10 @@ impl PrumoApp {
                 );
             }
             ui.add_space(6.0);
-            return;
+            // Execução terminada libera a conversa: o chip de armar volta logo abaixo.
+            if !finished {
+                return;
+            }
         }
 
         // Conversa comum com o modo habilitado: oferece chip para armar e revisar o escopo antes

@@ -177,10 +177,13 @@ pub fn panel_with_body(
                 .color(status_color(view.status)),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if view.status != RunStatus::Canceled
-                && ui
-                    .button(RichText::new(t::cancel(lang)).color(style::RED).size(11.5))
-                    .clicked()
+            // Cancelar só vale para execução em andamento (nem ociosa, nem terminada).
+            if matches!(
+                view.status,
+                RunStatus::Active | RunStatus::Paused | RunStatus::NeedsIntervention
+            ) && ui
+                .button(RichText::new(t::cancel(lang)).color(style::RED).size(11.5))
+                .clicked()
             {
                 commands.push(UiCommand::CancelRun {
                     run_id: view.run_id.clone(),
@@ -522,6 +525,7 @@ fn show_approvals(
 
 fn status_color(status: RunStatus) -> egui::Color32 {
     match status {
+        RunStatus::Idle => style::TEXT_MUTED,
         RunStatus::Active => style::GREEN,
         RunStatus::Paused => style::TEXT_MUTED,
         RunStatus::NeedsIntervention => style::AMBER,
@@ -532,6 +536,7 @@ fn status_color(status: RunStatus) -> egui::Color32 {
 
 fn status_label(status: RunStatus, lang: Language) -> &'static str {
     match status {
+        RunStatus::Idle => t::status_idle(lang),
         RunStatus::Active => t::status_active(lang),
         RunStatus::Paused => t::status_paused(lang),
         RunStatus::NeedsIntervention => t::status_intervention(lang),
