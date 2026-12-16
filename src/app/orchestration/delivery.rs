@@ -29,7 +29,21 @@ pub(crate) struct PublishUiState {
     pub pushed: bool,
     pub pr: Option<DraftPr>,
     pub ci: Option<CiVerdict>,
+    /// Aprovação dada no commit, vinculada a remoto, branch, base e candidata. Push e PR
+    /// conferem a prévia atual contra ela: mudar qualquer um desses campos exige novo commit.
+    pub approval: Option<PublishApproval>,
     pub notice: Option<String>,
+}
+
+impl PublishUiState {
+    /// Esquece commit, push, PR, CI e aprovação (a candidata mudou).
+    fn reset_progress(&mut self) {
+        self.committed_sha = None;
+        self.pushed = false;
+        self.pr = None;
+        self.ci = None;
+        self.approval = None;
+    }
 }
 
 impl Default for PublishUiState {
@@ -46,6 +60,7 @@ impl Default for PublishUiState {
             pushed: false,
             pr: None,
             ci: None,
+            approval: None,
             notice: None,
         }
     }
@@ -235,16 +250,10 @@ impl PrumoApp {
             self.validate_run_review(chat_id, lang);
         }
 
-        self.delivery_github_section(ui, chat_id, &base, lang);
+        self.delivery_github_section(ui, chat_id, lang);
     }
 
-    fn delivery_github_section(
-        &mut self,
-        ui: &mut egui::Ui,
-        chat_id: &str,
-        base: &BaseSnapshot,
-        lang: Language,
-    ) {
+    fn delivery_github_section(&mut self, ui: &mut egui::Ui, chat_id: &str, lang: Language) {
         ui.add_space(6.0);
         ui.separator();
         ui.label(
@@ -259,16 +268,16 @@ impl PrumoApp {
 
         let mut action: Option<u8> = None;
         let ds = self.orch.delivery.entry(chat_id.to_string()).or_default();
-        let cand_hash = ds
-            .candidate
-            .as_ref()
-            .map(|c| c.content_hash.clone())
-            .unwrap_or_else(|| base.base_rev.clone());
-        let target_dir = ds
-            .candidate
-            .as_ref()
-            .map(|c| c.worktree.clone())
-            .unwrap_or_else(|| base.repo_root.clone());
+        // Publicar exige candidata montada (nunca a pasta do projeto) e revisão válida para o
+        // hash exato dela.
+        let candidate = ds.candidate.clone();
+        let review_ok = candidate.as_ref().is_some_and(|c| {
+            matches!(ds.review_status, Some(Ok(_)))
+                && ds
+                    .review
+                    .as_ref()
+                    .is_some_and(|r| r.candidate_hash == c.content_hash)
+        });
 
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Branch:").size(11.0));
@@ -285,11 +294,24 @@ impl PrumoApp {
             ui.add(egui::TextEdit::singleline(&mut ds.publish.pr_title).desired_width(210.0));
         });
 
+        if !review_ok {
+            ui.label(
+                egui::RichText::new(lang.t(
+                    "Monte a candidata e valide a revisão independente antes de publicar.",
+                    "Assemble the candidate and validate the independent review before publishing.",
+                ))
+                .size(11.0)
+                .color(crate::ui::style::AMBER),
+            );
+        }
         let has_commit = ds.publish.committed_sha.is_some();
         let has_push = ds.publish.pushed;
         ui.horizontal_wrapped(|ui| {
             if ui
-                .small_button(lang.t("1. Aprovar Commit", "1. Approve Commit"))
+                .add_enabled(
+                    review_ok,
+                    egui::Button::new(lang.t("1. Aprovar Commit", "1. Approve Commit")).small(),
+                )
                 .clicked()
             {
                 action = Some(1);
@@ -365,44 +387,80 @@ impl PrumoApp {
         let Some(step) = action else {
             return;
         };
+        let Some(cand) = candidate.filter(|_| review_ok || step == 4) else {
+            ds.publish.notice = Some(
+                lang.t(
+                    "Publicação bloqueada: falta candidata com revisão válida.",
+                    "Publishing blocked: no candidate with a valid review.",
+                )
+                .into(),
+            );
+            return;
+        };
         let preview = PublishPreview {
             remote: ds.publish.remote.clone(),
             branch: ds.publish.branch.clone(),
             base_branch: ds.publish.base_branch.clone(),
-            candidate_hash: cand_hash,
+            candidate_hash: cand.content_hash.clone(),
             commit_message: ds.publish.commit_message.clone(),
             pr_title: ds.publish.pr_title.clone(),
             pr_body: ds.publish.pr_body.clone(),
             issue_ref: ds.publish.issue_ref,
         };
-        let approval = PublishApproval::for_preview(&preview);
         let mut publisher = Publisher::new(CliGitHubService {
-            worktree: target_dir,
+            worktree: cand.worktree.clone(),
         });
         publisher.committed_sha = ds.publish.committed_sha.clone();
         publisher.pushed = ds.publish.pushed;
         publisher.pr = ds.publish.pr.clone();
+        let stored = ds.publish.approval.clone();
+        let no_approval = || {
+            anyhow::anyhow!(
+                "{}",
+                lang.t(
+                    "aprove o commit antes (a aprovação vale para remoto, branch, base e candidata)",
+                    "approve the commit first (the approval covers remote, branch, base and candidate)",
+                )
+            )
+        };
 
         match step {
-            1 => match publisher.approve_commit(&preview, &approval) {
-                Ok(sha) => {
-                    ds.publish.committed_sha = Some(sha);
-                    ds.publish.pushed = false;
-                    ds.publish.notice = Some("Commit aprovado concluído.".into());
+            1 => {
+                let approval = PublishApproval::for_preview(&preview);
+                match publisher.approve_commit(&preview, &approval) {
+                    Ok(sha) => {
+                        ds.publish.reset_progress();
+                        ds.publish.committed_sha = Some(sha);
+                        ds.publish.approval = Some(approval);
+                        ds.publish.notice = Some(
+                            lang.t("Commit aprovado concluído.", "Approved commit done.")
+                                .into(),
+                        );
+                    }
+                    Err(e) => ds.publish.notice = Some(format!("{e:#}")),
                 }
-                Err(e) => ds.publish.notice = Some(format!("{e:#}")),
-            },
-            2 => match publisher.approve_push(&preview, &approval) {
+            }
+            2 => match stored
+                .ok_or_else(no_approval)
+                .and_then(|a| publisher.approve_push(&preview, &a))
+            {
                 Ok(()) => {
                     ds.publish.pushed = true;
-                    ds.publish.notice = Some("Push aprovado concluído.".into());
+                    ds.publish.notice = Some(
+                        lang.t("Push aprovado concluído.", "Approved push done.")
+                            .into(),
+                    );
                 }
                 Err(e) => ds.publish.notice = Some(format!("{e:#}")),
             },
-            3 => match publisher.approve_draft_pr(&preview, &approval) {
+            3 => match stored
+                .ok_or_else(no_approval)
+                .and_then(|a| publisher.approve_draft_pr(&preview, &a))
+            {
                 Ok(pr) => {
                     ds.publish.pr = Some(pr);
-                    ds.publish.notice = Some("PR em rascunho pronto.".into());
+                    ds.publish.notice =
+                        Some(lang.t("PR em rascunho pronto.", "Draft PR ready.").into());
                 }
                 Err(e) => ds.publish.notice = Some(format!("{e:#}")),
             },
@@ -425,7 +483,7 @@ impl PrumoApp {
                     .driver
                     .task_for_session(session)
                     .unwrap_or(crate::orchestration::domain::TaskId(session.0));
-                match workspace::collect_changeset(task_id, session, wt_path, &[]) {
+                match workspace::collect_changeset(task_id, session, wt_path, &base.base_rev, &[]) {
                     Ok(cs) => changesets.push(cs),
                     Err(e) => {
                         let ds = self.orch.delivery.entry(chat_id.to_string()).or_default();
@@ -443,10 +501,13 @@ impl PrumoApp {
         let ds = self.orch.delivery.entry(chat_id.to_string()).or_default();
         match workspace::assemble_candidate(&base.repo_root, &base.base_rev, &dest, &changesets) {
             Ok(build) => {
+                // Candidata nova: revisão, commit, push, PR e CI anteriores não valem mais.
                 ds.candidate = Some(build);
+                ds.review = None;
                 ds.review_status = None;
+                ds.publish.reset_progress();
                 ds.workspace_notice =
-                    Some("Candidata montada; revisão anterior invalidada.".into());
+                    Some("Candidata montada; revisão e publicação anteriores invalidadas.".into());
             }
             Err(e) => {
                 ds.workspace_notice = Some(format!("Integração bloqueada: {e:#}"));

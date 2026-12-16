@@ -242,43 +242,47 @@ pub fn collect_changeset(
     task: TaskId,
     session: SessionKey,
     worktree: &Path,
+    base_rev: &str,
     allowed_prefixes: &[String],
 ) -> Result<TaskChangeset> {
     ensure!(worktree.is_dir(), "worktree da tarefa {task} ausente");
-    let status = run_git(worktree, &["status", "--porcelain", "-uall"])?;
+    // Compara com a revisão base, não só com o índice: o que o executor commitou dentro da
+    // própria worktree também entra (o `status` sozinho via zero mudanças nesse caso).
+    let tracked = run_git(
+        worktree,
+        &["diff", "--no-renames", "--name-only", "-z", base_rev],
+    )?;
+    let untracked = run_git(
+        worktree,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    )?;
     let mut changes = BTreeMap::new();
     let allowed: Vec<String> = allowed_prefixes
         .iter()
         .map(|p| normalize_rel(p))
         .collect::<Result<_>>()?;
 
-    for line in status.lines().filter(|l| l.len() >= 4) {
-        let code = &line[..2];
-        let raw_path = line[3..].trim().trim_matches('"');
-        // Renomeação "antigo -> novo"
-        let paths: Vec<(&str, bool)> = if let Some((old, new)) = raw_path.split_once(" -> ") {
-            vec![(old, true), (new, false)]
+    for raw in tracked
+        .split('\0')
+        .chain(untracked.split('\0'))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let norm = normalize_rel(raw)?;
+        let permitted = allowed.is_empty()
+            || allowed
+                .iter()
+                .any(|prefix| norm == *prefix || norm.starts_with(&format!("{prefix}/")));
+        ensure!(
+            permitted,
+            "alteração fora do escopo autorizado da tarefa {task}: {norm}"
+        );
+        let full = ensure_inside_root(worktree, Path::new(&norm))?;
+        if full.exists() {
+            let bytes = std::fs::read(&full)?;
+            changes.insert(norm, FileChange::Write(bytes));
         } else {
-            vec![(raw_path, code.contains('D'))]
-        };
-
-        for (p, is_delete) in paths {
-            let norm = normalize_rel(p)?;
-            let permitted = allowed.is_empty()
-                || allowed
-                    .iter()
-                    .any(|prefix| norm == *prefix || norm.starts_with(&format!("{prefix}/")));
-            ensure!(
-                permitted,
-                "alteração fora do escopo autorizado da tarefa {task}: {norm}"
-            );
-            let full = ensure_inside_root(worktree, Path::new(&norm))?;
-            if is_delete || !full.exists() {
-                changes.insert(norm, FileChange::Delete);
-            } else {
-                let bytes = std::fs::read(&full)?;
-                changes.insert(norm, FileChange::Write(bytes));
-            }
+            changes.insert(norm, FileChange::Delete);
         }
     }
 
@@ -397,6 +401,45 @@ mod tests {
     }
 
     #[test]
+    fn coleta_inclui_o_que_o_executor_commitou_na_propria_worktree() {
+        let repo = init_temp_repo("wt-commit");
+        let base = inspect_base(&repo).unwrap();
+        let dest = repo
+            .parent()
+            .unwrap()
+            .join(format!("wt-commit-{}", uuid::Uuid::new_v4()));
+        let wt = create_worktree(&repo, &base.base_rev, &dest).unwrap();
+        std::fs::write(wt.join("src/commitado.txt"), "feito").unwrap();
+        std::fs::remove_file(wt.join("src/base.txt")).unwrap();
+        run_git(&wt, &["add", "-A"]).unwrap();
+        run_git(
+            &wt,
+            &[
+                "-c",
+                "user.email=t@exemplo.local",
+                "-c",
+                "user.name=T",
+                "commit",
+                "-q",
+                "-m",
+                "executor",
+            ],
+        )
+        .unwrap();
+        std::fs::write(wt.join("solto.txt"), "sem commit").unwrap();
+
+        let cs = collect_changeset(TaskId(1), SessionKey(2), &wt, &base.base_rev, &[]).unwrap();
+        let paths: Vec<&str> = cs.changes.keys().map(String::as_str).collect();
+        assert_eq!(
+            paths,
+            vec!["solto.txt", "src/base.txt", "src/commitado.txt"]
+        );
+        assert_eq!(cs.changes["src/base.txt"], FileChange::Delete);
+        remove_worktree(&wt).unwrap();
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
     fn remover_worktree_apaga_a_pasta_e_o_registro_no_repositorio() {
         let repo = init_temp_repo("wt-rm");
         let base = inspect_base(&repo).unwrap();
@@ -458,10 +501,33 @@ mod tests {
         std::fs::write(wt2.join("src/b.txt"), "preferencias").unwrap();
 
         // Violação de escopo bloqueia coleta.
-        assert!(collect_changeset(TaskId(1), SessionKey(1), &wt1, &["src/b.txt".into()]).is_err());
+        assert!(
+            collect_changeset(
+                TaskId(1),
+                SessionKey(1),
+                &wt1,
+                &base.base_rev,
+                &["src/b.txt".into()]
+            )
+            .is_err()
+        );
 
-        let cs1 = collect_changeset(TaskId(1), SessionKey(1), &wt1, &["src/a.txt".into()]).unwrap();
-        let cs2 = collect_changeset(TaskId(2), SessionKey(2), &wt2, &["src/b.txt".into()]).unwrap();
+        let cs1 = collect_changeset(
+            TaskId(1),
+            SessionKey(1),
+            &wt1,
+            &base.base_rev,
+            &["src/a.txt".into()],
+        )
+        .unwrap();
+        let cs2 = collect_changeset(
+            TaskId(2),
+            SessionKey(2),
+            &wt2,
+            &base.base_rev,
+            &["src/b.txt".into()],
+        )
+        .unwrap();
 
         let cand = assemble_candidate(
             &repo,
@@ -491,6 +557,7 @@ mod tests {
             TaskId(2),
             SessionKey(2),
             &wt2,
+            &base.base_rev,
             &["src/a.txt".into(), "src/b.txt".into()],
         )
         .unwrap();

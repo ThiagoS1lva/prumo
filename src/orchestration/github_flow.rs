@@ -283,18 +283,101 @@ impl CliGitHubService {
             .map_err(|e| RemoteError::Rejected(format!("falha ao executar {program}: {e}")))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(RemoteError::Rejected(if err.is_empty() {
+            let msg = if err.is_empty() {
                 format!("{program} saiu com código {:?}", out.status.code())
             } else {
                 err
-            }));
+            };
+            return Err(if looks_ambiguous(&msg) {
+                RemoteError::Ambiguous(msg)
+            } else {
+                RemoteError::Rejected(msg)
+            });
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
+
+    /// Recusa commit fora de uma worktree vinculada: o checkout principal do usuário nunca recebe
+    /// `checkout -B`/`add -A`/`commit` do Prumo.
+    fn ensure_linked_worktree(&self) -> std::result::Result<(), RemoteError> {
+        let git_dir = |flag: &str| {
+            self.run(
+                "git",
+                &[
+                    "--no-optional-locks",
+                    "rev-parse",
+                    "--path-format=absolute",
+                    flag,
+                ],
+            )
+            .map(|s| PathBuf::from(s.trim()))
+        };
+        let (dir, common) = (git_dir("--git-dir")?, git_dir("--git-common-dir")?);
+        if dir.canonicalize().ok() == common.canonicalize().ok() {
+            return Err(RemoteError::Rejected(
+                "recusado: o commit só acontece na worktree da candidata, nunca no checkout \
+                 principal do repositório"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Falha de rede ou tempo esgotado: o efeito remoto pode ter acontecido.
+fn looks_ambiguous(stderr: &str) -> bool {
+    let s = stderr.to_ascii_lowercase();
+    [
+        "timed out",
+        "timeout",
+        "connection reset",
+        "early eof",
+        "could not resolve host",
+        "remote end hung up",
+        "unexpected disconnect",
+    ]
+    .iter()
+    .any(|k| s.contains(k))
+}
+
+/// Veredito de CI a partir do `gh run list --json status,conclusion,headSha`. Só runs do commit
+/// exato contam: sem nenhum, fica pendente (nunca verde por falta de dado).
+pub fn parse_ci_runs(json: &str, commit_sha: &str) -> std::result::Result<CiVerdict, RemoteError> {
+    let runs: Vec<serde_json::Value> = serde_json::from_str(json)
+        .map_err(|e| RemoteError::Rejected(format!("JSON inválido do gh run list: {e}")))?;
+    let mine: Vec<&serde_json::Value> = runs
+        .iter()
+        .filter(|r| r.get("headSha").and_then(|v| v.as_str()) == Some(commit_sha))
+        .collect();
+    if mine.is_empty() {
+        return Ok(CiVerdict::Pending);
+    }
+    let field = |r: &serde_json::Value, k: &str| {
+        r.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string()
+    };
+    if let Some(failed) = mine.iter().find(|r| {
+        field(r, "status") == "completed"
+            && !matches!(
+                field(r, "conclusion").as_str(),
+                "success" | "skipped" | "neutral"
+            )
+    }) {
+        return Ok(CiVerdict::Failed {
+            commit_sha: commit_sha.to_string(),
+            summary: format!("CI concluiu com {}", field(failed, "conclusion")),
+        });
+    }
+    if mine.iter().any(|r| field(r, "status") != "completed") {
+        return Ok(CiVerdict::Pending);
+    }
+    Ok(CiVerdict::Passed {
+        commit_sha: commit_sha.to_string(),
+    })
 }
 
 impl GitHubService for CliGitHubService {
     fn commit(&mut self, branch: &str, message: &str) -> std::result::Result<String, RemoteError> {
+        self.ensure_linked_worktree()?;
         let _ = self.run("git", &["--no-optional-locks", "checkout", "-B", branch])?;
         let _ = self.run("git", &["--no-optional-locks", "add", "-A"])?;
         let _ = self.run("git", &["--no-optional-locks", "commit", "-m", message])?;
@@ -343,6 +426,26 @@ impl GitHubService for CliGitHubService {
             Some(n) => format!("{}\n\nRefs #{n}", preview.pr_body),
             None => preview.pr_body.clone(),
         };
+        // PR já aberto na branch: o push já levou o commit novo; atualiza título e corpo.
+        if let Some(existing) = self.find_pr(&preview.branch)? {
+            let number = existing.number.to_string();
+            self.run(
+                "gh",
+                &[
+                    "pr",
+                    "edit",
+                    &number,
+                    "--title",
+                    &preview.pr_title,
+                    "--body",
+                    &body,
+                ],
+            )?;
+            return Ok(self.find_pr(&preview.branch)?.unwrap_or(DraftPr {
+                head_sha: head_sha.to_string(),
+                ..existing
+            }));
+        }
         let url = self.run(
             "gh",
             &[
@@ -389,30 +492,7 @@ impl GitHubService for CliGitHubService {
                 "5",
             ],
         )?;
-        let runs: Vec<serde_json::Value> = serde_json::from_str(&json)
-            .map_err(|e| RemoteError::Rejected(format!("JSON inválido do gh run list: {e}")))?;
-        if runs.is_empty() {
-            return Ok(CiVerdict::Pending);
-        }
-        for r in &runs {
-            if r.get("headSha").and_then(|v| v.as_str()) != Some(commit_sha) {
-                continue;
-            }
-            let status = r.get("status").and_then(|v| v.as_str()).unwrap_or("");
-            let conclusion = r.get("conclusion").and_then(|v| v.as_str()).unwrap_or("");
-            if status != "completed" {
-                return Ok(CiVerdict::Pending);
-            }
-            if conclusion != "success" {
-                return Ok(CiVerdict::Failed {
-                    commit_sha: commit_sha.to_string(),
-                    summary: format!("CI concluiu com {conclusion}"),
-                });
-            }
-        }
-        Ok(CiVerdict::Passed {
-            commit_sha: commit_sha.to_string(),
-        })
+        parse_ci_runs(&json, commit_sha)
     }
 }
 
@@ -522,6 +602,12 @@ mod tests {
         let mut altered = p.clone();
         altered.candidate_hash = "hash-2".into();
         assert!(pub_.approve_push(&altered, &approval).is_err());
+        let mut other_branch = p.clone();
+        other_branch.branch = "main".into();
+        assert!(pub_.approve_push(&other_branch, &approval).is_err());
+        let mut other_base = p.clone();
+        other_base.base_branch = "release".into();
+        assert!(pub_.approve_draft_pr(&other_base, &approval).is_err());
 
         // Libera push e simula perda de resposta na criação do PR: reconcilia sem duplicar!
         pub_.service.reject_push = false;
@@ -569,14 +655,66 @@ mod tests {
         git(&["add", "."]);
         git(&["commit", "-q", "-m", "base"]);
 
-        std::fs::write(dir.join("novo.txt"), "entrega\n").unwrap();
         let p = preview();
         let ap = PublishApproval::for_preview(&p);
-        let mut pub_ = Publisher::new(CliGitHubService {
+
+        // No checkout principal o commit é recusado e nada muda (branch nem arquivo sujo).
+        std::fs::write(dir.join("sujo.txt"), "do usuário\n").unwrap();
+        let mut principal = Publisher::new(CliGitHubService {
             worktree: dir.clone(),
+        });
+        let err = principal.approve_commit(&p, &ap).unwrap_err();
+        assert!(format!("{err:#}").contains("checkout"), "{err:#}");
+        let head = Command::new("git")
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_ne!(String::from_utf8_lossy(&head.stdout).trim(), p.branch);
+
+        // Na worktree de integração o commit acontece.
+        let wt = dir.with_file_name(format!("prumo-gh-wt-{}", uuid::Uuid::new_v4()));
+        git(&["worktree", "add", "--detach", wt.to_str().unwrap(), "HEAD"]);
+        std::fs::write(wt.join("novo.txt"), "entrega\n").unwrap();
+        let mut pub_ = Publisher::new(CliGitHubService {
+            worktree: wt.clone(),
         });
         let sha = pub_.approve_commit(&p, &ap).unwrap();
         assert_eq!(sha.len(), 40);
+        let _ = std::fs::remove_dir_all(wt);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn ci_so_fica_verde_com_runs_do_commit_exato() {
+        let outro = r#"[{"status":"completed","conclusion":"success","headSha":"outro"}]"#;
+        assert_eq!(parse_ci_runs(outro, "sha1").unwrap(), CiVerdict::Pending);
+        assert_eq!(parse_ci_runs("[]", "sha1").unwrap(), CiVerdict::Pending);
+        let ok = r#"[{"status":"completed","conclusion":"success","headSha":"sha1"},
+                     {"status":"completed","conclusion":"failure","headSha":"outro"}]"#;
+        assert_eq!(
+            parse_ci_runs(ok, "sha1").unwrap(),
+            CiVerdict::Passed {
+                commit_sha: "sha1".into()
+            }
+        );
+        let andamento = r#"[{"status":"completed","conclusion":"success","headSha":"sha1"},
+                            {"status":"in_progress","conclusion":"","headSha":"sha1"}]"#;
+        assert_eq!(
+            parse_ci_runs(andamento, "sha1").unwrap(),
+            CiVerdict::Pending
+        );
+        let falhou = r#"[{"status":"in_progress","conclusion":"","headSha":"sha1"},
+                         {"status":"completed","conclusion":"failure","headSha":"sha1"}]"#;
+        assert!(matches!(
+            parse_ci_runs(falhou, "sha1").unwrap(),
+            CiVerdict::Failed { .. }
+        ));
+        assert!(looks_ambiguous(
+            "fatal: unable to access: Could not resolve host: github.com"
+        ));
+        assert!(!looks_ambiguous(
+            "! [rejected] main -> main (non-fast-forward)"
+        ));
     }
 }
