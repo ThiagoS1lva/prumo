@@ -2,6 +2,7 @@
 //! `AppSessionFactory` com a configuração do usuário, memória durável por projeto, métricas
 //! deduplicadas, catálogo local de equipes, projeções por conversa e despacho de `UiCommand`.
 
+mod accounts;
 mod commands;
 mod delivery;
 mod delivery_jobs;
@@ -9,6 +10,7 @@ mod delivery_jobs;
 mod lifecycle_tests;
 mod memory_metrics;
 mod panels;
+mod reopen;
 mod run;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -18,7 +20,7 @@ use crate::chat::session::ChatSession;
 use crate::config::Config;
 use crate::model::Provider;
 use crate::orchestration::domain::TaskId;
-use crate::orchestration::driver::{Driver, SessionFactory};
+use crate::orchestration::driver::{AccountStatus, Driver, SessionFactory};
 use crate::orchestration::links::LinkIndex;
 use crate::orchestration::memory::MemoryStore;
 use crate::orchestration::metrics::MetricsLedger;
@@ -32,32 +34,50 @@ use crate::ui::orchestration_teams::TeamEditorState;
 pub(crate) struct AppSessionFactory {
     config: Config,
     opencode_binary: Option<PathBuf>,
+    accounts: accounts::AccountCache,
 }
 
 impl AppSessionFactory {
-    pub fn new(config: Config, opencode_binary: Option<PathBuf>) -> Self {
+    pub fn new(
+        config: Config,
+        opencode_binary: Option<PathBuf>,
+        accounts: accounts::AccountCache,
+    ) -> Self {
         Self {
             config,
             opencode_binary,
+            accounts,
         }
     }
 }
 
 impl SessionFactory for AppSessionFactory {
-    fn account(&self, provider: Provider, cwd: &Path) -> anyhow::Result<String> {
+    /// Nunca sobe processo: Claude e Codex vêm do cache lido em segundo plano.
+    fn account(&self, provider: Provider, _cwd: &Path) -> anyhow::Result<String> {
         match provider {
-            Provider::Claude => crate::sources::account::claude_status(cwd)?
-                .email
-                .ok_or_else(|| anyhow::anyhow!("conta indisponível para Claude")),
-            Provider::Codex => crate::sources::account::codex_status(None, cwd)?
-                .email
-                .ok_or_else(|| anyhow::anyhow!("conta indisponível para Codex")),
+            Provider::Claude | Provider::Codex => match self.accounts.status(provider) {
+                AccountStatus::Known(account) => Ok(account),
+                AccountStatus::Pending => {
+                    anyhow::bail!("conta de {} ainda em verificação", provider.label())
+                }
+                AccountStatus::Unavailable(reason) => anyhow::bail!("{reason}"),
+            },
             Provider::Antigravity => Ok(self
                 .config
                 .agy_default_account
                 .clone()
                 .unwrap_or_else(|| "padrao".into())),
             Provider::Opencode => Ok("local".into()),
+        }
+    }
+
+    fn account_status(&self, provider: Provider, cwd: &Path) -> AccountStatus {
+        match provider {
+            Provider::Claude | Provider::Codex => self.accounts.status(provider),
+            _ => match self.account(provider, cwd) {
+                Ok(account) => AccountStatus::Known(account),
+                Err(e) => AccountStatus::Unavailable(format!("{e:#}")),
+            },
         }
     }
 
@@ -192,6 +212,24 @@ pub(crate) struct OrchController {
     pub inspecting_task: Option<(String, TaskId)>,
     pub guidance_draft: String,
     pub last_error: Option<String>,
+    /// Contas dos agentes lidas em segundo plano.
+    pub accounts: accounts::AccountCache,
+    /// Início ou reabertura esperando as contas ficarem conhecidas.
+    pub deferred: Option<Deferred>,
+}
+
+/// Ação que espera a leitura das contas para não bloquear a interface.
+#[derive(Debug, Clone)]
+pub(crate) enum Deferred {
+    Start {
+        chat_id: String,
+        team_id: String,
+        objective: String,
+    },
+    Reopen {
+        selected: Option<String>,
+        path: PathBuf,
+    },
 }
 
 impl Default for OrchController {
@@ -232,6 +270,8 @@ impl Default for OrchController {
             inspecting_task: None,
             guidance_draft: String::new(),
             last_error: None,
+            accounts: accounts::AccountCache::default(),
+            deferred: None,
         }
     }
 }

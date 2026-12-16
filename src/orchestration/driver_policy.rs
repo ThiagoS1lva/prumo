@@ -142,16 +142,21 @@ impl<F: SessionFactory> Driver<F> {
                 if role.preferred == Some(a.provider) {
                     capabilities.extend(role.capabilities.iter().copied());
                 }
+                let (account, account_authorized) = match self
+                    .factory
+                    .account_status(a.provider, &self.orch.state.cwd)
+                {
+                    super::driver::AccountStatus::Known(account) => (account, true),
+                    super::driver::AccountStatus::Pending => ("padrao".into(), true),
+                    super::driver::AccountStatus::Unavailable(_) => ("padrao".into(), false),
+                };
                 CandidateAgent {
                     id: format!("agent:{}", a.provider.label()),
                     provider: a.provider,
-                    account: self
-                        .factory
-                        .account(a.provider, &self.orch.state.cwd)
-                        .unwrap_or_else(|_| "padrao".into()),
+                    account,
                     model: a.model.clone().unwrap_or_else(|| "padrao".into()),
                     project_allowed: true,
-                    account_authorized: true,
+                    account_authorized,
                     model_exists: true,
                     enforceable_permissions: BTreeSet::new(),
                     capabilities,
@@ -386,6 +391,63 @@ mod tests {
         assert!(prompt.contains(RoleArchetype::Implementation.base_prompt()));
         assert!(prompt.contains("Rode cargo test antes de responder."));
         assert!(driver.should_grant_child_bridge(driver.orch.state.tasks[&task].child));
+    }
+
+    /// Codex sem login, Claude com a leitura da conta ainda em andamento.
+    struct MixedAccounts;
+    impl SessionFactory for MixedAccounts {
+        fn account_status(
+            &self,
+            provider: Provider,
+            _: &Path,
+        ) -> crate::orchestration::driver::AccountStatus {
+            use crate::orchestration::driver::AccountStatus;
+            match provider {
+                Provider::Codex => AccountStatus::Unavailable("sem login".into()),
+                _ => AccountStatus::Pending,
+            }
+        }
+        fn open(&mut self, provider: Provider, cwd: &Path) -> anyhow::Result<ChatSession> {
+            DummyFactory.open(provider, cwd)
+        }
+    }
+
+    #[test]
+    fn destino_sem_login_e_excluido_e_conta_em_leitura_nao() {
+        let dir = std::env::temp_dir().join("prumo_orch_policy_driver_test");
+        let _ = std::fs::create_dir_all(&dir);
+        let agents = [Provider::Claude, Provider::Codex]
+            .iter()
+            .map(|&provider| AgentInfo {
+                provider,
+                model: None,
+            })
+            .collect();
+        let mut driver = Driver::start(
+            MixedAccounts,
+            Provider::Claude,
+            dir.clone(),
+            agents,
+            Limits::default(),
+            egui::Context::default(),
+        )
+        .unwrap();
+        driver.attach_team(
+            TeamTemplate::development().freeze(&dir, &TeamLimits::default()),
+            "padrao".into(),
+        );
+        let root = driver.root();
+        let mut to_codex = req("Implementação", Provider::Codex, "");
+        let routed = driver.apply_delegation_policy(root, &mut to_codex);
+        assert!(
+            routed.is_err() || to_codex.target != Provider::Codex,
+            "Codex sem login não pode receber a tarefa"
+        );
+        let mut to_claude = req("Implementação", Provider::Claude, "x");
+        driver
+            .apply_delegation_policy(root, &mut to_claude)
+            .expect("conta ainda em leitura não exclui");
+        assert_eq!(to_claude.target, Provider::Claude);
     }
 
     #[test]

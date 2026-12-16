@@ -11,7 +11,7 @@ use crate::orchestration::teams::{TeamLimits, TeamRegistry};
 
 fn live_run(app: &mut PrumoApp, ctx: &egui::Context, chat_id: &str) {
     let cwd = std::env::temp_dir();
-    let factory = AppSessionFactory::new(Config::default(), None);
+    let factory = AppSessionFactory::new(Config::default(), None, Default::default());
     let (driver, _grant) = Driver::start_external_root(
         factory,
         cwd.clone(),

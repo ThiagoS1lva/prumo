@@ -198,6 +198,22 @@ impl PrumoApp {
                             launch = Some((team_id, draft.text.clone()));
                         }
                     });
+                    if matches!(
+                        &self.orch.deferred,
+                        Some(super::Deferred::Start { chat_id: id, .. }) if id == chat_id
+                    ) {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(
+                                egui::RichText::new(lang.t(
+                                    "Verificando as contas dos agentes...",
+                                    "Checking the agents' accounts...",
+                                ))
+                                .size(11.0)
+                                .color(crate::ui::style::TEXT_SECONDARY),
+                            );
+                        });
+                    }
                     if let Some(err) = &self.orch.last_error {
                         ui.add(
                             egui::Label::new(
@@ -225,6 +241,9 @@ impl PrumoApp {
             .map(|(p, id)| (*p, id.clone()))
             .unwrap_or_else(|| (self.config.last_provider, "nova".to_string()));
         let cwd = self.current_working_directory().unwrap_or_default();
+        // Painel aberto: as contas começam a ser lidas antes de alguém iniciar.
+        let providers = self.orchestration_providers(provider);
+        self.orch.accounts.request_all(providers, &cwd, ui.ctx());
         let view = self.orch.view_or_idle(&chat_id, provider, cwd.clone());
         let teams = self.orch.teams.teams.clone();
         let mut state = self

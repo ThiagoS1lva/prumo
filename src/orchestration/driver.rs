@@ -24,6 +24,16 @@ use crate::chat::session::{ChatSession, Notice, Outgoing};
 use crate::model::Provider;
 use crate::sources::claude_transcript::Item;
 
+/// Conta de um provider vista pela política, sem esperar processo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountStatus {
+    Known(String),
+    /// Leitura ainda em andamento: não exclui o destino.
+    Pending,
+    /// Sem login ou sem identidade: o destino é excluído.
+    Unavailable(String),
+}
+
 /// Cria as conversas que o condutor usa. No app, com a configuração do usuário; nos testes,
 /// com adaptadores falsos.
 pub trait SessionFactory {
@@ -35,6 +45,13 @@ pub trait SessionFactory {
             _ => None,
         };
         email.ok_or_else(|| anyhow::anyhow!("conta indisponível para {}", provider.label()))
+    }
+    /// Conta para a política de roteamento; no app vem de um cache e nunca bloqueia.
+    fn account_status(&self, provider: Provider, cwd: &Path) -> AccountStatus {
+        match self.account(provider, cwd) {
+            Ok(account) => AccountStatus::Known(account),
+            Err(e) => AccountStatus::Unavailable(format!("{e:#}")),
+        }
     }
     fn open(&mut self, provider: Provider, cwd: &Path) -> anyhow::Result<ChatSession>;
     /// Abre uma sessão aplicando overrides opcionais de modelo e esforço definidos no papel.

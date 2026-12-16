@@ -1,7 +1,5 @@
 //! Ciclo de vida de execuções ao vivo do Modo Orquestração no `PrumoApp`.
 
-use std::path::Path;
-
 use eframe::egui;
 
 use crate::chat::session::Outgoing;
@@ -18,7 +16,7 @@ use crate::orchestration::teams::TeamLimits;
 use crate::sources::claude_transcript::Item;
 use crate::ui::side_pane::SidePane;
 
-use super::{AppSessionFactory, LiveRun, RecoveryChoices};
+use super::{AppSessionFactory, LiveRun};
 use crate::app::PrumoApp;
 
 impl PrumoApp {
@@ -63,6 +61,19 @@ impl PrumoApp {
                 chat_id.to_string(),
             ),
         };
+        // As contas entram na identidade da execução: sem elas a execução cairia para memória.
+        // A leitura roda em segundo plano; o início continua sozinho quando ela terminar.
+        let providers = self.orchestration_providers(root_provider);
+        if !self.orch.accounts.ready(providers.iter().copied()) {
+            self.orch.accounts.request_all(providers, &cwd, ctx);
+            self.orch.last_error = None;
+            self.orch.deferred = Some(super::Deferred::Start {
+                chat_id: chat_id.to_string(),
+                team_id: team_id.to_string(),
+                objective: objective.to_string(),
+            });
+            return;
+        }
         let Some(template) = self
             .orch
             .teams
@@ -99,7 +110,7 @@ impl PrumoApp {
                 .or_else(|| chat.effort.clone());
             chat.set_model_effort(m, e);
         }
-        let factory = AppSessionFactory::new(self.config.clone(), self.opencode_executable.clone());
+        let factory = self.session_factory();
         match Driver::start_external_root(factory, cwd, agents.clone(), limits, ctx.clone()) {
             Ok((mut driver, grant)) => {
                 let root_acc_label = root_account
@@ -378,126 +389,23 @@ impl PrumoApp {
         }
     }
 
-    /// Reabre uma execução `.sqlite` salva em disco, pausada, com a raiz na conversa visível:
-    /// a do diário, se ainda existir, ou a selecionada (do mesmo projeto). Recusa sem conversa
-    /// ou quando a conversa já tem execução ativa. Equipe e base vêm do próprio `.sqlite`.
-    pub(super) fn reopen_saved_run(
-        &mut self,
-        selected: Option<String>,
-        path: &Path,
-        ctx: &egui::Context,
-    ) {
-        let lang = self.config.language;
-        let factory = AppSessionFactory::new(self.config.clone(), self.opencode_executable.clone());
-        let (mut driver, grant) =
-            match Driver::reopen_external(factory, path, ctx.clone(), &self.threads) {
-                Ok(pair) => pair,
-                Err(e) => {
-                    self.orch.last_error = Some(format!("{e:#}"));
-                    return;
-                }
-            };
-        let known = |app: &Self, id: &str| {
-            app.chats.contains_key(id) || app.threads.iter().any(|t| t.id == id)
-        };
-        let target = driver
-            .bound_root_chat()
-            .filter(|id| known(self, id))
-            .map(str::to_string)
-            .or_else(|| selected.filter(|id| known(self, id)));
-        let Some(chat_id) = target else {
-            self.orch.last_error = Some(
-                lang.t(
-                    "Selecione a conversa do projeto onde reabrir a execução.",
-                    "Select the project conversation where the run should reopen.",
-                )
-                .into(),
-            );
-            return;
-        };
-        if self.orch.live.contains_key(&chat_id) {
-            self.orch.last_error = Some(
-                lang.t(
-                    "Essa conversa já tem uma execução ativa.",
-                    "That conversation already has an active run.",
-                )
-                .into(),
-            );
-            return;
-        }
-        self.ensure_chat(&chat_id);
-        let same_project = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => false,
-        };
-        let Some(chat) = self
-            .chats
-            .get_mut(&chat_id)
-            .filter(|c| same_project(&c.cwd, driver.cwd()))
-        else {
-            self.orch.last_error = Some(
-                lang.t(
-                    "A conversa escolhida não é do projeto desta execução.",
-                    "The chosen conversation is not from this run's project.",
-                )
-                .into(),
-            );
-            return;
-        };
-        // A raiz é a conversa visível: ela recebe a ponte nova (reinicia só o backend aberto).
-        if chat.uses_working_directory() && chat.private_mcp.is_empty() {
-            chat.shutdown();
-        }
-        chat.private_mcp = vec![grant];
-        let root_provider = chat.provider;
-        let root_account = chat.agy_account.clone();
-        driver.interactive_approvals = true;
-        driver.notify_external_root_bound(&chat_id, root_provider, root_account.clone());
-        let cwd = driver.cwd().to_path_buf();
-        let team = driver.frozen_team().cloned().unwrap_or_else(|| {
-            self.orch
-                .teams
-                .default_for(&cwd)
-                .cloned()
-                .unwrap_or_else(|| {
-                    crate::orchestration::teams::TeamRegistry::with_defaults().teams[0].clone()
-                })
-                .freeze(&cwd, &TeamLimits::app_ceiling())
-        });
-        let root_acc = root_account
-            .or_else(|| self.config.agy_default_account.clone())
-            .unwrap_or_else(|| "padrao".into());
-        driver.attach_team(team.clone(), root_acc);
-        if let Some(base) = driver.base_snapshot().cloned() {
-            self.orch.delivery.entry(chat_id.clone()).or_default().base = Some(base);
-        }
-        let approvals = driver.pending_approvals(&chat_id);
-        let view = driver.view(&chat_id, &team.team_name, root_provider, approvals);
-        self.orch.views.insert(chat_id.clone(), view);
-        self.orch
-            .recovery_choices
-            .insert(chat_id.clone(), RecoveryChoices::default());
-        self.orch.live.insert(
-            chat_id,
-            LiveRun {
-                driver,
-                db_path: Some(path.to_path_buf()),
-                team,
-                root_provider,
-                persisted: true,
-                turns_recorded: 0,
-                notice: Some(
-                    lang.t(
-                        "Execução reaberta pausada. Revise tarefas incertas antes de retomar.",
-                        "Run reopened paused. Review uncertain tasks before resuming.",
-                    )
-                    .into(),
-                ),
-            },
-        );
-        self.orch.last_error = None;
-        self.side_pane = Some(SidePane::Orchestration);
-        ctx.request_repaint();
+    pub(super) fn session_factory(&self) -> AppSessionFactory {
+        AppSessionFactory::new(
+            self.config.clone(),
+            self.opencode_executable.clone(),
+            self.orch.accounts.clone(),
+        )
+    }
+
+    /// Raiz e agentes disponíveis, cujas contas a execução registra.
+    pub(super) fn orchestration_providers(&self, root: Provider) -> Vec<Provider> {
+        std::iter::once(root)
+            .chain(
+                Provider::chat_providers(self.opencode_executable.is_some())
+                    .iter()
+                    .copied(),
+            )
+            .collect()
     }
 
     /// Aplica as escolhas explícitas do usuário para tarefas/entregas incertas e retoma a fila.

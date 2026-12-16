@@ -250,7 +250,7 @@ impl eframe::App for PrumoApp {
         self.quote_popover(&ctx);
 
         self.apply_actions(&ctx);
-        self.apply_orchestration_commands();
+        self.apply_orchestration_commands(&ctx);
         self.cli_login.show(&ctx);
         // Os tempos relativos ("26m", "reseta em 2d 17h") andam sozinhos.
         ui.ctx().request_repaint_after(Duration::from_secs(30));
