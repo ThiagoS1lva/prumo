@@ -430,4 +430,31 @@ mod tests {
         assert!(missing.unwrap_err().contains("não existe"));
         assert!(driver.send_task_guidance(task, "  ").is_err());
     }
+
+    #[test]
+    fn acesso_total_aprova_permissoes_e_deixa_perguntas_para_o_usuario() {
+        use crate::chat::session::FakeBackend;
+
+        let ctx = egui::Context::default();
+        let mut chat = ChatSession::new(
+            "filho".into(),
+            std::env::temp_dir(),
+            true,
+            Box::new(FakeBackend::new()),
+            None,
+            None,
+            "bypassPermissions".into(),
+        );
+        for (id, kind) in [
+            ("p1", RequestKind::Permission),
+            ("q1", RequestKind::Questions(Vec::new())),
+            ("p2", RequestKind::Permission),
+        ] {
+            chat.approvals
+                .push(Approval::request(id.into(), kind, "Pedido".into()));
+        }
+        crate::orchestration::driver::allow_permissions(&mut chat, &ctx);
+        let left: Vec<&str> = chat.approvals.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(left, ["q1"]);
+    }
 }

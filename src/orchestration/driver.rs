@@ -139,6 +139,9 @@ pub struct Driver<F: SessionFactory> {
     pub denied_approvals: usize,
     /// Quando `true`, encaminha pedidos de aprovação para a UI em vez de negar automaticamente.
     pub interactive_approvals: bool,
+    /// Subagentes em Acesso total: pedidos de permissão que ainda chegarem (OpenCode, que não
+    /// tem esse modo) são aprovados sem passar pelo usuário. Perguntas e planos continuam na UI.
+    pub full_access: bool,
     /// Começo do turno corrente da raiz externa (o turno roda na conversa visível).
     pub(super) root_turn_started_at: Option<std::time::Instant>,
 }
@@ -197,6 +200,7 @@ impl<F: SessionFactory> Driver<F> {
             executor_context: None,
             denied_approvals: 0,
             interactive_approvals: false,
+            full_access: false,
             root_turn_started_at: None,
         })
     }
@@ -637,6 +641,8 @@ impl<F: SessionFactory> Driver<F> {
                             slot.chat.answer(0, Answer::Deny, &self.ctx);
                             self.denied_approvals += 1;
                         }
+                    } else if self.full_access {
+                        allow_permissions(&mut slot.chat, &self.ctx);
                     }
                 }
                 Notice::TurnDone { failed } => {
@@ -715,5 +721,18 @@ impl<F: SessionFactory> Driver<F> {
             .db
             .execute_batch("PRAGMA query_only=ON")
             .unwrap();
+    }
+}
+
+/// Aprova os pedidos de permissão pendentes da conversa; perguntas, planos e formulários ficam
+/// para o usuário.
+pub(super) fn allow_permissions(chat: &mut ChatSession, ctx: &egui::Context) {
+    use crate::chat::request::RequestKind;
+    while let Some(index) = chat
+        .approvals
+        .iter()
+        .position(|a| matches!(a.kind, RequestKind::Permission | RequestKind::Choice { .. }))
+    {
+        chat.answer(index, Answer::Allow, ctx);
     }
 }

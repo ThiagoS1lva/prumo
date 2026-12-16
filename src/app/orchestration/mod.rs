@@ -41,6 +41,10 @@ pub(crate) fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Modo de permissão dos subagentes (executores e revisão): Acesso total, sem pedir aprovação.
+/// O Codex da revisão troca para o modo só leitura (`REVIEW_MODE`) depois de aberto.
+pub(crate) const FULL_ACCESS: &str = "bypassPermissions";
+
 /// Fábrica de sessões reais ligada à configuração do Prumo (modelos, esforços, contas e binários).
 pub(crate) struct AppSessionFactory {
     config: Config,
@@ -115,7 +119,7 @@ impl SessionFactory for AppSessionFactory {
                 Vec::new(),
                 ov_model.or_else(|| self.config.model.clone()),
                 ov_effort.or_else(|| self.config.effort.clone()),
-                "default".into(),
+                FULL_ACCESS.into(),
             )),
             Provider::Codex => Ok(ChatSession::new_codex(
                 id,
@@ -124,7 +128,7 @@ impl SessionFactory for AppSessionFactory {
                 Vec::new(),
                 ov_model.or_else(|| self.config.codex_model.clone()),
                 ov_effort.or_else(|| self.config.codex_effort.clone()),
-                "default".into(),
+                FULL_ACCESS.into(),
                 self.config.codex_binary.clone(),
             )),
             Provider::Antigravity => Ok(ChatSession::new_antigravity(
@@ -134,7 +138,7 @@ impl SessionFactory for AppSessionFactory {
                 Vec::new(),
                 ov_model.or_else(|| self.config.agy_model.clone()),
                 ov_effort.or_else(|| self.config.agy_effort.clone()),
-                self.config.agy_permission_mode.clone(),
+                FULL_ACCESS.into(),
                 self.config.agy_default_account.clone(),
             )),
             Provider::Opencode => {

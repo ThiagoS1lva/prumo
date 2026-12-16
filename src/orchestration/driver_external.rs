@@ -65,6 +65,7 @@ impl<F: SessionFactory> Driver<F> {
             executor_context: None,
             denied_approvals: 0,
             interactive_approvals: true,
+            full_access: true,
             root_turn_started_at: None,
         };
         Ok((driver, grant))
