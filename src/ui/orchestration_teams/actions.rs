@@ -35,8 +35,10 @@ impl DraftRole {
             spec.id = self.id.clone();
         }
         spec.instructions = self.instructions.trim().to_string();
-        spec.preferred_model = self.model.clone();
-        spec.preferred_effort = self.effort.clone();
+        if self.archetype != RoleArchetype::Coordination {
+            spec.preferred_model = self.model.clone();
+            spec.preferred_effort = self.effort.clone();
+        }
         spec
     }
 }

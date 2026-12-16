@@ -136,19 +136,6 @@ impl PrumoApp {
             }
             None => Ok(None),
         };
-        // Aplica overrides explícitos do papel Coordenação diretamente no chat aberto (mantendo o
-        // modelo/esforço escolhidos pelo usuário no compositor quando o papel não fixar override).
-        if let Some(coord) = frozen.coordinator()
-            && (coord.preferred_model.is_some() || coord.preferred_effort.is_some())
-            && let Some(chat) = self.chats.get_mut(chat_id)
-        {
-            let m = coord.preferred_model.clone().or_else(|| chat.model.clone());
-            let e = coord
-                .preferred_effort
-                .clone()
-                .or_else(|| chat.effort.clone());
-            chat.set_model_effort(m, e);
-        }
         // Execução anterior desta conversa (já terminada): encerra antes de abrir a nova.
         if let Some(mut old) = self.orch.live.remove(chat_id) {
             old.driver.revoke_root_bridge();

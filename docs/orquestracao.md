@@ -94,7 +94,7 @@ Validar tipos, tamanho, escopo e autoridade antes de agendar. Diferenciar `inval
 
 ## 4. Equipes, roteamento e limites
 
-Uma equipe é um modelo local versionado com nome, papéis, instruções, destinos preferidos, alternativas ordenadas, capacidades e limites. Permitir criar, duplicar, editar, testar disponibilidade, definir padrão por projeto e arquivar. Uma execução congela a versão da equipe. Reutilizar em outro projeto exige resolver novamente contas, permissões e caminhos. Alterar o modelo da equipe não amplia direitos de execuções ativas.
+Uma equipe é um modelo local versionado com nome, papéis, instruções, destinos preferidos, alternativas ordenadas, capacidades e limites. Permitir criar, duplicar, editar, testar disponibilidade, definir padrão por projeto e arquivar. Uma execução congela a versão da equipe. Reutilizar em outro projeto exige resolver novamente contas, permissões e caminhos. Alterar o modelo da equipe não amplia direitos de execuções ativas. A coordenação é a conversa raiz e usa sempre o modelo e o esforço dela (decisão de 16/12/2026); só os outros papéis fixam modelo e esforço.
 
 | Papel na equipe Desenvolvimento | Preferência ilustrativa | Responsabilidade |
 | --- | --- | --- |

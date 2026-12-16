@@ -205,11 +205,15 @@ impl<F: SessionFactory> Driver<F> {
         roles::resolve_role(&team.roles, &task.role).ok()
     }
 
-    /// Retorna `(modelo, esforço)` configurados no papel correspondente a esta sessão.
+    /// Retorna `(modelo, esforço)` configurados no papel correspondente a esta sessão. A raiz
+    /// (coordenação) usa sempre o modelo e o esforço da própria conversa.
     pub(super) fn role_overrides_for_session(
         &self,
         session: SessionKey,
     ) -> (Option<String>, Option<String>) {
+        if session == self.orch.root() {
+            return (None, None);
+        }
         self.role_of_session(session)
             .map(|r| (r.preferred_model.clone(), r.preferred_effort.clone()))
             .unwrap_or((None, None))
@@ -402,7 +406,8 @@ mod tests {
                 .role_overrides_for_session(driver.root())
                 .0
                 .as_deref(),
-            Some("modelo-coordenacao")
+            None,
+            "a coordenação usa o modelo da conversa"
         );
     }
 

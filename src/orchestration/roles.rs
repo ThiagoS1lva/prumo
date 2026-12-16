@@ -224,6 +224,11 @@ impl RoleSpec {
         if self.id.trim().is_empty() {
             self.id = role_key(&self.name);
         }
+        // A coordenação é a conversa raiz e usa sempre o modelo dela.
+        if archetype == RoleArchetype::Coordination {
+            self.preferred_model = None;
+            self.preferred_effort = None;
+        }
     }
 }
 
@@ -448,6 +453,21 @@ mod tests {
         let mut empty = base;
         empty[1].name = "  ".into();
         assert_eq!(validate_roles(&empty), Err(RolesError::EmptyName));
+    }
+
+    #[test]
+    fn coordenacao_gravada_com_modelo_passa_a_usar_o_da_conversa() {
+        let mut coord = RoleSpec::from_archetype(RoleArchetype::Coordination, "Coordenação", None);
+        coord.preferred_model = Some("modelo-de-outro-provider".into());
+        coord.preferred_effort = Some("high".into());
+        coord.normalize();
+        assert_eq!(coord.preferred_model, None);
+        assert_eq!(coord.preferred_effort, None);
+        let mut exec =
+            RoleSpec::from_archetype(RoleArchetype::Implementation, "Implementação", None);
+        exec.preferred_model = Some("modelo-x".into());
+        exec.normalize();
+        assert_eq!(exec.preferred_model.as_deref(), Some("modelo-x"));
     }
 
     #[test]

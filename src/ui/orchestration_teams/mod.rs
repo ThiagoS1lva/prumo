@@ -501,15 +501,26 @@ fn show_edit_form(
             role.model = None;
             role.effort = None;
         }
-        show_model_effort_pickers(
-            ui,
-            ("role_me", team_id, idx),
-            role.preferred,
-            &mut role.model,
-            &mut role.effort,
-            catalog,
-            lang,
-        );
+        if is_coord {
+            ui.label(
+                RichText::new(lang.t(
+                    "Usa o modelo e o esforço da conversa.",
+                    "Uses the chat's model and effort.",
+                ))
+                .size(11.0)
+                .color(style::TEXT_MUTED),
+            );
+        } else {
+            show_model_effort_pickers(
+                ui,
+                ("role_me", team_id, idx),
+                role.preferred,
+                &mut role.model,
+                &mut role.effort,
+                catalog,
+                lang,
+            );
+        }
         instructions_field(ui, &mut role.instructions, role.archetype);
         ui.add_space(4.0);
     }
