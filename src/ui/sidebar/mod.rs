@@ -14,6 +14,7 @@ use crate::ui::widgets;
 mod compact;
 mod entry;
 mod orchestration_group;
+mod threads;
 use entry::{Entry, project_menu, thread_entry};
 
 const THREADS_PER_PROJECT: usize = 10;
@@ -297,6 +298,18 @@ impl PrumoApp {
         let by_key = orchestration_group::threads_by_key(&self.threads, &deleted);
         let live_runs: HashSet<String> =
             self.orch.live.values().map(|r| r.run_tag.clone()).collect();
+        let rows = threads::Rows {
+            selected: &selected,
+            multi_selected: &self.multi_selected,
+            status: &status,
+            links: &self.orch.links,
+            existing_roots: &existing_roots,
+            by_key: &by_key,
+            live_runs: &live_runs,
+            searching,
+            now,
+            lang,
+        };
         let mut any_match = false;
         let listings: Vec<_> = self
             .views
@@ -522,125 +535,17 @@ impl PrumoApp {
                 continue;
             }
 
-            if !has_rows {
-                let text = if listing.pinned.is_empty() {
-                    lang.t("    Nenhuma conversa ainda", "    No conversations yet")
-                } else {
-                    lang.t(
-                        "    Só conversas fixadas (no topo)",
-                        "    Only pinned conversations (at the top)",
-                    )
-                };
-                ui.label(RichText::new(text).weak().small());
-            }
-            let expanded = searching || self.show_more.contains(&view.path);
-            let limit = if expanded {
-                usize::MAX
-            } else {
-                THREADS_PER_PROJECT
-            };
-            let archived_open = !listing.archived.is_empty()
-                && (searching || self.show_archived.contains(&view.path));
-            let visible_normal: Vec<&Thread> = listing
-                .normal
-                .iter()
-                .copied()
-                .filter(|t| {
-                    !orchestration_group::is_hidden_subagent(
-                        &self.orch.links,
-                        t,
-                        searching,
-                        &existing_roots,
-                    )
-                })
-                .collect();
-            let mut project_order: Vec<String> =
-                visible_normal.iter().take(limit).map(|t| t.key()).collect();
-            if archived_open {
-                project_order.extend(listing.archived.iter().map(|t| t.key()));
-            }
-            for thread in visible_normal.iter().take(limit) {
-                thread_entry(
-                    ui,
-                    thread,
-                    Entry::Normal,
-                    &selected,
-                    &self.multi_selected,
-                    Some(&view.path),
-                    &project_order,
-                    &status,
-                    now,
-                    lang,
-                    &mut self.actions,
-                );
-                // Na busca os subagentes já aparecem na lista: o grupo os repetiria.
-                if !searching {
-                    orchestration_group::subagent_dropdown(
-                        ui,
-                        (thread.provider, &thread.id),
-                        &self.orch.links,
-                        &existing_roots,
-                        &mut self.orch.expanded_groups,
-                        &by_key,
-                        &selected,
-                        &live_runs,
-                        now,
-                        lang,
-                        &mut self.actions,
-                        &mut self.orch.pending,
-                    );
-                }
-            }
-            if !searching && visible_normal.len() > THREADS_PER_PROJECT {
-                let text = if expanded {
-                    lang.t("Mostrar menos", "Show less").to_string()
-                } else {
-                    format!(
-                        "{} ({})",
-                        lang.t("Mostrar mais", "Show more"),
-                        visible_normal.len() - THREADS_PER_PROJECT
-                    )
-                };
-                list_action(ui, text, || {
-                    self.actions.push(Action::ToggleShowMore(view.path.clone()))
-                });
-            }
-
-            // Arquivadas: na busca aparecem junto (esmaecidas); fora dela, atrás de um link.
-            if !listing.archived.is_empty() {
-                if !searching {
-                    let text = if archived_open {
-                        lang.t("Esconder arquivadas", "Hide archived").to_string()
-                    } else {
-                        format!(
-                            "{} ({})",
-                            lang.t("Arquivadas", "Archived"),
-                            listing.archived.len()
-                        )
-                    };
-                    list_action(ui, text, || {
-                        self.actions
-                            .push(Action::ToggleShowArchived(view.path.clone()))
-                    });
-                }
-                if archived_open {
-                    for thread in &listing.archived {
-                        thread_entry(
-                            ui,
-                            thread,
-                            Entry::Archived,
-                            &selected,
-                            &self.multi_selected,
-                            Some(&view.path),
-                            &project_order,
-                            &status,
-                            now,
-                            lang,
-                            &mut self.actions,
-                        );
-                    }
-                }
-            }
+            threads::project_threads(
+                ui,
+                view,
+                listing,
+                self.show_more.contains(&view.path),
+                self.show_archived.contains(&view.path),
+                &rows,
+                &mut self.orch.expanded_groups,
+                &mut self.actions,
+                &mut self.orch.pending,
+            );
             ui.add_space(6.0);
         }
 
