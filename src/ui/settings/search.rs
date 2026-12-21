@@ -62,6 +62,8 @@ const ENTRIES: &[(SettingsPage, Label)] = &[
     (SettingsPage::Antigravity, |l| {
         l.t("Conta padrão", "Default account")
     }),
+    (SettingsPage::Claude, i18n::settings::available_models),
+    (SettingsPage::Antigravity, i18n::settings::available_models),
     (SettingsPage::Antigravity, |l| {
         l.t("Modelo padrão", "Default model")
     }),
@@ -72,6 +74,8 @@ const ENTRIES: &[(SettingsPage, Label)] = &[
         l.t("Permissões padrão", "Default permissions")
     }),
     (SettingsPage::Opencode, i18n::settings::opencode_path),
+    (SettingsPage::Opencode, i18n::settings::available_models),
+    (SettingsPage::Codex, i18n::settings::available_models),
     (SettingsPage::Codex, i18n::settings::account_group),
     (SettingsPage::Codex, |l| {
         l.t("Caminho do codex", "Codex path")
@@ -192,7 +196,7 @@ mod tests {
             hits,
             [Hit {
                 page: SettingsPage::Claude,
-                labels: vec!["Modelo padrão"],
+                labels: vec!["Modelo padrão", "Modelos disponíveis"],
             }]
         );
         // Só o nome da página: ela aparece sem títulos.

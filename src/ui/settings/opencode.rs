@@ -2,6 +2,7 @@
 use super::{divider, group, page_title, row, row_text, select_width};
 use crate::app::{Action, OpencodeAction, PrumoApp};
 use crate::i18n::{self, settings as text};
+use crate::model::Provider;
 use crate::sources::opencode_api::Catalog;
 use crate::ui::style;
 use eframe::egui::{self, RichText, Ui};
@@ -203,7 +204,14 @@ impl PrumoApp {
         let effort = self.config.opencode_effort.clone();
         let agent = self.config.opencode_agent.clone();
         let mut next = None;
+        // O catálogo é por pasta e não guarda hora nem erro: só lendo e quantos modelos.
+        let status = crate::sources::cli_models::Status {
+            loading,
+            count: catalog.map_or(0, |c| c.models.len()),
+            ..Default::default()
+        };
         group(ui, Some(text::new_conversations_group(lang)), |ui| {
+            self.models_refresh_row(ui, Provider::Opencode, status);
             let models = options(
                 i18n::chat::opencode_default(lang),
                 &model,

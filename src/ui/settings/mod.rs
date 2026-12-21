@@ -4,6 +4,7 @@
 mod about_page;
 mod agy_page;
 mod archived;
+mod models_row;
 mod opencode;
 mod pages;
 mod search;

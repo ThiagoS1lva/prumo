@@ -5,11 +5,13 @@ use std::path::PathBuf;
 use eframe::egui::{self, RichText, Ui};
 
 use crate::app::{Action, PrumoApp};
-use crate::chat::{CLAUDE_MODES, EFFORTS, MODELS, MODES};
+use crate::chat::{CLAUDE_MODES, EFFORTS, MODES};
 use crate::i18n::{self, Language};
 use crate::model::Provider;
+use crate::sources::cli_models;
 use crate::ui::style;
 
+use super::models_row::with_current;
 use super::{divider, group, page_title, row, row_text, select};
 
 const REFRESH_OPTIONS: [u64; 4] = [5, 10, 15, 30];
@@ -288,18 +290,10 @@ impl PrumoApp {
             ui,
             Some(i18n::settings::new_conversations_group(lang)),
             |ui| {
+                self.models_refresh_row(ui, Provider::Claude, cli_models::status(Provider::Claude));
                 let model = self.config.model.clone();
-                let models: Vec<(Option<String>, String)> = MODELS
-                    .iter()
-                    .map(|(v, l)| {
-                        let label = if v.is_none() {
-                            i18n::common::claude_default_model(lang)
-                        } else {
-                            *l
-                        };
-                        (v.map(str::to_string), label.to_string())
-                    })
-                    .collect();
+                let models =
+                    with_current(crate::ui::model_picker::claude_default_models(lang), &model);
                 row(ui, i18n::common::model(lang), None, |ui| {
                     if let Some(v) = select(ui, "modelo_padrao", &model, &models) {
                         self.actions.push(Action::SetDefaultModel(v));
@@ -667,9 +661,14 @@ impl PrumoApp {
             ui,
             Some(i18n::settings::new_conversations_group(lang)),
             |ui| {
+                self.models_refresh_row(ui, Provider::Codex, cli_models::status(Provider::Codex));
                 let model = self.config.codex_model.clone();
+                let mut options = with_current(
+                    crate::chat::codex::model_options(&self.codex_models),
+                    &model,
+                );
+                options[0].1 = i18n::common::codex_default_model(lang).to_string();
                 row(ui, i18n::common::model(lang), None, |ui| {
-                    let options = vec![(None, i18n::common::codex_default_model(lang).to_string())];
                     if let Some(value) = select(ui, "codex_model_default", &model, &options) {
                         self.actions.push(Action::SetCodexDefaultModel(value));
                     }

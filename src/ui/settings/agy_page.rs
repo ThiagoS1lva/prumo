@@ -6,9 +6,10 @@ use eframe::egui::{self, RichText, Ui};
 use super::{divider, group, page_title, row, select};
 use crate::app::{Action, PrumoApp};
 use crate::chat::MODES;
-use crate::chat::acp::{DEFAULT_AGY_EFFORTS, DEFAULT_AGY_MODELS};
+use crate::chat::acp::DEFAULT_AGY_EFFORTS;
 use crate::i18n;
 use crate::model::Provider;
+use crate::sources::cli_models;
 use crate::ui::style;
 
 impl PrumoApp {
@@ -215,19 +216,13 @@ impl PrumoApp {
             ui,
             Some(i18n::settings::new_conversations_group(lang)),
             |ui| {
+                let status = cli_models::status(Provider::Antigravity);
+                self.models_refresh_row(ui, Provider::Antigravity, status);
                 let model = self.config.agy_model.clone();
-                let mut models: Vec<(Option<String>, String)> =
-                    vec![(None, i18n::common::agy_default_model(lang).to_string())];
-                models.extend(
-                    DEFAULT_AGY_MODELS
-                        .iter()
-                        .map(|(v, l)| (Some(v.to_string()), l.to_string())),
+                let models = super::models_row::with_current(
+                    crate::ui::model_picker::agy_default_models(lang),
+                    &model,
                 );
-                if let Some(id) = &model
-                    && !models.iter().any(|(v, _)| v.as_ref() == Some(id))
-                {
-                    models.push((Some(id.clone()), id.clone()));
-                }
                 row(ui, i18n::common::model(lang), None, |ui| {
                     if let Some(v) = select(ui, "agy_modelo_padrao", &model, &models) {
                         self.actions.push(Action::SetAgyDefaultModel(v));

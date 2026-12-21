@@ -8,13 +8,16 @@
 //!   modelo-base (`gemini-4-neon`) e o esforço à parte (`thought_level`), então os esforços são
 //!   juntados.
 //!
-//! O worker grava o resultado aqui no início; enquanto não chega (ou se a sonda falhar), vale a
-//! lista fixa (`chat::MODELS`, `chat::acp::DEFAULT_AGY_MODELS`).
+//! O worker (`worker::models`) grava o resultado aqui no início e a cada "Atualizar" das
+//! Configurações; enquanto não chega (ou se a sonda falhar), vale a lista fixa (`chat::MODELS`,
+//! `chat::acp::DEFAULT_AGY_MODELS`). O estado de cada leitura (`Status`) vale também para o
+//! Codex, cuja lista fica no app (`PrumoApp::codex_models`).
 
 use std::path::Path;
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
+use chrono::{DateTime, Local};
 use serde_json::Value;
 
 use super::{SourceError, agy_accounts, probe};
@@ -50,6 +53,62 @@ pub fn set(provider: Provider, models: Models) {
 pub fn get(provider: Provider) -> Models {
     slot(provider)
         .and_then(|lock| lock.read().ok().map(|guard| guard.clone()))
+        .unwrap_or_default()
+}
+
+/// Situação da última leitura de modelos de um provider, para as Configurações.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Status {
+    pub loading: bool,
+    /// Quando a última leitura terminou com sucesso.
+    pub at: Option<DateTime<Local>>,
+    pub count: usize,
+    /// Erro da última leitura; a lista anterior continua valendo.
+    pub error: Option<String>,
+}
+
+const IDLE: Status = Status {
+    loading: false,
+    at: None,
+    count: 0,
+    error: None,
+};
+static STATUS: Mutex<[Status; 4]> = Mutex::new([IDLE; 4]);
+
+fn index(provider: Provider) -> usize {
+    Provider::ALL
+        .iter()
+        .position(|p| *p == provider)
+        .unwrap_or(0)
+}
+
+/// Marca o começo de uma leitura (o botão fica desativado até `finish`).
+pub fn begin(provider: Provider) {
+    if let Ok(mut all) = STATUS.lock() {
+        all[index(provider)].loading = true;
+    }
+}
+
+/// Registra o fim de uma leitura: `Ok(n)` com a quantidade de modelos lidos, ou o erro.
+pub fn finish(provider: Provider, result: Result<usize, String>) {
+    if let Ok(mut all) = STATUS.lock() {
+        let status = &mut all[index(provider)];
+        status.loading = false;
+        match result {
+            Ok(count) => {
+                status.at = Some(Local::now());
+                status.count = count;
+                status.error = None;
+            }
+            Err(error) => status.error = Some(error),
+        }
+    }
+}
+
+pub fn status(provider: Provider) -> Status {
+    STATUS
+        .lock()
+        .map(|all| all[index(provider)].clone())
         .unwrap_or_default()
 }
 

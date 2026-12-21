@@ -2,6 +2,7 @@
 //! a UI por canal e pedem um repaint.
 
 mod codex;
+mod models;
 mod opencode;
 mod watchers;
 
@@ -16,13 +17,12 @@ use notify::Watcher;
 
 use crate::chat::codex_protocol::{ModelInfo, SkillInfo};
 use crate::model::{Provider, ProviderUsage, Thread, UsageEvent, UsageKey};
-use crate::sources::commands::{self, SlashCommand};
+use crate::sources::cli_models;
+use crate::sources::commands::SlashCommand;
 use crate::sources::git::{GitChanges, GitStatus};
 use crate::sources::git::{PushRequest, RemoteReview};
 use crate::sources::github::{GithubError, GithubSnapshot};
-use crate::sources::{
-    SourceError, agy_sessions, agy_tokens, claude_sessions, cli_models, codex_tokens,
-};
+use crate::sources::{SourceError, agy_sessions, agy_tokens, claude_sessions, codex_tokens};
 use crate::ui::mcp_sync_card::SyncView;
 use codex::{
     CodexService, CodexServiceHandle, codex_home, list_codex_threads, spawn_codex_catalog,
@@ -170,6 +170,8 @@ pub struct Workers {
     mcp_cmds: Sender<McpCmd>,
     opencode_cmds: Sender<Option<PathBuf>>,
     update_cmds: Sender<crate::updater::Command>,
+    /// Pedidos de releitura dos modelos de um provider (`models::spawn_models`).
+    models_cmds: Sender<Provider>,
     /// Lista compartilhada de IDs de contas extras do Antigravity (lida pelo worker de sessões).
     agy_accounts: Arc<Mutex<Vec<String>>>,
 }
@@ -188,6 +190,7 @@ impl Workers {
             mcp_cmds: unbounded().0,
             opencode_cmds: unbounded().0,
             update_cmds: unbounded().0,
+            models_cmds: unbounded().0,
             agy_accounts: Arc::new(Mutex::new(Vec::new())),
         };
         (workers, tx)
@@ -241,7 +244,18 @@ impl Workers {
             config.github_refresh_minutes,
         );
         let update_cmds = crate::updater::spawn(ctx.clone(), tx.clone());
-        spawn_command_probe(ctx.clone(), tx.clone(), probe_dir.clone());
+        let (models_cmds, models_rx) = unbounded();
+        for provider in [Provider::Claude, Provider::Antigravity] {
+            cli_models::begin(provider);
+            let _ = models_cmds.send(provider);
+        }
+        models::spawn_models(
+            ctx.clone(),
+            tx.clone(),
+            models_rx,
+            probe_dir.clone(),
+            codex_service.clone(),
+        );
         spawn_usage(
             ctx,
             tx,
@@ -262,6 +276,7 @@ impl Workers {
             mcp_cmds,
             opencode_cmds,
             update_cmds,
+            models_cmds,
             agy_accounts,
         }
     }
@@ -294,6 +309,14 @@ impl Workers {
     }
 
     /// Pede uma nova sondagem das cotas agora (botão "Atualizar").
+    /// Relê os modelos de Claude, Antigravity ou Codex (o OpenCode fica no app).
+    pub fn refresh_models(&self, provider: Provider) {
+        if provider != Provider::Opencode {
+            cli_models::begin(provider);
+            let _ = self.models_cmds.send(provider);
+        }
+    }
+
     pub fn refresh_usage(&self) {
         let _ = self.usage_cmds.send(UsageCmd::Now);
     }
@@ -497,32 +520,6 @@ fn spawn_sessions(
             }
         })
         .expect("thread de sessões");
-}
-
-/// Probe único na inicialização: pergunta ao `claude -p` (0 tokens, sem persistir sessão)
-/// a lista exata de comandos `/`, skills instalados e modelos, e ao `agy models` os modelos dele.
-fn spawn_command_probe(ctx: egui::Context, tx: Sender<Update>, probe_dir: PathBuf) {
-    let _ = std::thread::Builder::new()
-        .name("comandos".into())
-        .spawn(move || {
-            let _ = std::fs::create_dir_all(&probe_dir);
-            if let Ok(Some(response)) = commands::probe_claude_init(&probe_dir) {
-                cli_models::set(Provider::Claude, cli_models::parse_claude(&response));
-                let cmds = commands::parse_claude_commands(&response);
-                if !cmds.is_empty() {
-                    let _ = tx.send(Update::Commands {
-                        provider: Provider::Claude,
-                        cwd: None,
-                        commands: cmds,
-                    });
-                }
-                ctx.request_repaint();
-            }
-            if let Ok(models) = cli_models::fetch_agy(&probe_dir) {
-                cli_models::set(Provider::Antigravity, models);
-                ctx.request_repaint();
-            }
-        });
 }
 
 #[cfg(test)]

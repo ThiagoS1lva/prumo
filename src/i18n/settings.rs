@@ -186,9 +186,82 @@ pub const fn opencode_signed_out(lang: Language) -> &'static str {
     )
 }
 
+pub const fn available_models(lang: Language) -> &'static str {
+    lang.t("Modelos disponíveis", "Available models")
+}
+
+/// Descrição da linha "Modelos disponíveis": lendo, erro (vale a lista anterior), quantos e quando.
+/// `builtin`: o provider tem uma lista fixa de reserva (Codex e OpenCode não têm).
+pub fn models_status(
+    lang: Language,
+    status: &crate::sources::cli_models::Status,
+    builtin: bool,
+) -> String {
+    if status.loading {
+        return lang
+            .t(
+                "Lendo a lista do CLI...",
+                "Reading the list from the CLI...",
+            )
+            .into();
+    }
+    if let Some(error) = &status.error {
+        return match lang {
+            Language::PtBr => format!("Não deu para ler a lista ({error}). Vale a anterior."),
+            Language::En => format!("Couldn't read the list ({error}). Keeping the previous one."),
+        };
+    }
+    if status.count == 0 && !builtin {
+        return lang
+            .t("Nenhum modelo lido ainda.", "No models read yet.")
+            .into();
+    }
+    if status.count == 0 {
+        return lang
+            .t(
+                "Ainda sem leitura do CLI: vale a lista padrão do Prumo.",
+                "Not read from the CLI yet: using Prumo's built-in list.",
+            )
+            .into();
+    }
+    let n = status.count;
+    match (lang, status.at) {
+        (Language::PtBr, Some(at)) => format!("{n} modelos, lidos às {}.", at.format("%H:%M")),
+        (Language::En, Some(at)) => format!("{n} models, read at {}.", at.format("%H:%M")),
+        (Language::PtBr, None) => format!("{n} modelos."),
+        (Language::En, None) => format!("{n} models."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn situacao_dos_modelos_nos_dois_idiomas() {
+        use crate::sources::cli_models::Status;
+        let lendo = Status {
+            loading: true,
+            ..Default::default()
+        };
+        assert!(models_status(Language::En, &lendo, true).starts_with("Reading"));
+        let erro = Status {
+            count: 8,
+            error: Some("agy ausente".into()),
+            ..Default::default()
+        };
+        assert!(models_status(Language::PtBr, &erro, true).contains("Vale a anterior"));
+        let lidos = Status {
+            count: 8,
+            ..Default::default()
+        };
+        assert_eq!(models_status(Language::PtBr, &lidos, false), "8 modelos.");
+        assert!(models_status(Language::En, &Status::default(), true).contains("built-in"));
+        assert_eq!(
+            models_status(Language::En, &Status::default(), false),
+            "No models read yet."
+        );
+    }
 
     #[test]
     fn aviso_da_config_diz_o_que_saiu_e_onde_ficou_a_copia() {

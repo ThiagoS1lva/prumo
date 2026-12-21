@@ -1,5 +1,7 @@
-//! Uma leitura por executável e diretório, fora da thread de desenho.
+//! Catálogos de modelos: o do OpenCode (uma leitura por executável e diretório, fora da thread de
+//! desenho) e o "Atualizar" das Configurações para todos os providers.
 use super::PrumoApp;
+use crate::model::Provider;
 use crate::sources::opencode_api::{self, Catalog};
 use std::{
     collections::HashMap,
@@ -23,6 +25,16 @@ pub(super) struct Entry {
 }
 
 impl PrumoApp {
+    /// Relê os modelos de um provider: Claude, Antigravity e Codex pelo worker; no OpenCode,
+    /// descarta os catálogos guardados, e a próxima consulta de cada pasta lê de novo.
+    pub(crate) fn refresh_models(&mut self, provider: Provider) {
+        if provider == Provider::Opencode {
+            self.opencode_catalogs.clear();
+        } else {
+            self.workers.refresh_models(provider);
+        }
+    }
+
     pub(crate) fn retry_opencode_catalog(&mut self, id: &str) {
         if let (Some(bin), Some(dir)) = (self.opencode_executable.clone(), self.active_cwd(id)) {
             self.opencode_catalogs.remove(&(bin, dir));
@@ -225,5 +237,19 @@ mod tests {
         assert_eq!(catalog.unwrap().models.len(), 1);
         assert!(!loading);
         assert!(app.opencode_catalogs[&(bin, root)].failed);
+    }
+
+    #[test]
+    fn atualizar_modelos_do_opencode_descarta_os_catalogos() {
+        let ctx = egui::Context::default();
+        let (workers, _updates) = Workers::with_test_updates();
+        let root = std::env::temp_dir();
+        let mut app = PrumoApp::with_workers(&ctx, Config::default(), root.clone(), workers);
+        let bin = std::env::current_exe().unwrap();
+        app.opencode_catalogs.insert((bin, root), Entry::default());
+        app.refresh_models(Provider::Codex);
+        assert_eq!(app.opencode_catalogs.len(), 1, "só o do OpenCode descarta");
+        app.refresh_models(Provider::Opencode);
+        assert!(app.opencode_catalogs.is_empty());
     }
 }

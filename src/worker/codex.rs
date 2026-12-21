@@ -213,16 +213,22 @@ pub(super) fn spawn_codex_catalog(
         .expect("thread de skills do Codex");
 }
 
-fn read_codex_models(
+/// Lê o `model/list` e registra o resultado em `cli_models` (estado das Configurações).
+pub(super) fn read_codex_models(
     service: &CodexServiceHandle,
     cwd: &std::path::Path,
     ctx: &egui::Context,
 ) -> Option<Update> {
+    use crate::sources::cli_models;
     let mut service = service.lock().unwrap();
-    let models = ensure_codex_service(&mut service, cwd, ctx)
-        .ok()?
-        .list_models()
-        .ok()?;
+    let result = ensure_codex_service(&mut service, cwd, ctx)
+        .map_err(|error| error.message)
+        .and_then(|rpc| rpc.list_models().map_err(|error| format!("{error:#}")));
+    cli_models::finish(
+        Provider::Codex,
+        result.as_ref().map(Vec::len).map_err(String::clone),
+    );
+    let models = result.ok()?;
     Some(Update::CodexModels {
         binary: service.binary.clone(),
         models,
