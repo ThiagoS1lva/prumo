@@ -2,6 +2,7 @@
 
 mod dialog;
 pub(crate) mod groups;
+pub(crate) mod prs;
 #[cfg(test)]
 mod tests;
 
@@ -63,11 +64,13 @@ pub(crate) struct State {
     pub(crate) places: HashMap<String, groups::Place>,
     /// Grupos abertos ou fechados à mão, contra o padrão (`groups::Kind::key`).
     pub(crate) toggled: HashSet<PathBuf>,
+    pub(crate) prs: prs::Prs,
     last_changes_target: Option<(String, Option<PathBuf>, bool)>,
 }
 
 impl State {
     pub(super) fn new(ctx: egui::Context) -> Self {
+        let prs = prs::Prs::new(ctx.clone());
         let (tx, requests) = unbounded::<Request>();
         let (replies, rx) = unbounded();
         std::thread::spawn(move || {
@@ -126,6 +129,7 @@ impl State {
             removing: None,
             places: Default::default(),
             toggled: Default::default(),
+            prs,
             last_changes_target: None,
         }
     }
@@ -262,6 +266,7 @@ impl PrumoApp {
         if regroup {
             self.regroup();
         }
+        self.poll_worktree_prs();
         let period = Duration::from_secs(5);
         if self
             .worktrees

@@ -4,7 +4,8 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use super::{
-    CheckSummary, GithubIssue, PullRequest, ReviewDecision, RunConclusion, RunStatus, WorkflowRun,
+    BranchPr, CheckSummary, GithubIssue, PullRequest, ReviewDecision, RunConclusion, RunStatus,
+    WorkflowRun,
 };
 
 #[derive(Deserialize)]
@@ -98,56 +99,87 @@ pub fn parse_issues(json: &str) -> Result<Vec<GithubIssue>, String> {
         .collect())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawBranchPr {
+    #[serde(flatten)]
+    pr: RawPr,
+    head_ref_oid: String,
+    #[serde(default)]
+    is_cross_repository: bool,
+}
+
+/// PRs do repositório (`gh pr list`), na ordem do `gh`: mais novos primeiro. Os de forks saem:
+/// a branch deles pode ter o mesmo nome de uma local.
+pub fn parse_branch_prs(json: &str) -> Result<Vec<BranchPr>, String> {
+    let raw: Vec<RawBranchPr> = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    Ok(raw
+        .into_iter()
+        .filter(|item| !item.is_cross_repository)
+        .map(|item| BranchPr {
+            pr: item.pr.into(),
+            head_oid: item.head_ref_oid,
+        })
+        .collect())
+}
+
 pub fn parse_pr(json: &str) -> Result<PullRequest, String> {
-    let raw: RawPr = serde_json::from_str(json).map_err(|e| e.to_string())?;
-    let review_decision = match raw.review_decision.as_deref() {
-        Some("APPROVED") => Some(ReviewDecision::Approved),
-        Some("CHANGES_REQUESTED") => Some(ReviewDecision::ChangesRequested),
-        Some("REVIEW_REQUIRED") => Some(ReviewDecision::ReviewRequired),
-        _ => None,
-    };
-    let mut checks = CheckSummary::default();
-    for item in &raw.status_check_rollup {
-        if item.typename == "StatusContext" {
-            match item.state.as_deref() {
-                Some("SUCCESS") => checks.passed += 1,
-                Some("FAILURE" | "ERROR") => checks.failed += 1,
-                Some("PENDING" | "EXPECTED") => checks.pending += 1,
-                _ => {}
+    serde_json::from_str::<RawPr>(json)
+        .map(PullRequest::from)
+        .map_err(|e| e.to_string())
+}
+
+impl From<RawPr> for PullRequest {
+    fn from(raw: RawPr) -> Self {
+        let review_decision = match raw.review_decision.as_deref() {
+            Some("APPROVED") => Some(ReviewDecision::Approved),
+            Some("CHANGES_REQUESTED") => Some(ReviewDecision::ChangesRequested),
+            Some("REVIEW_REQUIRED") => Some(ReviewDecision::ReviewRequired),
+            _ => None,
+        };
+        let mut checks = CheckSummary::default();
+        for item in &raw.status_check_rollup {
+            if item.typename == "StatusContext" {
+                match item.state.as_deref() {
+                    Some("SUCCESS") => checks.passed += 1,
+                    Some("FAILURE" | "ERROR") => checks.failed += 1,
+                    Some("PENDING" | "EXPECTED") => checks.pending += 1,
+                    _ => {}
+                }
+                continue;
             }
-            continue;
-        }
-        let status = item.status.as_deref().unwrap_or("");
-        if !status.eq_ignore_ascii_case("COMPLETED") && !status.is_empty() {
-            checks.pending += 1;
-            continue;
-        }
-        match item.conclusion.as_deref().unwrap_or("") {
-            "SUCCESS" => checks.passed += 1,
-            "FAILURE" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED" | "CANCELLED" => {
-                checks.failed += 1;
+            let status = item.status.as_deref().unwrap_or("");
+            if !status.eq_ignore_ascii_case("COMPLETED") && !status.is_empty() {
+                checks.pending += 1;
+                continue;
             }
-            "SKIPPED" | "NEUTRAL" | "STALE" => checks.skipped += 1,
-            "" => checks.pending += 1,
-            _ => checks.skipped += 1,
+            match item.conclusion.as_deref().unwrap_or("") {
+                "SUCCESS" => checks.passed += 1,
+                "FAILURE" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED" | "CANCELLED" => {
+                    checks.failed += 1;
+                }
+                "SKIPPED" | "NEUTRAL" | "STALE" => checks.skipped += 1,
+                "" => checks.pending += 1,
+                _ => checks.skipped += 1,
+            }
+        }
+        let updated_at = raw
+            .updated_at
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&Utc));
+        PullRequest {
+            number: raw.number,
+            title: raw.title,
+            state: raw.state,
+            head_ref: raw.head_ref_name,
+            is_draft: raw.is_draft,
+            review_decision,
+            checks,
+            url: raw.url,
+            updated_at,
         }
     }
-    let updated_at = raw
-        .updated_at
-        .as_deref()
-        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .map(|dt| dt.with_timezone(&Utc));
-    Ok(PullRequest {
-        number: raw.number,
-        title: raw.title,
-        state: raw.state,
-        head_ref: raw.head_ref_name,
-        is_draft: raw.is_draft,
-        review_decision,
-        checks,
-        url: raw.url,
-        updated_at,
-    })
 }
 
 pub fn parse_runs(json: &str) -> Result<Vec<WorkflowRun>, String> {
@@ -338,6 +370,50 @@ mod tests {
             classify_gh_error(&nao_github),
             GithubError::NotGithub(_)
         ));
+    }
+
+    #[test]
+    fn pr_da_worktree_casa_branch_e_commit_e_ignora_fork() {
+        let json = include_str!("../../../tests/fixtures/git/gh-pr-list.json");
+        let prs = parse_branch_prs(json).unwrap();
+        let (um, dois) = ("1".repeat(40), "2".repeat(40));
+        let numero =
+            |branch: &str, oid: &str| super::super::pr_of(&prs, branch, oid).map(|p| p.pr.number);
+        assert_eq!(
+            numero("tarefa/exemplo", &um),
+            Some(12),
+            "o do fork não vale"
+        );
+        assert_eq!(
+            numero("tarefa/exemplo", &dois),
+            Some(12),
+            "aberto com commit local novo"
+        );
+        assert_eq!(numero("tarefa/pronta", &dois), Some(9));
+        assert_eq!(numero("tarefa/pronta", &um), None, "commit depois do merge");
+        assert_eq!(numero("outra", &um), None);
+        assert!(
+            super::super::pr_of(&prs, "tarefa/pronta", &dois)
+                .unwrap()
+                .is_merged()
+        );
+        assert_eq!(prs[0].pr.checks.state(), Some(CiState::Failure));
+    }
+
+    /// `cargo test dados_reais_prs_por_branch -- --ignored --nocapture` (só leitura, 0 tokens).
+    #[test]
+    #[ignore]
+    fn dados_reais_prs_por_branch() {
+        let started = std::time::Instant::now();
+        let prs = super::super::fetch_branch_prs(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
+            .unwrap();
+        let merged = prs.iter().filter(|p| p.is_merged()).count();
+        println!(
+            "{} PRs, {merged} mesclados, em {:?}",
+            prs.len(),
+            started.elapsed()
+        );
+        assert!(prs.iter().all(|p| p.head_oid.len() == 40));
     }
 
     #[test]

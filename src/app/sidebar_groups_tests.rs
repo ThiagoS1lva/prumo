@@ -219,6 +219,16 @@ fn popover_da_compacta_usa_os_mesmos_grupos() {
 }
 
 impl Tela {
+    fn git_da_tarefa(&mut self, status: crate::sources::git::GitStatus) {
+        self.app.git.insert(
+            r"C:\prumo-teste-inexistente\tarefa".into(),
+            super::GitEntry {
+                result: Ok(Some(status)),
+                at: chrono::Utc::now(),
+            },
+        );
+    }
+
     fn respondendo(&mut self, id: &str, running: bool) {
         self.app.ensure_chat(id);
         self.app.chats.get_mut(id).unwrap().running = running;
@@ -256,18 +266,11 @@ fn avisa_quando_dois_agentes_respondem_na_mesma_pasta() {
 #[test]
 fn cabecalho_mostra_a_contagem_de_alteracoes_da_worktree() {
     let mut tela = tres_grupos();
-    let status = crate::sources::git::GitStatus {
+    tela.git_da_tarefa(crate::sources::git::GitStatus {
         unstaged: 2,
         untracked: 1,
         ..Default::default()
-    };
-    tela.app.git.insert(
-        r"C:\prumo-teste-inexistente\tarefa".into(),
-        super::GitEntry {
-            result: Ok(Some(status)),
-            at: chrono::Utc::now(),
-        },
-    );
+    });
     assert_eq!(tela.visiveis(&["3 alt."]), ["3 alt."]);
 }
 
@@ -310,4 +313,41 @@ fn mais_do_grupo_cria_a_conversa_vinculada_a_worktree() {
     let id = egui::Id::unique(("worktree_section", projeto_fixo.as_path(), chave));
     assert!(tela.ctx.read_response(id.with("nova")).is_some());
     std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn pr_do_cabecalho_e_o_da_branch_e_do_commit_da_worktree() {
+    use crate::sources::github::{BranchPr, CheckSummary, PullRequest};
+    let pr = |number: u64, branch: &str, state: &str, oid: &str| BranchPr {
+        pr: PullRequest {
+            number,
+            title: "Exemplo".into(),
+            state: state.into(),
+            head_ref: branch.into(),
+            is_draft: false,
+            review_decision: None,
+            checks: CheckSummary::default(),
+            url: String::new(),
+            updated_at: None,
+        },
+        head_oid: oid.into(),
+    };
+    let mut tela = tres_grupos();
+    let git = |oid: &str| crate::sources::git::GitStatus {
+        branch: Some("tarefa/exemplo".into()),
+        head_oid: Some(oid.into()),
+        ..Default::default()
+    };
+    let alvo = ["#7", "#8", "#8 mesclado"];
+    tela.app.worktrees.prs.set(
+        PROJETO.into(),
+        vec![
+            pr(7, "outra-branch", "OPEN", "aaa"),
+            pr(8, "tarefa/exemplo", "MERGED", "aaa"),
+        ],
+    );
+    tela.git_da_tarefa(git("aaa"));
+    assert_eq!(tela.visiveis(&alvo), ["#8 mesclado"]);
+    tela.git_da_tarefa(git("bbb"));
+    assert!(tela.visiveis(&alvo).is_empty(), "commit depois do merge");
 }

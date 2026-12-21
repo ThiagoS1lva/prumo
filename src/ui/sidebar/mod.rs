@@ -309,7 +309,11 @@ impl PrumoApp {
             live_runs: &live_runs,
             places: &self.worktrees.places,
             show_more: &self.show_more,
-            git: &self.git,
+            sources: section::Sources {
+                git: &self.git,
+                prs: &self.worktrees.prs,
+                github: &self.github,
+            },
             searching,
             now,
             lang,

@@ -8,8 +8,8 @@ use eframe::egui::{self, RichText};
 
 use super::entry::{Entry, thread_entry};
 use super::{THREADS_PER_PROJECT, list_action, orchestration_group, section};
+use crate::app::Action;
 use crate::app::worktrees::groups::{self, Kind, Place};
-use crate::app::{Action, GitEntry};
 use crate::i18n::Language;
 use crate::model::{Provider, Thread};
 use crate::orchestration::links::LinkIndex;
@@ -30,7 +30,7 @@ pub(super) struct Rows<'a> {
     pub places: &'a HashMap<String, Place>,
     /// Listas abertas no "Mostrar mais", pela chave do grupo.
     pub show_more: &'a HashSet<PathBuf>,
-    pub git: &'a HashMap<PathBuf, GitEntry>,
+    pub sources: section::Sources<'a>,
     pub searching: bool,
     pub now: DateTime<Utc>,
     pub lang: Language,
@@ -117,16 +117,17 @@ pub(super) fn project_threads(
     for (section, key, open, expanded, shown) in lists {
         let total = section.threads.len();
         if titled {
+            let info = section::Info::new(&section.kind, &view.path, rows.sources, lang);
             let resp = section::header(
                 ui,
                 &section.kind,
                 &view.path,
                 total,
                 Some(open),
-                section::changes(&section.kind, rows.git),
+                &info,
                 lang,
             );
-            section::buttons(ui, &resp, &section.kind, &view.path, lang, actions);
+            section::buttons(ui, &resp, &section.kind, &view.path, &info, lang, actions);
             if let Some(&count) = running.get(&key).filter(|n| **n > 1) {
                 section::conflict_line(ui, count, lang);
             }

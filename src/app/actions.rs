@@ -231,6 +231,7 @@ impl PrumoApp {
                 }
                 Action::PullGit(project, review) => self.start_git_pull(project, review),
                 Action::RefreshGithub(project) => {
+                    self.worktrees.prs.expire(&project);
                     let branch = self
                         .git
                         .get(&project)

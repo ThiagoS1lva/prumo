@@ -273,6 +273,11 @@ impl PrumoApp {
                     }
                     let sections = groups::sections(threads, &self.worktrees.places);
                     let titled = sections.iter().any(|s| s.kind != Kind::Main);
+                    let sources = section::Sources {
+                        git: &self.git,
+                        prs: &self.worktrees.prs,
+                        github: &self.github,
+                    };
                     let limit = if titled {
                         THREADS_PER_GROUP
                     } else {
@@ -290,7 +295,12 @@ impl PrumoApp {
                                         &view.path,
                                         count,
                                         None,
-                                        section::changes(&section.kind, &self.git),
+                                        &section::Info::new(
+                                            &section.kind,
+                                            &view.path,
+                                            sources,
+                                            lang,
+                                        ),
                                         lang,
                                     );
                                     // Clicar fecha o popover: as removidas só abrem na sidebar aberta.

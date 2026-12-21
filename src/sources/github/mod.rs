@@ -15,7 +15,7 @@ use super::SourceError;
 use super::probe::{self, ProbeOutput, SpawnError};
 use crate::i18n::Language;
 
-use parse::{parse_issues, parse_pr, parse_runs};
+use parse::{parse_branch_prs, parse_issues, parse_pr, parse_runs};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 const GH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -453,6 +453,55 @@ pub fn fetch(project_dir: &Path, branch: Option<&str>) -> Result<GithubSnapshot,
         runs,
         issues,
     })
+}
+
+/// PR com o commit do topo da branch, para casar com uma worktree.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BranchPr {
+    pub pr: PullRequest,
+    pub head_oid: String,
+}
+
+impl BranchPr {
+    pub fn is_merged(&self) -> bool {
+        self.pr.state == "MERGED"
+    }
+}
+
+/// PR da worktree: o aberto da branch ou, sem ele, o encerrado neste mesmo commit. Uma branch
+/// reaproveitada depois do merge não herda o PR antigo.
+pub fn pr_of<'a>(prs: &'a [BranchPr], branch: &str, oid: &str) -> Option<&'a BranchPr> {
+    let mut of_branch = prs.iter().filter(|p| p.pr.head_ref == branch);
+    of_branch
+        .clone()
+        .find(|p| p.pr.state == "OPEN")
+        .or_else(|| of_branch.find(|p| p.head_oid == oid))
+}
+
+/// Últimos PRs do repositório numa consulta só, para todas as worktrees do projeto.
+pub fn fetch_branch_prs(project_dir: &Path) -> Result<Vec<BranchPr>, GithubError> {
+    detect_repo(project_dir)?;
+    let out = probe::run_raw(
+        "gh",
+        &[
+            "pr",
+            "list",
+            "--state",
+            "all",
+            "--limit",
+            "30",
+            "--json",
+            "number,title,state,headRefName,headRefOid,isCrossRepository,isDraft,reviewDecision,statusCheckRollup,url",
+        ],
+        project_dir,
+        GH_TIMEOUT,
+    )
+    .map_err(map_spawn_error)?;
+    if !out.success {
+        return Err(classify_gh_error(&out));
+    }
+    parse_branch_prs(&out.stdout)
+        .map_err(|e| GithubError::Other(SourceError::with_raw("JSON de PRs inválido", e)))
 }
 
 fn fetch_pr(project_dir: &Path, branch: &str) -> Result<Option<PullRequest>, GithubError> {

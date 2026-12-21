@@ -3,12 +3,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Align2, CornerRadius, FontId, Rect, Sense, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Rect, Sense, pos2, vec2};
 
 use crate::app::worktrees::groups::{Head, Kind};
-use crate::app::{Action, GitEntry};
+use crate::app::worktrees::prs::Prs;
+use crate::app::{Action, GitEntry, GithubState};
 use crate::i18n::Language;
 use crate::projects::project_name;
+use crate::sources::github::{self, CiState};
 use crate::ui::style;
 use crate::ui::widgets::{self, SolarIcon};
 
@@ -36,18 +38,134 @@ pub(super) fn is_open(kind: &Kind<'_>, toggled: bool) -> bool {
     (*kind != Kind::Removed) != toggled
 }
 
-/// Arquivos alterados na worktree do grupo. A pasta principal já tem o crachá do projeto.
-pub(super) fn changes(kind: &Kind<'_>, git: &HashMap<PathBuf, GitEntry>) -> u32 {
-    let Kind::Tree(path, _) = kind else {
-        return 0;
+/// De onde saem os dados do cabeçalho.
+#[derive(Clone, Copy)]
+pub(super) struct Sources<'a> {
+    pub git: &'a HashMap<PathBuf, GitEntry>,
+    pub prs: &'a Prs,
+    pub github: &'a HashMap<PathBuf, GithubState>,
+}
+
+/// PR ou CI da worktree.
+pub(super) struct Badge {
+    text: String,
+    color: Color32,
+    tip: String,
+    /// Número e endereço do PR (`None` quando só há CI).
+    pr: Option<(u64, String)>,
+}
+
+/// Estado mostrado no cabeçalho. A pasta principal já tem o crachá do projeto.
+#[derive(Default)]
+pub(super) struct Info {
+    changes: u32,
+    badge: Option<Badge>,
+}
+
+impl Info {
+    pub(super) fn new(kind: &Kind<'_>, project: &Path, from: Sources<'_>, lang: Language) -> Self {
+        let Kind::Tree(path, _) = kind else {
+            return Self::default();
+        };
+        let Some(git) = from.git.get(*path).and_then(GitEntry::status) else {
+            return Self::default();
+        };
+        let badge = git
+            .branch
+            .as_deref()
+            .zip(git.head_oid.as_deref())
+            .and_then(|(branch, oid)| badge(project, branch, oid, from, lang));
+        Self {
+            changes: git.staged + git.unstaged + git.untracked + git.conflicts,
+            badge,
+        }
+    }
+}
+
+fn badge(
+    project: &Path,
+    branch: &str,
+    oid: &str,
+    from: Sources<'_>,
+    lang: Language,
+) -> Option<Badge> {
+    let found = github::pr_of(from.prs.of(project), branch, oid);
+    // O CI do PR só vale para o commit que está na pasta.
+    let ci = match found {
+        Some(p) => (p.head_oid == oid).then(|| p.pr.checks.state()).flatten(),
+        None => from
+            .github
+            .get(project)
+            .and_then(|g| g.result.as_ref()?.as_ref().ok())
+            .and_then(|snapshot| snapshot.ci_state(branch, oid)),
     };
-    git.get(*path)
-        .and_then(GitEntry::status)
-        .map_or(0, |s| s.staged + s.unstaged + s.untracked + s.conflicts)
+    let ci_text = ci.map(|state| match state {
+        CiState::Success => lang.t("CI passou", "CI passed"),
+        CiState::Pending => lang.t("CI rodando", "CI running"),
+        CiState::Failure => lang.t("CI falhou", "CI failed"),
+    });
+    let color = match ci {
+        Some(CiState::Success) => style::GREEN,
+        Some(CiState::Pending) => style::AMBER,
+        Some(CiState::Failure) => style::RED,
+        None => style::TEXT_SECONDARY,
+    };
+    let Some(p) = found else {
+        return Some(Badge {
+            text: "CI".into(),
+            color,
+            tip: ci_text?.to_owned(),
+            pr: None,
+        });
+    };
+    let number = p.pr.number;
+    let (text, color) = match p.pr.state.as_str() {
+        "OPEN" => (format!("#{number}"), color),
+        _ if p.is_merged() => (
+            format!("#{number} {}", lang.t("mesclado", "merged")),
+            style::TEXT_SECONDARY,
+        ),
+        _ => (
+            format!("#{number} {}", lang.t("fechado", "closed")),
+            style::TEXT_MUTED,
+        ),
+    };
+    let mut tip = format!("PR #{number}: {}", p.pr.title);
+    if let Some(ci) = ci_text {
+        tip.push_str(&format!(" · {ci}"));
+    }
+    if let Some(at) = from.prs.updated_at(project) {
+        let since = crate::time_fmt::compact_since_for(lang, at, chrono::Utc::now());
+        tip.push('\n');
+        tip.push_str(&crate::i18n::sidebar::updated_ago(lang, &since));
+    }
+    Some(Badge {
+        text,
+        color,
+        tip,
+        pr: Some((number, p.pr.url.clone())),
+    })
 }
 
 /// Menu do grupo (botão direito e ⋯).
-fn menu(ui: &mut egui::Ui, project: &Path, path: &Path, lang: Language, actions: &mut Vec<Action>) {
+fn menu(
+    ui: &mut egui::Ui,
+    project: &Path,
+    path: &Path,
+    info: &Info,
+    lang: Language,
+    actions: &mut Vec<Action>,
+) {
+    if let Some((number, url)) = info.badge.as_ref().and_then(|b| b.pr.as_ref()) {
+        let label = match lang {
+            Language::PtBr => format!("Abrir PR #{number} no GitHub"),
+            Language::En => format!("Open PR #{number} on GitHub"),
+        };
+        if ui.button(label).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url.clone()));
+            ui.close();
+        }
+    }
     let items = [
         (
             lang.t("Abrir pasta", "Open folder"),
@@ -76,13 +194,14 @@ pub(super) fn buttons(
     header: &egui::Response,
     kind: &Kind<'_>,
     project: &Path,
+    info: &Info,
     lang: Language,
     actions: &mut Vec<Action>,
 ) {
     let Kind::Tree(path, _) = kind else {
         return;
     };
-    header.context_menu(|ui| menu(ui, project, path, lang, actions));
+    header.context_menu(|ui| menu(ui, project, path, info, lang, actions));
     if !shows_buttons(ui, header.rect, header.id) {
         return;
     }
@@ -131,7 +250,7 @@ pub(super) fn buttons(
     }
     egui::Popup::menu(&more)
         .id(header.id.with("menu"))
-        .show(|ui| menu(ui, project, path, lang, actions));
+        .show(|ui| menu(ui, project, path, info, lang, actions));
 }
 
 /// Os botões aparecem com o ponteiro na linha e ficam enquanto o menu está aberto.
@@ -165,7 +284,7 @@ pub(super) fn header(
     project: &Path,
     count: usize,
     open: Option<bool>,
-    changes: u32,
+    info: &Info,
     lang: Language,
 ) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::hover());
@@ -198,14 +317,19 @@ pub(super) fn header(
     let is_tree = matches!(kind, Kind::Tree(..));
     if is_tree && open.is_some() && shows_buttons(ui, rect, id) {
         right -= 54.0;
-    } else if changes > 0 {
-        let text = format!("{changes} {}", lang.t("alt.", "chg."));
-        let font = FontId::proportional(11.0);
-        let center = pos2(right, rect.center().y);
-        let drawn = ui
-            .painter()
-            .text(center, Align2::RIGHT_CENTER, text, font, style::AMBER);
-        right = drawn.left() - 8.0;
+    } else {
+        let changes = (info.changes > 0).then(|| {
+            let text = format!("{} {}", info.changes, lang.t("alt.", "chg."));
+            (text, style::AMBER)
+        });
+        let badge = info.badge.as_ref().map(|b| (b.text.clone(), b.color));
+        for (text, color) in badge.into_iter().chain(changes) {
+            let font = FontId::proportional(11.0);
+            let anchor = pos2(right, rect.center().y);
+            let painter = ui.painter();
+            let drawn = painter.text(anchor, Align2::RIGHT_CENTER, text, font, color);
+            right = drawn.left() - 8.0;
+        }
     }
     // A contagem só importa quando as conversas não estão à vista.
     if open == Some(false) || (open.is_none() && *kind == Kind::Removed) {
@@ -230,7 +354,7 @@ pub(super) fn header(
         text,
         style::TEXT_MUTED,
     );
-    let hover = match kind {
+    let mut hover = match kind {
         Kind::Main => project.display().to_string(),
         Kind::Tree(path, _) => format!("{}\n{}", title(kind, lang), path.display()),
         Kind::Removed => lang
@@ -240,5 +364,9 @@ pub(super) fn header(
             )
             .to_owned(),
     };
+    if let Some(badge) = &info.badge {
+        hover.push('\n');
+        hover.push_str(&badge.tip);
+    }
     resp.on_hover_text(hover)
 }
