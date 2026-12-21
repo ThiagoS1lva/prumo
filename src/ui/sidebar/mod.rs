@@ -14,6 +14,7 @@ use crate::ui::widgets;
 mod compact;
 mod entry;
 mod orchestration_group;
+mod section;
 mod threads;
 use entry::{Entry, project_menu, thread_entry};
 
@@ -306,6 +307,8 @@ impl PrumoApp {
             existing_roots: &existing_roots,
             by_key: &by_key,
             live_runs: &live_runs,
+            places: &self.worktrees.places,
+            show_more: &self.show_more,
             searching,
             now,
             lang,
@@ -539,9 +542,9 @@ impl PrumoApp {
                 ui,
                 view,
                 listing,
-                self.show_more.contains(&view.path),
                 self.show_archived.contains(&view.path),
                 &rows,
+                &mut self.worktrees.toggled,
                 &mut self.orch.expanded_groups,
                 &mut self.actions,
                 &mut self.orch.pending,

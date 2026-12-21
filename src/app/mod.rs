@@ -37,15 +37,18 @@ pub mod panes;
 mod quote_menu_tests;
 #[cfg(test)]
 mod real_agents_tests;
+mod regroup;
 #[cfg(test)]
 mod settings_search_tests;
+#[cfg(test)]
+mod sidebar_groups_tests;
 #[cfg(test)]
 mod sidebar_mode_tests;
 #[cfg(test)]
 mod tests;
 mod ui_shell;
 mod updates;
-mod worktrees;
+pub(crate) mod worktrees;
 pub(crate) use git_sync::GitRemoteEntry;
 
 use std::collections::{HashMap, HashSet};
@@ -356,7 +359,7 @@ pub struct PrumoApp {
     pub agy_account_usage: HashMap<String, UsageState>,
     /// Estado do Git local por pasta de projeto (`config.projects[].path`).
     pub git: HashMap<PathBuf, GitEntry>,
-    worktrees: worktrees::State,
+    pub(crate) worktrees: worktrees::State,
     pub(crate) git_push: HashMap<PathBuf, GitPushEntry>,
     pub(crate) git_remote: HashMap<PathBuf, GitRemoteEntry>,
     git_panel_branch: Option<git_sync::PanelBranch>,
@@ -623,52 +626,6 @@ impl PrumoApp {
         self.threads
             .iter()
             .find(|t| t.provider == *provider && &t.id == id)
-    }
-
-    pub(super) fn regroup(&mut self) {
-        self.workers.set_git_projects(
-            self.config
-                .projects
-                .iter()
-                .map(|p| p.path.clone())
-                .chain(self.worktree_paths().cloned())
-                .collect(),
-        );
-        let deleted: HashSet<&str> = self.config.deleted.iter().map(String::as_str).collect();
-        let active: Vec<Thread> = self
-            .threads
-            .iter()
-            .filter(|t| !deleted.contains(t.key().as_str()))
-            .cloned()
-            .collect();
-        self.discover_conversation_bindings(&active);
-        self.views = projects::group_with(
-            &self.config.projects,
-            &active,
-            self.config.manual_project_order,
-            |thread| {
-                self.config
-                    .worktree_bindings
-                    .get(&thread.key())
-                    .map(|binding| binding.project.as_path())
-                    .or_else(|| self.worktree_owner(&thread.cwd).map(PathBuf::as_path))
-            },
-        );
-        let ignored: Vec<PathBuf> = self
-            .ignored_dirs
-            .iter()
-            .chain(&self.config.ignored_suggestions)
-            .cloned()
-            .collect();
-        let ungrouped: Vec<_> = active
-            .into_iter()
-            .filter(|thread| {
-                !self.config.worktree_bindings.contains_key(&thread.key())
-                    && self.worktree_owner(&thread.cwd).is_none()
-            })
-            .collect();
-        self.suggestions =
-            projects::suggestions(&self.config.projects, &ungrouped, &ignored, |p| p.is_dir());
     }
 
     /// Forma atual da sidebar: escondida, compacta ou aberta (derivada do `Config`).

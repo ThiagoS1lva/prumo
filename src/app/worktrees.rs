@@ -1,6 +1,7 @@
 //! Catálogo assíncrono e vínculo entre o projeto e a pasta de cada conversa.
 
 mod dialog;
+pub(crate) mod groups;
 #[cfg(test)]
 mod tests;
 
@@ -48,7 +49,7 @@ struct Reply {
     created: Option<PathBuf>,
 }
 
-pub(super) struct State {
+pub(crate) struct State {
     tx: Sender<Request>,
     rx: Receiver<Reply>,
     inventories: HashMap<PathBuf, Result<Inventory, SourceError>>,
@@ -58,6 +59,10 @@ pub(super) struct State {
     requested_at: Option<Instant>,
     modal: Option<dialog::Dialog>,
     removing: Option<PathBuf>,
+    /// Grupo de cada conversa na sidebar, pela chave da conversa (sem entrada = pasta principal).
+    pub(crate) places: HashMap<String, groups::Place>,
+    /// Grupos abertos ou fechados à mão, contra o padrão (`groups::Kind::key`).
+    pub(crate) toggled: HashSet<PathBuf>,
     last_changes_target: Option<(String, Option<PathBuf>, bool)>,
 }
 
@@ -119,6 +124,8 @@ impl State {
             requested_at: None,
             modal: None,
             removing: None,
+            places: Default::default(),
+            toggled: Default::default(),
             last_changes_target: None,
         }
     }

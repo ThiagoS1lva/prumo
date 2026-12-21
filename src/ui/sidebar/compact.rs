@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Align2, CornerRadius, FontId, Sense, pos2, vec2};
 
+use crate::app::worktrees::groups::{self, Kind};
 use crate::app::{Action, PrumoApp};
 use crate::i18n;
 use crate::model::Provider;
@@ -13,11 +14,13 @@ use crate::ui::sidebar_quota;
 use crate::ui::style;
 use crate::ui::widgets::{self, RowStatus};
 
-use super::{Entry, THREADS_PER_PROJECT, project_menu, thread_entry};
+use super::{Entry, THREADS_PER_PROJECT, project_menu, section, thread_entry};
 
 /// Lado do bloco de projeto e do monograma dentro dele.
 const BLOCK: f32 = 36.0;
 const MONOGRAM: f32 = 24.0;
+/// Conversas por grupo no popover quando o projeto tem worktrees.
+const THREADS_PER_GROUP: usize = 4;
 
 /// Prioridade do estado: `Approval` > `Question` > `Running` > `Unseen` > `None`.
 fn rank(status: RowStatus) -> u8 {
@@ -257,7 +260,7 @@ impl PrumoApp {
                                 &existing_roots,
                             )
                         })
-                        .take(THREADS_PER_PROJECT)
+                        .copied()
                         .collect();
                     if threads.is_empty() {
                         ui.label(
@@ -268,21 +271,49 @@ impl PrumoApp {
                             .small(),
                         );
                     }
-                    for thread in threads {
-                        thread_entry(
-                            ui,
-                            thread,
-                            Entry::Normal,
-                            &selected,
-                            &self.multi_selected,
-                            None,
-                            &[],
-                            &statuses,
-                            now,
-                            lang,
-                            &mut self.actions,
-                        );
-                    }
+                    let sections = groups::sections(threads, &self.worktrees.places);
+                    let titled = sections.iter().any(|s| s.kind != Kind::Main);
+                    let limit = if titled {
+                        THREADS_PER_GROUP
+                    } else {
+                        THREADS_PER_PROJECT
+                    };
+                    egui::ScrollArea::vertical()
+                        .max_height(420.0)
+                        .show(ui, |ui| {
+                            for section in &sections {
+                                if titled {
+                                    let count = section.threads.len();
+                                    section::header(
+                                        ui,
+                                        &section.kind,
+                                        &view.path,
+                                        count,
+                                        None,
+                                        lang,
+                                    );
+                                    // Clicar fecha o popover: as removidas só abrem na sidebar aberta.
+                                    if section.kind == Kind::Removed {
+                                        continue;
+                                    }
+                                }
+                                for thread in section.threads.iter().take(limit) {
+                                    thread_entry(
+                                        ui,
+                                        thread,
+                                        Entry::Normal,
+                                        &selected,
+                                        &self.multi_selected,
+                                        None,
+                                        &[],
+                                        &statuses,
+                                        now,
+                                        lang,
+                                        &mut self.actions,
+                                    );
+                                }
+                            }
+                        });
                 });
 
             resp.context_menu(|ui| {
