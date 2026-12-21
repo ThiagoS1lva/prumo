@@ -92,7 +92,7 @@ pub fn show(ctx: &egui::Context, login: &Login) -> Action {
             if let Some(error) = login.failure() {
                 ui.colored_label(style::RED, &error.message);
             } else if login.checking() {
-                ui.label(tr::checking(lang));
+                ui.label(login.checking_text());
             }
             ui.horizontal_wrapped(|ui| {
                 if login.running() {

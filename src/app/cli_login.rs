@@ -19,8 +19,9 @@ type Prepare = Box<dyn FnOnce() -> Result<(Command, Check), SourceError> + Send>
 type Finish = Box<dyn FnOnce(Outcome) + Send>;
 
 struct Request {
-    name: String,
-    logout: bool,
+    title: String,
+    /// Texto da conferência final ("Conferindo a conta..." nos logins).
+    checking: &'static str,
     warn: bool,
     lang: Language,
     prepare: Option<Prepare>,
@@ -39,18 +40,43 @@ pub fn request(
     prepare: impl FnOnce() -> Result<(Command, Check), SourceError> + Send + 'static,
     finish: impl FnOnce(Outcome) + Send + 'static,
 ) {
-    let Some(tx) = ctx.data(|d| d.get_temp::<Sender<Request>>(id())) else {
-        finish(Err(SourceError::new(tr::unavailable(lang))));
-        return;
-    };
-    let _ = tx.send(Request {
-        name,
-        logout,
+    let request = Request {
+        title: tr::title(lang, &name, logout),
+        checking: tr::checking(lang),
         warn,
         lang,
         prepare: Some(Box::new(prepare)),
         finish: Box::new(finish),
-    });
+    };
+    send(ctx, request);
+}
+
+/// Como `request`, para atualizar o CLI (`claude update`, `agy update`...): mesmo modal, com
+/// título e conferência próprios.
+pub fn request_update(
+    ctx: &egui::Context,
+    name: &str,
+    lang: Language,
+    prepare: impl FnOnce() -> Result<(Command, Check), SourceError> + Send + 'static,
+    finish: impl FnOnce(Outcome) + Send + 'static,
+) {
+    let request = Request {
+        title: tr::update_title(lang, name),
+        checking: tr::checking_version(lang),
+        warn: false,
+        lang,
+        prepare: Some(Box::new(prepare)),
+        finish: Box::new(finish),
+    };
+    send(ctx, request);
+}
+
+fn send(ctx: &egui::Context, request: Request) {
+    let Some(tx) = ctx.data(|d| d.get_temp::<Sender<Request>>(id())) else {
+        (request.finish)(Err(SourceError::new(tr::unavailable(request.lang))));
+        return;
+    };
+    let _ = tx.send(request);
     ctx.request_repaint();
 }
 
@@ -149,7 +175,10 @@ impl Login {
         self.request.lang
     }
     pub fn title(&self) -> String {
-        tr::title(self.lang(), &self.request.name, self.request.logout)
+        self.request.title.clone()
+    }
+    pub fn checking_text(&self) -> &'static str {
+        self.request.checking
     }
     pub fn warning(&self) -> bool {
         self.request.warn

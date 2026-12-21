@@ -8,6 +8,18 @@ pub fn title(lang: Language, name: &str, logout: bool) -> String {
     };
     format!("{prefix} {name}")
 }
+pub fn update_title(lang: Language, name: &str) -> String {
+    match lang {
+        Language::PtBr => format!("Atualizar o CLI do {name}"),
+        Language::En => format!("Update the {name} CLI"),
+    }
+}
+pub fn checking_version(l: Language) -> &'static str {
+    l.t(
+        "Conferindo a versão instalada…",
+        "Checking the installed version…",
+    )
+}
 pub fn failed(lang: Language, code: u32) -> String {
     match lang {
         Language::PtBr => format!("O comando falhou (código {code})."),

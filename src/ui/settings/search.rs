@@ -64,6 +64,8 @@ const ENTRIES: &[(SettingsPage, Label)] = &[
     }),
     (SettingsPage::Claude, i18n::settings::available_models),
     (SettingsPage::Antigravity, i18n::settings::available_models),
+    (SettingsPage::Claude, i18n::settings::cli_update),
+    (SettingsPage::Antigravity, i18n::settings::cli_update),
     (SettingsPage::Antigravity, |l| {
         l.t("Modelo padrão", "Default model")
     }),
@@ -76,6 +78,8 @@ const ENTRIES: &[(SettingsPage, Label)] = &[
     (SettingsPage::Opencode, i18n::settings::opencode_path),
     (SettingsPage::Opencode, i18n::settings::available_models),
     (SettingsPage::Codex, i18n::settings::available_models),
+    (SettingsPage::Opencode, i18n::settings::cli_update),
+    (SettingsPage::Codex, i18n::settings::cli_update),
     (SettingsPage::Codex, i18n::settings::account_group),
     (SettingsPage::Codex, |l| {
         l.t("Caminho do codex", "Codex path")

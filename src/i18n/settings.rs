@@ -186,6 +186,18 @@ pub const fn opencode_signed_out(lang: Language) -> &'static str {
     )
 }
 
+pub const fn cli_update(lang: Language) -> &'static str {
+    lang.t("Atualizar CLI", "Update CLI")
+}
+
+/// Descrição da linha "Atualizar CLI" antes de uma atualização (`command`: o que vai rodar).
+pub fn cli_update_desc(lang: Language, command: &str) -> String {
+    match lang {
+        Language::PtBr => format!("Roda {command} num terminal e confere a versão no fim."),
+        Language::En => format!("Runs {command} in a terminal and checks the version afterwards."),
+    }
+}
+
 pub const fn available_models(lang: Language) -> &'static str {
     lang.t("Modelos disponíveis", "Available models")
 }

@@ -4,6 +4,7 @@
 mod about_page;
 mod agy_page;
 mod archived;
+mod cli_update;
 mod models_row;
 mod opencode;
 mod pages;
@@ -419,6 +420,15 @@ impl PrumoApp {
             SettingsPage::Sobre => self.page_about(ui),
             // A página de MCP tem rolagem própria (veja `settings`).
             SettingsPage::Mcp | SettingsPage::Skills => {}
+        }
+        let provider = Provider::ALL
+            .into_iter()
+            .find(|p| SettingsPage::for_provider(*p) == page);
+        // Sem o executável do OpenCode a página dele só mostra onde apontá-lo.
+        if let Some(p) = provider
+            && (p != Provider::Opencode || self.opencode_executable.is_some())
+        {
+            self.cli_update_group(ui, p);
         }
     }
 }
