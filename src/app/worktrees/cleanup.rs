@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use eframe::egui::{self, RichText};
 
@@ -46,12 +47,29 @@ fn merged_pr<'a>(tree: &Worktree, oid: &str, prs: &'a [BranchPr]) -> Option<&'a 
     if tree.main || tree.missing {
         return None;
     }
-    let internal = crate::config::data_dir().map(|dir| norm(&dir.join("orchestration")));
-    if internal.is_some_and(|dir| is_within(&norm(&tree.path), &dir)) {
-        return None;
-    }
     github::pr_of(prs, tree.branch.as_deref()?, oid)
         .filter(|pr| pr.is_merged() && pr.head_oid == oid)
+        .filter(|_| !is_internal(&tree.path))
+}
+
+/// A pasta fica nos dados da orquestração? O Git devolve o caminho longo e real, e o do sistema
+/// pode vir curto (`RUNNER~1`) ou por uma junção: compara também com o caminho resolvido.
+fn is_internal(path: &Path) -> bool {
+    static RESOLVED: OnceLock<String> = OnceLock::new();
+    let Some(dir) = crate::config::data_dir().map(|dir| dir.join("orchestration")) else {
+        return false;
+    };
+    let path = norm(path);
+    if is_within(&path, &norm(&dir)) {
+        return true;
+    }
+    // Só guarda quando resolve: sem a pasta criada ainda, tenta de novo na próxima vez.
+    let resolved = RESOLVED.get().cloned().or_else(|| {
+        let real = norm(&dir.canonicalize().ok()?);
+        let real = real.strip_prefix(r"\\?\").unwrap_or(&real).to_owned();
+        Some(RESOLVED.get_or_init(|| real).clone())
+    });
+    resolved.is_some_and(|dir| is_within(&path, &dir))
 }
 
 fn candidates(list: &Inventory, prs: &[BranchPr]) -> Vec<Candidate> {
