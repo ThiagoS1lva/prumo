@@ -134,7 +134,7 @@ O resumo do CI e o ponto na barra superior acompanham a branch e o SHA atual. Ex
 
 - Fazer commit, reconciliar branches divergentes por merge ou rebase, stage ou descartar alterações pela UI. Push e Pull de branches existentes aceitam apenas fast-forward.
 - Webhooks, GitHub App, OAuth próprio ou qualquer token guardado pelo Prumo.
-- PR e CI por worktree.
+- Painel do GitHub completo por worktree. O indicador de PR e CI de cada worktree na sidebar entrou no plano em 21/12/2026: [`sidebar-worktrees.md`](sidebar-worktrees.md).
 
 ## Perguntas abertas (para o grill)
 
