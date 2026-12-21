@@ -2,7 +2,7 @@
 
 Plano de 21/12/2026. Com vários agentes em paralelo, a sidebar mistura as conversas de todas as worktrees numa lista só por projeto, e só abrindo cada conversa dá para saber em qual cópia do código ela mexe. O plano separa as conversas por worktree, mostra o estado de cada uma (alterações, PR, CI, dois agentes na mesma pasta) e ajuda a limpar as que já foram mescladas. Continua o [gerenciamento de worktrees por conversa](worktrees.md).
 
-**Andamento:** etapas 1 a 7 feitas em 21/12/2026, ainda sem release. A conferência que falta está na etapa 8.
+**Andamento:** etapas 1 a 7 feitas em 21/12/2026 e lançadas na v0.35.0. A conferência que falta está na etapa 8.
 
 ## Contrato
 
