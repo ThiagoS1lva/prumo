@@ -2,7 +2,7 @@
 
 Plano de 21/12/2026. Com vários agentes em paralelo, a sidebar mistura as conversas de todas as worktrees numa lista só por projeto, e só abrindo cada conversa dá para saber em qual cópia do código ela mexe. O plano separa as conversas por worktree, mostra o estado de cada uma (alterações, PR, CI, dois agentes na mesma pasta) e ajuda a limpar as que já foram mescladas. Continua o [gerenciamento de worktrees por conversa](worktrees.md).
 
-**Andamento:** etapas 1 a 3 feitas em 21/12/2026. A próxima é a 4, depois de o usuário ver os grupos na sidebar.
+**Andamento:** etapas 1 a 7 feitas em 21/12/2026, ainda sem release. A conferência que falta está na etapa 8.
 
 ## Contrato
 
@@ -37,7 +37,7 @@ Plano de 21/12/2026. Com vários agentes em paralelo, a sidebar mistura as conve
 1. **Arquivos ignorados na limpeza (aprovado em 21/12/2026).** Continuar recusando alterações, arquivos novos e submódulos, e aceitar ignorados só com o PR mesclado, depois de listar os nomes de primeiro nível (`target/`, `.env`) numa confirmação por worktree, desmarcada por padrão. Isso muda o contrato de `worktrees.md` só para a limpeza após o merge; a remoção avulsa continua recusando ignorados.
 2. **PR e CI por worktree entram no escopo.** `github.md` dizia que não e o `PLANO.md` os listava no "Depois"; vale o segundo. O painel do GitHub continua sendo o do projeto; a worktree ganha só o indicador na sidebar.
 3. **"Mesclado" é `state = MERGED` com `headRefOid` igual ao commit da worktree.** Comparar commits com a `main` falha em squash merge. Se houve commit depois do merge, não é elegível. PR de fork (`isCrossRepository`) não é associado pelo nome da branch.
-4. **Dois agentes na mesma pasta** conta conversas abertas no Prumo e respondendo agora, inclusive na pasta principal. Subagentes da orquestração ficam de fora. Agente rodando fora do Prumo não é detectado.
+4. **Dois agentes na mesma pasta** conta conversas abertas no Prumo e respondendo agora, inclusive na pasta principal, mas só em projeto que já mostra os grupos: os outros ficam como eram. Subagentes da orquestração ficam de fora. Agente rodando fora do Prumo não é detectado.
 5. **O limite de 10 conversas vale por grupo**, para uma worktree movimentada não esconder as outras.
 
 ## Desenho
@@ -95,7 +95,7 @@ Função pura em `app/worktrees/groups.rs` que recebe conversas, inventário e v
 
 Consulta única por projeto, no worker do `gh`, só para o projeto ativo e se houver worktree com branch. Segue o intervalo configurado, sem entrar no ritmo de 30 s do CI em andamento. Sem PR, o CI vem das execuções já lidas (`GithubSnapshot::ci_state`). Falha dessa consulta não derruba o painel do GitHub.
 
-**Verificação:** fixture anonimizada do `gh pr list`; testes de duas worktrees com PRs diferentes, fork com o mesmo nome de branch, commit novo depois do merge e integração desligada. Contar as chamadas em 10 min com o app aberto e manter a meta de menos de 200 por hora com 2 min de intervalo e sem CI rodando.
+**Verificação:** fixture anonimizada do `gh pr list`; testes de duas worktrees com PRs diferentes, fork com o mesmo nome de branch, commit novo depois do merge e integração desligada. Teste de que há no máximo uma consulta por intervalo e nunca duas ao mesmo tempo: com 2 min, são até 30 por hora a mais. Somadas às 3 do painel a cada 2 min (90 por hora), ficam abaixo da meta de 200 quando não há CI rodando.
 
 ### 7. `feat(worktrees): limpa as worktrees mescladas`
 
@@ -105,7 +105,7 @@ Desenhar antes a confirmação na maquete. Lista de elegíveis e bloqueadas, com
 
 ### 8. `docs: registra a central de worktrees e o que falta conferir`
 
-Atualiza `README.md`, `PLANO.md`, `worktrees.md` e `github.md`, depois da conferência visual no app isolado (`PRUMO_DEV_DIR`) com um repositório descartável, em PT-BR e EN. Sai como v0.35.0; a tag só com pedido do usuário.
+Atualiza `README.md`, `PLANO.md`, `worktrees.md` e `github.md`. Falta conferir com dados reais: um PR aberto com CI, a limpeza de uma worktree de um PR mesclado de verdade e uma sessão real do Claude que muda de worktree. A conferência visual no app isolado (`PRUMO_DEV_DIR`) com um repositório descartável, em PT-BR e EN, cobriu os grupos, PR, CI e contagem; o menu e a tela de limpeza só passaram por teste de interface. Sai como v0.35.0; a tag só com pedido do usuário.
 
 ## Riscos
 

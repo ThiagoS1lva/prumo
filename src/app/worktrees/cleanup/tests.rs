@@ -216,3 +216,130 @@ fn lista_longa_de_ignorados_e_resumida() {
     let text = ignored_text(&names, Language::PtBr);
     assert!(text.ends_with("a7 e mais 2"), "{text}");
 }
+
+/// Desenha a página e devolve os textos com a posição, mais a escolha feita no quadro.
+fn quadro(
+    ctx: &egui::Context,
+    page: &Page,
+    events: Vec<egui::Event>,
+    lang: Language,
+) -> (Vec<(String, egui::Pos2)>, Option<Choice>) {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(520.0, 700.0),
+        )),
+        events,
+        ..Default::default()
+    };
+    let mut choice = None;
+    let mut out = ctx.run_ui(input, |ui| {
+        choice = draw(ui, page, 380.0, false, &livre, lang);
+    });
+    out.textures_delta.clear();
+    fn coletar(shape: &egui::Shape, textos: &mut Vec<(String, egui::Pos2)>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                textos.push((t.galley.text().to_owned(), t.pos + t.galley.size() / 2.0));
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| coletar(s, textos)),
+            _ => {}
+        }
+    }
+    let mut textos = Vec::new();
+    for clipped in &out.shapes {
+        coletar(&clipped.shape, &mut textos);
+    }
+    (textos, choice)
+}
+
+fn clicar(ctx: &egui::Context, page: &Page, texto: &str) -> Option<Choice> {
+    let (textos, _) = quadro(ctx, page, vec![], Language::PtBr);
+    let pos = textos.iter().find(|(t, _)| t == texto).expect(texto).1;
+    quadro(
+        ctx,
+        page,
+        vec![egui::Event::PointerMoved(pos)],
+        Language::PtBr,
+    );
+    let mut choice = None;
+    for pressed in [true, false] {
+        let event = egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        choice = quadro(ctx, page, vec![event], Language::PtBr).1.or(choice);
+    }
+    choice
+}
+
+#[test]
+fn tela_lista_o_que_sera_apagado_e_so_remove_o_marcado() {
+    let cena = cena(&["ignorados", "limpa"]);
+    std::fs::write(cena.pasta("ignorados").join("ignorado.txt"), "x").unwrap();
+    let mut page = cena.pagina(&["ignorados", "limpa"].map(|n| cena.pr(n, "MERGED")));
+    let ctx = egui::Context::default();
+    let tem = |page: &Page, lang, texto: &str| {
+        let (textos, _) = quadro(&ctx, page, vec![], lang);
+        textos.iter().any(|(t, _)| t == texto)
+    };
+    assert!(tem(&page, Language::PtBr, "ignorado.txt"));
+    assert!(tem(&page, Language::PtBr, "Remover 1 worktree"));
+    assert!(tem(&page, Language::En, "Remove 1 worktree"));
+
+    let escolha = clicar(&ctx, &page, "tarefa/ignorados  #1");
+    let Some(Choice::Toggle(path)) = escolha else {
+        panic!("a caixa não respondeu ao clique");
+    };
+    page.toggle(&path);
+    assert!(tem(&page, Language::PtBr, "Remover 2 worktrees"));
+    assert!(matches!(
+        clicar(&ctx, &page, "Remover 2 worktrees"),
+        Some(Choice::Clean)
+    ));
+
+    let results = run(&cena.projeto, &page.selected(&livre));
+    page.apply(Outcome::Cleaned(results));
+    assert!(tem(&page, Language::PtBr, "Removida."));
+    assert!(page.selected(&livre).is_empty());
+}
+
+#[test]
+fn menu_conta_so_as_mescladas_fora_da_orquestracao() {
+    let cena = cena(&["pronta", "aberta"]);
+    let interna = crate::config::data_dir()
+        .unwrap()
+        .join("orchestration")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(interna.parent().unwrap()).unwrap();
+    worktrees::create(&cena.projeto, "tarefa/interna", "HEAD", &interna).unwrap();
+    let mut prs = vec![cena.pr("pronta", "MERGED"), cena.pr("aberta", "OPEN")];
+    let mut da_interna = cena.pr("pronta", "MERGED");
+    da_interna.pr.head_ref = "tarefa/interna".into();
+    da_interna.head_oid = worktrees::head(&interna).unwrap();
+    prs.push(da_interna);
+
+    let list = worktrees::inventory(&cena.projeto).unwrap();
+    let git: HashMap<_, _> = list
+        .trees
+        .iter()
+        .map(|tree| {
+            let status = crate::sources::git::GitStatus {
+                head_oid: worktrees::head(&tree.path).ok(),
+                ..Default::default()
+            };
+            let result = Ok(Some(status));
+            let at = chrono::Utc::now();
+            (tree.path.clone(), GitEntry { result, at })
+        })
+        .collect();
+    let mut state = State::new(egui::Context::default());
+    state.set_inventory(cena.projeto.clone(), list);
+    assert_eq!(state.merged_count(&cena.projeto, &git), 0, "sem PRs lidos");
+    state.prs.set(cena.projeto.clone(), prs);
+    let total = state.merged_count(&cena.projeto, &git);
+    std::fs::remove_dir_all(&interna).unwrap();
+    assert_eq!(total, 1);
+}
