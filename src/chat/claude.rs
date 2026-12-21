@@ -571,13 +571,7 @@ impl ChatBackend for ClaudeBackend {
     }
 
     fn available_models(&self) -> Vec<SelectOption> {
-        MODELS
-            .iter()
-            .map(|(value, label)| SelectOption {
-                value: value.map(str::to_string),
-                label: (*label).to_string(),
-            })
-            .collect()
+        super::claude_model_options(MODELS[0].1)
     }
 
     fn available_efforts(&self) -> Vec<SelectOption> {

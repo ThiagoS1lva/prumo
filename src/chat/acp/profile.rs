@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use super::{DEFAULT_AGY_EFFORTS, DEFAULT_AGY_MODELS};
+use super::DEFAULT_AGY_EFFORTS;
 use crate::chat::acp_protocol;
 use crate::model::Provider;
 use crate::sources::{agy_accounts, agy_sessions, probe};
@@ -38,10 +38,10 @@ impl Profile {
         }
     }
 
-    pub(super) fn models(&self) -> &'static [(&'static str, &'static str)] {
+    pub(super) fn models(&self) -> Vec<(String, String)> {
         match self {
-            Self::Antigravity { .. } => &DEFAULT_AGY_MODELS,
-            Self::Opencode { .. } => &[],
+            Self::Antigravity { .. } => super::agy_models(),
+            Self::Opencode { .. } => Vec::new(),
         }
     }
 

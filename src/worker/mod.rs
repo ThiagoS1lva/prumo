@@ -20,7 +20,9 @@ use crate::sources::commands::{self, SlashCommand};
 use crate::sources::git::{GitChanges, GitStatus};
 use crate::sources::git::{PushRequest, RemoteReview};
 use crate::sources::github::{GithubError, GithubSnapshot};
-use crate::sources::{SourceError, agy_sessions, agy_tokens, claude_sessions, codex_tokens};
+use crate::sources::{
+    SourceError, agy_sessions, agy_tokens, claude_sessions, cli_models, codex_tokens,
+};
 use crate::ui::mcp_sync_card::SyncView;
 use codex::{
     CodexService, CodexServiceHandle, codex_home, list_codex_threads, spawn_codex_catalog,
@@ -498,20 +500,26 @@ fn spawn_sessions(
 }
 
 /// Probe único na inicialização: pergunta ao `claude -p` (0 tokens, sem persistir sessão)
-/// a lista exata de comandos `/` e skills instalados.
+/// a lista exata de comandos `/`, skills instalados e modelos, e ao `agy models` os modelos dele.
 fn spawn_command_probe(ctx: egui::Context, tx: Sender<Update>, probe_dir: PathBuf) {
     let _ = std::thread::Builder::new()
         .name("comandos".into())
         .spawn(move || {
             let _ = std::fs::create_dir_all(&probe_dir);
-            if let Ok(cmds) = commands::probe_claude_commands(&probe_dir)
-                && !cmds.is_empty()
-            {
-                let _ = tx.send(Update::Commands {
-                    provider: Provider::Claude,
-                    cwd: None,
-                    commands: cmds,
-                });
+            if let Ok(Some(response)) = commands::probe_claude_init(&probe_dir) {
+                cli_models::set(Provider::Claude, cli_models::parse_claude(&response));
+                let cmds = commands::parse_claude_commands(&response);
+                if !cmds.is_empty() {
+                    let _ = tx.send(Update::Commands {
+                        provider: Provider::Claude,
+                        cwd: None,
+                        commands: cmds,
+                    });
+                }
+                ctx.request_repaint();
+            }
+            if let Ok(models) = cli_models::fetch_agy(&probe_dir) {
+                cli_models::set(Provider::Antigravity, models);
                 ctx.request_repaint();
             }
         });

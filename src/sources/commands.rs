@@ -463,8 +463,9 @@ pub fn merge_project_skills(
 }
 
 /// Probe leve do Claude Code: envia apenas `initialize` com `--no-session-persistence` (0 tokens)
-/// e lê a lista exata de comandos e skills que o harness expõe.
-pub fn probe_claude_commands(cwd: &Path) -> anyhow::Result<Vec<SlashCommand>> {
+/// e devolve a resposta, com a lista exata de comandos e skills que o harness expõe
+/// (`parse_claude_commands`) e os modelos (`cli_models::parse_claude`).
+pub fn probe_claude_init(cwd: &Path) -> anyhow::Result<Option<Value>> {
     let mut cmd = Command::new(crate::sources::probe::resolve_binary("claude"));
     cmd.args([
         "-p",
@@ -496,7 +497,7 @@ pub fn probe_claude_commands(cwd: &Path) -> anyhow::Result<Vec<SlashCommand>> {
         let _ = writeln!(stdin, "{req}");
         let _ = stdin.flush();
         // Mantemos o stdin fechado logo após ler a resposta.
-        let mut commands = Vec::new();
+        let mut response = None;
         if let Some(stdout) = child.stdout.take() {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 let Ok(v) = serde_json::from_str::<Value>(&line) else {
@@ -506,9 +507,7 @@ pub fn probe_claude_commands(cwd: &Path) -> anyhow::Result<Vec<SlashCommand>> {
                     && v.pointer("/response/request_id").and_then(Value::as_str)
                         == Some("prumo-cmd-probe")
                 {
-                    if let Some(resp) = v.pointer("/response/response") {
-                        commands = parse_claude_commands(resp);
-                    }
+                    response = v.pointer("/response/response").cloned();
                     break;
                 }
             }
@@ -516,11 +515,11 @@ pub fn probe_claude_commands(cwd: &Path) -> anyhow::Result<Vec<SlashCommand>> {
         drop(stdin);
         let _ = child.kill();
         let _ = child.wait();
-        return Ok(commands);
+        return Ok(response);
     }
     let _ = child.kill();
     let _ = child.wait();
-    Ok(Vec::new())
+    Ok(None)
 }
 
 fn home_dir() -> Option<PathBuf> {

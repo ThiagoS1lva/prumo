@@ -37,18 +37,30 @@ use crate::sources::claude_transcript::{Item, Tool};
 use process::AcpProcess;
 use tools::{find_option, format_tool_args, summarize_tool, tool_diff, tool_result};
 
-/// Modelos-base padrão conhecidos do `agy`, substituídos pela lista viva após `session/new` ou
-/// `session/load`.
+/// Modelos-base do `agy` usados só como reserva: valem os do `agy models` (`cli_models`) e, numa
+/// conversa aberta, a lista viva do `session/new` ou `session/load`.
 pub const DEFAULT_AGY_MODELS: [(&str, &str); 8] = [
-    ("gemini-4-neon", "Gemini 4 Neon"),
-    ("gemini-4-carbon", "Gemini 4 Carbon"),
-    ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+    ("gemini-4-neon", "Gemini Neon"),
+    ("gemini-4-carbon", "Gemini Carbon"),
+    ("gemini-helium", "Gemini Helium"),
+    ("gemini-4-hydrogen", "Gemini Hydrogen"),
     ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
     ("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
-    ("gemini-pro-orchestrator-argon", "Orchestrator (Argon)"),
     ("claude-opus-5-5", "Claude Opus 5.5"),
     ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
 ];
+
+/// Modelos do `agy` para o seletor: os do `agy models` ou, antes de chegarem, a reserva fixa.
+pub fn agy_models() -> Vec<(String, String)> {
+    let live = crate::sources::cli_models::get(crate::model::Provider::Antigravity);
+    if !live.is_empty() {
+        return live;
+    }
+    DEFAULT_AGY_MODELS
+        .iter()
+        .map(|(v, l)| ((*v).into(), (*l).into()))
+        .collect()
+}
 
 /// Níveis de raciocínio (`thought_level`) padrão do `agy`.
 pub const DEFAULT_AGY_EFFORTS: [(&str, &str); 4] = [
@@ -218,11 +230,7 @@ impl AcpBackend {
             history_images: None,
             pending_approvals: HashMap::new(),
             pending_elicitations: HashMap::new(),
-            models: profile
-                .models()
-                .iter()
-                .map(|(v, l)| ((*v).into(), (*l).into()))
-                .collect(),
+            models: profile.models(),
             efforts: profile
                 .efforts()
                 .iter()

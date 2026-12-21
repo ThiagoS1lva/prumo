@@ -71,6 +71,29 @@ pub fn mode_label(mode: &str) -> &str {
         .unwrap_or(mode)
 }
 
+/// Modelos do Claude para o seletor, com `default_label` no item sem `--model`: os que o `claude`
+/// anunciou no `initialize` (`cli_models`) ou, antes de chegarem, a lista fixa `MODELS`.
+pub fn claude_model_options(default_label: &str) -> Vec<backend::SelectOption> {
+    let live = crate::sources::cli_models::get(crate::model::Provider::Claude);
+    let rest: Vec<(String, String)> = if live.is_empty() {
+        MODELS
+            .iter()
+            .filter_map(|(v, l)| Some(((*v)?.to_string(), (*l).to_string())))
+            .collect()
+    } else {
+        live
+    };
+    std::iter::once(backend::SelectOption {
+        value: None,
+        label: default_label.to_string(),
+    })
+    .chain(rest.into_iter().map(|(v, l)| backend::SelectOption {
+        value: Some(v),
+        label: l,
+    }))
+    .collect()
+}
+
 pub fn model_label(model: Option<&str>) -> &str {
     MODELS
         .iter()

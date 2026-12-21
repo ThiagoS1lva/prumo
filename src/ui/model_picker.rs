@@ -12,9 +12,9 @@ mod nav;
 mod paint;
 mod sections;
 use crate::app::{Action, PrumoApp};
-use crate::chat::acp::{DEFAULT_AGY_EFFORTS, DEFAULT_AGY_MODELS};
+use crate::chat::EFFORTS;
+use crate::chat::acp::{DEFAULT_AGY_EFFORTS, agy_models};
 use crate::chat::session::SelectOption;
-use crate::chat::{EFFORTS, MODELS};
 use crate::i18n::{self, Language};
 use crate::model::Provider;
 use crate::sources::opencode_api::{Catalog, Model};
@@ -585,17 +585,7 @@ fn section_header(
 }
 
 pub(crate) fn claude_default_models(lang: Language) -> Vec<SelectOption> {
-    MODELS
-        .iter()
-        .map(|(v, l)| SelectOption {
-            value: v.map(str::to_string),
-            label: if v.is_none() {
-                i18n::common::claude_default_model(lang).to_string()
-            } else {
-                (*l).to_string()
-            },
-        })
-        .collect()
+    crate::chat::claude_model_options(i18n::common::claude_default_model(lang))
 }
 
 pub(crate) fn agy_default_models(lang: Language) -> Vec<SelectOption> {
@@ -603,9 +593,9 @@ pub(crate) fn agy_default_models(lang: Language) -> Vec<SelectOption> {
         value: None,
         label: i18n::common::agy_default_model(lang).into(),
     }];
-    out.extend(DEFAULT_AGY_MODELS.iter().map(|(v, l)| SelectOption {
-        value: Some((*v).to_string()),
-        label: (*l).to_string(),
+    out.extend(agy_models().into_iter().map(|(v, l)| SelectOption {
+        value: Some(v),
+        label: l,
     }));
     out
 }
@@ -642,14 +632,18 @@ fn default_model_label(lang: Language, provider: Provider, model: Option<&str>) 
     match provider {
         Provider::Claude => match model {
             None => i18n::common::claude_default_model(lang).to_string(),
-            some => crate::chat::model_label(some).to_string(),
+            some => crate::sources::cli_models::get(provider)
+                .into_iter()
+                .find(|(v, _)| some == Some(v.as_str()))
+                .map(|(_, l)| l)
+                .unwrap_or_else(|| crate::chat::model_label(some).to_string()),
         },
         Provider::Antigravity => model
             .and_then(|id| {
-                DEFAULT_AGY_MODELS
-                    .iter()
-                    .find(|(v, _)| *v == id)
-                    .map(|(_, l)| (*l).to_string())
+                agy_models()
+                    .into_iter()
+                    .find(|(v, _)| v == id)
+                    .map(|(_, l)| l)
             })
             .or_else(|| model.map(str::to_string))
             .unwrap_or_else(|| i18n::common::agy_default_model(lang).into()),
