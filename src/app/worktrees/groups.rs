@@ -7,7 +7,7 @@ use crate::app::PrumoApp;
 use crate::config::WorktreeBinding;
 use crate::model::Thread;
 use crate::projects::{is_within, norm};
-use crate::sources::git::worktrees::Inventory;
+use crate::sources::git::worktrees::{Inventory, Worktree};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Head {
@@ -24,9 +24,19 @@ pub(crate) enum Place {
     Removed,
 }
 
+/// Worktree mais específica que contém a pasta.
+fn containing<'a>(list: &'a Inventory, dir: &Path) -> Option<&'a Worktree> {
+    let key = norm(dir);
+    list.trees
+        .iter()
+        .filter(|tree| !tree.missing && is_within(&key, &norm(&tree.path)))
+        .max_by_key(|tree| tree.path.as_os_str().len())
+}
+
 fn place(
     project: &Path,
     cwd: &Path,
+    work_dir: Option<&Path>,
     binding: Option<&WorktreeBinding>,
     inventory: Option<&Inventory>,
 ) -> Option<Place> {
@@ -44,7 +54,14 @@ fn place(
             head: Head::Unknown,
         });
     };
-    let tree = if let Some(binding) = binding {
+    // O agente mudou de worktree: vale a pasta atual dele. Subpasta da inicial não conta, senão
+    // uma worktree removida de dentro do projeto cairia na pasta principal.
+    let moved = work_dir
+        .filter(|dir| !is_within(&norm(dir), &norm(folder)))
+        .and_then(|dir| containing(list, dir));
+    let tree = if let Some(tree) = moved {
+        tree
+    } else if let Some(binding) = binding {
         // O vínculo pede a pasta exata: uma worktree removida de dentro do projeto cairia na
         // pasta principal se bastasse estar contida nela.
         let found = (norm(&list.common) == norm(&binding.common))
@@ -55,11 +72,7 @@ fn place(
         };
         tree
     } else {
-        let key = norm(folder);
-        list.trees
-            .iter()
-            .filter(|tree| !tree.missing && is_within(&key, &norm(&tree.path)))
-            .max_by_key(|tree| norm(&tree.path).len())?
+        containing(list, folder)?
     };
     // A árvore que contém o projeto cadastrado é a base dele, mesmo que seja uma worktree.
     if tree.main || is_within(&norm(project), &norm(&tree.path)) {
@@ -143,7 +156,8 @@ impl PrumoApp {
             for thread in &view.threads {
                 let key = thread.key();
                 let binding = self.config.worktree_bindings.get(&key);
-                if let Some(place) = place(&view.path, &thread.cwd, binding, inventory) {
+                let work_dir = thread.work_dir.as_deref();
+                if let Some(place) = place(&view.path, &thread.cwd, work_dir, binding, inventory) {
                     places.insert(key, place);
                 }
             }
@@ -156,7 +170,6 @@ impl PrumoApp {
 mod tests {
     use super::*;
     use crate::model::Provider;
-    use crate::sources::git::worktrees::Worktree;
 
     const PROJETO: &str = r"C:\proj";
 
@@ -199,6 +212,7 @@ mod tests {
         place(
             Path::new(PROJETO),
             Path::new(cwd),
+            None,
             binding.as_ref(),
             Some(&inventario()),
         )
@@ -232,6 +246,7 @@ mod tests {
         let trocada = place(
             Path::new(PROJETO),
             Path::new(PROJETO),
+            None,
             Some(&outro),
             Some(&inventario()),
         );
@@ -239,11 +254,34 @@ mod tests {
     }
 
     #[test]
+    fn grupo_acompanha_a_pasta_atual_do_agente() {
+        let atual = |cwd: &str, dir: &str, vinculado: bool| {
+            let binding = vinculado.then(|| vinculo(cwd));
+            place(
+                Path::new(PROJETO),
+                Path::new(cwd),
+                Some(Path::new(dir)),
+                binding.as_ref(),
+                Some(&inventario()),
+            )
+        };
+        let tarefa = || em(r"C:\irma", Head::Branch("tarefa".into()));
+        assert_eq!(atual(PROJETO, r"C:\irma\src", false), tarefa());
+        assert_eq!(atual(r"C:\irma", PROJETO, true), None, "voltou à principal");
+        assert_eq!(atual(PROJETO, r"C:\proj\docs", false), None, "subpasta");
+        assert_eq!(atual(r"C:\irma", r"D:\fora", true), tarefa(), "outro lugar");
+        // Worktree de dentro do projeto que já foi removida não vira pasta principal.
+        let antiga = r"C:\proj\.claude\worktrees\antiga";
+        let sub = r"C:\proj\.claude\worktrees\antiga\src";
+        assert_eq!(atual(antiga, sub, true), Some(Place::Removed));
+    }
+
+    #[test]
     fn sem_inventario_nada_e_dado_como_removido() {
         let projeto = Path::new(PROJETO);
-        assert_eq!(place(projeto, projeto, None, None), None);
+        assert_eq!(place(projeto, projeto, None, None, None), None);
         assert_eq!(
-            place(projeto, projeto, Some(&vinculo(r"C:\irma")), None),
+            place(projeto, projeto, None, Some(&vinculo(r"C:\irma")), None),
             em(r"C:\irma", Head::Unknown)
         );
     }
@@ -251,7 +289,7 @@ mod tests {
     #[test]
     fn worktree_cadastrada_como_projeto_e_a_base_dele() {
         let irma = Path::new(r"C:\irma");
-        assert_eq!(place(irma, irma, None, Some(&inventario())), None);
+        assert_eq!(place(irma, irma, None, None, Some(&inventario())), None);
     }
 
     #[test]
@@ -266,6 +304,7 @@ mod tests {
             last_activity: chrono::Utc::now(),
             model: None,
             cost_usd: None,
+            work_dir: None,
         };
         let threads = ["r", "b1", "p", "a", "b2"].map(conversa);
         let tree = |path: &str| em(path, Head::Detached).unwrap();

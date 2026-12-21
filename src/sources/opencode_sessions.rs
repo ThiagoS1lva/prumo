@@ -173,6 +173,7 @@ pub(crate) fn from_acp(path: &Path, rows: Vec<Value>) -> Result<Vec<Thread>> {
                 last_activity,
                 model: None,
                 cost_usd: None,
+                work_dir: None,
             })
         })
         .collect())
@@ -279,6 +280,7 @@ fn scan(db: &Connection, format: Format, shadowed: bool, out: &mut Vec<Thread>) 
             last_activity,
             model: model(row.get(5).ok()),
             cost_usd: row.get::<_, f64>(6).ok().filter(|v| *v > 0.0),
+            work_dir: None,
         });
     }
     Ok(())

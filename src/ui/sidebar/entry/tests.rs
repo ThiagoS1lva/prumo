@@ -18,6 +18,7 @@ fn conversa() -> Thread {
         last_activity: Utc::now(),
         model: None,
         cost_usd: None,
+        work_dir: None,
     }
 }
 

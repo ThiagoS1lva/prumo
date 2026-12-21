@@ -426,6 +426,7 @@ mod tests {
             last_activity: Utc::now(),
             model: None,
             cost_usd: None,
+            work_dir: None,
         };
         let threads = vec![thread("raiz"), thread("filho")];
         let chats = HashMap::new();

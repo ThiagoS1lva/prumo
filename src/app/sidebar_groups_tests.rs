@@ -29,6 +29,7 @@ fn conversa(id: &str, ordem: i64) -> Thread {
         last_activity: chrono::Utc::now() - chrono::Duration::minutes(ordem),
         model: None,
         cost_usd: None,
+        work_dir: None,
     }
 }
 

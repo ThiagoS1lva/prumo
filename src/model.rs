@@ -68,6 +68,9 @@ pub struct Thread {
     pub model: Option<String>,
     /// Gasto estimado em US$ (só Claude, vindo do registro `cost-state`).
     pub cost_usd: Option<f64>,
+    /// Última pasta em que o agente trabalhou, quando não é a `cwd` (só Claude). Serve para
+    /// escolher o grupo na sidebar; retomar a conversa usa sempre a `cwd`.
+    pub work_dir: Option<PathBuf>,
 }
 
 /// Tokens de uma resposta, separados pelo tipo de cobrança.
@@ -346,6 +349,7 @@ mod tests {
             last_activity: Utc::now(),
             model: None,
             cost_usd: None,
+            work_dir: None,
         };
         let mut threads = vec![thread(""), thread("Título")];
         localize_untitled(&mut threads, Language::PtBr);

@@ -189,6 +189,8 @@ pub fn parse_file(id: &str, mut reader: impl BufRead, modified: DateTime<Utc>) -
     let mut title: Option<String> = None;
     let mut last_cost_line: Option<String> = None;
     let mut cwd: Option<PathBuf> = None;
+    // Pasta da última linha da conversa, no texto cru, e já lida do JSON.
+    let mut last_dir: Option<(String, PathBuf)> = None;
     let mut first_ts: Option<String> = None;
     let mut last_ts: Option<String> = None;
     let mut first_prompt: Option<String> = None;
@@ -239,6 +241,15 @@ pub fn parse_file(id: &str, mut reader: impl BufRead, modified: DateTime<Utc>) -
         }
         if cwd.is_none() && line.contains(r#""cwd":""#) {
             cwd = json_str(line, "cwd").map(PathBuf::from);
+        }
+        // Subagentes (`isSidechain`) podem rodar em pasta própria. O JSON só é interpretado
+        // quando a pasta muda.
+        if let Some(raw) = raw_str_field(line, "cwd")
+            && last_dir.as_ref().is_none_or(|(last, _)| last != raw)
+            && !line.contains(r#""isSidechain":true"#)
+            && let Some(dir) = json_str(line, "cwd")
+        {
+            last_dir = Some((raw.to_string(), PathBuf::from(dir)));
         }
         if first_prompt.is_none() && line.contains(r#""type":"user""#) {
             first_prompt = prompt_from_user_line(line);
@@ -301,6 +312,7 @@ pub fn parse_file(id: &str, mut reader: impl BufRead, modified: DateTime<Utc>) -
     } else {
         Some(costs.iter().filter_map(|c| c.usd).sum())
     };
+    let work_dir = last_dir.map(|(_, dir)| dir).filter(|dir| *dir != cwd);
     let parse_ts = |s: &str| DateTime::parse_from_rfc3339(s).ok().map(|d| d.to_utc());
 
     let thread = Thread {
@@ -314,6 +326,7 @@ pub fn parse_file(id: &str, mut reader: impl BufRead, modified: DateTime<Utc>) -
         last_activity: last_ts.as_deref().and_then(parse_ts).unwrap_or(modified),
         model,
         cost_usd,
+        work_dir,
     };
     ParsedFile {
         thread: Some(thread),
@@ -451,6 +464,37 @@ mod tests {
             .collect();
         let t = parse_session("s1", com_ai.as_bytes(), mtime()).unwrap();
         assert_eq!(t.title, "Título refeito");
+    }
+
+    #[test]
+    fn guarda_a_ultima_pasta_do_agente_sem_mudar_a_da_conversa() {
+        let linha = |cwd: &str, extra: &str| {
+            let cwd = cwd.replace('\\', r"\\");
+            format!(
+                r#"{{"parentUuid":null,{extra}"type":"user","cwd":"{cwd}","timestamp":"2026-12-01T10:00:00Z","message":{{"role":"user","content":"oi"}}}}"#
+            )
+        };
+        let ler = |linhas: &[String]| {
+            parse_file("s", linhas.join("\n").as_bytes(), Utc::now())
+                .thread
+                .unwrap()
+        };
+        let (raiz, tarefa) = (r"C:\proj", r"C:\tarefa");
+        let mut linhas = vec![linha(raiz, "")];
+        assert_eq!(ler(&linhas).work_dir, None);
+        linhas.push(linha(tarefa, ""));
+        let thread = ler(&linhas);
+        assert_eq!(
+            thread.cwd,
+            PathBuf::from(raiz),
+            "retomar usa a pasta inicial"
+        );
+        assert_eq!(thread.work_dir, Some(PathBuf::from(tarefa)));
+        // Subagente em outra pasta não move a conversa; voltar para a inicial desfaz.
+        linhas.push(linha(r"C:\outra", r#""isSidechain":true,"#));
+        assert_eq!(ler(&linhas).work_dir, Some(PathBuf::from(tarefa)));
+        linhas.push(linha(raiz, ""));
+        assert_eq!(ler(&linhas).work_dir, None);
     }
 
     #[test]

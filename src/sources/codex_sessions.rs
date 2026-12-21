@@ -74,6 +74,7 @@ pub fn parse_page(value: Value) -> Result<(Vec<Thread>, Option<String>), SourceE
                 last_activity,
                 model: thread.model,
                 cost_usd: None,
+                work_dir: None,
             })
         })
         .collect();

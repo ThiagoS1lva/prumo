@@ -747,6 +747,7 @@ mod tests {
             last_activity: Utc::now(),
             model: None,
             cost_usd: None,
+            work_dir: None,
         };
         let abertas = cliques_no_ranking(&[rank("na-sidebar"), rank("apagada")], &[thread]);
         assert!(!abertas.is_empty(), "nenhum clique abriu a conversa");

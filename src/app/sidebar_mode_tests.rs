@@ -197,6 +197,7 @@ fn com_projeto() -> (egui::Context, PrumoApp) {
             last_activity: chrono::Utc::now(),
             model: None,
             cost_usd: None,
+            work_dir: None,
         }],
         last_activity: None,
     }];

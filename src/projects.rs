@@ -204,6 +204,7 @@ mod tests {
             last_activity: base - Duration::hours(horas_atras),
             model: None,
             cost_usd: None,
+            work_dir: None,
         }
     }
 

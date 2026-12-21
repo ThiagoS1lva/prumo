@@ -173,6 +173,7 @@ fn trabalho_em_duas_pastas_e_vinculo_restaurado_para_os_tres_providers() {
             last_activity: chrono::Utc::now(),
             model: None,
             cost_usd: None,
+            work_dir: None,
         });
         reopened
             .worktrees

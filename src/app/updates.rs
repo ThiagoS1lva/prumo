@@ -711,6 +711,7 @@ mod tests {
             title: "Sessão".into(),
             model: None,
             cost_usd: None,
+            work_dir: None,
             created_at: None,
             last_activity: Utc::now(),
         };

@@ -177,6 +177,7 @@ fn read_conn(conn: &Connection, account_id: Option<String>) -> rusqlite::Result<
             last_activity,
             model: None,
             cost_usd: None,
+            work_dir: None,
         });
     }
     Ok(threads)

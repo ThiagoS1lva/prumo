@@ -91,6 +91,7 @@ mod tests {
             last_activity: chrono::Utc::now(),
             model: None,
             cost_usd: None,
+            work_dir: None,
         }
     }
 

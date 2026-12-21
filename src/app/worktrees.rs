@@ -487,5 +487,16 @@ impl PrumoApp {
                 .chats
                 .values()
                 .any(|chat| is_within(&norm(&chat.cwd), &key) && chat.uses_working_directory())
+            // O agente pode ter entrado na pasta no meio da conversa.
+            || self.threads.iter().any(|thread| {
+                thread
+                    .work_dir
+                    .as_ref()
+                    .is_some_and(|dir| is_within(&norm(dir), &key))
+                    && self
+                        .chats
+                        .get(&thread.id)
+                        .is_some_and(|chat| chat.uses_working_directory())
+            })
     }
 }

@@ -342,6 +342,7 @@ fn historico_da_raiz_reaberta_entra_no_chat_que_ainda_nao_foi_usado() {
             last_activity: chrono::Utc::now(),
             model: None,
             cost_usd: None,
+            work_dir: None,
         };
         app.threads.push(thread.clone());
         app.ensure_chat(id);

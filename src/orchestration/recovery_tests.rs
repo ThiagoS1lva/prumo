@@ -261,6 +261,7 @@ fn reconciliacao_confere_revisao_conta_e_historico() {
         last_activity: chrono::Utc::now(),
         model: None,
         cost_usd: None,
+        work_dir: None,
         account_id: None,
     };
     let links = reconcile::history(&journal, std::slice::from_ref(&thread)).unwrap();

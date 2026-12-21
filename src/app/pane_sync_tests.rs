@@ -17,6 +17,7 @@ fn conversa(provider: Provider, id: &str) -> Thread {
         last_activity: chrono::Utc::now(),
         model: None,
         cost_usd: None,
+        work_dir: None,
     }
 }
 
