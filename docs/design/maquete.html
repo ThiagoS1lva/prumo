@@ -900,6 +900,7 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
 
     <div class="project-pop" id="wt-project-menu" hidden>
       <button type="button" class="btn ghost" id="wt-open-list" aria-haspopup="dialog">Worktrees…</button>
+      <button type="button" class="btn ghost" id="wt-open-clean" aria-haspopup="dialog">Limpar mescladas (3)…</button>
     </div>
 
     <!-- ====== CONVERSA ====== -->
@@ -1716,6 +1717,16 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
     <p class="wt-confirm-note">A pasta será removida. A branch e as conversas serão mantidas.</p>
     <div class="acts"><button type="button" class="btn ghost" data-wt-back>Cancelar</button><button type="button" class="btn danger" id="wt-remove">Remover worktree</button></div>
   </section>
+  <section id="wt-clean" hidden>
+    <h3 id="wt-clean-title">Limpar worktrees mescladas</h3>
+    <p class="wt-confirm-note">As pastas marcadas serão removidas. A branch e as conversas serão mantidas.</p>
+    <ul class="wt-list">
+      <li class="wt-row"><label class="wt-row-head"><input type="checkbox" checked><strong>tarefa/revisao #9</strong></label><span class="wt-path">D:\Projetos\prumo-worktrees\revisao</span><span class="wt-state">Sem arquivos locais</span></li>
+      <li class="wt-row"><label class="wt-row-head"><input type="checkbox"><strong>tarefa/exportacao #11</strong></label><span class="wt-path">D:\Projetos\prumo-worktrees\exportacao</span><span class="wt-state warn">Estes arquivos ignorados pelo Git serão apagados:</span><span class="wt-path">.env, target/</span></li>
+      <li class="wt-row"><label class="wt-row-head"><input type="checkbox" disabled><strong>tarefa/atalhos #12</strong></label><span class="wt-path">D:\Projetos\prumo-worktrees\atalhos</span><span class="wt-state">Bloqueada: há alterações, arquivos novos, submódulos ou outra worktree dentro dela.</span></li>
+    </ul>
+    <div class="acts"><button type="button" class="btn danger">Remover 1 worktree</button><button type="button" class="btn ghost">Atualizar</button><button type="button" class="btn ghost" data-wt-back>Fechar</button></div>
+  </section>
 </dialog>
 
 <script>
@@ -2113,7 +2124,7 @@ wtTarget.onchange=()=>{
 };
 
 function showWtView(view,title,focus){
-  ['wt-inventory','wt-form','wt-confirm'].forEach(id=>$('#'+id).hidden=id!==view);
+  ['wt-inventory','wt-form','wt-confirm','wt-clean'].forEach(id=>$('#'+id).hidden=id!==view);
   wtDialog.setAttribute('aria-labelledby',title);
   if(!wtDialog.open)wtDialog.showModal();
   $(focus).focus();
@@ -2158,6 +2169,7 @@ function showWtList(message=''){
   showWtView('wt-inventory','wt-title','#wt-close');
 }
 $('#wt-open-list').onclick=()=>{closeWtMenu();showWtList()};
+$('#wt-open-clean').onclick=()=>{closeWtMenu();showWtList();showWtView('wt-clean','wt-clean-title','#wt-clean [data-wt-back]')};
 $('#wt-close').onclick=()=>wtDialog.close();
 function openWtForm(fromDraft){
   wtFromDraft=fromDraft;

@@ -509,6 +509,7 @@ impl PrumoApp {
                         .and_then(|s| s.pr.as_ref())
                 })
                 .flatten();
+            let merged = self.worktrees.merged_count(&view.path, &self.git);
             let manual_order = self.config.manual_project_order;
             header.context_menu(|ui| {
                 project_menu(
@@ -519,6 +520,7 @@ impl PrumoApp {
                     view.config_index,
                     has_git,
                     pr,
+                    merged,
                     manual_order,
                     lang,
                 );
@@ -533,6 +535,7 @@ impl PrumoApp {
                         view.config_index,
                         has_git,
                         pr,
+                        merged,
                         manual_order,
                         lang,
                     );

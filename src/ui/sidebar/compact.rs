@@ -199,6 +199,7 @@ impl PrumoApp {
                         .as_ref()
                 })
                 .flatten();
+            let merged = self.worktrees.merged_count(&view.path, &self.git);
             egui::Popup::menu(&resp)
                 .id(popup_id)
                 .align(egui::RectAlign::RIGHT_START)
@@ -222,6 +223,7 @@ impl PrumoApp {
                                     view.config_index,
                                     has_git,
                                     pr,
+                                    merged,
                                     manual_order,
                                     lang,
                                 );
@@ -336,6 +338,7 @@ impl PrumoApp {
                     view.config_index,
                     has_git,
                     pr,
+                    merged,
                     manual_order,
                     lang,
                 );

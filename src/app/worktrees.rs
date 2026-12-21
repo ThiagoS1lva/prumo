@@ -1,5 +1,6 @@
 //! Catálogo assíncrono e vínculo entre o projeto e a pasta de cada conversa.
 
+pub(crate) mod cleanup;
 mod dialog;
 pub(crate) mod groups;
 pub(crate) mod prs;
@@ -34,6 +35,9 @@ enum Command {
         tree: Worktree,
         common: PathBuf,
     },
+    /// Procura worktrees com PR mesclado (consulta o `gh` na hora).
+    Scan,
+    Clean(Vec<cleanup::Item>),
 }
 
 struct Request {
@@ -48,6 +52,7 @@ struct Reply {
     blocked: HashMap<String, SourceError>,
     outcome: Option<Result<(), SourceError>>,
     created: Option<PathBuf>,
+    cleanup: Option<cleanup::Outcome>,
 }
 
 pub(crate) struct State {
@@ -59,7 +64,8 @@ pub(crate) struct State {
     polling: HashSet<PathBuf>,
     requested_at: Option<Instant>,
     modal: Option<dialog::Dialog>,
-    removing: Option<PathBuf>,
+    /// Pastas com remoção em andamento: as conversas delas ficam bloqueadas.
+    removing: Vec<PathBuf>,
     /// Grupo de cada conversa na sidebar, pela chave da conversa (sem entrada = pasta principal).
     pub(crate) places: HashMap<String, groups::Place>,
     /// Grupos abertos ou fechados à mão, contra o padrão (`groups::Kind::key`).
@@ -76,9 +82,21 @@ impl State {
         std::thread::spawn(move || {
             for Request { project, command } in requests {
                 let background = matches!(command, Command::Poll { .. });
-                let inspect = !matches!(command, Command::Poll { inspect: false });
+                let inspect = !matches!(
+                    command,
+                    Command::Poll { inspect: false } | Command::Scan | Command::Clean(_)
+                );
+                let mut cleanup = None;
                 let (outcome, created) = match command {
                     Command::Poll { .. } | Command::List => (None, None),
+                    Command::Scan => {
+                        cleanup = Some(cleanup::Outcome::Scanned(cleanup::scan(&project)));
+                        (None, None)
+                    }
+                    Command::Clean(items) => {
+                        cleanup = Some(cleanup::Outcome::Cleaned(cleanup::run(&project, &items)));
+                        (None, None)
+                    }
                     Command::Create { branch, base, path } => (
                         Some(worktrees::create(&project, &branch, &base, &path)),
                         Some(path),
@@ -109,6 +127,7 @@ impl State {
                         outcome,
                         created,
                         blocked,
+                        cleanup,
                     })
                     .is_err()
                 {
@@ -126,7 +145,7 @@ impl State {
             polling: Default::default(),
             requested_at: None,
             modal: None,
-            removing: None,
+            removing: Vec::new(),
             places: Default::default(),
             toggled: Default::default(),
             prs,
@@ -225,8 +244,10 @@ impl PrumoApp {
             } else {
                 self.worktrees.pending.remove(&reply.project);
             }
-            if reply.outcome.is_some() {
-                self.worktrees.removing = None;
+            if reply.outcome.is_some()
+                || matches!(reply.cleanup, Some(cleanup::Outcome::Cleaned(_)))
+            {
+                self.worktrees.removing.clear();
             }
             let prior = self.worktrees.inventory(&reply.project);
             let next = reply.inventory.as_ref().ok();
@@ -243,6 +264,9 @@ impl PrumoApp {
                 continue;
             };
             self.worktrees.blocked = reply.blocked;
+            if let (Some(outcome), dialog::Page::Cleanup(page)) = (reply.cleanup, &mut modal.page) {
+                page.apply(outcome);
+            }
             if let Some(outcome) = reply.outcome {
                 match outcome {
                     Ok(()) => {
@@ -292,6 +316,14 @@ impl PrumoApp {
         self.worktrees.blocked.clear();
         self.worktrees.modal = Some(dialog::Dialog::new(project.clone(), draft));
         self.worktrees.request(project, Command::List);
+    }
+
+    /// Abre a limpeza e já procura as worktrees mescladas.
+    pub(super) fn open_cleanup(&mut self, project: PathBuf) {
+        let mut modal = dialog::Dialog::new(project.clone(), None);
+        modal.page = dialog::Page::Cleanup(cleanup::Page::default());
+        self.worktrees.modal = Some(modal);
+        self.worktrees.request(project, Command::Scan);
     }
 
     pub(super) fn worktree_paths(&self) -> impl Iterator<Item = &PathBuf> {
@@ -383,15 +415,15 @@ impl PrumoApp {
 
     pub(crate) fn worktree_available(&self, id: &str) -> bool {
         let Some(binding) = self.binding(id) else {
-            return self.worktrees.removing.as_ref().is_none_or(|path| {
+            return self.worktrees.removing.iter().all(|path| {
                 self.active_cwd(id)
                     .is_none_or(|cwd| !is_within(&norm(&cwd), &norm(path)))
             });
         };
         self.worktrees
             .removing
-            .as_ref()
-            .is_none_or(|path| !is_within(&norm(&binding.path), &norm(path)))
+            .iter()
+            .all(|path| !is_within(&norm(&binding.path), &norm(path)))
             && binding.path.is_dir()
             && self
                 .worktrees

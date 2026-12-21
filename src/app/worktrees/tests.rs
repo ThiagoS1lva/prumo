@@ -35,6 +35,7 @@ fn consulta_periodica_nao_bloqueia_dialogo_nem_cancela_atualizacao_manual() {
         blocked: Default::default(),
         outcome: None,
         created: None,
+        cleanup: None,
     };
     replies.send(reply(true)).unwrap();
     app.poll_worktrees(&ctx);

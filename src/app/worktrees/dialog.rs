@@ -5,6 +5,7 @@ pub(super) enum Page {
     List,
     Create,
     Remove(Worktree),
+    Cleanup(cleanup::Page),
 }
 
 pub(super) struct Dialog {
@@ -31,12 +32,16 @@ impl Dialog {
     }
 }
 
-enum Choice {
+pub(super) enum Choice {
     Close,
     Refresh,
     Select(PathBuf),
     Create,
     Remove(Worktree, PathBuf),
+    /// Marca ou desmarca uma worktree na limpeza.
+    Toggle(PathBuf),
+    Clean,
+    Scan,
 }
 
 impl PrumoApp {
@@ -97,6 +102,11 @@ impl PrumoApp {
                         if ui.button(lang.t("Fechar", "Close")).clicked() { choice = Some(Choice::Close); }
                     });
                 }
+                Page::Cleanup(page) => {
+                    let height = (ctx.content_rect().height() - 190.0).clamp(85.0, 380.0);
+                    let in_use = |path: &Path| self.worktree_in_use(path);
+                    choice = cleanup::draw(ui, page, height, busy, &in_use, lang);
+                }
                 Page::Create => {
                     ui.strong(lang.t("Nova worktree", "New worktree"));
                     for (label, value) in [
@@ -148,6 +158,30 @@ impl PrumoApp {
                 self.worktrees
                     .request(dialog.project.clone(), Command::List);
             }
+            Some(Choice::Scan) => {
+                dialog.page = Page::Cleanup(cleanup::Page::default());
+                self.worktrees
+                    .request(dialog.project.clone(), Command::Scan);
+            }
+            Some(Choice::Toggle(path)) => {
+                if let Page::Cleanup(page) = &mut dialog.page {
+                    page.toggle(&path);
+                }
+            }
+            Some(Choice::Clean) => {
+                if let Page::Cleanup(page) = &dialog.page {
+                    // O uso pode ter mudado desde o quadro em que a caixa foi marcada.
+                    let items = page.selected(&|path: &Path| self.worktree_in_use(path));
+                    let paths = items.iter().map(|item| item.tree.path.clone()).collect();
+                    if !items.is_empty()
+                        && self
+                            .worktrees
+                            .request(dialog.project.clone(), Command::Clean(items))
+                    {
+                        self.worktrees.removing = paths;
+                    }
+                }
+            }
             Some(Choice::Create) => {
                 dialog.error = None;
                 self.worktrees.request(
@@ -167,7 +201,7 @@ impl PrumoApp {
                         .worktrees
                         .request(dialog.project.clone(), Command::Remove { tree, common })
                     {
-                        self.worktrees.removing = Some(path);
+                        self.worktrees.removing = vec![path];
                     }
                 } else {
                     dialog.page = Page::Remove(tree);

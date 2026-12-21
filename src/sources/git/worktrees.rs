@@ -235,12 +235,116 @@ pub(crate) fn remove(root: &Path, expected: &Worktree, common: &Path) -> Result<
         })
         .ok_or_else(|| SourceError::new("Worktree changed; review the inventory again"))?;
     removal_check(root, tree, common)?;
-    let path = tree
-        .path
+    remove_tree(root, &tree.path)
+}
+
+/// `git worktree remove` sem `--force`. No Windows, um processo com a pasta como diretório atual
+/// (os MCPs do hub) impede apagar a pasta: encerra-os antes. Se mesmo assim sobrar a pasta vazia
+/// depois de o Git tirar o registro, espera o sistema soltá-la.
+fn remove_tree(root: &Path, path: &Path) -> Result<(), SourceError> {
+    let text = path
         .to_str()
         .ok_or_else(|| SourceError::new("Invalid path"))?;
-    run(root, &["worktree", "remove", "--", path])?;
-    Ok(())
+    crate::mcp_hub::release_dir(path);
+    let Err(error) = run(root, &["worktree", "remove", "--", text]) else {
+        return Ok(());
+    };
+    let unregistered =
+        inventory(root).is_ok_and(|list| !list.trees.iter().any(|t| norm(&t.path) == norm(path)));
+    if unregistered {
+        for _ in 0..10 {
+            // Só apaga pasta vazia: o que o Git não conseguiu remover fica para o usuário ver.
+            if !path.exists() || std::fs::remove_dir(path).is_ok() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+    Err(error)
+}
+
+/// Commit em checkout na pasta.
+pub(crate) fn head(path: &Path) -> Result<String, SourceError> {
+    run(path, &["rev-parse", "HEAD"]).map(|out| out.trim().to_owned())
+}
+
+/// Como `removal_check`, mas aceita arquivos ignorados e devolve os caminhos deles, arquivos
+/// antes de pastas (`.env`, `target/`). Só para a limpeza de worktrees já mescladas.
+pub(crate) fn cleanup_check(list: &Inventory, tree: &Worktree) -> Result<Vec<String>, SourceError> {
+    if tree.main
+        || tree.locked
+        || tree.missing
+        || norm(&common_dir(&tree.path)?) != norm(&list.common)
+    {
+        return Err(SourceError::new("Worktree cannot be removed"));
+    }
+    let key = norm(&tree.path);
+    if list
+        .trees
+        .iter()
+        .any(|other| norm(&other.path) != key && is_within(&norm(&other.path), &key))
+    {
+        return Err(SourceError::new(
+            "Another worktree lives inside this folder",
+        ));
+    }
+    // `matching` devolve `target/` numa linha só, em vez de cada arquivo dentro dela.
+    let status = run(
+        &tree.path,
+        &[
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=all",
+            "--ignored=matching",
+            "--ignore-submodules=none",
+        ],
+    )?;
+    let index = run(&tree.path, &["ls-files", "--stage", "-z"])?;
+    if index.split('\0').any(|line| line.starts_with("160000 ")) {
+        return Err(SourceError::new("Worktree has submodules"));
+    }
+    let mut ignored = Vec::new();
+    for record in status.split('\0').filter(|record| !record.is_empty()) {
+        match record.strip_prefix("!! ") {
+            Some(name) => ignored.push(name.to_owned()),
+            None => return Err(SourceError::new("Worktree has changes or new files")),
+        }
+    }
+    ignored.sort_by_key(|name| (name.ends_with('/'), name.clone()));
+    Ok(ignored)
+}
+
+/// Remove uma worktree mesclada. Reconfere tudo na hora: identidade, commit e arquivos. Um
+/// ignorado que não estava na lista aceita pelo usuário impede a remoção.
+pub(crate) fn clean(
+    root: &Path,
+    expected: &Worktree,
+    oid: &str,
+    accepted: &[String],
+) -> Result<(), SourceError> {
+    let list = inventory(root)?;
+    let tree = list
+        .trees
+        .iter()
+        .find(|tree| {
+            norm(&tree.path) == norm(&expected.path)
+                && tree.branch == expected.branch
+                && tree.git_link == expected.git_link
+        })
+        .ok_or_else(|| SourceError::new("Worktree changed; review the list again"))?;
+    if head(&tree.path)? != oid {
+        return Err(SourceError::new("New commits after the merge"));
+    }
+    if let Some(name) = cleanup_check(&list, tree)?
+        .iter()
+        .find(|name| !accepted.contains(name))
+    {
+        return Err(SourceError::new(format!(
+            "New ignored file since the review: {name}"
+        )));
+    }
+    remove_tree(root, &tree.path)
 }
 
 #[cfg(test)]

@@ -164,6 +164,7 @@ pub(super) fn project_menu(
     config_index: usize,
     has_git: bool,
     pr: Option<&crate::sources::github::PullRequest>,
+    merged: usize,
     manual_order: bool,
     lang: Language,
 ) {
@@ -196,6 +197,16 @@ pub(super) fn project_menu(
         if ui.button(lang.t("Worktrees…", "Worktrees…")).clicked() {
             actions.push(Action::Worktrees(path.to_path_buf(), None));
             ui.close();
+        }
+        if merged > 0 {
+            let label = match lang {
+                Language::PtBr => format!("Limpar worktrees mescladas ({merged})…"),
+                Language::En => format!("Clean up merged worktrees ({merged})…"),
+            };
+            if ui.button(label).clicked() {
+                actions.push(Action::CleanWorktrees(path.to_path_buf()));
+                ui.close();
+            }
         }
         if ui
             .button(lang.t("Abrir no GitHub", "Open on GitHub"))

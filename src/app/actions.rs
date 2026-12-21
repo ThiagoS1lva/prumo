@@ -194,6 +194,7 @@ impl PrumoApp {
                     self.try_new_chat(provider, cwd);
                 }
                 Action::NewChatInWorktree(project, path) => self.new_chat_in(&project, path),
+                Action::CleanWorktrees(project) => self.open_cleanup(project),
                 Action::Worktrees(project, draft) => self.open_worktrees(project, draft),
                 Action::ToggleChanges(project) => {
                     let project = project.or_else(|| self.current_working_directory());
