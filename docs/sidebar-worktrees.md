@@ -32,7 +32,7 @@ Plano de 21/12/2026. Com vários agentes em paralelo, a sidebar mistura as conve
 
 ## Decisões
 
-1. **Arquivos ignorados na limpeza (a confirmar).** Proposta: continuar recusando alterações, arquivos novos e submódulos, e aceitar ignorados só com o PR mesclado, depois de listar os nomes de primeiro nível (`target/`, `.env`) numa confirmação por worktree, desmarcada por padrão. Isso muda o contrato de `worktrees.md`. Enquanto não for aprovado, worktree com ignorados aparece como bloqueada, com o motivo.
+1. **Arquivos ignorados na limpeza (aprovado em 21/12/2026).** Continuar recusando alterações, arquivos novos e submódulos, e aceitar ignorados só com o PR mesclado, depois de listar os nomes de primeiro nível (`target/`, `.env`) numa confirmação por worktree, desmarcada por padrão. Isso muda o contrato de `worktrees.md` só para a limpeza após o merge; a remoção avulsa continua recusando ignorados.
 2. **PR e CI por worktree entram no escopo.** `github.md` dizia que não e o `PLANO.md` os listava no "Depois"; vale o segundo. O painel do GitHub continua sendo o do projeto; a worktree ganha só o indicador na sidebar.
 3. **"Mesclado" é `state = MERGED` com `headRefOid` igual ao commit da worktree.** Comparar commits com a `main` falha em squash merge. Se houve commit depois do merge, não é elegível. PR de fork (`isCrossRepository`) não é associado pelo nome da branch.
 4. **Dois agentes na mesma pasta** conta conversas abertas no Prumo e respondendo agora, inclusive na pasta principal. Subagentes da orquestração ficam de fora. Agente rodando fora do Prumo não é detectado.
@@ -42,7 +42,7 @@ Plano de 21/12/2026. Com vários agentes em paralelo, a sidebar mistura as conve
 
 ```text
  P  projeto-exemplo            main  +  ⋯  v
-    Pasta principal · main                 2
+    v Pasta principal
       Ajuste do compositor               5 min
     v tarefa/atalhos      • 3    #12 ok    +
       Atalhos entre painéis               agora
@@ -61,25 +61,25 @@ Cada etapa passa em `cargo fmt --check`, `cargo clippy --all-targets -- -D warni
 
 ### 1. `docs: desenha a central de worktrees na sidebar`
 
-`DESIGN.md` (6.2 e 6.11) e maquete, com os estados: dois grupos, pasta removida, aviso de mesma pasta, PR com CI falhando e confirmação da limpeza.
+`DESIGN.md` (6.2 e 6.11) e maquete, com os estados: dois grupos, pasta removida, aviso de mesma pasta e PR com CI falhando.
 
 **Verificação:** captura headless da maquete na largura mínima da sidebar, com nome de branch longo.
 
-### 2. `refactor(sidebar): separa o cabeçalho e a lista do projeto`
+### 2. `refactor(sidebar): separa a lista de conversas do projeto`
 
-Tira de `sidebar/mod.rs` o cabeçalho do projeto e a lista de conversas, sem mudar comportamento, para abrir espaço.
+Tira de `sidebar/mod.rs` a lista de conversas do projeto, sem mudar comportamento, para abrir espaço.
 
 **Verificação:** os testes atuais da sidebar passam sem edição.
 
 ### 3. `feat(sidebar): separa as conversas por worktree`
 
-Função pura em `projects/` que recebe conversas, inventário e vínculos e devolve os grupos em ordem; vence a worktree mais específica, para cobrir as que ficam dentro do projeto (`.claude/worktrees/x`). Desenho na sidebar aberta e na compacta. **É o caso representativo: parar aqui e mostrar ao usuário.**
+Função pura em `app/worktrees/groups.rs` que recebe conversas, inventário e vínculos e devolve os grupos em ordem; vence a worktree mais específica, para cobrir as que ficam dentro do projeto (`.claude/worktrees/x`). Desenho na sidebar aberta e na compacta, com o clique no cabeçalho recolhendo o grupo (as removidas nascem fechadas). **É o caso representativo: parar aqui e mostrar ao usuário.**
 
 **Verificação:** testes da função (sem worktree, irmã, aninhada, HEAD destacado, removida, projeto sem Git) e da sidebar (lista idêntica sem worktree, Shift+clique entre grupos, busca, "Mostrar mais" por grupo).
 
 ### 4. `feat(sidebar): ações e aviso de agentes na mesma worktree`
 
-Recolher, "+", menu, alterações e o aviso. A conversa criada pelo "+" já nasce vinculada à worktree.
+"+", menu, alterações e o aviso. A conversa criada pelo "+" já nasce vinculada à worktree.
 
 **Verificação:** a conversa nova tem a pasta e o vínculo certos; o aviso aparece com duas respondendo, some quando uma termina e ignora subagentes.
 
@@ -97,7 +97,7 @@ Consulta única por projeto, no worker do `gh`, só para o projeto ativo e se ho
 
 ### 7. `feat(worktrees): limpa as worktrees mescladas`
 
-Lista de elegíveis e bloqueadas, com motivo, no diálogo atual. Reconfere tudo logo antes de cada remoção, chama `mcp_hub::release_dir` e segue para a próxima se uma falhar, mostrando o resultado de cada uma. As worktrees da orquestração não entram.
+Desenhar antes a confirmação na maquete. Lista de elegíveis e bloqueadas, com motivo, no diálogo atual. Reconfere tudo logo antes de cada remoção, chama `mcp_hub::release_dir` e segue para a próxima se uma falhar, mostrando o resultado de cada uma. As worktrees da orquestração não entram.
 
 **Verificação:** em repositório descartável, squash merge simulado, alteração local, arquivo novo, ignorado com e sem aceite, commit posterior ao merge, pasta em uso e falha no meio do lote. A branch e o histórico da conversa sobrevivem em todos.
 
