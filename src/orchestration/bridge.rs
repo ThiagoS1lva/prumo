@@ -483,7 +483,9 @@ mod tests {
         {
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(raw(&mcp, "GET /mcp HTTP/1.1\r\n\r\n"), 503);
+        // Sem enviar nada: a recusa não lê o pedido, e bytes pendentes no fechamento fazem o
+        // Windows anular a conexão (erro 10053) antes de o cliente ler a resposta.
+        assert_eq!(raw(&mcp, ""), 503);
         drop(idle);
     }
 
