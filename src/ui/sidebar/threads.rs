@@ -8,8 +8,8 @@ use eframe::egui::{self, RichText};
 
 use super::entry::{Entry, thread_entry};
 use super::{THREADS_PER_PROJECT, list_action, orchestration_group, section};
-use crate::app::Action;
 use crate::app::worktrees::groups::{self, Kind, Place};
+use crate::app::{Action, GitEntry};
 use crate::i18n::Language;
 use crate::model::{Provider, Thread};
 use crate::orchestration::links::LinkIndex;
@@ -30,9 +30,26 @@ pub(super) struct Rows<'a> {
     pub places: &'a HashMap<String, Place>,
     /// Listas abertas no "Mostrar mais", pela chave do grupo.
     pub show_more: &'a HashSet<PathBuf>,
+    pub git: &'a HashMap<PathBuf, GitEntry>,
     pub searching: bool,
     pub now: DateTime<Utc>,
     pub lang: Language,
+}
+
+/// Conversas de cada pasta respondendo agora. Subagentes ficam de fora: a orquestração já
+/// controla a pasta deles.
+fn running_by_folder(view: &ProjectView, rows: &Rows<'_>) -> HashMap<PathBuf, usize> {
+    let active = view.threads.iter().filter(|t| {
+        matches!(
+            rows.status.get(&t.id),
+            Some(RowStatus::Running | RowStatus::Approval | RowStatus::Question)
+        ) && !orchestration_group::is_hidden_subagent(rows.links, t, false, rows.existing_roots)
+    });
+    groups::sections(active, rows.places)
+        .iter()
+        .filter(|s| s.kind != Kind::Removed)
+        .map(|s| (s.kind.key(&view.path), s.threads.len()))
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -72,6 +89,11 @@ pub(super) fn project_threads(
     let sections = groups::sections(visible_normal, rows.places);
     // Sem conversa em worktree, a lista fica sem cabeçalhos.
     let titled = sections.iter().any(|s| s.kind != Kind::Main);
+    let running = if titled {
+        running_by_folder(view, rows)
+    } else {
+        HashMap::new()
+    };
     let mut lists = Vec::new();
     for section in &sections {
         let key = section.kind.key(&view.path);
@@ -95,7 +117,19 @@ pub(super) fn project_threads(
     for (section, key, open, expanded, shown) in lists {
         let total = section.threads.len();
         if titled {
-            let resp = section::header(ui, &section.kind, &view.path, total, Some(open), lang);
+            let resp = section::header(
+                ui,
+                &section.kind,
+                &view.path,
+                total,
+                Some(open),
+                section::changes(&section.kind, rows.git),
+                lang,
+            );
+            section::buttons(ui, &resp, &section.kind, &view.path, lang, actions);
+            if let Some(&count) = running.get(&key).filter(|n| **n > 1) {
+                section::conflict_line(ui, count, lang);
+            }
             if resp.clicked() && !searching && !toggled.remove(&key) {
                 toggled.insert(key.clone());
             }

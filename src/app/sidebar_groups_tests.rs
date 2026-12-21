@@ -216,3 +216,97 @@ fn popover_da_compacta_usa_os_mesmos_grupos() {
         [PRINCIPAL, "raiz", "tarefa/exemplo", "work", REMOVIDAS]
     );
 }
+
+impl Tela {
+    fn respondendo(&mut self, id: &str, running: bool) {
+        self.app.ensure_chat(id);
+        self.app.chats.get_mut(id).unwrap().running = running;
+    }
+}
+
+#[test]
+fn avisa_quando_dois_agentes_respondem_na_mesma_pasta() {
+    const AVISO: &str = "2 agentes nesta pasta";
+    let mut tela = Tela::nova(&[("a", Some(tarefa())), ("b", Some(tarefa())), ("raiz", None)]);
+    tela.respondendo("a", true);
+    tela.respondendo("raiz", true);
+    assert!(tela.visiveis(&[AVISO]).is_empty(), "pastas diferentes");
+    tela.respondendo("b", true);
+    assert_eq!(tela.visiveis(&[AVISO]), [AVISO]);
+    tela.respondendo("a", false);
+    assert!(tela.visiveis(&[AVISO]).is_empty(), "um deles terminou");
+
+    // Subagente agrupado sob o pai não conta.
+    tela.respondendo("a", true);
+    let root = crate::orchestration::links::root_key(Provider::Claude, "raiz");
+    tela.app.orch.links.record_child(
+        &root,
+        crate::orchestration::links::ChildLink {
+            provider: Provider::Claude,
+            id: "a".into(),
+            role: "Testes".into(),
+            task_label: "t1".into(),
+            run: String::new(),
+        },
+    );
+    assert!(tela.visiveis(&[AVISO]).is_empty(), "subagente");
+}
+
+#[test]
+fn cabecalho_mostra_a_contagem_de_alteracoes_da_worktree() {
+    let mut tela = tres_grupos();
+    let status = crate::sources::git::GitStatus {
+        unstaged: 2,
+        untracked: 1,
+        ..Default::default()
+    };
+    tela.app.git.insert(
+        r"C:\prumo-teste-inexistente\tarefa".into(),
+        super::GitEntry {
+            result: Ok(Some(status)),
+            at: chrono::Utc::now(),
+        },
+    );
+    assert_eq!(tela.visiveis(&["3 alt."]), ["3 alt."]);
+}
+
+#[test]
+fn mais_do_grupo_cria_a_conversa_vinculada_a_worktree() {
+    use crate::sources::git::worktrees;
+    let base = std::env::temp_dir().join(format!("prumo-grupo-{}", uuid::Uuid::new_v4()));
+    let projeto = worktrees::test_repository(&base);
+    let pasta = base.join("tarefa");
+    worktrees::create(&projeto, "tarefa/exemplo", "HEAD", &pasta).unwrap();
+    let lista = worktrees::inventory(&projeto).unwrap();
+    let pasta = lista.trees[1].path.clone();
+
+    let ctx = egui::Context::default();
+    let (workers, _updates) = Workers::with_test_updates();
+    let mut config = Config::default();
+    config.add_project(&projeto);
+    let mut app = PrumoApp::with_workers(&ctx, config, std::env::temp_dir(), workers);
+    // Sem inventário não cria nada, para a conversa não nascer na pasta principal.
+    app.new_chat_in(&projeto, pasta.clone());
+    assert!(app.chats.is_empty());
+    app.worktrees.set_inventory(projeto.clone(), lista);
+    app.new_chat_in(&projeto, pasta.clone());
+    let (_, id) = app.selected().cloned().unwrap();
+    assert_eq!(app.chats[&id].cwd, pasta);
+    assert_eq!(app.binding(&id).unwrap().checkout, pasta);
+
+    // O "+" do cabeçalho pede exatamente essa ação.
+    let mut tela = tres_grupos();
+    let pos = tela
+        .quadro(vec![])
+        .into_iter()
+        .find(|(t, _)| t == "tarefa/exemplo")
+        .unwrap()
+        .1;
+    tela.quadro(vec![egui::Event::PointerMoved(pos)]);
+    tela.quadro(vec![]);
+    let projeto_fixo = PathBuf::from(PROJETO);
+    let chave = PathBuf::from(r"C:\prumo-teste-inexistente\tarefa");
+    let id = egui::Id::unique(("worktree_section", projeto_fixo.as_path(), chave));
+    assert!(tela.ctx.read_response(id.with("nova")).is_some());
+    std::fs::remove_dir_all(base).unwrap();
+}

@@ -290,6 +290,7 @@ impl PrumoApp {
                                         &view.path,
                                         count,
                                         None,
+                                        section::changes(&section.kind, &self.git),
                                         lang,
                                     );
                                     // Clicar fecha o popover: as removidas só abrem na sidebar aberta.

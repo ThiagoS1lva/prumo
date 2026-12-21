@@ -154,6 +154,11 @@ impl State {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn set_inventory(&mut self, project: PathBuf, list: Inventory) {
+        self.inventories.insert(project, Ok(list));
+    }
+
     fn inventory(&self, project: &Path) -> Option<&Inventory> {
         self.inventories.get(project)?.as_ref().ok()
     }
@@ -454,6 +459,18 @@ impl PrumoApp {
         }
         self.replace_draft_session(id, chat.provider, Some(path));
         self.save_config();
+    }
+
+    /// Chat novo já vinculado à worktree. Sem ela no inventário não cria nada: a conversa
+    /// nasceria na pasta principal.
+    pub(super) fn new_chat_in(&mut self, project: &Path, path: PathBuf) {
+        let known = self
+            .worktrees
+            .inventory(project)
+            .is_some_and(|list| list.find_checkout(&path).is_some());
+        if known && let Some(id) = self.try_new_chat(self.config.last_provider, project.into()) {
+            self.select_worktree(&id, project, path);
+        }
     }
 
     fn worktree_in_use(&self, path: &Path) -> bool {

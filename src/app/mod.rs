@@ -154,6 +154,8 @@ pub enum Action {
     /// Chat novo na pasta do projeto, com o provider escolhido.
     NewChat(Provider, PathBuf),
     Worktrees(PathBuf, Option<String>),
+    /// Chat novo numa worktree do projeto: (projeto, worktree).
+    NewChatInWorktree(PathBuf, PathBuf),
     /// Troca o provider de uma conversa nova ainda sem mensagens.
     SwitchNewChatProvider(String, Provider),
     /// Seleciona provider + modelo (em conversa nova pode trocar de provider).
