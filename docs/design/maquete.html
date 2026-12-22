@@ -757,6 +757,7 @@ button,.conv,.proj,.sugg,.row-tool,.file,.opt:not(.dis),.tab,.nav,.run,.st,.ctxc
     <button data-panel="none">Nenhum</button>
     <button data-panel="changes">Alterações</button>
     <button data-panel="md" class="on">Markdown</button>
+    <button data-panel="code">Código</button>
     <button data-panel="github">GitHub</button>
     <button data-panel="usage">Cotas</button>
     <button data-panel="terminal">Terminal</button>
@@ -1317,6 +1318,16 @@ pub const BG_SURFACE: Color32 = Color32::from_rgb(26, 31, 41);</pre></div>
           <h2>Depois</h2>
           <p>Heatmap de uso por dia no painel de cotas, lendo o <code>cost-state</code> já calculado.</p>
           <p>Ver também <span class="mdlink"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><path d="M11 22H13C16.7712 22 18.6569 22 19.8284 20.8284C21 19.6569 21 17.7712 21 14V10C21 6.22876 21 4.34315 19.8284 3.17157C18.6569 2 16.7712 2 13 2H11C7.22876 2 5.34315 2 4.17157 3.17157C3 4.34315 3 6.22876 3 10V14C3 17.7712 3 19.6569 4.17157 20.8284C5.34315 22 7.22876 22 11 22Z"/><path d="M8 12H16"/><path d="M8 8H16"/><path d="M8 16H13"/></g></svg></span>docs/github.md</span>.</p>
+        </div>
+      </div>
+
+      <!-- Código -->
+      <div class="pane hide" data-pane="code" style="display:flex;flex-direction:column;height:100%">
+        <div class="side-head"><div class="tabs"><button class="tab" data-panel-link="changes">Alterações <span class="muted">5</span></button><button class="tab on">001_pedidos.sql</button></div><span class="sp"></span><button class="btn ghost sm" title="Copiar o arquivo inteiro">Copiar</button><button class="iconbtn" title="Fechar leitor"><span class="ico"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M14.5 9.50002L12 12M12 12L9.5 14.5M12 12L9.49998 9.5M12 12L14.5 14.5"/></g></svg></span></button></div>
+        <div style="padding:8px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--text-3)"><button class="iconbtn sm"><span class="ico sm" style="transform:rotate(180deg)"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 5L15 12L9 19"/></svg></span></button><span class="mono" style="font-size:11.5px">db / 001_pedidos.sql</span><span style="flex:1"></span>atualizado há 2 min</div>
+        <div class="side-body scroll">
+          <div style="border:1px solid var(--border);border-radius:8px;padding:6px 10px;margin-bottom:8px;font-size:12.5px;color:var(--text-3)">Buscar no arquivo</div>
+          <div class="diff" style="background:var(--bg-code,#0F0F10);border:1px solid var(--border);border-radius:8px;overflow:auto"><div style=""><span class="ln">1</span><span><span style="color:var(--text-3)">-- Pedidos por cliente</span></span></div><div style=""><span class="ln">2</span><span><span style="color:#E8A07A">SELECT</span> c.nome, SUM(p.total) <span style="color:#E8A07A">AS</span> total</span></div><div style=""><span class="ln">3</span><span><span style="color:#E8A07A">FROM</span> pedidos p</span></div><div style=""><span class="ln">4</span><span><span style="color:#E8A07A">JOIN</span> clientes c <span style="color:#E8A07A">ON</span> c.id = p.cliente_id</span></div><div style="background:rgba(245,158,11,.14)"><span class="ln">5</span><span><span style="color:#E8A07A">WHERE</span> p.situacao &lt;&gt; <span style="color:#A9C98A">'cancelado'</span></span></div><div style=""><span class="ln">6</span><span><span style="color:#E8A07A">GROUP BY</span> c.nome;</span></div></div>
         </div>
       </div>
 

@@ -84,7 +84,7 @@ src/
     transcript.rs    transcrição virtualizada, citações, aprovações, diffs e bolhas com imagens
     composer.rs      compositor multi-linha com Markdown ao vivo, anexos, fila e popups `/` e `@`
     model_picker.rs  seletor unificado de 3 colunas (favoritos, provider/modelos, esforço)
-    md_viewer.rs     leitor lateral de arquivos .md e `/artifact` (estilizado / texto puro)
+    md_viewer.rs     leitor lateral de arquivos e `/artifact`; em `md_viewer/`: `links` (menções do chat), `load` (leitura em thread), `code` (linhas e cores) e `find` (busca)
     changes_panel.rs aba "Alterações" no painel da direita (arquivos alterados e diff, só leitura)
     github_panel.rs  card do GitHub na barra superior (PR da branch, checks, review, CI e issues)
     images.rs        ImageCache em thread e visualizador de imagem em tela cheia
@@ -211,11 +211,12 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 - Liga e desliga no modal de configurações (`notifications` no `config.toml`), onde também há "Testar aviso".
 - AppUserModelID `velopack.Prumo` quando instalado; fora da instalação, o do PowerShell.
 
-### Painel principal (conversa e leitor `.md`)
+### Painel principal (conversa e leitor de arquivos)
 - Cabeçalho compacto com título e ações de fixar e arquivar. O painel direito tem uma aba Terminal com uma sessão de PowerShell por projeto. Encerrar uma sessão pela aba ou fechar o Prumo com terminais abertos pede confirmação.
 - Transcrição com rolagem virtualizada fluida (`TranscriptLayout` + cache de Markdown), seleção de texto com **Copiar** e **Citar** no menu de botão direito, ferramentas e raciocínio recolhíveis, e aprovações inline.
 - Compositor com destaque de Markdown ao vivo, seletor unificado de provider/modelo/esforço/favoritos (`Ctrl+1..9`), autocomplete dinâmico de comandos `/` e skills (incluindo `/artifact`), menções de arquivos com `@caminho`, anexar imagens (`Ctrl+V`, arrastar e soltar, botão de clipe) e fila de mensagens.
 - **Leitor lateral de Markdown (`.md`):** abre à direita ao clicar em caminhos `.md` no chat ou via `/artifact`, com abas recentes, recarga automática se o arquivo mudar e alternância Estilizado/Puro. Fecha automaticamente ao trocar de conversa.
+- **Leitor de código:** o mesmo painel abre SQL e outros arquivos de texto citados no chat, só para leitura, com cores (`syntect`, o mesmo dos blocos de código), números de linha, busca e copiar. `arquivo.sql:42` e `#L42` abrem na linha. A leitura roda em thread, aceita UTF-8, UTF-16 e Windows-1252 e mostra no máximo os primeiros 2 MB, com aviso. HTML continua abrindo no navegador. Arquivos de credenciais (`.env`, `auth.json`, `*_token.json`) e caminhos de rede não viram link.
 
 ## 6. Distribuição
 
@@ -283,6 +284,8 @@ tracinho  = posição (1 - decorrido) * 100 na barra de "restante"
 ## 9. Depois
 
 Itens conscientemente deixados de fora (conferidos contra o código em 12/12/2026, na v0.27.2). Mantenha esta lista atualizada.
+
+- **Leitor de código (21/12/2026):** central de SQL (lista de migrations, resumo do que cada uma altera e aviso em `DROP` ou `DELETE` sem `WHERE`); achar no projeto um arquivo citado só pelo nome; busca também no Markdown; sintaxe própria de TypeScript e TOML (hoje usam a de JavaScript e a de `.properties`).
 
 - **[Modo Orquestração](orquestracao.md) (proposta de 14/12/2026):** implementar e homologar a matriz de 16 pares. O plano cobre PR e CI da entrega de integração. Ficam para depois o funcionamento com o app fechado, a sincronização entre máquinas e a automação de merge, fechamento de issues e releases.
 - **Orquestração (16/12/2026).** Validar com providers reais o [pool de worktrees](orquestracao.md#reutilização-de-worktrees-16122026), incluindo a retomada após encerrar o aplicativo, o espaço ocupado por arquivos ignorados e o tempo de preparação num projeto grande. Repetir o ensaio E2E de 15/12 com os ajustes de aprovações, tentativas por tarefa, títulos, largura do editor, busca na worktree, métrica de primeira revisão e clique no nome do projeto. Incluir uma delegação com escopo de escrita e uma revisão real da candidata conforme o [fluxo de entrega](orquestracao.md).
