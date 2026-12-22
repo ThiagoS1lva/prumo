@@ -100,7 +100,7 @@ impl TranscriptLayout {
         self.formatted
             .entry(hasher.finish())
             .or_insert_with(|| {
-                let linked = md_viewer::linkify_md_mentions(text, cwd, Some(id));
+                let linked = md_viewer::linkify_file_mentions(text, cwd, Some(id));
                 preserve_chat_line_breaks(&linked).into()
             })
             .clone()

@@ -1,27 +1,50 @@
-//! Painel lateral direito para leitura de arquivos Markdown (`.md`) mencionados no chat
-//! ou abertos via `/artifact`, com alternância entre visualização estilizada e texto puro.
+//! Leitor lateral dos arquivos citados no chat ou abertos via `/artifact`: Markdown estilizado ou
+//! puro, e código (SQL e outros) com cores, números de linha e busca. Só leitura.
+
+mod code;
+mod find;
+mod links;
+mod load;
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, Color32, CornerRadius, FontId, Margin, RichText, Stroke};
-use regex::Regex;
 
 use crate::app::PrumoApp;
-use crate::i18n::chat as chat_i18n;
+use crate::i18n::{Language, chat as chat_i18n};
 use crate::ui::transcript::preserve_chat_line_breaks;
 use crate::ui::{style, widgets};
 
+use code::{CodeView, Colors, Jump, Rows};
+use find::Find;
+use links::is_markdown_path;
+pub use links::{FileLink, linkify_file_mentions, resolve_file_link};
+use load::{LoadError, Msg};
+
 const REFRESH_INTERVAL: Duration = Duration::from_millis(1500);
 const MAX_HISTORY: usize = 12;
+const COPY_FEEDBACK: Duration = Duration::from_secs(2);
 
-/// Estado do leitor lateral de Markdown.
+/// Estado do leitor lateral.
 pub struct MdViewerState {
     pub open: bool,
     pub active_path: Option<PathBuf>,
-    pub content: String,
-    pub error: Option<String>,
+    pub content: Arc<str>,
+    error: Option<LoadError>,
+    /// O arquivo passou do limite: `content` tem só o começo.
+    truncated: bool,
+    /// Leitura em andamento; o conteúdo anterior do mesmo arquivo fica na tela até ela chegar.
+    loading: Option<Receiver<Msg>>,
+    rows: Rows,
+    colors: Colors,
+    find: Find,
+    /// Linha do link que abriu o arquivo.
+    target: Option<u32>,
+    jump: Option<Jump>,
+    copied_at: Option<Instant>,
     /// `false` = Estilizado (CommonMark), `true` = Puro (Markdown cru monoespaçado).
     pub raw_mode: bool,
     pub history: Vec<PathBuf>,
@@ -34,8 +57,16 @@ impl Default for MdViewerState {
         Self {
             open: false,
             active_path: None,
-            content: String::new(),
+            content: "".into(),
             error: None,
+            truncated: false,
+            loading: None,
+            rows: Rows::default(),
+            colors: Colors::default(),
+            find: Find::default(),
+            target: None,
+            jump: None,
+            copied_at: None,
             raw_mode: false,
             history: Vec::new(),
             last_modified: None,
@@ -45,12 +76,41 @@ impl Default for MdViewerState {
 }
 
 impl MdViewerState {
-    /// Abre um arquivo `.md` (somente leitura) e o adiciona às abas recentes.
+    /// Abre um arquivo (somente leitura) e o adiciona ao histórico.
     pub fn open_file(&mut self, path: PathBuf) {
+        self.open_link(FileLink { path, line: None });
+    }
+
+    /// Abre o arquivo na linha citada, quando há uma.
+    pub fn open_link(&mut self, link: FileLink) {
+        let FileLink { path, line } = link;
         self.push_history(&path);
-        self.active_path = Some(path.clone());
-        self.open = true;
+        if !self
+            .active_path
+            .as_deref()
+            .is_some_and(|active| paths_equal(active, &path))
+        {
+            self.content = "".into();
+            self.error = None;
+            self.truncated = false;
+            self.rows = Rows::default();
+            self.colors = Colors::default();
+            self.find = Find::default();
+            self.last_modified = None;
+            self.copied_at = None;
+        }
+        self.target = line;
+        self.jump = line.map(Jump::Line);
         self.load(&path);
+        self.active_path = Some(path);
+        self.open = true;
+    }
+
+    /// `true` quando o arquivo aberto é código, e não Markdown.
+    fn is_code(&self) -> bool {
+        self.active_path
+            .as_deref()
+            .is_some_and(|p| !is_markdown_path(p))
     }
 
     /// Abre uma lista de artefatos `.md` (ex.: `/artifact`), mantendo todos nas abas e
@@ -87,7 +147,7 @@ impl MdViewerState {
 
     /// Recarrega o arquivo aberto se ele foi modificado no disco (com throttle de 1,5 s).
     pub fn refresh_if_changed(&mut self) {
-        if !self.open || self.last_check.elapsed() < REFRESH_INTERVAL {
+        if !self.open || self.loading.is_some() || self.last_check.elapsed() < REFRESH_INTERVAL {
             return;
         }
         self.last_check = Instant::now();
@@ -110,16 +170,39 @@ impl MdViewerState {
 
     fn load(&mut self, path: &Path) {
         self.last_check = Instant::now();
-        match std::fs::read_to_string(path) {
-            Ok(text) => {
-                self.content = text;
-                self.error = None;
-                self.last_modified = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
-            }
-            Err(e) => {
-                self.content.clear();
-                self.error = Some(format!("Não foi possível ler {}: {e}", path.display()));
-                self.last_modified = None;
+        self.loading = Some(load::spawn(path, !is_markdown_path(path)));
+    }
+
+    /// Recebe o que a thread de leitura já entregou.
+    fn poll(&mut self, ctx: &egui::Context) {
+        while let Some(rx) = &self.loading {
+            match rx.try_recv() {
+                Ok(Msg::Loaded { modified, result }) => {
+                    self.last_modified = modified;
+                    match result {
+                        Ok(file) => {
+                            self.content = file.text;
+                            self.rows = file.rows;
+                            self.colors = file.colors;
+                            self.truncated = file.truncated;
+                            self.error = None;
+                        }
+                        Err(error) => {
+                            self.content = "".into();
+                            self.rows = Rows::default();
+                            self.colors = Colors::default();
+                            self.truncated = false;
+                            self.error = Some(error);
+                        }
+                    }
+                    self.find.search(&self.content);
+                }
+                Ok(Msg::Colors(more)) => self.colors.extend(more),
+                Err(TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(30));
+                    return;
+                }
+                Err(TryRecvError::Disconnected) => self.loading = None,
             }
         }
     }
@@ -138,8 +221,9 @@ impl MdViewerState {
 }
 
 impl PrumoApp {
-    /// Painel lateral direito com o leitor de arquivos Markdown (Estilizado / Puro).
+    /// Painel lateral direito com o leitor de arquivos.
     pub(crate) fn md_viewer_panel(&mut self, ui: &mut egui::Ui) {
+        self.md_viewer.poll(ui.ctx());
         self.md_viewer.refresh_if_changed();
         let lang = self.config.language;
 
@@ -168,33 +252,30 @@ impl PrumoApp {
                     self.md_viewer.close();
                 }
 
-                if style::ghost_button_small(ui, lang.t("Copiar", "Copy"))
-                    .on_hover_text(lang.t("Copiar Markdown puro", "Copy raw Markdown"))
-                    .clicked()
-                {
-                    ui.ctx().copy_text(self.md_viewer.content.clone());
-                }
+                self.md_viewer.copy_button(ui, lang);
 
-                // Toggle Estilizado / Puro.
-                egui::Frame::new()
-                    .fill(style::BG_BASE)
-                    .stroke(Stroke::new(1.0, style::BORDER))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(Margin::same(2))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        mode_chip(ui, lang.t("Puro", "Raw"), self.md_viewer.raw_mode, || {
-                            self.md_viewer.raw_mode = true;
+                // Toggle Estilizado / Puro, só no Markdown.
+                if !self.md_viewer.is_code() {
+                    egui::Frame::new()
+                        .fill(style::BG_BASE)
+                        .stroke(Stroke::new(1.0, style::BORDER))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(Margin::same(2))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            mode_chip(ui, lang.t("Puro", "Raw"), self.md_viewer.raw_mode, || {
+                                self.md_viewer.raw_mode = true;
+                            });
+                            mode_chip(
+                                ui,
+                                lang.t("Estilizado", "Rendered"),
+                                !self.md_viewer.raw_mode,
+                                || {
+                                    self.md_viewer.raw_mode = false;
+                                },
+                            );
                         });
-                        mode_chip(
-                            ui,
-                            lang.t("Estilizado", "Rendered"),
-                            !self.md_viewer.raw_mode,
-                            || {
-                                self.md_viewer.raw_mode = false;
-                            },
-                        );
-                    });
+                }
 
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if self.changes.tabs {
@@ -262,7 +343,31 @@ impl PrumoApp {
         ui.add_space(8.0);
 
         if let Some(err) = &self.md_viewer.error {
-            ui.colored_label(style::RED, err);
+            let text = match err {
+                LoadError::Io(reason) => chat_i18n::cannot_read_file(lang, &full_path, reason),
+                LoadError::Binary => lang
+                    .t(
+                        "Arquivo binário: não dá para mostrar como texto.",
+                        "Binary file: it can't be shown as text.",
+                    )
+                    .to_string(),
+            };
+            ui.colored_label(style::RED, text);
+            return;
+        }
+        if self.md_viewer.truncated {
+            ui.label(
+                RichText::new(chat_i18n::file_truncated(
+                    lang,
+                    load::MAX_BYTES / (1024 * 1024),
+                ))
+                .size(11.5)
+                .color(style::AMBER),
+            );
+            ui.add_space(4.0);
+        }
+        if self.md_viewer.is_code() {
+            self.md_viewer.code_ui(ui, lang);
             return;
         }
 
@@ -285,7 +390,7 @@ impl PrumoApp {
                             ui.set_width(ui.available_width());
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(&self.md_viewer.content)
+                                    RichText::new(&*self.md_viewer.content)
                                         .font(FontId::monospace(12.5))
                                         .color(style::TEXT_PRIMARY),
                                 )
@@ -302,6 +407,70 @@ impl PrumoApp {
                 }
                 ui.add_space(16.0);
             });
+    }
+}
+
+impl MdViewerState {
+    fn copy_button(&mut self, ui: &mut egui::Ui, lang: Language) {
+        let copied = self
+            .copied_at
+            .is_some_and(|at| at.elapsed() < COPY_FEEDBACK);
+        let label = if copied {
+            lang.t("Copiado", "Copied")
+        } else {
+            lang.t("Copiar", "Copy")
+        };
+        // Arquivo cortado: o aviso evita colar meio script achando que é o inteiro.
+        let tip = if self.truncated {
+            lang.t("Copiar só o trecho mostrado", "Copy only the part shown")
+        } else {
+            lang.t("Copiar o arquivo inteiro", "Copy the whole file")
+        };
+        let button = ui
+            .add_enabled_ui(!self.content.is_empty(), |ui| {
+                style::ghost_button_small(ui, label).on_hover_text(tip)
+            })
+            .inner;
+        if button.clicked() {
+            ui.ctx().copy_text(self.content.to_string());
+            self.copied_at = Some(Instant::now());
+        }
+        if copied || button.clicked() {
+            ui.ctx().request_repaint_after(COPY_FEEDBACK);
+        }
+    }
+
+    /// Busca e código do arquivo aberto.
+    fn code_ui(&mut self, ui: &mut egui::Ui, lang: Language) {
+        if self.content.is_empty() {
+            let text = if self.loading.is_some() {
+                lang.t("Carregando…", "Loading…")
+            } else {
+                lang.t("Arquivo vazio.", "Empty file.")
+            };
+            ui.label(RichText::new(text).size(12.5).color(style::TEXT_MUTED));
+            return;
+        }
+        if let Some(jump) = self.find.show(ui, &self.content, lang) {
+            self.jump = Some(jump);
+        }
+        ui.add_space(6.0);
+        let id = egui::Id::unique(("codigo_do_leitor", &self.active_path));
+        let view = CodeView {
+            text: &self.content,
+            rows: &self.rows,
+            colors: &self.colors,
+            target: self.target,
+            matches: &self.find.matches,
+            current: self.find.current(),
+        };
+        let jump = self.jump.take();
+        egui::Frame::new()
+            .fill(style::BG_CODE)
+            .stroke(Stroke::new(1.0, style::BORDER))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::same(4))
+            .show(ui, |ui| view.show(ui, id, jump));
     }
 }
 
@@ -365,75 +534,6 @@ pub fn conversation_artifacts_for(conversation_id: &str, account_id: Option<&str
     out
 }
 
-/// Resolve uma URL ou caminho clicado no chat para um arquivo `.md` existente no disco.
-pub fn resolve_markdown_url(
-    url: &str,
-    cwd: Option<&Path>,
-    conversation_id: Option<&str>,
-) -> Option<PathBuf> {
-    let trimmed = url.trim();
-    if trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with("mailto:")
-    {
-        return None;
-    }
-
-    // Remove âncora `#L10-L20` ou query string.
-    let without_frag = trimmed.split(['#', '?']).next().unwrap_or(trimmed);
-
-    // 1. `file:///...`
-    if let Some(rest) = without_frag
-        .strip_prefix("file:///")
-        .or_else(|| without_frag.strip_prefix("file://"))
-    {
-        let decoded = percent_decode(rest);
-        let normalized = normalize_windows_path(&decoded);
-        let path = PathBuf::from(normalized);
-        if is_markdown_path(&path) && path.is_file() {
-            return Some(path);
-        }
-        return None;
-    }
-
-    // 2. Caminho absoluto ou relativo direto.
-    let decoded = percent_decode(without_frag);
-    let candidate = PathBuf::from(normalize_windows_path(&decoded));
-    if !is_markdown_path(&candidate) {
-        return None;
-    }
-    if candidate.is_absolute() && candidate.is_file() {
-        return Some(candidate);
-    }
-
-    // Relativo ao projeto (`cwd`).
-    if let Some(dir) = cwd {
-        let joined = dir.join(&candidate);
-        if joined.is_file() {
-            return Some(joined);
-        }
-    }
-
-    // Relativo à pasta de artefatos (`brain/<conversation_id>`).
-    if let Some(cid) = conversation_id {
-        for art in conversation_artifacts(cid) {
-            if art.file_name() == candidate.file_name() {
-                return Some(art);
-            }
-        }
-    }
-
-    // Relativo a `~/.claude/plans/`.
-    if let Some(cdir) = crate::sources::claude_sessions::claude_dir() {
-        let plan = cdir.join("plans").join(&candidate);
-        if plan.is_file() {
-            return Some(plan);
-        }
-    }
-
-    None
-}
-
 /// Caminho mostrado na trilha: relativo ao projeto quando o arquivo está dentro dele, com `/`.
 pub fn trail_path(path: Option<&Path>, project: Option<&Path>) -> String {
     let Some(path) = path else {
@@ -445,196 +545,10 @@ pub fn trail_path(path: Option<&Path>, project: Option<&Path>) -> String {
     shown.display().to_string().replace('\\', "/")
 }
 
-/// Transforma menções soltas ou em crases de arquivos `.md` existentes (ex.: `` `docs/PLANO.md` ``
-/// ou `CLAUDE.md`) em links clicáveis `[texto](file:///...)`, preservando links já existentes e
-/// blocos de código cercados.
-pub fn linkify_md_mentions(md: &str, cwd: Option<&Path>, conversation_id: Option<&str>) -> String {
-    if !md.contains(".md") && !md.contains(".MD") && !md.contains(".markdown") {
-        return md.to_string();
-    }
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| {
-        // Casa:
-        // 1. Links Markdown existentes `[...](...)` -> preservados como estão.
-        // 2. Código inline com caminho `.md`: `` `caminho/arquivo.md` ``.
-        // 3. Caminho solto terminando em `.md` / `.markdown`.
-        Regex::new(
-            r"(?i)(\[[^\]]+\]\([^)]+\))|`([^`\r\n]+?\.(?:md|markdown))`|(?:^|[\s(\[;,])([A-Za-z0-9_./\\:\-]+\.(?:md|markdown))\b",
-        )
-        .expect("regex de menções .md")
-    });
-
-    let mut out = String::with_capacity(md.len());
-    let mut fence: Option<char> = None;
-
-    for chunk in md.split_inclusive('\n') {
-        let trimmed = chunk.trim_start();
-        if let Some(ch) = fence {
-            if trimmed.starts_with(ch)
-                && trimmed.bytes().take_while(|&b| b == ch as u8).count() >= 3
-            {
-                fence = None;
-            }
-            out.push_str(chunk);
-            continue;
-        }
-        if trimmed.starts_with("```") {
-            fence = Some('`');
-            out.push_str(chunk);
-            continue;
-        }
-        if trimmed.starts_with("~~~") {
-            fence = Some('~');
-            out.push_str(chunk);
-            continue;
-        }
-
-        let replaced = re.replace_all(chunk, |caps: &regex::Captures| {
-            // Link Markdown já pronto: não mexe.
-            if let Some(existing) = caps.get(1) {
-                return existing.as_str().to_string();
-            }
-            // Caminho em crases `` `foo.md` ``.
-            if let Some(code_path) = caps.get(2) {
-                let raw = code_path.as_str();
-                if let Some(resolved) = resolve_markdown_url(raw, cwd, conversation_id) {
-                    return format!("[`{raw}`]({})", path_to_file_url(&resolved));
-                }
-                return caps[0].to_string();
-            }
-            // Caminho solto `docs/PLANO.md`.
-            if let Some(bare) = caps.get(3) {
-                let full = caps.get(0).unwrap();
-                let prefix = &chunk[full.start()..bare.start()];
-                let raw = bare.as_str();
-                if let Some(resolved) = resolve_markdown_url(raw, cwd, conversation_id) {
-                    // Em crases como as outras: a menção vira um chip mono na cor do link.
-                    return format!("{prefix}[`{raw}`]({})", path_to_file_url(&resolved));
-                }
-                return caps[0].to_string();
-            }
-            caps[0].to_string()
-        });
-        out.push_str(&replaced);
-    }
-    out
-}
-
-fn path_to_file_url(path: &Path) -> String {
-    let s = path.to_string_lossy().replace('\\', "/");
-    let encoded = s.replace(' ', "%20");
-    if encoded.starts_with('/') {
-        format!("file://{encoded}")
-    } else {
-        format!("file:///{encoded}")
-    }
-}
-
-fn is_markdown_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
-}
-
-fn normalize_windows_path(s: &str) -> String {
-    let bytes = s.as_bytes();
-    if bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' {
-        s[1..].replace('/', "\\")
-    } else if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        s.replace('/', "\\")
-    } else {
-        s.to_string()
-    }
-}
-
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 fn paths_equal(a: &Path, b: &Path) -> bool {
     a.to_string_lossy()
         .eq_ignore_ascii_case(&b.to_string_lossy())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn resolve_url_file_com_ancora_e_caminho_relativo() {
-        let dir = std::env::temp_dir().join(format!("prumo-md-test-{}", std::process::id()));
-        let docs = dir.join("docs");
-        std::fs::create_dir_all(&docs).unwrap();
-        let file = docs.join("meu plano.md");
-        std::fs::write(&file, "# Olá\n").unwrap();
-
-        let url = format!("{}#L10-L20", path_to_file_url(&file));
-        assert_eq!(resolve_markdown_url(&url, None, None), Some(file.clone()));
-        assert_eq!(
-            resolve_markdown_url("docs/meu plano.md", Some(&dir), None),
-            Some(file.clone())
-        );
-        // Links externos não são interceptados.
-        assert_eq!(
-            resolve_markdown_url("https://example.com/README.md", Some(&dir), None),
-            None
-        );
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn caminho_da_trilha_relativo_ao_projeto() {
-        let root = Path::new("C:/proj");
-        assert_eq!(
-            trail_path(Some(Path::new("C:/proj/docs/PLANO.md")), Some(root)),
-            "docs/PLANO.md"
-        );
-        assert_eq!(
-            trail_path(Some(Path::new("C:/outro/LEIA.md")), Some(root)),
-            "C:/outro/LEIA.md"
-        );
-        assert_eq!(trail_path(None, Some(root)), "");
-    }
-
-    #[test]
-    fn linkifica_mencoes_de_md_sem_quebrar_links_nem_codigo_cercado() {
-        let dir = std::env::temp_dir().join(format!("prumo-linkify-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("README.md");
-        std::fs::write(&file, "# Repo\n").unwrap();
-
-        let input = "Veja `README.md` e também README.md.\nLink pronto: [README.md](file:///x/README.md).\n```\nREADME.md\n```";
-        let out = linkify_md_mentions(input, Some(&dir), None);
-        assert!(out.contains("[`README.md`](file:///"));
-        assert!(out.contains("e também [`README.md`](file:///"));
-        assert!(out.contains("[README.md](file:///x/README.md)"));
-        assert!(out.contains("```\nREADME.md\n```"));
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+mod tests;

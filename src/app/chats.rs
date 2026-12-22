@@ -61,13 +61,13 @@ impl PrumoApp {
             if !artifacts.is_empty() {
                 self.md_viewer.open_artifacts(artifacts, filter);
             } else if let Some(q) = filter
-                && let Some(path) = crate::ui::md_viewer::resolve_markdown_url(
+                && let Some(link) = crate::ui::md_viewer::resolve_file_link(
                     q,
                     self.active_cwd(id).as_deref(),
                     Some(id),
                 )
             {
-                self.md_viewer.open_file(path);
+                self.md_viewer.open_link(link);
             } else {
                 self.status = Some(i18n::no_artifacts_yet(self.config.language).into());
                 return;

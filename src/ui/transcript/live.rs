@@ -31,7 +31,7 @@ pub(super) fn live_ui(
         ui.add_space(8.0);
         ui.scope(|ui| {
             ui.visuals_mut().widgets.noninteractive.fg_stroke.color = ASSISTANT_FG;
-            let linked = md_viewer::linkify_md_mentions(text, cwd, Some(id));
+            let linked = md_viewer::linkify_file_mentions(text, cwd, Some(id));
             let formatted = preserve_chat_line_breaks(&linked);
             style::markdown_viewer().show(ui, cache, &formatted);
         });

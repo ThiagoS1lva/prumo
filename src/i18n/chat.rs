@@ -86,6 +86,21 @@ pub fn back_to_file(lang: Language, name: &str) -> String {
     }
 }
 
+pub fn cannot_read_file(lang: Language, path: &str, reason: &str) -> String {
+    match lang {
+        Language::PtBr => format!("Não foi possível ler {path}: {reason}"),
+        Language::En => format!("Couldn't read {path}: {reason}"),
+    }
+}
+
+/// Aviso do leitor quando o arquivo passa do limite.
+pub fn file_truncated(lang: Language, megabytes: usize) -> String {
+    match lang {
+        Language::PtBr => format!("Arquivo grande: mostrando só os primeiros {megabytes} MB."),
+        Language::En => format!("Large file: showing only the first {megabytes} MB."),
+    }
+}
+
 /// "Contexto: {used} de {max} · abre Cotas" / "Context: {used} of {max} · opens Usage".
 pub fn context_hover(lang: Language, used: &str, max: &str) -> String {
     match lang {

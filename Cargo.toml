@@ -23,6 +23,8 @@ eframe = { version = "0.38.0", default-features = false, features = [
     "links",
 ] }
 egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark", "better_syntax_highlighting"] }
+# Mesmo pacote (e recursos) que o egui_commonmark já traz; aqui para o leitor de código.
+syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
 egui_extras = { version = "0.38.0", default-features = false, features = ["svg"] }
 epaint = { version = "0.38.0", default-features = false, features = ["color_fonts"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }

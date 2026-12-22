@@ -55,6 +55,7 @@ pub const RED: Color32 = Color32::from_rgb(0xE0, 0x62, 0x5C);
 
 /// Nome do tema de realce de sintaxe dos blocos de código (`assets/syntax/prumo.tmTheme`).
 pub const SYNTAX_THEME: &str = "prumo";
+pub const SYNTAX_THEME_BYTES: &[u8] = include_bytes!("../../assets/syntax/prumo.tmTheme");
 
 /// A cor de assinatura de um provider.
 pub fn accent_of(provider: Provider) -> Color32 {
@@ -157,10 +158,7 @@ pub fn accent_line(ui: &Ui) -> Color32 {
 pub fn markdown_cache() -> CommonMarkCache {
     let mut cache = CommonMarkCache::default();
     // O tema vem embutido no binário; se falhar, o viewer cai no tema padrão do egui_commonmark.
-    let _ = cache.add_syntax_theme_from_bytes(
-        SYNTAX_THEME,
-        include_bytes!("../../assets/syntax/prumo.tmTheme"),
-    );
+    let _ = cache.add_syntax_theme_from_bytes(SYNTAX_THEME, SYNTAX_THEME_BYTES);
     cache
 }
 

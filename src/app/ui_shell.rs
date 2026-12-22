@@ -1,37 +1,37 @@
 //! Loop principal de desenho (`eframe::App`), layout, atalhos globais e seleção de citação.
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui;
 
 use crate::chat::session::ChatSession;
 use crate::model::Provider;
+use crate::ui::md_viewer::FileLink;
 
 use super::{Action, PrumoApp, SidebarMode};
 
 impl PrumoApp {
-    fn intercept_markdown_links(&mut self, ctx: &egui::Context) {
+    fn intercept_file_links(&mut self, ctx: &egui::Context) {
         let active_id = self.selected().map(|(_, id)| id.clone());
         let active_cwd = active_id.as_deref().and_then(|id| self.active_cwd(id));
-        let mut open_md: Option<PathBuf> = None;
+        let mut open_file: Option<FileLink> = None;
         ctx.output_mut(|o| {
             o.commands.retain(|cmd| {
                 if let egui::OutputCommand::OpenUrl(open) = cmd
-                    && let Some(path) = crate::ui::md_viewer::resolve_markdown_url(
+                    && let Some(link) = crate::ui::md_viewer::resolve_file_link(
                         &open.url,
                         active_cwd.as_deref(),
                         active_id.as_deref(),
                     )
                 {
-                    open_md = Some(path);
+                    open_file = Some(link);
                     return false;
                 }
                 true
             });
         });
-        if let Some(path) = open_md {
-            self.md_viewer.open_file(path);
+        if let Some(link) = open_file {
+            self.md_viewer.open_link(link);
             self.bring_markdown_to_front();
             ctx.request_repaint();
         }
@@ -244,7 +244,7 @@ impl eframe::App for PrumoApp {
         });
 
         self.images.viewer_ui(&ctx, self.config.language);
-        self.intercept_markdown_links(&ctx);
+        self.intercept_file_links(&ctx);
         self.check_quote_selection(&ctx);
         self.quote_menu(&ctx);
         self.quote_popover(&ctx);
